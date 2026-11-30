@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（shared semantic、CFG/body lowering、`builtin_cast` / `object_cast` codegen、runtime helpers、compile-only gate 与 `cast/` 端到端测试均已纳入当前实现）
-- 更新时间：2026-08-08
+- 更新时间：2026-11-24
 - Godot 对齐基线：runtime / GDExtension ABI 固定为 `4.5.1`（`GodotVersion.V451`）；`Variant::can_convert` 矩阵与 `4.5.1-stable` / `4.7.1-stable` 源表相同（设计时对照 `4.7.1-stable` 的 `core/variant/variant.cpp` 抄录，两 tag 字节级一致）
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
@@ -65,11 +65,11 @@ CastExpression
 
 shared semantic 负责解析并发布 target-typed result；type-check 负责 hard invalid cast error；compile gate 不再为 `CastExpression` 建立显式 blocker；CFG/body lowering 只消费已发布的 source/target type；backend 按 decision 路径执行 runtime cast。
 
-### 1.1 Parser 形状（gdparser 0.5.2）
+### 1.1 Parser 形状（gdparser 0.7.2）
 
-- `a + b as float` 解析为 `a + (b as float)`（外层 `BinaryExpression`，右侧为 `CastExpression`）。Godot 将 `as` 置于二元算符之下（4.5.1 与 4.7.1 相同）；`(a + b) as float` 可恢复 Godot 形状。
+- `a + b as float` 与 `(a + b) as float` 均产生外层 `CastExpression`，其 `value()` 为 `BinaryExpression("+")`。二元 `+` 比 `as` 绑定更紧，与 Godot 对齐。
 - `x as int as float` 外层 Cast operand 是内层 CastExpression（左结合）。
-- 上述形状由 `FrontendCastParseBehaviorTest` 冻结，不通过修改 gdparser 强制对齐 Godot 优先级。
+- 缺目标的 `return value as` 保留 `RecoveredInfixExpression`（`operand=value`、`operator="as"`、`problem.nodeType="cast.type"`）。`MISSING_TYPE_CAST`（`parse.missing_type.cast`）锚在 `as`，此例由返回语句的 `return.value` facet 持有。源码 `var broken = value as void` 则为 `parse.syntax.unexpected_token`，同样保留 recovered infix，而非合法 `CastExpression`。对这类恢复形状做显式表达式定型时拒绝，不访问 operand。
 
 ## 2. 统一 decision 与 LIR 合同
 
@@ -124,12 +124,13 @@ $result_id = object_cast "<class_name>" $value_id
 
 | 场景 | Category | Severity | Owner |
 |---|---|---|---|
-| target 解析失败 / unknown / void / null | `sema.expression_resolution` | error | expression semantic |
+| 源码缺目标或 parser 拒绝的目标语法 | 原 parser code，例如 `parse.missing_type.cast` | error | parser recovery |
+| 已成形 `CastExpression` 的 target 解析失败（如 unknown 类型；手工 AST 的空、void、null） | `sema.expression_resolution` | error | expression semantic |
 | hard source/target 且 `checkAllowed == false` | `sema.type_check` | error | type-check (`visitCastExpression`) |
 | source 为 `Variant` / `DYNAMIC` 且 target 非 `Variant` | `sema.unsafe_cast` | warning | expression publisher；与 `RESOLVED` 共存 |
 | supported cast | 无 `sema.compile_check` | — | compile gate 不拦截 CastExpression |
 
-invalid cast 只保留 shared semantic / type-check error，不被 compile gate 重复包装。shared `analyze(...)` 与 compile-only `analyzeForCompile(...)` 的 diagnostic owner 保持分离。
+已有 parser recovery 的源码错误保留解析归属；语义检查仍拒绝没有 recovery 的非法目标。compile gate 不给这些失败再包一条 cast 错误。shared `analyze(...)` 与 compile-only `analyzeForCompile(...)` 的 diagnostic owner 保持分离。
 
 ### 3.3 Consumer 路径
 
@@ -216,9 +217,9 @@ local/property initializer、assignment RHS、return、fixed call argument、con
 
 ## 8. 回归锚点
 
-- `FrontendCastParseBehaviorTest` — parser 形状
+- `FrontendCastParseBehaviorTest` — 加法优先、连续 cast 左结合、目标 `TypeRef` 原文和 `as` 缺目标恢复
 - `ExplicitCastSupportTest` — Godot `can_convert` matrix 与 Object relation
-- `FrontendExpressionSemanticSupportTest` — publication、unsafe warning、compile gate 放行
+- `FrontendExpressionSemanticSupportTest` — recovered infix 拒绝、手工 AST 非法 RHS 防御、类型发布、unsafe warning 与 compile gate 放行
 - `FrontendCompileCheckAnalyzerTest` — 无 cast compile blocker；其余 intercept 仍封口
 - `FrontendCastInsnLoweringTest` — decision→LIR 正反路径与 source wiring
 - `FrontendCfgGraphBuilderTest` / `FrontendLoweringBodyInsnPassTest` — CFG shape 与统一 body pass

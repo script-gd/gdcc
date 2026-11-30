@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（compile-only final gate、for route-aware compile policy、显式 AST 封口、generic published-fact blocker、signal/method-reference feature-specific RESOLVED blocker、shared/compile 分流边界与 SuiteResolver stable facts 已落地；lambda 与合法 await compile gate 已按 published facts 解封）
-- 更新时间：2026-08-25
+- 更新时间：2026-11-24
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/frontend/sema/analyzer/**`
@@ -59,7 +59,7 @@ inspection 与未来 LSP 必须继续消费共享 `analyze(...)`，而不是隐�
 `FrontendCompileCheckAnalyzer` 当前只负责 diagnostics-only final gate：
 
 - 读取已经发布的 frontend 事实
-- 读取 compile-gate 入口处冻结的 live `DiagnosticManager` snapshot 作为 upstream duplicate-suppression 输入
+- 先把上一份 snapshot 中的阻断性语义诊断及同代未覆盖的 parser 错误恢复到当前 `DiagnosticManager`，再冻结供本轮去重使用的 upstream 视图（见 §5.3）
 - 对 compile mode 仍不可接受的 surface 发出 `sema.compile_check`
 - 不创建新的 side table
 - 不改写已有 side table
@@ -84,7 +84,7 @@ inspection 与未来 LSP 必须继续消费共享 `analyze(...)`，而不是隐�
   - 哪些 non-error diagnostic 仍然属于 compile blocker
   - 哪些 upstream category 与 `sema.compile_check` 不冲突，因此不参与去重抑制
 
-共享 `analyze(...)` 的结果不能直接视为 lowering-ready。
+共享 `analyze(...)` 的结果不能直接视为 lowering-ready。公开批量 `API.compile` 另有解析早退：`CompileTaskRunner` 对源单元解析完毕后若已有 `ERROR`，直接返回 `FRONTEND_FAILED`，不运行语义/lowering 路径。这里的 recovery replay 合同仍适用于对已解析单元调用 `analyzeForCompile(...)` 或用既有分析数据单独调用编译门。
 
 ---
 
@@ -106,11 +106,11 @@ compile gate 可以沿 callable body、支持岛 property initializer 与已接�
 
 - 被参数默认值 sweep 拒绝的 parameter default 子树（从未发布 facts 的根结构性跳过；子树 range 跨度内已存在阻断性上游诊断的根同样整体跳过——无论拒绝锚在根、内层 step 还是 await/容器包装根，该 island 一律视为 upstream-owned，不再 walk，避免静默 BLOCKED 内层或包装根失败事实在其它 range 上被重复包装）
 - 未记录 lambda（property initializer / parameter default / skipped subtree 中缺 published `FrontendLambdaPlan` 的 `LambdaExpression`）
-- statement 位置的裸 lambda 语句（executable 深度 > 0 处出现的 statement 级 `FunctionDeclaration` / `ConstructorDeclaration`；body 从未解析、无 published facts，边界诊断由 enclosing body 的 top binding 持有）
-- block-local `const`
+- statement 位置的裸 lambda：0.7.2 源码解析为 `ExpressionStatement(LambdaExpression)`，解析诊断或 suite 的语义保底持有边界错误；手工 executable suite 中的嵌套 `FunctionDeclaration` / `ConstructorDeclaration` 另由 top binding guard 拒绝。两类都不进入 callable lowering（见 [Lambda 合同](frontend_lambda_implementation.md)）。
+- block-local `const` 的 initializer 不走运行期表达式扫描；其声明需要已发布的常量事实（§5.2）。
 - missing-scope / skipped subtree
 
-这条边界的目的不是“少报错”，而是避免 compile gate 把已经被上游明确封口的恢复域重新打平成 lowering surface。`ForStatement` 不属于该跳过集合：它已进入 shared semantic，compile gate 会按 route-aware policy 处理——已注册 lowering contract 的 route 会命中 statement root 并进入 body 重扫 facts，未注册 contract 的 route 则在 statement root 发 route-not-ready blocker。`MatchStatement` 同样不属于该跳过集合：compile gate 读取 `matchPlans()`，`WILDCARD` / `BINDING` / `LITERAL` / `EXPRESSION` / `ARRAY` / `DICTIONARY` 六 route 全部放行并重扫 facts。
+这条边界的目的不是“少报错”，而是避免 compile gate 把已经被上游明确封口的恢复域重新打平成 lowering surface。被标注的受损语句（例如 `for in arr:`）始终先按 skip 处理；结构健康的 `ForStatement` 才进入 route-aware policy。结构健康的 `MatchStatement` 读取 `matchPlans()`，`WILDCARD` / `BINDING` / `LITERAL` / `EXPRESSION` / `ARRAY` / `DICTIONARY` 六 route 全部放行并重扫 facts。
 
 **已记录 lambda**（supported executable body 内、`lambdaPlans()` 已发布且 body 已发布的 `LambdaExpression`）同样不属于跳过集合：compile gate 会把它放上 compile surface 并像普通 executable block 一样递归扫描其 body facts。缺 published plan / body 的 lambda 保持 fail-closed（见 §3.3）。
 
@@ -130,8 +130,8 @@ compile gate 可以沿 callable body、支持岛 property initializer 与已接�
 `ForStatement` 使用 route-aware compile policy（不再使用无条件 for root blocker）：
 
 - compile gate 读取已发布的 `forIterationPlans()`，并以 `ForLoweringContractRegistry.get(plan.route())` 判定 route 是否 compile-ready。
-- contract 非 null 的 route（当前为 `RANGE_CALL` / `INT_SHORTHAND`）放行：mark owning `ForStatement`（同时即 iterator declaration key 与 iteration plan fact 的 side-table key）、walk `plan.sourceOperands()`（iterable / range arguments）并进入 body 重扫 published facts。
-- contract 为 null 的 route（当前为 `GENERIC_VARIANT` 及其余保留 route）在 owning `ForStatement` root 发 route-not-ready `sema.compile_check` `error`，说明缺少已注册的 lowering route，而不是 `FOR_SUBTREE` unsupported；不进入 body。
+- contract 非 null 的 route 放行（以 registry 为准，含 `RANGE_CALL` / `INT_SHORTHAND` / `GENERIC_VARIANT`）：mark owning `ForStatement`（同时即 iterator declaration key 与 iteration plan fact 的 side-table key）、walk `plan.sourceOperands()`（iterable / range arguments）并进入 body 重扫 published facts。
+- contract 为 null 的 route（如 `OBJECT_CUSTOM`）在 owning `ForStatement` root 发 route-not-ready `sema.compile_check` `error`，说明缺少已注册的 lowering route，而不是 `FOR_SUBTREE` unsupported；不进入 body。
 - 缺失 iteration plan 属于上游 phase 边界被破坏，fail-fast 抛异常，不伪装成普通 compile block。
 - route-not-ready blocker 复用统一去重合同：同一 `ForStatement` anchor 已有 upstream error 时不再补发同级 `sema.compile_check`。
 - shared `analyze(...)` 不包含该 policy；只有 `analyzeForCompile(...)` 会按 route readiness 决定 for 是否进入 lowering。
@@ -150,7 +150,7 @@ initializer subtree；无 initializer 的 declaration 不产生 compile-surface 
 
 ### 3.3 expression 级封口
 
-当前没有表达式级显式 compile 拦截；所有已识别表达式均由 shared semantic published facts + generic published-fact scan 判定。
+正常支持的表达式不再因 AST 家族整体被拦截；除此之外，受损跳过根和 `RecoveredInfixExpression` 会在进入普通扫描前剪枝，只在没有活跃恢复覆盖、且该子树内也没有冲突的阻断诊断时补 compile blocker（§5.2）。缺成员名的 `MissingAttributeStep` 不等同于跳过整个链；允许保留可定型的接收者前缀。
 
 `GetNodeExpression` 不属于显式 compile-block 列表：shared semantic 在 Node 派生类非 static 函数体、已记录 lambda 与合法 `@onready` property initializer 中发布 `RESOLVED(Node)`，generic scan 放行；static / 非 Node 派生的 FAILED 由上游 `sema.expression_resolution` 持有，gate 去重不重复发；其余 property initializer 中的 `$`/`%` 仍为 DEFERRED，由 generic scan 升级为 `Expression remains deferred ...` 形态 compile error（见 `frontend_node_literal_implementation.md`）。
 
@@ -163,7 +163,7 @@ initializer subtree；无 initializer 的 declaration 不产生 compile-surface 
 `LambdaExpression` 不再无条件形态级封口，而是按 published plan 分流：
 
 - **已记录 lambda**（`lambdaPlans()` 含该节点且 body 已发布）：放上 compile surface 并递归扫描 body facts（与普通 executable block 相同）。`construct_lambda` lowering 合同、合成 `_lambda_<k>` 函数与 C backend 均已落地（见 `frontend_lambda_implementation.md`）。
-- **未记录 lambda**（property initializer / parameter default / skipped subtree，缺 published plan）：保持形态级 `sema.compile_check` blocker，不静默放行；若上游已在同一 exact range 发布 unsupported 诊断，则按统一去重合同省略补发。
+- **未记录 lambda**（缺 published plan）：即使出现在 scan 可达位置也保持 fail-closed，若上游已在同一 exact range 发布冲突诊断，则不重复补发。按 §2.2 已剪掉的根（如被拒绝的参数默认值）不重新进入此检查。
 - lambda body 内的 `match` 走与外层相同的 route-aware policy：`WILDCARD` / `BINDING` / `LITERAL` / `EXPRESSION` / `ARRAY` / `DICTIONARY` 六 route 全部放行并重扫 facts，不再由上游 `sema.unsupported_binding_subtree` 持有。
 
 `AwaitExpression` 不再拥有专用 compile blocker。合法 await root 与 operand 进入普通
@@ -176,11 +176,6 @@ coroutine/type facts，不重新分类 await。
 `TypeTestExpression` 不属于当前显式 compile-block 列表：shared semantic 发布 `RESOLVED(bool)` + `typeTestTargets()`，body lowering 发射统一 `is_instance_of` / 常量 bool，backend `IsInstanceOfInsnGen` 分派 + runtime helpers 已落地。
 
 `CastExpression` 同样不属于当前显式 compile-block 列表：shared semantic 发布 `RESOLVED(targetType)` 与 `sema.unsafe_cast` / `sema.type_check` diagnostic，body lowering 按 `ExplicitCastDecision` 发射 assign / pack / `builtin_cast` / `object_cast`，backend generator 与 runtime helpers 已闭环（见 `frontend_cast_expression_implementation.md`）。
-
-对仍在显式 intercept 列表中的表达式：
-
-- lowering 尚未就绪
-- 当前不能继续进入编译
 
 `ConditionalExpression` 已不属于当前显式 compile-block 列表：shared semantic 发布双臂合并类型（binary 式 root 重持有诊断），CFG value 语境走 branch-result merge、condition 语境走纯控制流展开，body lowering 经 `merge_write` boundary 物化，e2e 已闭环（见 `frontend_conditional_expression_implementation.md`）。compile gate 现在只要求三元及其子树的 published facts 处于 lowering-ready 状态，未稳定 fact 仍由 generic `scanExpressionTypeCompileBlocks` 兜底阻断；arm/root 的 upstream error 经 exact-range 冲突去重覆盖，不再补发 `sema.compile_check`。
 
@@ -200,7 +195,7 @@ constructor route 当前也不再属于 compile-only blocker：
 
 - `.new(...)` 与 bare direct builtin constructor 的 shared semantic publication 已稳定进入 `resolvedCalls()`
 - body lowering 与 backend `construct_object` 已闭合，engine / builtin / gdcc zero-arg constructor 都可继续下沉
-- compile gate 继续只按 published fact 状态判定，但额外保留一条 regression guard：若 gdcc 带参 constructor 被错误重新发布为 `RESOLVED`，compile mode 仍会在这里硬挡住
+- GDCC 带参 constructor 仍有独立 guard：识别已发布的 GDCC `CONSTRUCTOR` 加非空实参，不以状态为前提。按文件扫描并剪掉 skipped/恢复 infix 子树，但可以检查被拒默认值内已发布的 constructor fact。专用 blocker 可以与 `sema.call_resolution` 并存；重入同一 manager 仍不重复生成相同诊断（§5.2）。
 
 这些错误不表示：
 
@@ -235,6 +230,7 @@ compile gate 当前会在 compile surface 上扫描以下已发布事实：
 - `resolvedCalls()`
 - `symbolBindings()`（仅用于 Phase 0 起的 feature-specific bare value-reference blocker；不改变 generic status scan）
 - `slotTypes()`
+- `constantFacts()`（可达的局部 `const` 声明）
 
 ### 4.2 当前 blocker 状态
 
@@ -284,7 +280,7 @@ generic status scan 之外，compile gate 还保留一组 **RESOLVED feature-spe
 1. member/call published fact 直接锚定到对应 step
 2. expression published fact 默认锚定到 expression 自身
 3. `AttributeSubscriptStep` keyed `expressionTypes()` 直接锚定到 step 自身
-4. 若 expression 是 `AttributeExpression`，且 final member/call step 已在 compile surface 上发布，则优先回退到 final step
+4. 若 `AttributeExpression` 的终端是属性、调用、`MissingAttributeStep` 或 `UnknownAttributeStep`，且该 step 在 compile surface 上，则优先锚定终端 step
 
 这条规则的目标是让 compile-only blocker 尽量贴近未来 lowering 的消费点，并避免：
 
@@ -298,7 +294,7 @@ generic status scan 之外，compile gate 还保留一组 **RESOLVED feature-spe
 compile gate 当前对 shared publication 不变量保持 fail-fast：
 
 - `expressionTypes()` 必须以 `Expression` / `AttributePropertyStep` / `AttributeCallStep` /
-  `AttributeSubscriptStep` 为 key
+  `AttributeSubscriptStep` / `MissingAttributeStep` / `UnknownAttributeStep` 为 key
 - `resolvedMembers()` 必须以 `AttributePropertyStep` 为 key
 - `resolvedCalls()` 必须以 `AttributeCallStep` 或 bare `CallExpression` 为 key
 - compile gate 启动前，对每个 source file 都必须已经发布 scope graph
@@ -308,7 +304,7 @@ compile gate 当前对 shared publication 不变量保持 fail-fast：
 - 下游消费者不得再假定它是 “只以 `Expression` 为 key 的 side table”
 - `entrySet()` 既不是全部 `Expression` 的全集，也不是 expression-only 视图
 - 任何 generic scan / debug dump / helper API 若要处理 `expressionTypes()`，都必须显式接受
-  `AttributePropertyStep` / `AttributeCallStep` / `AttributeSubscriptStep`
+  这些 step key；允许失败标记进入诊断扫描不等于允许运行期 lowering
 
 这些 guard rail 属于实现协议损坏，不属于普通源码错误。
 
@@ -335,9 +331,11 @@ compile gate 当前统一使用：
 1. 先做显式 AST compile-block
 2. 再做 generic published-fact scan
 3. 同一 anchor 若已被显式 pass 处理，generic pass 直接跳过
-4. 同一 anchor 若已有 upstream `error`，compile gate 不再补第二条 generic `sema.compile_check`
+4. 普通新 blocker 只在同文件、同 exact range 的上游诊断确实冲突时让位（阻断性且不在不冲突配置中）
 5. 若某个 upstream diagnostic category 被登记为“不冲突无需去重”，则该 category 触发的 compile blocker 允许与 `sema.compile_check` 共存
-6. `handledAnchors` 按 node identity 去重
+6. `handledAnchors` 按本轮 node identity 去重；若算出的 gate 诊断已在入口索引中五字段完全相同，也不重复追加
+
+受损子树和默认表达式用独立的**包含范围**规则：在没有活跃 recovery 覆盖的前提下，还要检查同文件、完整落在该根范围内的冲突 blocker，才决定是否补发损伤 blocker 或进入已发布的默认值表达式。不能把这个判断扩展为普通新 blocker 的去重规则。GDCC 带参 constructor 的专用封口不采用普通的 range 冲突抑制，但仍遵守本轮 anchor identity 和 exact 诊断去重。
 
 这里的重点不是“让 compile gate 完全安静”，而是：
 
@@ -367,19 +365,14 @@ static property initializer subtree 与普通 property initializer 一样递归�
 - 若 cast / type-test root 的 non-lowering-ready fact 只是传播其 `value` operand 的同一 blocking status，generic scan 必须跳过 root 级 `sema.compile_check`。
 - 判定条件：operand exact range 已有 upstream blocking diagnostic；或 operand 在 compile surface 上携带相同 `status + detailReason` fact（自身会在 operand anchor 被扫描）。
 - 该规则覆盖 `missing as int`、`missing is int` 与链式 `(missing as int) as float` 等 dependency-propagated 场景；真正 root-owned cast/type-test failure（如未知 target type / `is null`）仍由 root 自己的 upstream diagnostic 负责，exact-range 去重继续生效。
-- 该规则不创建新 side table，不改写上游 semantic ownership，也不扩展到 binary/unary/call 等其它 propagated root。
-- **Invariant / debt：** 当前仅 cast / type-test 在 body owner 中记录 `rootOwnsOutcome=false` 并跳过 root 重发诊断；binary / unary / call 仍在 root range 重持有 diagnostic，故 exact-range 去重足够。未来若更多 kind 改为非 root-owned 发布，必须同步推广 ownership 信号给 compile gate（Option A），而不是继续按 AST kind 硬编码增长。
+- 这条按值操作数匹配的窄回退不同于通用来源检查。后者消费 `propagatedFailureOrigins()`：对应 recovery 活跃时让位；否则仅在 `primaryAnchor` 不同于当前 report anchor，且在同文件有冲突 blocker 或位于本文件 compile surface、会由自身检查时让位。不凭 `FAILED` 或有来源记录就静默，未被实际选中的失败也不能为另一依赖提供锚点。
+- 例如超界整数的失败来源为数字 token，`const BAD = +9223372036854775808` 只保留该 token 的诊断；没有同一来源可接管的 `const BAD = [1]` 保留常量求值错误和声明级 compile blocker。见 [一元表达式与整数边界](frontend_unary_binary_expr_semantic_implementation.md) §3.4。
 
-### 5.3 当前 published-error 匹配方式
+### 5.3 精确重放与扫描视图
 
-当前“已有 upstream error”按以下条件判定：
-
-- upstream 诊断集合来自 compile gate 入口处冻结的 live `DiagnosticManager.snapshot()`，而不是之后会被本 gate 继续追加的 mutable manager
-- 同一 `sourcePath`
-- 同一 `FrontendRange`
-- severity 为 `ERROR`
-
-只要满足这三点，compile gate 就认为该 anchor 已经有上游错误，不再补 generic `sema.compile_check`。
+1. 用当前 manager 在入口时已有的诊断建立精确索引，再从 `analysisData.diagnostics()` 重放尚未存在的**阻断性上游语义诊断**（`ERROR` 及静态登记的 non-error blocker）。相等必须匹配 category、severity、message、source path、range 五字段；同范围不同消息不合并。不从旧 snapshot 重放普通 `parse.*` 或 `sema.compile_check`；若原始 parser 错误已在当前 manager 活跃，也不另重放其 semantic claim。
+2. `ensureUncoveredParseDiagnosticsReported(...)` 按同代源单元恢复缺失的原始 `ERROR`（含 standalone 无 owner）。活跃原诊断或该 recovery identity 的活跃 claim 可覆盖；只保存了 claim、当前 manager 未覆盖时仍须恢复，且重放不改写 claim。`parseFailed` 单元单独按文件恢复 `parse.internal`：当前已有该文件的 `parse.internal` `ERROR` 就不补发，否则从先前 snapshot 取原异常诊断，确实没有才用通用消息。详见 [诊断管理](diagnostic_manager.md)。
+3. 完成以上两步才冻结 upstream 诊断视图。后续扫描用 §5.2 的**同文件、同范围与冲突性**判断是否补普通 blocker，不要求五字段完全相等。本轮新 gate 诊断不加入该视图，不能遮住随后检查；入口已存在的相同 gate 诊断仍按五字段防止重入重复。
 
 ---
 
@@ -431,7 +424,7 @@ static property initializer subtree 与普通 property initializer 一样递归�
 当前 compile gate 的关键行为由以下 targeted tests 锁定：
 
 - `FrontendCompileCheckAnalyzerTest`
-  - 显式 AST compile-block 已清空（GetNode / Preload / Array / Dictionary / Cast / TypeTest / Conditional 均不在 intercept 列表）；GetNode 的剩余边界（非 `@onready` property initializer DEFERRED）由 generic published-fact scan 升级
+  - GetNode / Preload / Array / Dictionary / Cast / TypeTest / Conditional 不再按整类拦截；GetNode 的剩余边界（非 `@onready` property initializer DEFERRED）由 generic published-fact scan 升级
   - short-circuit binary 不再被 compile gate 误封口
   - object/nil equality 与 object identity equality 不再触发 compile blocker
   - object/object ordering 继续由上游 `sema.expression_resolution` 阻断，不新增 `sema.compile_check`
@@ -445,12 +438,17 @@ static property initializer subtree 与普通 property initializer 一样递归�
   - `assert` 继续保持 shared condition contract；已离开 compile-only 拦截列表，释放面上的 assert 不再产生 `sema.compile_check`
   - cast / type-test value-operand 传播去重：`missing as int` / `missing is int` / 链式 `(missing as int) as float` 不在 root 补 `sema.compile_check`
   - cast / type-test root-owned target failure 仍由 `sema.expression_resolution` 持有，exact-range 去重后无 root `compile_check`
-  - for route-aware compile policy：`RANGE_CALL` / `INT_SHORTHAND` 凭已注册 contract 放行（无 `sema.compile_check`，且释放后进入 body 重扫其中的 published facts——get-node 在函数体已 `RESOLVED(Node)` 放行，不再作为封口锚点）；`GENERIC_VARIANT` 在 statement root 发 route-not-ready blocker 且说明缺少 lowering route；同一 ForStatement anchor 已有 upstream error 时不补发同级 `sema.compile_check`
+  - for route-aware compile policy：按 registry 放行或在未注册 route 的 owning statement 报错；受损 `for in arr:` 只保留解析错误，健康后继仍发布 facts
+  - 缺成员名链的终端锚点、`value as + 1` 受损根、合法显式续行的 `:=`、超界与普通不支持局部常量的诊断对照
   - lambda compile gate：`sig.connect(func(): ...)` 直接实参放行（无 `compile_check`/unsupported）；已记录 lambda body 内 `$`/`%` 与 `preload`、`assert` 均 compile-ready，递归扫描不发 blocker；property-initializer / parameter-default 未记录 lambda 保持 fail-closed（上游 unsupported owner 持有，不补发 `compile_check`）；lambda body 内 `match` 六 route 全部放行，不再由 `unsupported_binding_subtree` 持有
 - `FrontendSemanticAnalyzerFrameworkTest`
   - `analyze(...)` 与 `analyzeForCompile(...)` 的分离
   - compile gate 在 type-check 之后执行
   - `analyzeForCompile(...)` 的最终 diagnostics snapshot 会包含 compile-only blocker
+- `FrontendCompileCheckRecoveryTest` / `FrontendErrorRecoveryIntegrationTest`
+  - 精确语义重放、无 owner 错误、失败单元原异常保留；manager 交换不改写已有 claim；专用 constructor blocker 重入和上游调用错误并存
+- `ApiCompileDiagnosticsTest`
+  - 解析错误在 task 早退；语法健康但不具备 lowering 条件时沿用语义或 gate 错误，不生成产物
 - `FrontendAnalysisInspectionToolTest`
   - inspection 继续走共享 `analyze(...)`
   - inspection report 不会混入 `sema.compile_check`

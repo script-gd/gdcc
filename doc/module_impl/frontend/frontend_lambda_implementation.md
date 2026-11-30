@@ -17,7 +17,7 @@
   property initializer / parameter default / skipped subtree 中的未记录 lambda
   以及 lambda 自己的 parameter default、body 内 block-local `const` 仍 fail-closed；
   lambda 内 `match` 已进入 shared semantic）
-- 更新时间：2026-09-02
+- 更新时间：2026-11-24
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/frontend/scope/**`
@@ -132,17 +132,15 @@ sig.connect(func():
 ```
 
 Parser AST 为 `dev.superice.gdparser.frontend.ast.LambdaExpression`，提供
-`parameters()` / `returnType()` / `body()`。它不是 `FunctionDeclaration`，
-没有源码级函数名，也不进入 class member namespace。
+`parameters()` / `returnType()` / `body()`。它不是 `FunctionDeclaration`；
+即使节点带名字，也不进入 class member namespace。
 
-Statement 位置的裸 `func ...`（`func(): ...` 直接作为 function-body statement 书写）是
-另一种形态：parser 把它映射为 statement 级 `FunctionDeclaration`，名为 `<anonymous>`
-（匿名）或所书名字（具名形态 `func inner(): ...`），而不是 `LambdaExpression`。与 Godot
-一致（Godot 把 statement 位置的 `func` 解析为 lambda 表达式语句，并以
-"Standalone lambdas cannot be accessed" 拒绝），该形状 fail-closed：Interface 在
-`supportedBodyDepth > 0` 边界不把它记录为 callable owner，enclosing suite 的 top binding
-（`runUnsupported`）以该 declaration 为恢复根发单条
-`sema.unsupported_binding_subtree` error，type-check / compile gate 对该形状保持跳过。
+函数体中裸写的 `func(): ...`、`func inner(): ...` 或 `(func(): ...)` 在 GDParser 0.7.2
+中保留为 `ExpressionStatement(LambdaExpression)`，由 `parse.lambda.bare_statement` 首报；
+带括号时诊断范围仍锚定 lambda 本身。它不是可执行 lambda，也不是嵌套 `FunctionDeclaration`。
+手工 AST 如果在函数体中放入 `FunctionDeclaration` / `ConstructorDeclaration`，则由独立的
+结构防御拒绝：Interface 不记录 callable owner，enclosing suite 的 top binding
+经 `runUnsupported` 发 `sema.unsupported_binding_subtree`。
 
 ---
 
@@ -163,8 +161,7 @@ Statement 位置的裸 `func ...`（`func(): ...` 直接作为 function-body sta
 继续 fail-closed：
 
 - property initializer、parameter default、class-level 表达式中的 lambda
-- statement 位置的裸 lambda 语句（`func ...` 作为 statement root，含具名形态
-  `func inner(): ...`；parser 映射为 statement 级 `FunctionDeclaration`，见 §1.4 末段）
+- statement 位置的裸 lambda 语句，以及手工 AST 的嵌套声明（两条独立路径，见 §1.4）
 - lambda 自己的 parameter default
 - lambda body 内的 block-local `const`（`match` 已进入 shared semantic，lambda 内 match 正常解析；
   `await` 已由第九步闭环，见 §3.8 末段）
@@ -199,7 +196,9 @@ Statement 位置的裸 `func ...`（`func(): ...` 直接作为 function-body sta
 2. `FrontendSuiteResolver.callableBody/callableParameters/restrictionForCallable/isStaticCallable`
    识别 `LambdaExpression`。
 3. **解析时机**：
-   - Interface 对 supported-body 内的 lambda 先无条件发布 inventory / baseline / suite entry。
+   - 恢复标注先把裸 lambda 的 statement 与 lambda root 标为 skipped。Interface 只为
+     通过结构检查的 supported-body lambda 发布 inventory / baseline / suite entry；
+     其它场景不能凭已有 scope 获得 callable owner。
    - 外层 **非 silent** 的 expr-type owner 路径在发布 `GdCallableType` **之前**，若该
      lambda 已 `recordCallable` 且尚未解析，则调用
      `FrontendSuiteResolver.resolveCallableOwner(lambda)`（独立
@@ -417,7 +416,8 @@ GDCC LIR 只有 `construct_lambda` + capture 列表，没有独立 self-lambda o
 - `_lambda_` 前缀视为 compiler-owned（`FrontendSyntheticPropertyHelperSupport.RESERVED_PREFIXES`）；
   用户声明同名前缀时 skeleton 发 `sema.class_skeleton` 并跳过该 member。
 
-Side table：`FrontendAnalysisData.lambdaPlans()`，AST-identity 键。
+Side table：`FrontendAnalysisData.lambdaPlans()`，AST-identity 键。被拒绝的裸语句和嵌套声明
+不占用 `FrontendLambdaIdentityAnalyzer` 的序号；后续健康 lambda 正常编号。
 
 `FrontendLambdaPlan` 至少包含：
 
@@ -490,7 +490,9 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
 | 场景 | category | 策略 |
 |------|----------|------|
 | 仍未转正的位置出现 lambda（property init 等） | 保持 `sema.unsupported_binding_subtree` 或 inventory 对应 category | diagnostic + skip |
-| statement 位置裸 lambda 语句（`<anonymous>` / 具名 statement 级 `FunctionDeclaration`） | `sema.unsupported_binding_subtree`（top binding / `runUnsupported` 持有，锚定 declaration 根） | diagnostic + skip 整个 declaration 子树，sibling 继续解析 |
+| `ExpressionStatement(LambdaExpression)` | 源码首报 `parse.lambda.bare_statement`；suite 无活跃覆盖时可由 `sema.unsupported_binding_subtree` 接管（亦是无 recovery 手工 AST 的兜底） | `FrontendSuiteResolver` 在普通 dispatch 前处理；保留一条错误，跳过两节点，不发布 scope/type/plan/identity |
+| 手工 AST 的嵌套 `FunctionDeclaration` / `ConstructorDeclaration` | `sema.unsupported_binding_subtree`（top binding / `runUnsupported`，锚定 declaration 根） | diagnostic + skip 声明子树，sibling 继续解析 |
+| 普通参数的 default 根直接是 Lambda，且该 default 有 parser ERROR | 保留相关 parser 诊断，例如非法 `break` 的 `parse.syntax.unexpected_token` | default metadata owner 回收该项，不走会重复拒绝 lambda 的 binding / chain / expr 路由 |
 | lambda 内 parameter default | 与普通函数相同的 deferred default 诊断 | 不打开 default 语义 |
 | capture / parameter 同名冲突 | `sema.variable_binding` 既有 duplicate/shadow 类 | diagnostic + skip define |
 | 静态上下文捕获 `self` | 既有 restriction / `sema.type_check` 或 lookup | 不新增平行语义 |
@@ -500,6 +502,12 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
 普通源码错误走 `DiagnosticManager` + skip subtree，不得当异常控制流。
 缺失/冲突的 **published** fact 在 lowering 侧 fail-fast。
 一处根因一条 diagnostic；downstream 不得重复包。
+
+直接 Lambda default 的提前回收只检查当前参数的 `parameter.default` ERROR 或该
+default 子树原 AST 身份下的 ERROR；同一 manager 中已有覆盖则认领，换空 manager
+时由现有恢复收尾重放未覆盖的原诊断。不创建可执行 suite 或 lambda fact；其它参数
+和健康函数照常处理。无解析错误的直接 Lambda default 仍按既有 unsupported 路由
+拒绝。此规则不扩展到其它默认值表达式里嵌套的 lambda 或 property/const 域。
 
 ---
 
@@ -511,10 +519,9 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
   body facts（与普通 executable block 相同）。
 - **未记录 lambda**：保持形态级 `sema.compile_check` blocker，不静默放行；若上游已在同一
   exact range 发布 unsupported 诊断，则按统一去重合同省略补发。
-- **statement 位置裸 lambda 语句**（`<anonymous>` / 具名 statement 级
-  `FunctionDeclaration` / `ConstructorDeclaration`）：executable 深度守卫使其不进入
-  compile surface，body 从未解析、无 published facts，compile gate 不补发
-  `sema.compile_check`。
+- **裸 lambda 表达式语句 / 手工嵌套声明**：不进入 compile surface，body 不做语义解析，
+  compile gate 不补发 `sema.compile_check`。被 parser 错误阻断并回收的直接 Lambda
+  default 也不按已发布 lambda 进入编译面。
 - lambda body 内的 `match` 走 match 自己的 route-aware compile policy（`WILDCARD` /
   `BINDING` / `LITERAL` / `EXPRESSION` / `ARRAY` / `DICTIONARY` 六 route 全部放行），
   不再由 `sema.unsupported_binding_subtree` 持有。
@@ -568,6 +575,8 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
 - `FrontendLambdaCapturePlannerTest` — 纯函数推导、遮蔽、嵌套传递、`capturesSelf` 不变量
 - `FrontendLambdaSuiteResolutionTest` — nested resolve 首次发布、声明处类型、self / 嵌套 / for 迭代器、diverging republish
 - `FrontendLambdaExpressionTypeTest` — 已记录 `RESOLVED(Callable)` + 未记录不污染 sibling
+- `FrontendBareLambdaStatementTest` — 源码（含括号）与两条手工 AST 防御、单诊断、不占序号、健康 sibling
+- `FrontendParameterDefaultMetadataOwnerTest` — 直接 Lambda default 的 parser ERROR 单归属与 metadata 回收；独立 default 错误和健康 executable lambda 不受影响
 - `FrontendLambdaLoweringTest` — hidden shell 合成、`LAMBDA_BODY` CFG/body、外层 `construct_lambda`、缺 plan / 名冲突 / capture 数漂移 fail-fast
 - `ConstructLambdaInsnGenTest` — opcode 注册、capture 块、`object_id`、prepare/prologue、名序校验
 - `ConstructLambdaInsnGenEngineTest` — Zig + 可选 `GODOT_BIN`：常量 / String capture / self `object_id` / free 后 invalid

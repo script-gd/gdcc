@@ -31,11 +31,17 @@ import dev.superice.gdparser.frontend.ast.DictionaryExpression;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
+import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -422,8 +428,9 @@ class FrontendCfgGraphBuilderMatchTest {
         );
     }
 
-    @Test
-    void buildsClosedDictionaryPatternWithKeyOnlyGateBeforeBind() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void buildsClosedDictionaryPatternWithKeyOnlyGateBeforeBind(boolean seedFacts) throws Exception {
         var analyzed = analyzeFunction(
                 "cfg_match_key_only_and_bind.gd",
                 """
@@ -445,8 +452,16 @@ class FrontendCfgGraphBuilderMatchTest {
         assertNull(keyOnly.value());
         var firstValue = new GdConstantValue.StringValue("a");
         var secondValue = new GdConstantValue.StringValue("b");
-        analyzed.analysisData().constantFacts().put(keyOnly.key(), new Evaluation.Resolved(firstValue));
-        analyzed.analysisData().constantFacts().put(binding.key(), new Evaluation.Resolved(secondValue));
+        var keyFacts = analyzed.analysisData().constantFacts();
+        if (seedFacts) {
+            // Isolate CFG consumption from semantic key evaluation.
+            keyFacts.put(keyOnly.key(), new Evaluation.Resolved(firstValue));
+            keyFacts.put(binding.key(), new Evaluation.Resolved(secondValue));
+        } else {
+            assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+            assertEquals(new Evaluation.Resolved(firstValue), keyFacts.get(keyOnly.key()));
+            assertEquals(new Evaluation.Resolved(secondValue), keyFacts.get(binding.key()));
+        }
 
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
         var graph = build.graph();
@@ -629,6 +644,73 @@ class FrontendCfgGraphBuilderMatchTest {
                 () -> assertEquals(GdVariantType.VARIANT, slot.exposedType()),
                 () -> assertTrue(runtimeKeyItems.isEmpty(), () -> "Folded key or operands were lowered: " + runtimeKeyItems)
         );
+    }
+
+    @Test
+    void buildsSourceOpenDictionaryWithAllFoldedKeyKinds() throws Exception {
+        var analyzed = analyzeFunction("cfg_match_source_folded_keys.gd", """
+                class_name CfgMatchSourceFoldedKeys
+                extends RefCounted
+                func ping(value: Dictionary) -> int:
+                    match value:
+                        {1 + 2, null: _, &"ok": _, ^'Node/Child': _, Side.SIDE_LEFT + 1: _,
+                         Vector2.AXIS_X + 2: _, (&"a" if true else &"b"): _, -9223372036854775808: _, ..}:
+                            return 1
+                        _:
+                            return 0
+                """);
+        assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+        var match = findMatch(analyzed);
+        var pattern = assertInstanceOf(DictionaryExpression.class, match.sections().getFirst().patterns().getFirst());
+        var expected = List.of(
+                new GdConstantValue.IntValue(3),
+                new GdConstantValue.NullValue(),
+                new GdConstantValue.StringNameValue("ok"),
+                new GdConstantValue.NodePathValue("Node/Child"),
+                new GdConstantValue.IntValue(1),
+                new GdConstantValue.IntValue(2),
+                new GdConstantValue.StringNameValue("a"),
+                new GdConstantValue.IntValue(Long.MIN_VALUE)
+        );
+        assertEquals(expected.size(), pattern.entries().size());
+        assertNull(pattern.entries().getFirst().value());
+
+        var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
+        var graph = build.graph();
+        var region = assertInstanceOf(FrontendMatchRegion.class, Objects.requireNonNull(build.regions().get(match)));
+        var miss = region.sections().getLast().testEntryId();
+        var next = region.sections().getFirst().bodyEntryId();
+        var keyNodes = Collections.newSetFromMap(new IdentityHashMap<Node, Boolean>());
+        var pending = new ArrayDeque<Node>();
+        for (var i = expected.size() - 1; i >= 0; i--) {
+            var entry = pattern.entries().get(i);
+            var value = expected.get(i);
+            assertEquals(new Evaluation.Resolved(value), analyzed.analysisData().constantFacts().get(entry.key()));
+            var gate = requireDictionaryKeyGate(graph, entry, value);
+            var branch = assertInstanceOf(FrontendCfgGraph.BranchNode.class, graph.requireNode(gate.nextId()));
+            assertEquals(next, branch.trueTargetId());
+            assertEquals(miss, branch.falseTargetId());
+            next = gate.id();
+            pending.add(entry.key());
+        }
+        while (!pending.isEmpty()) {
+            var node = pending.removeFirst();
+            if (keyNodes.add(node)) {
+                pending.addAll(node.getChildren());
+            }
+        }
+        var length = findItem(graph, MatchLengthCheckItem.class);
+        assertEquals(expected.size(), length.expectedCount());
+        assertTrue(length.openEnded());
+        assertEquals(expected.size(), countItems(graph, MatchHasKeyItem.class));
+        assertEquals(0, countItems(graph, MatchElementFetchItem.class));
+        var runtimeKeyItems = graph.nodeIds().stream()
+                .flatMap(nodeId -> sequenceItems(graph, nodeId).stream())
+                .filter(ValueOpItem.class::isInstance)
+                .filter(item -> keyNodes.contains(item.anchor())
+                        && !(item instanceof ConstantValueItem || item instanceof MatchHasKeyItem))
+                .toList();
+        assertTrue(runtimeKeyItems.isEmpty(), () -> "Folded key AST was lowered at runtime: " + runtimeKeyItems);
     }
 
     @Test

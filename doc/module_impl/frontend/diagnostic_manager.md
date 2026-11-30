@@ -47,6 +47,7 @@ interface/body phase、binder diagnostics、unsupported feature 归类和多 sid
 - 导入一批诊断
 - 查询当前是否存在错误
 - 导出不可变 `DiagnosticSnapshot`
+- `contains(...)` 惰性维护精确相等索引；`firstErrorAtTwoRanges(...)` 是裸 lambda 恢复使用的窄查询，不是全局去重
 
 它不负责：
 
@@ -79,8 +80,8 @@ manager。
 frontend 当前已经冻结的诊断承载方式如下：
 
 - `FrontendSourceUnit`
-    - 只保留 source text 与 AST
-    - 不再持有任何 parse diagnostics
+    - 保留源文本、AST、`parseFailed` 与结构化 `parseRecoveries()`
+    - recovery 记录保存 parser code、severity、message、range、owner 与 facet，供判断 AST 损坏与恢复归属，不是第二份诊断存储
     - parser diagnostics 只通过 shared `DiagnosticManager` 与其 `DiagnosticSnapshot` 暴露
 - `FrontendModuleSkeleton.diagnostics`
     - 使用 `DiagnosticSnapshot`
@@ -101,14 +102,13 @@ frontend 当前已经冻结的诊断承载方式如下：
 - `FrontendSemanticAnalyzer.analyzeForCompile(...)` 必须继续复用同一 `DiagnosticManager`
 - 不保留无 manager 的兼容方法
 
-同一条 shared pipeline 中，parse diagnostics 只允许导入一次。具体规则是：
+parse phase 首次把诊断追加到 shared manager，不对源单元做整批重复导入。`FrontendSemanticAnalyzer` 在 skeleton 前发布按 AST 对象身份索引的 `parseRecoveriesByOwner()`（值为不可变列表）；无 owner 的 recovery 仍留在各源单元上。
 
-- parse phase 已经把本次 parse diagnostics 写入 shared manager
-- `FrontendSourceUnit` 不再提供第二份 parse diagnostics 存储
-- skeleton / analyzer 只能消费 shared manager 中已有的 parse diagnostics 状态
-- 若调用方手工构造 `FrontendSourceUnit`，则也必须自行决定 shared manager 是否需要预先拥有相应 parse diagnostics
+**五字段匹配与活跃 claim。** `FrontendParseRecovery.findActiveCoveringDiagnostic(...)` 先在当前 manager 找原始 ERROR，精确匹配 severity、category、message、source path、range 五字段；没有原始 ERROR 才查以 recovery 身份为键的 `claimedParseRecoveries()`。claim 只有本身是 ERROR 且五字段完全相等的记录仍在当前 manager 才有效，不因出现在旧快照或同一 range 上就有效。owner 可认领有效诊断或为未覆盖的 recovery 产生 fallback 并认领，不替换仍活跃的 claim。`DiagnosticManager.report(...)` 本身始终追加；同范围、同 category 但消息不同的原始错误不能互相代替。
 
-这条规则不能被后续工程悄悄放松，否则 diagnostics 会重新出现重复收集。
+**回放与失败单元。** 共享分析收尾及 compile gate 冻结上游诊断之前，`ensureUncoveredParseDiagnosticsReported(...)` 遍历 `effectiveSourceUnits()`（未发布时回退到 skeleton relations），补回未被活跃诊断覆盖的原始 ERROR，包括无 owner 的 ERROR；不补 WARNING，也不借回放写入或改写 claim。`parseFailed` 单元不进 skeleton，但仍经有效源单元列表参与恢复：保留当前 manager 该路径已有的 `parse.internal` ERROR，否则优先恢复先前分析快照中的原始诊断（保留异常消息），最后才追加无 range 的 `Unexpected parser failure.`。
+
+**compile gate 的范围检查另有语义。** 它先从既有快照补入当前 manager 缺少的非 `parse.*`、非 `sema.compile_check` 阻断诊断（已被活跃原始 ERROR 覆盖的 claim 不重放），再恢复 parser ERROR，之后冻结上游视图。是否为某个 anchor 补发 `sema.compile_check`，通常看同文件、精确等 range 的上游冲突 blocker，不要求 message 或 category 相等；损坏根与被拒默认值还检查子树范围内的 blocker。`sema.variable_slot_publication` warning 是白名单共存项；本次检查也按 anchor 身份避免重复发报。范围检查不是前述五字段匹配。
 
 ### 2.5 `FrontendAnalysisData` 是统一的 frontend 分析数据载体
 
@@ -184,8 +184,11 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 当前已经落地并可作为后续基线的 category 包括：
 
 - `parse.lowering`
+  - 仅用于缺非空 code 的 parser 诊断；其余 parser 错误保留 gdparser 的具体 code
 - `parse.internal`
 - `sema.class_skeleton`
+- `sema.enum_declaration`
+  - 枚举预 pass 对空枚举、常量初值求值失败以及无活跃诊断覆盖的损坏声明发出的 error；名字冲突沿用 `sema.class_skeleton`
 - `sema.inheritance_cycle`
 - `sema.type_resolution`
 - `sema.variable_binding`
@@ -216,13 +219,13 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 - `sema.loop_control_flow`
 - `sema.unsupported_annotation`
 - `sema.annotation_usage`
-  - annotation-usage analyzer 对已支持注解的挂载位置 / owner class / staticness / 参数结构 / 类型兼容发出的 error
+  - annotation-usage analyzer 对保留且可校验的已支持注解的挂载位置 / owner class / staticness / 参数结构 / 类型兼容发出的 error；已有 parser ERROR 覆盖的损坏注解不重报
   - `@onready` / `@tool` / `@export*` 家族的用法校验均走此 category，不混入 `sema.unsupported_annotation` 或 `sema.type_check`
 - `sema.compile_check`
 - `sema.lowering`
   - `AnalysisRunner` 在共享语义分析成功后、lowering 验证（隔离代际）抛 `IOException`/`RuntimeException` 时发出的单条 error，消息携带异常原因；该诊断只影响 `loweringStatus=FAILED` 与 lowering 侧结果诊断，不作废共享快照
 
-parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`UnknownExpression`）的诊断 owner 恒为 parser（`parse.lowering`；parser 运行时失败为 `parse.internal`）：这些节点在 skeleton 后被标注进 `FrontendAnalysisData.skippedSubtreeRoots()`，scope/body/type-check 各消费点只跳过、绝不补发同级诊断（单一 owner 原则的延伸，对齐 frontend_rules.md 恢复约定）。带 `parseFailed` 标记的源单元只携带其 `parse.internal` 诊断，不产生任何 sema 侧合成类诊断。
+`FrontendErrorSubtreeAnalyzer` 在 skeleton 后、scope 前按错误节点形态（含 `RecoveredInfixExpression`）与 owner/facet 标注 `skippedSubtreeRoots()`，本身不发诊断。已有活跃 parser ERROR 或 claim 时，各消费点不重报；部分链与缺冒号 recovery 的例外见 `frontend_rules.md`。语义失败可以沿外围表达式传播 `propagatedFailureOrigins()`，让 compile gate 回到具体步骤或表达式锚点，而不是给外层根加回声诊断。普通整数字面量溢出的失败锚点是字面量自身，不带 parser recovery；合法的 `Long.MIN_VALUE` 词法形态由负号一元表达式预先认领 operand，不应误报溢出。
 
 其中 body/binding phase 新增 category 的语义固定为：
 
@@ -232,7 +235,7 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
 - `sema.unsupported_parameter_default_value`
   - variable analyzer 对 lambda 参数默认值发出的 feature-boundary error；source function 参数默认值已由 `FrontendParameterDefaultMetadataOwner` 接线，不再走该 category
 - `sema.invalid_parameter_default_order`
-  - parameter-default metadata owner 对默认值顺序违规（默认参数后接必填参数、variadic 带默认值）发出的 error，锚定违规参数；违规参数不获得 `defaultValueFunc`
+  - parameter-default metadata owner 对未被相应 parser ERROR 覆盖的默认值顺序违规（默认参数后接必填参数、variadic 带默认值）发出的 error，锚定违规参数；违规参数不获得 `defaultValueFunc`
 - `sema.unsupported_parameter_default_expression`
   - parameter-default metadata owner 对默认表达式可见性违规（引用参数/局部变量/capture、`await`、`$`/`%` get-node、static 方法中引用 `self`/实例成员、同名兄弟函数）发出的单条同级 error，锚定默认表达式根
   - 以上两个 category 的完整合同见 `frontend_parameter_default_implementation.md` §6
@@ -247,9 +250,10 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
   - top binding 命中的 blocked / unknown / shadowing 诊断
 - `sema.unsupported_binding_subtree`
   - top binding 对 parameter default、block-local `const` 等明确 unsupported subtree 的边界 error
-  - function body 内的 `enum` declaration 由 top binding（`runUnsupported`）发单条 error 并跳过子树（对齐 Godot 的 parser 级拒绝）；类体（含 inner class 体）内的枚举声明由 skeleton 枚举预 pass 处理，归属 `sema.class_skeleton`，不经本 category
+  - function body 内保留的 `enum` declaration 由 top binding（`runUnsupported`）拒绝并跳过子树；类体（含 inner class 体）内的枚举声明由 skeleton 枚举预 pass 处理，不经本 category
   - 已 `recordCallable` 的 lambda 与已毕业的 `match` 改走 nested / match-pattern resolution，不再发此诊断；未记录的 lambda（property initializer 等）继续按此边界 fail-closed
-  - statement 位置的裸 lambda 语句（parser 映射为 statement 级 `FunctionDeclaration` / `ConstructorDeclaration`，名为 `<anonymous>` 或所书名字）在 interface 记录边界不被收录为 callable owner；enclosing suite 的 top binding（`runUnsupported`）以该 declaration 为锚发单条 error，type-check / compile gate 跳过该子树且不补发同级诊断
+  - 源码裸 lambda 为 `ExpressionStatement(LambdaExpression)` + `parse.lambda.bare_statement`。标注器跳过两个根；`FrontendSuiteResolver` 先查活跃 parser ERROR/claim，再查 statement/lambda 两个精确 range 上的 ERROR，最后才报一条 `sema.unsupported_binding_subtree` 并认领 coverage。手写 AST 的嵌套 `FunctionDeclaration` / `ConstructorDeclaration` 则在 interface 边界不被记录，交给 `runUnsupported` 兜底；两种形态均不进入 compile surface
+  - 参数默认值根已 skipped、或是带关联 recovery 的直接 `LambdaExpression` 时，`FrontendParameterDefaultMetadataOwner` 回收 `_default_` metadata 并认领覆盖诊断；该拒绝路径仅在无相关 recovery 时发既有 unsupported 诊断，不改变其他嵌套表达式的支持面
   - top binding 对 missing-scope / skipped subtree 的恢复诊断继续允许使用 warning
 - `sema.member_resolution`
   - chain binding 中 blocked / failed member step 的语义错误；跨类枚举组成员 miss（如 `Other.State.MISSING`）与类内 `State.MISSING` 同路径归入本 category
@@ -304,7 +308,7 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
   - type-check analyzer 对 property `:=` / 未声明显式类型 property 发出的手动显式类型提醒 warning
   - 该 warning 只提示建议的显式类型，不表示 property metadata 已被推导或回写
 - `sema.loop_control_flow`
-  - shared `FrontendLoopControlFlowAnalyzer` 对非法 `break` / `continue` 发出的 source-level error
+  - shared `FrontendLoopControlFlowAnalyzer` 对无活跃 parser ERROR/claim 覆盖的非法 `break` / `continue` 发出的 source-level error（源码常已有 `statement.control` recovery）
   - 当前固定用于：
     - loop 之外的 `break`
     - loop 之外的 `continue`
@@ -373,9 +377,9 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
 ### 3.1 parser
 
 - `GdScriptParserService` 已通过 shared `DiagnosticManager` 发布 diagnostics
-- malformed script 的常规失败路径映射为 `parse.lowering`
-- parser facade / mapper 的真正运行时失败映射为 `parse.internal`
-- `FrontendSourceUnit` 已收口为纯 source + AST 容器，不再重复保存 parse diagnostics
+- `GdScriptParserFacade.parse(...)` 的结果保留每条 `AstDiagnostic` 的原始 code、severity、message、range，以及有值的 recovery link（含 owner/facet）；`parse.lowering` 仅是 code 缺失时的 fallback
+- parser 的真正运行时失败映射为 `parse.internal`，返回显式 `parseFailed` 的合成失败单元
+- `FrontendSourceUnit` 不持有独立的诊断列表，结构化 recovery 与诊断快照的分工见 §2.3/§2.4
 
 ### 3.2 skeleton
 
@@ -384,8 +388,8 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
 - skeleton 会把 annotation side-table 写入共享 `FrontendAnalysisData`
 - builder 不会创造或重复导入第二份 parse diagnostics
 - GDCC signal 若与 inherited engine/native signal 同名，skeleton 发 `sema.class_skeleton` 并跳过该 `SignalStatement`；inherited GDCC signal 的 nearest-child shadow 仍合法
-- 类体（含 inner class 体）内的枚举声明由 skeleton 枚举预 pass 统一处理：冲突校验（成员重名、组名/匿名成员名与同类成员冲突、枚举间冲突）、空枚举、成员值求值失败（非受支持常量表达式、除零/取余零、非法移位、引用后序/未知/父类枚举常量等）均发单条 `sema.class_skeleton` error 并跳过该枚举子树；求值失败锚定成员节点，结构错误锚定枚举声明节点；单枚枚举独立成败，失败枚不落地常量表与 type-meta（无半成品），同类其他成员与同 module 其他类不受影响。注：非 int 字面量（string/float/bool 等）不会到达求值器，由 parser 先行诊断
-- parser 已对某枚枚举内部（如非法初值）发出 `parse.*` 诊断时，skeleton 跳过该枚举子树且不发布任何枚举事实，也不重复发 skeleton 诊断（单一诊断 owner 合同）
+- 类体（含 inner class 体）内的枚举由 skeleton 枚举预 pass 处理。名称冲突（成员重名、组名/匿名成员名与同类成员冲突、枚举间冲突）发 `sema.class_skeleton`；空枚举与成员初值无法求成 int（含语法合法的非 int 字面量）发 `sema.enum_declaration`。求值失败锚定成员，空枚举与名字冲突锚定声明；失败枚不发布常量行或 type-meta
+- 枚举结构被 owner/facet recovery 判为损坏时，在求值前跳过；优先沿用活跃原始 ERROR 或 claim，未覆盖时在枚举声明报告 `sema.enum_declaration`。不会把恢复丢掉的初值当成省略值
 
 ### 3.3 analyzer
 
@@ -394,24 +398,24 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
 - interface/body suite resolver 路径会在每个 body statement boundary 刷新 `FrontendAnalysisData.diagnostics()`，让后一 statement 能读取 current-suite upstream diagnostic snapshot；suite export 在 patch transaction 应用后保留最终 body snapshot
 - 已 `recordCallable` 的 lambda 由外层 statement 的 top-binding owner 触发 nested suite resolution：独立 `FrontendCallableExportBatch` 立即应用，`LAMBDA_RESOLUTION` owner patch 首次发布 `lambdaPlans`（capture 声明处类型），body 事实与普通 suite 走同一 statement boundary 诊断刷新；该 lambda 节点的 `expressionTypes` 由 EXPR_TYPE owner 首次发布 `RESOLVED(GdCallableType)`，silent 局部稳定化不解析 lambda initializer（slot 保持 inventory `Variant`）
 - analyze 现在已经具备独立的多 phase 主链路：
-    - skeleton 结束后先发布 `updateModuleSkeleton(...)`
-    - 再发布一次 pre-scope `updateDiagnostics(...)`
+    - 发布有效源单元与按 owner 身份索引的 parse recovery
+    - skeleton 结束后发布 `updateModuleSkeleton(...)` 与 pre-scope `updateDiagnostics(...)`
+    - 运行 `FrontendErrorSubtreeAnalyzer` 标注损坏子树
     - 调用 `FrontendScopeAnalyzer.analyze(...)`
     - scope phase 重建并发布真实的 `scopesByAst`
     - 调用 `FrontendVariableAnalyzer.analyze(...)`
-    - 调用 `FrontendTopBindingAnalyzer.analyze(...)` 发布 `symbolBindings`
-    - 调用 `FrontendChainBindingAnalyzer.analyze(...)` 发布 `resolvedMembers()` / `resolvedCalls()`
-    - 调用 `FrontendExprTypeAnalyzer.analyze(...)` 发布 `expressionTypes()` 并补齐 expression-only diagnostics / discarded-expression warning
-    - 调用 `FrontendVarTypePostAnalyzer.analyze(...)` 发布 callable-local `slotTypes()`
+    - interface 记录 callable/property 入口，先发布 lambda 身份；suite resolver 经各 owner 的 patch 发布 `symbolBindings()`、`resolvedMembers()` / `resolvedCalls()`、`expressionTypes()`、callable-local `slotTypes()`，并发布相应阶段诊断
+    - await coroutine analyzer 完成协程传播及 `sema.redundant_await` 检查
     - 调用 `FrontendAnnotationUsageAnalyzer.analyze(...)` 对 retained annotation 的合法挂载位置、staticness、参数结构与类型兼容发出 `sema.annotation_usage`
     - 调用 `FrontendVirtualOverrideAnalyzer.analyze(...)` 对 engine virtual override 签名发出 `sema.virtual_override`
     - 调用 `FrontendTypeCheckAnalyzer.analyze(...)` 对 ordinary local / class property / return typed contract 发出 `sema.type_check`，并对 property hint 发出 `sema.type_hint`；经 `scanNestedLambdaBodies` 显式 re-entry 遍历已 record lambda 的 body（plan 存在性为闸门，继承 enclosing callable 的 restriction/static context）
-    - 调用 `FrontendLoopControlFlowAnalyzer.analyze(...)` 对非法 `break` / `continue` 发出 `sema.loop_control_flow`
+    - 调用 `FrontendLoopControlFlowAnalyzer.analyze(...)`，没有活跃覆盖时对非法 `break` / `continue` 发出 `sema.loop_control_flow`
     - 每个 phase 结束后都再次 `updateDiagnostics(...)`，把阶段边界快照刷新到最新 shared manager 状态
-- `analyzeForCompile(...)` 在共享 11 phase 之后追加：
+    - 共享分析收尾补回未覆盖的 parser ERROR，再发布最终 diagnostics
+- `analyzeForCompile(...)` 在共享分析之后追加：
     - 调用 `FrontendCompileCheckAnalyzer.analyze(...)`
     - 再次 `updateDiagnostics(...)`，把 compile-only final gate 的诊断写回最终边界快照
-- compile gate 运行前仍要求 stable diagnostics boundary 已发布，但 duplicate suppression 会冻结 live `DiagnosticManager.snapshot()`，避免 interface/body upstream diagnostics 因调用方尚未再次复制到 `FrontendAnalysisData` 而被漏看
+- compile gate 要求已发布的诊断边界，从 live manager 与先前快照恢复缺少的上游 blocker 后冻结本次比较基线。范围检查与 parser ERROR 回放的不同口径见 §2.4
 - 共享 `analyze(...)` 的结果当前仍只是 frontend semantic snapshot，不应直接视为 lowering-ready
 - inspection 与未来 LSP 入口继续消费共享 `analyze(...)`，不应被 `sema.compile_check` 污染
 - 未来 frontend -> LIR lowering 调用方必须：
@@ -435,9 +439,13 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
     - 插入顺序稳定
     - `hasErrors()` / `reportAll(...)` 语义稳定
 - `GdScriptParserServiceDiagnosticManagerTest`
-    - parse diagnostics 正确镜像到 manager
-    - per-unit parse snapshot 不被后续 parse 改写
-    - `parse.internal` 仅在真正运行时失败路径出现
+    - 原始 parser code/severity/range、ownerless recovery 与诊断顺序保留
+    - 不同 manager 下五字段回放、claim 不改写、owner bucket 不可变
+    - 失败单元复用原始 `parse.internal` 消息或无 range fallback
+- `FrontendErrorRecoveryIntegrationTest` / `FrontendBareLambdaStatementTest`
+    - 损坏子树跳过、健康兄弟继续发布事实；源码与手写裸 lambda 的双形态防御
+- `FrontendParameterDefaultMetadataOwnerTest` / `ApiCompileDiagnosticsTest`
+    - 带 parser 错误的直接默认 lambda 回收 metadata 且只保留 parser 错误；fresh manager 恢复失败单元和非 parser 上游 blocker
 - `FrontendClassSkeletonTest`
     - skeleton 共享 parse diagnostics 但不重复导入
     - duplicate / cycle diagnostics 会跳过坏 subtree，但不打断同一 module 的其余 skeleton
@@ -456,7 +464,7 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
   - engine virtual override 的 happy path / negative path 都有 focused regression 锚点
   - 坏 override header 不会导致函数 subtree 提前 skipped，函数体 facts 仍继续发布
 - `FrontendLoopControlFlowAnalyzerTest`
-  - shared semantic 会对非法 `break` / `continue` 发出 `sema.loop_control_flow`
+  - shared semantic 沿用非法 `break` / `continue` 的 parser ERROR，无活跃覆盖时发 `sema.loop_control_flow`
   - 合法 `while` / `for` loop body 不会误报 loop-control error
   - nested lambda 会切断外层 loop depth
 - `FrontendCompileCheckAnalyzerTest`
@@ -478,7 +486,7 @@ parser 错误节点（`ErrorStatement`/`ErrorExpression`/`UnknownStatement`/`Unk
 - `FrontendAnnotationParseBehaviorTest`
 - `FrontendAnalysisDataTest`
 
-最近一次通过的 frontend 相关定向测试命令为：
+历史定向验证命令（Windows 示例，不是当前覆盖范围的完整列表）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File script/run-gradle-targeted-tests.ps1 -Tests FrontendScopeAnalyzerTest,FrontendClassSkeletonTest,FrontendSemanticAnalyzerFrameworkTest,FrontendVirtualOverrideAnalyzerTest,FrontendAnnotationUsageAnalyzerTest,FrontendTypeCheckAnalyzerTest,FrontendAnalysisDataTest,FrontendParseSmokeTest,FrontendAnnotationParseBehaviorTest,FrontendClassSkeletonAnnotationTest,FrontendInheritanceCycleTest,GdScriptParserServiceDiagnosticManagerTest
@@ -490,8 +498,8 @@ powershell -ExecutionPolicy Bypass -File script/run-gradle-targeted-tests.ps1 -T
 
 1. interface/body/binder phase 必须继续沿用 shared `DiagnosticManager`，不要重新发明局部 diagnostics list 协议。
 2. 后续 phase 若需要共享 side-table，必须优先通过 `FrontendAnalysisData` 承载，而不是在 analyzer 外单独追加参数。
-3. 若调用方手工构造 `FrontendSourceUnit`，必须明确决定 shared manager 是否需要预先拥有对应 parse diagnostics；analyzer
-   不会代劳。
+3. 若调用方手工构造 `FrontendSourceUnit` 或换用 manager，须区分是否提供结构化 recovery、是否预填原始诊断；
+   analyzer 可按 §2.4 恢复已知的 ERROR，不会为未提供的 parser recovery 虚构原始诊断。
 4. binder 只消费 `scope` / shared resolver 返回的语义事实，并在 frontend 层归类 diagnostics；不要把 manager 下沉到
    `scope`。
 5. 新增 unsupported / deferred feature 时，应继续复用 `DiagnosticManager` 和既有 category 规范，避免出现局部 TODO、局部

@@ -21,13 +21,16 @@ import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
+import gd.script.gdcc.frontend.diagnostic.DiagnosticSnapshot;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
 import gd.script.gdcc.frontend.diagnostic.FrontendRange;
 import gd.script.gdcc.frontend.parse.FrontendModule;
+import gd.script.gdcc.frontend.parse.FrontendParseRecovery;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.scope.BlockScope;
+import gd.script.gdcc.frontend.sema.analyzer.FrontendCompileCheckAnalyzer;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
@@ -37,6 +40,7 @@ import gd.script.gdcc.scope.PropertyDef;
 import gd.script.gdcc.scope.ScopeValueKind;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdVariantType;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -453,6 +457,144 @@ class FrontendErrorRecoveryIntegrationTest {
                 () -> assertNotNull(zBinding, "the clean unit's body facts must still publish"),
                 () -> assertEquals(ScopeValueKind.LOCAL, zBinding.kind())
         );
+    }
+
+    @Test
+    void standaloneParserErrorIsRestoredByBothEntryPointsWithoutDroppingFollowingProperty() throws IOException {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(
+                Path.of("tmp", "standalone_closer.gd"), ")\nvar after = 1\n", parserDiagnostics
+        );
+        var recovery = unit.parseRecoveries().getFirst();
+        var original = parserDiagnostics.snapshot().getFirst();
+        var after = requireChild(unit.ast(), VariableDeclaration.class);
+        assertAll(
+                () -> assertEquals(1, unit.parseRecoveries().size()),
+                () -> assertEquals(1, parserDiagnostics.snapshot().asList().size()),
+                () -> assertNull(recovery.owner()),
+                () -> assertNull(recovery.facet()),
+                () -> assertEquals(DiagnosticCodes.UNEXPECTED_CLOSER, recovery.code()),
+                () -> assertEquals(DiagnosticCodes.UNEXPECTED_CLOSER, original.category()),
+                () -> assertEquals(FrontendDiagnosticSeverity.ERROR, original.severity()),
+                () -> assertEquals("tmp/standalone_closer.gd", original.sourcePath()),
+                () -> assertEquals(0, original.range().startByte()),
+                () -> assertEquals(1, original.range().endByte()),
+                () -> assertEquals(original.range(), recovery.range()),
+                () -> assertEquals("after", after.name())
+        );
+
+        var api = ExtensionApiLoader.loadDefault();
+        var module = FrontendModule.singleUnit("test_module", unit);
+        var analyzer = new FrontendSemanticAnalyzer();
+        for (var compileMode : List.of(false, true)) {
+            var active = new DiagnosticManager();
+            var registry = new ClassRegistry(api);
+            var data = compileMode ? analyzer.analyzeForCompile(module, registry, active)
+                    : analyzer.analyze(module, registry, active);
+            var errors = data.diagnostics().asList().stream()
+                    .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                    .toList();
+            var classDef = data.moduleSkeleton().sourceClassRelations().getFirst().topLevelClassDef();
+            assertAll(
+                    () -> assertEquals(List.of(original), errors, "compile mode: " + compileMode),
+                    () -> assertEquals(active.snapshot().asList(), data.diagnostics().asList()),
+                    () -> assertFalse(data.skippedSubtreeRoots().containsKey(after)),
+                    () -> assertTrue(data.claimedParseRecoveries().isEmpty()),
+                    () -> assertEquals(List.of("after"), classDef.getProperties().stream().map(PropertyDef::getName).toList()),
+                    () -> assertEquals(GdIntType.INT, data.expressionTypes().get(after.value()).publishedType())
+            );
+        }
+    }
+
+    @Test
+    void missingParameterTypeClaimSurvivesIntermediateParserSnapshot() throws IOException {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(
+                Path.of("tmp", "missing_parameter_type.gd"), "func f(x:, y: int): pass\n", parserDiagnostics
+        );
+        var parameter = requireFunction(unit, "f").parameters().getFirst();
+        var recovery = unit.parseRecoveries().getFirst();
+        assertNull(parameter.type());
+        assertSame(parameter, recovery.owner());
+        assertEquals("parameter.type", recovery.facet());
+        assertEquals(DiagnosticCodes.MISSING_TYPE_PARAMETER, recovery.code());
+        assertTypeRecoverySurvivesManagerSwap(unit, parserDiagnostics, recovery, recovery.range());
+    }
+
+    @Test
+    void typeRefLeafClaimSurvivesIntermediateParserSnapshot() throws IOException {
+        var parserDiagnostics = new DiagnosticManager();
+        var parsed = new GdScriptParserService().parseUnit(
+                Path.of("tmp", "damaged_type_leaf.gd"),
+                "func f(x: Array[Array[int]], y: int): pass\n", parserDiagnostics
+        );
+        var parameter = requireFunction(parsed, "f").parameters().getFirst();
+        var type = parameter.type();
+        assertNotNull(type);
+        assertEquals("Array[Array[int]]", type.sourceText());
+        assertEquals(1, parsed.parseRecoveries().size());
+        var original = parsed.parseRecoveries().getFirst();
+        assertSame(parameter, original.owner());
+        assertEquals("parameter.type", original.facet());
+        assertEquals(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, original.code());
+
+        // The parser attributes this error to the parameter. Reuse the damaged AST and the
+        // original diagnostic fields, moving only ownership to the TypeRef to exercise that path.
+        var recovery = new FrontendParseRecovery(
+                original.code(), original.severity(), original.message(), original.range(), type, "type.argument"
+        );
+        var unit = new FrontendSourceUnit(parsed.path(), parsed.source(), parsed.ast(), false, List.of(recovery));
+        assertTypeRecoverySurvivesManagerSwap(unit, parserDiagnostics, recovery, FrontendRange.fromAstRange(type.range()));
+    }
+
+    private static void assertTypeRecoverySurvivesManagerSwap(
+            FrontendSourceUnit unit, DiagnosticManager parserDiagnostics, FrontendParseRecovery recovery,
+            FrontendRange expectedRange
+    ) throws IOException {
+        var parsed = parserDiagnostics.snapshot().asList();
+        var original = FrontendDiagnostic.error(
+                recovery.code(), recovery.message(), FrontendDiagnostic.sourcePathText(unit.path()), recovery.range()
+        );
+        assertEquals(List.of(original), parsed);
+        assertEquals(List.of(recovery), unit.parseRecoveries());
+
+        var active = new DiagnosticManager();
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var data = new FrontendSemanticAnalyzer().analyzeForCompile(
+                FrontendModule.singleUnit("test_module", unit), registry, active
+        );
+        var function = requireFunction(unit, "f");
+        var fixture = new RecoveryFixture(List.of(unit), data, parsed, active);
+        var functionDef = requireFunctionDef(fixture, unit, "f");
+        var claimed = FrontendDiagnostic.error(
+                "sema.type_resolution", "Invalid declared type, fallback to Variant: " + original.message(),
+                original.sourcePath(), expectedRange
+        );
+        assertAll(
+                () -> assertEquals(GdVariantType.VARIANT, functionDef.getParameter(0).getType()),
+                () -> assertEquals(GdIntType.INT, functionDef.getParameter(1).getType()),
+                () -> assertTrue(data.scopesByAst().containsKey(function.body())),
+                () -> assertEquals(List.of(claimed), active.snapshot().asList()),
+                () -> assertEquals(List.of(claimed), data.diagnostics().asList()),
+                () -> assertEquals(1, data.claimedParseRecoveries().size()),
+                () -> assertEquals(claimed, data.claimedParseRecoveries().get(recovery)),
+                () -> assertSame(recovery, data.parseRecoveriesByOwner().get(recovery.owner()).getFirst())
+        );
+
+        var activeClaim = data.claimedParseRecoveries().get(recovery);
+        var gate = new FrontendCompileCheckAnalyzer();
+        var fresh = new DiagnosticManager();
+        data.updateDiagnostics(new DiagnosticSnapshot(List.of()));
+        gate.analyze(data, fresh);
+        assertEquals(List.of(original), fresh.snapshot().asList());
+        assertSame(activeClaim, data.claimedParseRecoveries().get(recovery));
+
+        data.updateDiagnostics(fresh.snapshot());
+        gate.analyze(data, active);
+        assertEquals(List.of(claimed), active.snapshot().asList());
+        assertEquals(List.of(original), fresh.snapshot().asList());
+        assertEquals(1, data.claimedParseRecoveries().size());
+        assertSame(activeClaim, data.claimedParseRecoveries().get(recovery));
     }
 
     /// Asserts that local `name` in `function`'s body block scope got its full published binding.

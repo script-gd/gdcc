@@ -47,11 +47,13 @@
 
 ### 1.2 当前支持面
 
-- 声明形态：类体 `const` 与函数体 local `const`；**必须有初始化器**。`static const`、
-  `@export const`、`@onready const` 不合法：`static const` 在 parser CST 即报错
-  （`static` 成 `ErrorStatement`、const 恢复为非 static），无初始化器的 const 同样是
-  `ErrorStatement`、不产出 declaration；`@export` / `@onready` 等注解 placement 由
-  `FrontendAnnotationUsageAnalyzer` 按 `kind != VAR` 统一拒绝。
+- 声明形态：类体 `const` 与函数体 local `const`；**必须有初始化器**。GDParser 0.7.2
+  对 `static const X = 1` 在 `static` 处报 `parse.syntax.unexpected_token`，恢复出非 static
+  声明；缺初值保留 `VariableDeclaration(CONST)` 和 `ErrorExpression`，由声明的
+  `constant.value` facet 持有 `SLOT_CONSTANT_VALUE`（`parse.missing_expression.constant_value`）。
+  `@export const`、`@onready const` 不合法；源码解析保留声明并在注解的
+  `annotation.target` facet 报 `ANNOTATION_INVALID_TARGET`。注解分析对无 parser
+  recovery 的 AST 仍有位置校验。保留的恢复节点不等于声明通过编译门。
 - 无标注时推断**精确类型**，不沿用 `var =` 的 Variant 默认。
 - 支持类型（精确类型清单）：
   `int`、`float`、`bool`、`String`、`Vector2`、`Vector3`、`Vector4`、`Vector2i`、`Vector3i`、
@@ -117,7 +119,7 @@
 | inner class 看 outer 未限定值 | 不无条件可见 | n/a | 按既有 scope 规则 |
 | lambda 内读 outer const | n/a | 允许，不进 capture | 见 §6.4 |
 | 默认参数 / property initializer 引用 | 允许（仅常量引用折叠） | 拒绝引用 local const / 参数 / capture | 保持 call/default 机制 |
-| match key 引用 | 允许 | 允许 | 仅 `Resolved` 声明常量；enum Dictionary 下标不算 |
+| match key 引用 | 允许 | 允许 | 被引用的声明必须成功求值；enum Dictionary 下标不算 |
 | annotation 参数引用 | 拒绝（literal-only 不变） | 拒绝 | 不扩展 |
 | 写入 / `+=` / 成员 / 下标写回 | 拒绝 | 拒绝 | 见 §6.5 |
 
@@ -131,6 +133,9 @@
   - `IntValue(long)`
   - `FloatValue(double)`
   - `StringValue(String decoded)`（存解码后 payload）
+  - `NullValue()`（无载荷，`type()` 为 `GdNilType.NIL`）
+  - `StringNameValue(String decoded)` 和 `NodePathValue(String decoded)`（非 null 的解码载荷，
+    `type()` 分别为 `GdStringNameType.STRING_NAME`、`GdNodePathType.NODE_PATH`）
   - `BuiltinValue(GdType, List<GdConstantValue> components)`
 - `BuiltinValue` 约束（构造时强制，不只是约定）：
   - 只允许 §1.2 清单中的受控 builtin 类型；
@@ -139,14 +144,16 @@
   - int 几何 leaf 限 int32 范围。
 - 禁止 payload：AST 节点、Scope 对象、C 字符串、Object 及任何可变结构。
 - `type()` 由各 variant 确定，`BuiltinValue` 直接返回其 `GdType`；
-  `isSupportedConstantType` / `leafCountOf` / `leafKindOf` 是支持面与布局的单一事实源。
+  `isSupportedConstantType` / `leafCountOf` / `leafKindOf` 是声明支持面与布局的单一事实源。
+  值模型能承载上述三种额外匹配字面量，不代表可声明为普通 const：
+  `isSupportedConstantType` 对三者均为 `false`，它们也不是 builtin flattened leaves。
 
 ### 3.2 声明与事实模型
 
 - `GdScriptEvaluatedConstant(name, ownerCanonicalName, value)` 是 class 常量表的声明模型；
   与 AST 的来源关联另经 `declarationOrigins` 维护，不嵌回 record。
 - local binding declaration 保持原 `VariableDeclaration` identity，不引入第二身份。
-- `FrontendAnalysisData.constantFacts` 按**声明 AST 身份**存
+- `FrontendAnalysisData.constantFacts` 按**声明 AST 身份**（字典模式键则按**键根表达式身份**）存
   `Evaluation.Resolved(value)` / `Evaluation.Rejected(reason, offendingNode)`；
   freeze / guards / conflict / snapshot 机制与普通 side table 一致；只存事实、
   不复制重新求值。
@@ -165,18 +172,22 @@
   `LookupContext`（earlier 成员 → 同类 enum 常量 → ancestor blocker → globals，
   顺序与旧实现一致）+ `EvaluationPolicy.enumPrePass()`，旧
   `Resolved(long)` / `Rejected(reason)` 形状与拒绝措辞原样保留；
-  **不并存两套整数运算**。`long` 最小负值字面量经 `Unary(-)` + 整数字面量
-  形态在通用模式承载（`LONG_MIN_LITERAL` 能力门），enum 模式保持原拒绝行为。
+  **不并存两套整数运算**。可表示最小 `long` 的直接 `-9223372036854775808` /
+  `-0x8000000000000000` 由 `LONG_MIN_LITERAL` 在通用及匹配键策略下消费
+  `UnaryExpression("-")` 与其直接幅值；裸幅值及一元 `+` 不合法，
+  enum 模式保持原拒绝行为。表达式定型与 CFG 不把合法幅值单独物化。
 - `LookupContext` 的名字解析结果 `LookupResult` 为五种 variant：
   `ResolvedConstant` / `ResolvedNamespace` / `NonConstant` / `Blocked` / `Unknown`，
   按真实 scope 身份判定，不按 String map 猜测；namespace 结果供 qualified
   名空间下行（如 `Vector2.ZERO`、`State.IDLE`）。
-- `EvaluationPolicy` 是能力门：`general()` 开放全部已实现面（标量运算、几何
-  运算、构造器、成员投影、条件表达式、registry dispatch）；`enumPrePass()`
-  只开放 `INT_ARITHMETIC`；`domain()` 只影响拒绝措辞，不影响能力判定。
+- `EvaluationPolicy` 是能力门：`general()` 提供普通常量运算、几何、构造器、
+  成员投影、条件式及 registry dispatch，不接受 `null`、`StringName`、`NodePath`
+  字面量。`matchConstant()` 在 `general()` 的能力上只额外开启这三种字面量，
+  复用单/三引号解码，不新增它们的运算或构造器。`enumPrePass()`
+  仍只开放 `INT_ARITHMETIC`；`domain()` 只影响拒绝措辞，不影响能力判定。
 - 成员方法调用走 §4.5 `FrontendConstCallableRegistry` seam；生产默认注册表为
   空。`LookupContext.selectCall` 负责按 metadata 做普通 overload 选择并产出
-  精确签名 key——当前两个生产 lookup context 均使用默认实现，无 override。
+  精确签名 key——普通与 match 专用查找仍使用默认实现，无 override。
 
 ## 4. 求值规则
 
@@ -215,6 +226,7 @@
   call / 未知名，再仅计算选中分支（未选中分支的除零不执行；已注册而未选中
   的 branch 只验证不执行 handler，不触发域错误 / 副作用）。
 - 条件表达式只允许 bool 条件与两分支**同精确支持类型**，不设计 join。
+  在匹配键策略下，这包括两臂均为 `StringName` 的 `(&"a" if true else &"b")`。
 - 类型层算子查询由纯 helper `FrontendBuiltinOperatorSupport` 承担（自
   `FrontendExpressionSemanticSupport` 行为等价抽取：unary/binary exact return
   type、operator owner、特殊返回类型、mixed scalar 判别），普通表达式与
@@ -600,15 +612,16 @@
   `nearestScope` 的 `ReadOnlyScope` 包装会使 `instanceof BlockScope` 失效）；
   class 新 record 经 `declarationOrigins` 定位 owner；completion 刷新按
   §6.2 export 回填。
-- match key 只开放**已 Resolved 的 identifier / qualified 声明常量**：class
-  `GdScriptEvaluatedConstant` 须带成功 value；local CONST
-  `VariableDeclaration` 须 `constantFacts` `Resolved`；`Rejected` 不得仅凭
-  `binding.kind == CONSTANT` 成为常量 key
-  （`FrontendMatchSupport.isConstantPatternOperand`）。不引入通用
-  constantExpressionValues 表、不
-  扩大 match 支持面；`MY_VEC.x` / `-1` 等 pattern 现支持规则原样（用户可
-  `const K = MY_VEC.x` 后用 `K` 作 key）；enum Dictionary 下标仍非编译期
-  常量。
+- [字典模式键](frontend_match_statement_implementation.md#7-pattern-context-解析分派)在
+  `CONST_RESOLUTION` 用统一 evaluator 折叠，结果写在键根的 AST identity，
+  仅键项与键值项共用，不引入另一张常量表达式表。声明输入仍须成功：
+  class `GdScriptEvaluatedConstant` 须带成功 value，local CONST
+  `VariableDeclaration` 须有 `Resolved`。`Rejected` 或仅标为 `CONSTANT` 不算常量。
+- `FrontendLocalConstLookupContext.forMatchDictionaryKey` 允许匹配键限定访问具名全局枚举与 builtin enum
+  值（如 `Side.SIDE_LEFT`、`Vector2.AXIS_X`）及其复合运算；不把这条路径开放给普通 local
+  const 或 enum prepass。裸 namespace 和 enum Dictionary 下标仍不是编译期键。
+- 同代 `Resolved` 键由 CFG 产生 `ConstantValueItem`，不在运行期重算；上游已有数字
+  范围错误的键不再报非常量键错误。
 
 ## 7. LIR 物化、文本精度与 String 编码
 
@@ -619,6 +632,9 @@
   resultSlotId)` 物化冻结 payload，只读值模型、不重跑原 AST。
 - scalar `BoolValue` / `IntValue` / `FloatValue` / `StringValue` → 已有
   `literal_bool` / `literal_int` / `literal_float` / `literal_string`。
+- 匹配键的 `NullValue` / `StringNameValue` / `NodePathValue` → 已有
+  `LiteralNilInsn` / `LiteralStringNameInsn` / `LiteralNodePathInsn`，目标是各自准确类型的
+  临时槽；只物化冻结值，不更改普通 const 声明白名单。
 - `BuiltinValue`：先把规范化 leaves 物化为精确 typed scalar 临时
   `LirVariable`（float leaf 发 `literal_float`——值已 `(float)` 规范化后提升
   double；int leaf 发 `literal_int`——int32 guard 在前端完成，scalar 类型本身
@@ -784,10 +800,8 @@
 - 值模型与求值：`GdConstantValueTest`、`FrontendConstantEvaluatorTest`、
   `FrontendConstCallableRegistryTest`、`FrontendBuiltinConstantDecoderTest`、
   `FrontendEnumConstantEvaluatorTest`（旧行为锚定）。
-- parser 形状：`FrontendConstParseBehaviorTest`（gdparser 0.6.0 可表达
-  形状锚定：`const X = v` / `const X: T = v` / `const X := v` 为
-  `DeclarationKind.CONST`；`static const` CST 报错；无初始化器为
-  `ErrorStatement`）。
+- parser 形状：`FrontendConstParseBehaviorTest`（GDParser 0.7.2：
+  三种合法声明，`static` 恢复、缺初值保留声明与错误值槽、注解位置错误）。
 - class / skeleton / lowering：`FrontendConstSkeletonTest`、
   `FrontendConstLoweringTest`、`FrontendEnumSkeletonTest`（联合 prepass 后
   断言锚定）、`FrontendEnumScopeTest`、`FrontendEnumBodyBindingExprTypeTest`、
@@ -806,6 +820,9 @@
   `CNewDataInsnGenTest`、`CFloatLiteralSupportTest`、`StringUtilTest`、
   `CUtf8StringLiteralRuntimeProbeTest`（DOM roundtrip → C codegen →
   zig/tcc 编译运行，embedded NUL 与多字节 UTF-8 长度锚定）。
+- 匹配键策略和普通 const 拒绝对照：`FrontendMatchSemanticsTest`、
+  `FrontendLocalConstLookupContextTest`、`FrontendConstantEvaluatorTest`；
+  默认流水线的复合键物化及最小整数直接降级由 `FrontendLoweringBodyInsnPassTest` 覆盖。
 
 ### 10.2 e2e 脚本配对与运行时 smoke
 

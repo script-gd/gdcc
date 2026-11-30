@@ -10,6 +10,7 @@ import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
+import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticSnapshot;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Bare lambda statements remain outside the callable surface and report exactly one error.
@@ -432,6 +434,63 @@ class FrontendBareLambdaStatementTest {
         assertEquals(FrontendDiagnosticSeverity.ERROR, diagnostic.severity());
         assertEquals("sema.unsupported_binding_subtree", diagnostic.category());
         assertEquals(FrontendRange.fromAstRange(bareLambda.range()), diagnostic.range());
+    }
+
+    @Test
+    void parenthesizedBareLambdaKeepsSingleDiagnosticAndDoesNotConsumeAnOrdinal() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "parenthesized_bare_lambda.gd"), """
+                func outer():
+                    (func(): pass)
+                    var cb = func(): pass
+                """, parserDiagnostics);
+        var outer = findStatement(unit.ast().statements(), FunctionDeclaration.class, _ -> true);
+        var statement = assertInstanceOf(ExpressionStatement.class, outer.body().statements().getFirst());
+        var bare = assertInstanceOf(LambdaExpression.class, statement.expression());
+        var kept = assertInstanceOf(LambdaExpression.class, assertInstanceOf(
+                VariableDeclaration.class, outer.body().statements().getLast()
+        ).value());
+        var parserError = parserDiagnostics.snapshot().getFirst();
+        var recovery = unit.parseRecoveries().getFirst();
+        var range = FrontendRange.fromAstRange(bare.range());
+        assertEquals(List.of(parserError), parserDiagnostics.snapshot().asList());
+        assertEquals(List.of(recovery), unit.parseRecoveries());
+        assertEquals(DiagnosticCodes.LAMBDA_BARE_STATEMENT, parserError.category());
+        assertEquals(FrontendDiagnosticSeverity.ERROR, parserError.severity());
+        assertEquals(range, parserError.range());
+        assertEquals("func(): pass", unit.source().substring(range.startByte(), range.endByte()));
+        assertSame(statement, recovery.owner());
+        assertEquals("expression", recovery.facet());
+
+        var api = ExtensionApiLoader.loadDefault();
+        var analyzer = new FrontendSemanticAnalyzer();
+        var module = FrontendModule.singleUnit("test_module", unit);
+        for (var compileMode : List.of(false, true)) {
+            for (var seeded : List.of(false, true)) {
+                var active = new DiagnosticManager();
+                if (seeded) {
+                    active.report(parserError);
+                }
+                var registry = new ClassRegistry(api);
+                var data = compileMode ? analyzer.analyzeForCompile(module, registry, active)
+                        : analyzer.analyze(module, registry, active);
+                var expected = seeded ? parserError : FrontendDiagnostic.error(
+                        "sema.unsupported_binding_subtree", "Standalone lambda statements are not supported",
+                        parserError.sourcePath(), range
+                );
+                assertEquals(List.of(expected), data.diagnostics().asList());
+                assertEquals(expected, data.claimedParseRecoveries().get(recovery));
+                assertTrue(data.skippedSubtreeRoots().containsKey(statement));
+                assertTrue(data.skippedSubtreeRoots().containsKey(bare));
+                assertFalse(data.scopesByAst().containsKey(bare));
+                assertFalse(data.expressionTypes().containsKey(bare));
+                assertFalse(data.lambdaPlans().containsKey(bare));
+                assertFalse(data.lambdaIdentities().containsKey(bare));
+                assertEquals(1, data.lambdaPlans().size());
+                assertEquals(1, data.lambdaIdentities().size());
+                assertEquals(0, data.lambdaIdentities().get(kept).ordinal());
+            }
+        }
     }
 
     @Test

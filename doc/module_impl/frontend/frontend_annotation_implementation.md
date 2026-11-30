@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中
-- 更新时间：2026-09-05
+- 更新时间：2026-11-24
 - 适用范围：
     - `src/main/java/gd/script/gdcc/frontend/`（parse、sema、analyzer）
     - `src/main/java/gd/script/gdcc/lir/`（`LirClassDef` / `LirPropertyDef`、XML 序列化）
@@ -41,7 +41,10 @@
 
 ### 3.1 Parser 与 attachment
 
-- gdparser 把注解解析为独立 `AnnotationStatement(name, arguments, range)`，参数保留为 AST `Expression`；同行与前一行写法在 AST 层同构。字面量为 `LiteralExpression(kind, sourceText)`（`kind` 是 Tree-sitter 节点类型），负数是一元表达式 `UnaryExpression`。
+- GDParser 0.7.2 的纯 Java parser 把注解解析为独立 `AnnotationStatement`，参数保留为 AST
+  `Expression`；同行与前一行写法在 AST 层同构。`LiteralExpression` 保留字面量种类与源词素，
+  负数是一元表达式 `UnaryExpression`。源码注解位置、参数与重复使用等语法约束可以由 parser 首报，
+  不因 AST 仍保留注解而改归 Sema。
 - `FrontendAnnotationCollector` 把注解写入共享 `annotationsByAst()` side-table，挂载规则（Godot `parse_program` 对齐）：
     - 每个 statement list 维护 owner preamble：preamble 开放时 script-scoped 注解（`tool` / `icon`）挂到 list owner（顶层为 `SourceFile`，inner class 为 `ClassDeclaration`）。
     - member-target 注解（export 家族、`onready`、`rpc`）挂到紧随的 statement，并立即关闭 preamble——`@export` 之后再写 `@tool` 属于非法 placement。
@@ -52,10 +55,14 @@
 
 ### 3.2 Skeleton 与 LIR
 
-- `@tool`：挂在顶层 `SourceFile` 上的零参 `tool` 被消费为 script 级 flag——该 `SourceFile` 的顶层与全部 inner `LirClassDef` 都 `setTool(true)`（Godot 对每个编译出的 class 都复制 `parser->is_tool()`），仅顶层额外 `setAnnotation("tool", "")`。
+- `@tool`：只有未受损、挂在顶层 `SourceFile` 上的零参 `tool` 才被消费为 script 级 flag。该
+  `SourceFile` 的顶层与全部 inner `LirClassDef` 都 `setTool(true)`（Godot 对每个编译出的 class 都
+  复制 `parser->is_tool()`），仅顶层额外 `setAnnotation("tool", "")`。带阻断恢复的注解（包括参数
+  列表恢复为空的截断 `@tool(`）不参与元数据发布。
 - property 注解经 `applyPropertyAnnotations` 分流：
     - `export` / `onready` / 已支持的 export 家族且参数 well-formed → 写入 `LirPropertyDef.getAnnotations()`（value 编码见 §5.2）。
-    - 已支持家族但参数 malformed → 只 retention 不写 metadata、不发诊断（参数诊断归 usage analyzer）。
+    - parser 已标出受损、或已支持家族但参数校验失败 → 不写 metadata、不由 skeleton 发参数诊断；
+      诊断由 parser 首报或 usage analyzer 保底。
     - `tool` / `icon` 即使挂在 member 或尾随锚点上也只 retention，不发 `sema.unsupported_annotation`。
     - 其余 property 注解 → `sema.unsupported_annotation` error + retention。
 - 脚本 enum hint_string 由 `applyScriptEnumExportHint` 在 skeleton 生成（枚举预 pass 已发布 `GDCC_ENUM` type-meta，lowering 阶段声明类型已擦除为 `int`、无从再生成）：仅当 property 携带裸 `export`（无任何 `export_*` variant key）且声明类型经 source-facing type-meta 查找命中 `GDCC_ENUM` 时，按声明顺序输出 `StringUtil.capitalize(成员名):求值整数` 逗号串覆写 `"export"` value；求值失败的枚举无 type-meta → Variant 回退，不生成 hint。
@@ -65,7 +72,9 @@
 
 - `FrontendAnnotationUsageAnalyzer` 位于 var-type-post 之后、virtual override 之前（`FrontendSemanticAnalyzer` 主链路），只发诊断、不改写 metadata，可消费 `expressionTypes()` 等 typed facts。
 - 校验范围：`@tool` placement（仅顶层 `SourceFile`）与零参；export 家族的 placement / static / 参数 / 类型兼容 / Object 家族规则（§5.3）；`@onready` 合同见 `frontend_type_check_analyzer_implementation.md`。
-- side-table 中每一处 `tool`（`SourceFile`、inner `ClassDeclaration`、member、尾随 `AnnotationStatement` 锚点）都被校验；仅 `annotationsByAst()[SourceFile]` 上的零参 `@tool` 合法。
+- 健康 side-table 投影照常校验 placement、参数和类型。受损源码注解不重复执行这些校验：
+  `FrontendAnnotationUsageAnalyzer` 对原 `AnnotationStatement` 核验相关恢复项的活跃错误覆盖，
+  按 §4.3 保留首报或给出保底。源码损坏不得连带撤回此前有效的 `@tool` 元数据。
 
 ### 3.4 Backend 消费
 
@@ -92,8 +101,13 @@
 ### 4.3 Diagnostic owner
 
 - `sema.unsupported_annotation`：annotation 已识别但 frontend 尚未支持（skeleton 持有）。
-- `sema.annotation_usage`：annotation 已支持但 placement / staticness / 参数 / 类型非法（`FrontendAnnotationUsageAnalyzer` 持有）。
-- 消息模板（锚定注解 range）：
+- **源码首报**：例如内层或成员位置的 `@tool` 由 parser 发 `DiagnosticCodes.ANNOTATION_INVALID_LEVEL`；
+  预导区的 `@tool(1)` 报 `DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN`。词法坏转义由 parser 发
+  `parse.lexical.error`。保留原始严重度、代码、消息与范围，不把这些错误转写成统一的 Sema 类别。
+- `sema.annotation_usage` 由 `FrontendAnnotationUsageAnalyzer` 持有：检查未被 parser 覆盖的 placement /
+  staticness / 参数 / 类型边界（含手工 AST），也为空 manager 中未覆盖的受损注解补一条
+  `Invalid @<name> syntax` 并认领相关恢复项。当前 manager 已有原错误或活跃 claim 时不再补发。
+- 下表是 Sema 规则的消息模板（锚定注解 range），不是 parser 首报文案：
 
 | 规则 | 消息模板 |
 | --- | --- |
@@ -109,7 +123,9 @@
 
 ### 4.4 Compile gate 边界
 
-- compile-only gate 不做注解扫描：`sema.annotation_usage` error 经 `hasErrors()` 阻断 lowering/backend；compile gate 不把既有注解诊断重复包装成 `sema.compile_check`。
+- compile-only gate 不做注解扫描。已有阻断语义错误与未覆盖解析恢复按
+  [DiagnosticManager](diagnostic_manager.md) 的合同重放，`hasErrors()` 阻断 lowering/backend，
+  不再包装成 `sema.compile_check`。同一文件和范围内消息不同的两条错误仍是两条。
 
 ## 5. 当前冻结合同
 
@@ -121,6 +137,10 @@
 - 列表型 hint_string 的字符串参数（enum / flags / node_path / file filter / range extra hints / exp_easing hints）不得包含 `,`；非 `export_placeholder` 的字符串参数不得为空串。
 - 字符串解码统一走 `StringUtil.decodeGdStringLexeme(...)`：覆盖 `"..."` / `'...'` / 三引号 / raw（`r` 前缀）各形式；转义集为 Godot 4.5.1 全集（`\a \b \f \n \r \t \v \' \" \\ \u \U`），`\u` 恰好 4 位 hex、`\U` 恰好 6 位 hex；raw 形式仅对 `\<quote>` 与 `\\` 保留反斜杠。解码失败转为 `Malformed`，不作为异常穿越 analyzer。
 - 数值编码采用最短无损格式（`1.0` → `1`）；hint_string 只 join **显式写出的参数**（Godot 的 `resolve_annotation` 不填充默认值）：`@export_range(0, 100)` 编码为 `"0,100"`；extra hints 必须从第 4 个参数开始。
+- 有符号最小 64 位整数允许由一元 `-` 直接消费其幅值：`@export_range(-9223372036854775808, 0)`
+  和十六进制等价形式 `@export_range(-0x8000000000000000, 0)` 都编码为 `"-9223372036854775808,0"`。
+  裸 `9223372036854775808`、`+9223372036854775808` 与 `-9223372036854775809` 仍是非法数值参数，
+  不转浮点、不扩展常量表达式支持面。
 
 ### 5.2 LIR annotation value 编码合同
 
@@ -164,9 +184,13 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 
 ### 5.4 `@tool` 合同
 
-- 合法形态只有“顶层 `SourceFile` 上的零参 `@tool`”；inner class / member / 尾随锚点 / 带参实例一律 retention + `sema.annotation_usage`，不置位任何 `isTool`。
-- 合法实例把该 `SourceFile` 的顶层与全部 inner `LirClassDef` 置为 tool（script 级传播），仅顶层写 class annotation。
-- 重复零参 `@tool` 幂等置位，不诊断（与 Godot DEBUG 警告的刻意差异）。
+- 只有位置合法、未受损的顶层零参 `@tool` 才置位该 `SourceFile` 的顶层与全部 inner
+  `LirClassDef`（script 级传播），仅顶层写 class annotation。单独 `@tool(1)` 或只有非法位置实例时，
+  `isTool` 保持 `false`。
+- 前序合法 `@tool` 后接 `@tool(1)` 时，后者同时违反零参与不可重复两条规则。parser 在第二条注解上
+  发布同码 `parse.syntax.unexpected_token`、同范围、`annotation.target` facet 的两条 ERROR，消息分别
+  指向参数超限和重复使用。两个错误都保留；直接用已有 Data 和空 manager 调编译门仍逐条原样重放。
+  `isTool` 继续依赖前序合法注解，保持 `true`。不把重复源码当成无诊断的幂等输入。
 
 ### 5.5 Backend 渲染合同
 
@@ -186,9 +210,12 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 ## 6. 测试锚点
 
 - Parser：`FrontendAnnotationParseBehaviorTest`（注解 AST 形态与参数保留）。
-- Collector / skeleton：`FrontendClassSkeletonAnnotationTest`（`@tool` 置位与传播、property 映射、malformed retention、unsupported 边界、脚本 enum 裸 `@export` hint_string 生成与失败枚举/显式 variant 负面）。
-- Usage：`FrontendAnnotationUsageAnalyzerTest`（placement / static / arity / 类型兼容 / Object 家族 / 上游抑制 / `@tool` / 脚本 enum 裸 `@export` 全链路正向）。
-- 参数 helper：`FrontendExportAnnotationSupportTest`（arity、字面量、编码）。
+- Collector / skeleton：`FrontendClassSkeletonAnnotationTest`（`@tool` 置位与传播、合法/受损实例
+  共存、只有受损实例和截断参数列表负例；property metadata 与脚本 enum hint）。
+- Usage：`FrontendAnnotationUsageAnalyzerTest`（位置、参数、同区间双错误及空 manager 重放；
+  手工 AST / 未覆盖恢复的 Sema 保底、类型兼容与上游抑制）。
+- 参数 helper：`FrontendExportAnnotationSupportTest`（arity、字面量、编码；`evaluateAcceptsSignedLongMinimumFromSourceButRejectsIntOverflow`
+  锁定十进制与十六进制最小值及超界负例）。
 - 字符串解码与 `capitalize`：`StringUtilTest`（各 lexeme 形式与转义全集，含 6 位 `\U`；Godot `capitalize` 复合词规则）。
 - LIR roundtrip：`DomLirSerializerTest` / `DomLirParserTest`（`is_tool`、class annotation 直接子元素边界）。
 - Backend：`CGenHelperTest`（variant hint/usage/classNameExpr 渲染、裸 `export` int + 非空 value 的 `PROPERTY_HINT_ENUM` 规则与空值回退）、`CCodegenTest`（注册参数与帧循环 gate 的有序代码生成断言）。
@@ -197,7 +224,6 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 ## 7. 已知限制与 Godot 刻意差异
 
 - 同 property 多 export 注解：Godot 硬错误，gdcc 不诊断；同名 variant last-wins，不同 key 按 §5.2 表序取第一个。
-- 重复 `@tool`：Godot DEBUG 警告，gdcc 幂等不诊断。
 - 容器声明类型上的 export variant（Godot 的 Array peel）：gdcc 一律报 `sema.annotation_usage`。
 - `@export_multiline` 在 Godot 4.5.1 允许 `String` / `Dictionary`，gdcc 只允许 `String`。
 - 注解参数只接受字面量；Godot 接受任意常量表达式。
@@ -212,4 +238,5 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 - **gdparser 依赖**：参数 AST 形态（`LiteralExpression(kind, sourceText)`、unary 数值、字符串 lexeme 形式集）依赖 gdparser 的 AST 结构；升级 gdparser 时必须保持这些合同并回归 §6 测试。
 - **`Map<String, String>` 编码上限**：无法表达 group 顺序、容器元素 hint 包装（`PROPERTY_HINT_TYPE_STRING`）与结构化 metadata；扩张这些能力前必须先演进 LIR 模型。
 - **Godot 版本基线**：以 `4.5.1-stable` 为准；不得提前引入新版本行为。
-- **owner 边界**：参数/位置诊断不得回流 skeleton（保持 `sema.annotation_usage` 单一 owner）；compile gate 不得重复包装注解诊断。
+- **owner 边界**：不在 skeleton 追加参数/位置诊断，也不让 Sema 覆盖已由 parser 首报的错误；
+  保底由 usage analyzer 持有。Compile gate 不得重复包装注解诊断。

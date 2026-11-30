@@ -5,8 +5,8 @@
 ## 文档状态
 
 - 状态：事实源维护中（parser 契约、generic/contextual shared semantic、expected-type 传播、overload preview/rank、CFG `ContainerLiteralItem`、`construct_container_literal` LIR、C backend 填充路径与 compile gate 放行均已纳入当前实现；Array/Dictionary literal 属于 compile-ready 支持面）
-- 更新时间：2026-08-12
-- Godot 对齐基线：`4.5.1-stable`；gdparser 基线 `0.5.3`（字典 Lua-style / 混用 style 契约）
+- 更新时间：2026-11-24
+- Godot 对齐基线：`4.5.1-stable`；纯 Java GDParser `0.7.2`
 - 适用范围：
   - 普通 executable body 与当前已支持的 property initializer island
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
@@ -78,24 +78,24 @@ ArrayExpression / DictionaryExpression (gdparser AST)
 
 shared semantic 负责发布字面量结果类型与元素边界 plan；type-check 只消费 plan、不重新归约；compile gate 不再拦截；CFG 显式记录源码求值顺序；body lowering 与 backend 只消费已求值的变量，不重放 AST。
 
-### 1.1 Parser 形状（gdparser 0.5.3）
+### 1.1 Parser 形状（gdparser 0.7.2）
 
 当前依赖提供以下 AST 记录：
 
 ```java
 record ArrayExpression(List<Expression> elements, boolean openEnded, Range range)
 record DictionaryExpression(List<DictEntry> entries, boolean openEnded, Range range)
-record DictEntry(Expression key, Expression value, Range range)
+record DictEntry(Expression key, @Nullable Expression value, Range range)
 ```
 
-`SuperIceCN/gdparser@0.5.3` 的关键行为（由 `FrontendContainerLiteralParseBehaviorTest` 冻结）：
+`FrontendContainerLiteralParseBehaviorTest` 固定的值位行为：
 
-1. `openEnded` 来自 `pattern_open_ending`，表达的是 `..` pattern opening，不是普通尾逗号；尾逗号 `[1, 2,]` / `{"x": 1,}` 产生 `openEnded == false` 的普通 literal AST。
-2. `DictionaryExpression` / `DictEntry` 不保留 style 字段；风格语义在 CST→AST 时已落地：
+1. 普通尾逗号 `[1, 2,]` / `{"x": 1,}` 产生 `openEnded == false` 的普通 literal AST；值位 `..` 不合法（§2.6）。
+2. `DictionaryExpression` / `DictEntry` 不保留 style 字段；风格语义由 parser 落地：
    - Python-style `:`：key 保持 expression（`{x: 1}` → `IdentifierExpression("x")`）。
    - Lua-style `=`：key 归一化为 `LiteralExpression(kind="string_name", sourceText=&"...")`（`{x = 1}` / `{"name" = 1}`）。
-   - 同一字典内混用 `:` / `=` → lowering ERROR（GDCC 映射为 `parse.lowering`）。
-3. Grammar（上游 tree-sitter-gdscript `c5c8fa4`）允许 Lua-style string key：`{"name" = 1}`。
+   - 同一字典混用 `:` / `=` → `DICTIONARY_MIXED_STYLE`（`parse.dictionary.mixed_style`）；Lua-style 非 identifier/string 键 → `DICTIONARY_INVALID_LUA_KEY`。可保留恢复词项供分析，不当作无错值表达式。
+3. `DictEntry.value()==null` 是字典模式的仅键项形状，不是合法值位字典项。
 
 **硬性规则：** 不得在 GDCC semantic 层通过 source text 猜测 `:` / `=` 风格；风格语义由 gdparser 负责。
 
@@ -222,19 +222,25 @@ Semantic 层负责直接可归约常量键的重复检查：
 - 非直接字面量 key 不做静态猜测，运行时后写覆盖先写。
 - 重复键错误由 `FrontendTypeCheckAnalyzer` 以 `sema.type_check` 发布，锚定后出现的 key，并在消息中指出首次出现位置。
 
-在完整 constant-expression evaluator 实现之前，不得声称覆盖函数常量、普通 class-level `const` 或容器下标常量键。
+值位重复键检查不使用字典模式键的求值策略，不把 local/class `const` 引用、复合表达式或容器下标当成直接字面量判重。
 
 ### 2.6 `openEnded`
 
 `ArrayExpression.openEnded()` / `DictionaryExpression.openEnded()` 为 true 时，当前 AST 表示 `..` pattern opening。
 
-普通 executable expression 中必须 fail-closed：
+值位 `..` 由 parser 首报，不产出合法的开放容器值：`[1, 2, ..]` 报
+`SLOT_ARRAY_ELEMENT`（`parse.missing_expression.array_element`），`{"x": 1, ..}` 报
+`SLOT_DICTIONARY_KEY`（`parse.missing_expression.dictionary_key`）。
+无恢复的手工 AST 若在普通值位给出 `openEnded==true`，仍须 fail-closed：
 
 - shared semantic 发布 root-owned `FAILED` 或明确 `UNSUPPORTED`。
 - 不允许将其解释为尾逗号。
 - 不允许 lowering 忽略该字段继续构造普通容器。
 
-`match` pattern 是 `openEnded` 的唯一合法消费上下文：ARRAY / DICTIONARY pattern 由 pattern-context 分派递归处理，不发布 `FrontendContainerLiteralPlan`；其解构已落地为 route-A 门闩链（typeof gate → 容器物化 → 长度门 → 逐元素/entry fetch 与递归子测试），`..` 不计入长度要求（无 `..` 为 `==`，有 `..` 为 `>=`）。详见 `frontend_match_statement_implementation.md`。
+`match` pattern 是 `openEnded` 的唯一合法消费上下文：ARRAY / DICTIONARY pattern 走独立
+pattern-context，不发布 `FrontendContainerLiteralPlan`。尾位 `..` 不计长度（无 `..` 为
+`==`，有 `..` 为 `>=`）；字典仅键项做 `has`，不取值。详见
+[Match 的容器解构](frontend_match_statement_implementation.md#94-数组--字典解构路线-a)。
 
 ## 3. FrontendContainerLiteralPlan 与 expected-type 解析
 
@@ -668,7 +674,7 @@ engine test 必须验证 typed fill 后 `is_typed()`、typed element/key/value m
 
 Focused tests：
 
-- `FrontendContainerLiteralParseBehaviorTest` — parser 形状（gdparser 0.5.3 契约）
+- `FrontendContainerLiteralParseBehaviorTest` — 普通尾逗号、值位 `..` 的精确 `SLOT_*`、Lua-style 归一化、混用/坏键报告
 - `FrontendContainerLiteralSemanticSupportTest` — generic/contextual shared semantic 与 rank
 - `FrontendCallableLiteralArgumentSupportTest` — preview/rank/rewrite 共享 helper
 - `TypedContainerAbiSupportTest` — typed-container ABI 分类

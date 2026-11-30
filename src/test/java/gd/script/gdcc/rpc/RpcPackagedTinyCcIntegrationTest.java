@@ -31,7 +31,6 @@ class RpcPackagedTinyCcIntegrationTest {
         Assumptions.assumeTrue(jar != null, "Run via Gradle to build the production jar");
         var windows = host == TargetPlatform.WINDOWS_X86_64;
         var home = Files.createDirectories(tempDir.resolve("home"));
-        var nativeResources = Files.createDirectories(tempDir.resolve("native"));
         var output = tempDir.resolve("server.log");
         int port;
         try (var socket = new ServerSocket(0)) {
@@ -39,7 +38,7 @@ class RpcPackagedTinyCcIntegrationTest {
         }
         var javaBin = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
         var builder = new ProcessBuilder(List.of(javaBin.toString(), "--enable-native-access=ALL-UNNAMED",
-                "-Duser.home=" + home, "-Dgdparser.gdscript.resourceDir=" + nativeResources,
+                "-Duser.home=" + home,
                 "-jar", jar, "serve", "--host", "127.0.0.1", "--port", Integer.toString(port)))
                 .redirectErrorStream(true).redirectOutput(output.toFile());
         var environment = builder.environment();

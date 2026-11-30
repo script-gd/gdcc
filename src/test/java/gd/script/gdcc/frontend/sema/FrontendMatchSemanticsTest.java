@@ -1,6 +1,7 @@
 package gd.script.gdcc.frontend.sema;
 
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
+import dev.superice.gdparser.frontend.ast.AttributeExpression;
 import dev.superice.gdparser.frontend.ast.BinaryExpression;
 import dev.superice.gdparser.frontend.ast.CallExpression;
 import dev.superice.gdparser.frontend.ast.DictionaryExpression;
@@ -8,10 +9,12 @@ import dev.superice.gdparser.frontend.ast.ErrorExpression;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
+import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
 import dev.superice.gdparser.frontend.ast.SourceFile;
+import dev.superice.gdparser.frontend.ast.UnaryExpression;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import gd.script.gdcc.frontend.constant.Evaluation;
 import gd.script.gdcc.frontend.constant.GdConstantValue;
@@ -261,25 +264,87 @@ class FrontendMatchSemanticsTest {
                     match payload:
                         [{BEFORE + 2: _, &"name": _, ^"a/b": _, null: _, Vector2.AXIS_X + 1: _}]:
                             pass
+                        {1 + 2, ..}:
+                            pass
+                        {^'Node': _, Side.SIDE_LEFT: _, Side.SIDE_LEFT + 1: _, Vector2.AXIS_X: _,
+                            (&"a" if true else &"b"): _, -9223372036854775808: _}:
+                            pass
                 """);
         assertFalse(compiled.diagnostics().hasErrors(), compiled.diagnostics().asList()::toString);
         var function = findFunction(compiled.unit().ast(), "ping");
-        var dictionary = findNode(function.body(), DictionaryExpression.class, _ -> true);
-        var expected = List.of(
-                new GdConstantValue.IntValue(42),
-                new GdConstantValue.StringNameValue("name"),
-                new GdConstantValue.NodePathValue("a/b"),
-                new GdConstantValue.NullValue(),
-                new GdConstantValue.IntValue(1)
+        var dictionaries = findNodes(function.body(), DictionaryExpression.class, _ -> true);
+        var expected = List.<List<GdConstantValue>>of(
+                List.of(new GdConstantValue.IntValue(42), new GdConstantValue.StringNameValue("name"),
+                        new GdConstantValue.NodePathValue("a/b"), new GdConstantValue.NullValue(),
+                        new GdConstantValue.IntValue(1)),
+                List.of(new GdConstantValue.IntValue(3)),
+                List.of(new GdConstantValue.NodePathValue("Node"), new GdConstantValue.IntValue(0),
+                        new GdConstantValue.IntValue(1), new GdConstantValue.IntValue(0),
+                        new GdConstantValue.StringNameValue("a"), new GdConstantValue.IntValue(Long.MIN_VALUE))
         );
+        assertEquals(expected.size(), dictionaries.size());
+        assertNull(dictionaries.get(1).entries().getFirst().value());
         var facts = compiled.analysisData().constantFacts();
-        assertEquals(expected.size(), dictionary.entries().size());
         for (var i = 0; i < expected.size(); i++) {
-            var key = dictionary.entries().get(i).key();
-            var fact = assertInstanceOf(Evaluation.Resolved.class, facts.get(key));
-            assertEquals(expected.get(i), fact.value());
+            var dictionary = dictionaries.get(i);
+            var entries = dictionary.entries();
+            assertEquals(expected.get(i).size(), entries.size());
+            for (var j = 0; j < entries.size(); j++) {
+                var key = entries.get(j).key();
+                var fact = assertInstanceOf(Evaluation.Resolved.class, facts.get(key));
+                assertEquals(expected.get(i).get(j), fact.value());
+            }
+            assertNull(facts.get(dictionary));
         }
-        assertNull(facts.get(dictionary));
+    }
+
+    @Test
+    void ordinaryLocalConstStillRejectsQualifiedEnumValuesAllowedAsDictionaryKeys() {
+        var analyzed = analyze("match_keys_vs_local_const.gd", """
+                extends Node
+                func ping():
+                    const GLOBAL_ENUM_VALUE = Side.SIDE_LEFT
+                    const BUILTIN_ENUM_VALUE = Vector2.AXIS_X
+                """);
+        var declarations = findNodes(findFunction(analyzed.unit().ast(), "ping"), VariableDeclaration.class, _ -> true);
+        assertEquals(2, declarations.size());
+        var global = assertInstanceOf(AttributeExpression.class, declarations.getFirst().value());
+        var builtin = assertInstanceOf(AttributeExpression.class, declarations.getLast().value());
+        var anchors = List.of(global.base(), builtin.steps().getFirst());
+        var errors = errors(analyzed);
+        assertEquals(anchors.size(), errors.size(), errors::toString);
+        for (var i = 0; i < declarations.size(); i++) {
+            var declaration = declarations.get(i);
+            var anchor = anchors.get(i);
+            var fact = assertInstanceOf(Evaluation.Rejected.class, analyzed.analysisData().constantFacts().get(declaration));
+            assertSame(anchor, fact.offendingNode());
+            assertFailureAt(errors, "sema.constant_resolution", "Constant '" + declaration.name()
+                    + "' failed to evaluate: " + fact.reason(), FrontendRange.fromAstRange(anchor.range()));
+        }
+    }
+
+    @Test
+    void namespaceRuntimeExpressionAndEnumGroupSubscriptAreNotConstantDictionaryKeys() {
+        for (var keySource : List.of("Side", "runtime_var + 1", "Other.State[\"IDLE\"]")) {
+            for (var compileMode : List.of(false, true)) {
+                var analyzed = analyze("match_nonconstant_keys.gd", """
+                        extends Node
+                        class Other:
+                            enum State { IDLE, JUMP }
+                        func ping(value, runtime_var: int):
+                            match value:
+                                {%s: _}: pass
+                        """.formatted(keySource), compileMode);
+                var pattern = findNode(analyzed.unit().ast(), DictionaryExpression.class, _ -> true);
+                var key = pattern.entries().getFirst().key();
+                assertInstanceOf(Evaluation.Rejected.class, analyzed.analysisData().constantFacts().get(key));
+                assertNull(FrontendMatchSupport.resolvedDictionaryPatternKeyOrNull(analyzed.analysisData(), key));
+                var errors = errors(analyzed);
+                assertEquals(1, errors.size(), () -> keySource + ": " + errors);
+                assertFailureAt(errors, "sema.type_check", "Expression in dictionary pattern key must be a constant.",
+                        FrontendRange.fromAstRange(key.range()));
+            }
+        }
     }
 
     @Test
@@ -342,21 +407,33 @@ class FrontendMatchSemanticsTest {
 
     @Test
     void invalidIntegerDictionaryKeyKeepsTheUpstreamLiteralErrorOnly() {
-        var compiled = analyzeForCompile("match_overflow_key.gd", """
-                extends Node
-                func ping(value):
-                    match value:
-                        {9223372036854775808: _}: pass
-                """);
-        var pattern = findNode(compiled.unit().ast(), DictionaryExpression.class, _ -> true);
-        var key = pattern.entries().getFirst().key();
-        assertInstanceOf(Evaluation.Rejected.class, compiled.analysisData().constantFacts().get(key));
-        var errors = compiled.diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
-                .toList();
-        assertEquals(1, errors.size(), errors::toString);
-        assertEquals("sema.expression_resolution", errors.getFirst().category());
-        assertEquals(FrontendRange.fromAstRange(key.range()), errors.getFirst().range());
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyze("match_overflow_key.gd", """
+                    extends Node
+                    func ping(value):
+                        match value:
+                            {9223372036854775808: _}: pass
+                            {+9223372036854775808: _}: pass
+                    """, compileMode);
+            var patterns = findNodes(analyzed.unit().ast(), DictionaryExpression.class, _ -> true);
+            assertEquals(2, patterns.size());
+            assertInstanceOf(LiteralExpression.class, patterns.getFirst().entries().getFirst().key());
+            var signed = assertInstanceOf(UnaryExpression.class, patterns.getLast().entries().getFirst().key());
+            assertEquals("+", signed.operator());
+            var errors = errors(analyzed);
+            assertEquals(2, errors.size(), errors::toString);
+            for (var pattern : patterns) {
+                var key = pattern.entries().getFirst().key();
+                var literal = assertInstanceOf(LiteralExpression.class, key instanceof UnaryExpression unary
+                        ? unary.operand() : key);
+                assertInstanceOf(Evaluation.Rejected.class, analyzed.analysisData().constantFacts().get(key));
+                assertEquals(FrontendExpressionTypeStatus.FAILED, analyzed.analysisData().expressionTypes().get(key).status());
+                assertSame(literal, analyzed.analysisData().propagatedFailureOrigins().get(key).primaryAnchor());
+                assertFailureAt(errors, "sema.expression_resolution",
+                        "Integer literal '9223372036854775808' is malformed or overflows 64-bit signed int",
+                        FrontendRange.fromAstRange(literal.range()));
+            }
+        }
     }
 
     @Test
@@ -547,6 +624,19 @@ class FrontendMatchSemanticsTest {
         return diagnostics.asList().stream()
                 .filter(diagnostic -> diagnostic.category().equals(category))
                 .toList();
+    }
+
+    private static @NotNull List<FrontendDiagnostic> errors(@NotNull AnalyzedInput analyzed) {
+        return analyzed.diagnostics().asList().stream()
+                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                .toList();
+    }
+
+    private static void assertFailureAt(
+            List<FrontendDiagnostic> errors, String category, String message, FrontendRange range
+    ) {
+        assertEquals(1, errors.stream().filter(error -> error.category().equals(category)
+                && error.message().equals(message) && range.equals(error.range())).count(), errors::toString);
     }
 
     private static @NotNull FunctionDeclaration findFunction(@NotNull SourceFile sourceFile, @NotNull String name) {

@@ -6,15 +6,15 @@
 
 ## 文档状态
 
-- 状态：已实施，事实源维护中（容错语义分析、语义快照与并发发布、光标查询服务、
-  补全候选枚举均已落地；gdparser 依赖已升级至 0.6.0）
-- 更新时间：2026-10-07
+- 状态：已实施，事实源维护中（容错语义分析、语义快照与并发发布、光标查询与补全候选枚举
+  均已落地；解析与补全均走纯 Java facade）
+- 更新时间：2026-11-30
 - 适用范围：
     - `src/main/java/gd/script/gdcc/frontend/**`
     - `src/main/java/gd/script/gdcc/api/**`
     - `src/main/java/gd/script/gdcc/rpc/**`（方法名与请求 schema 不变；`analyze.run` 响应
       增加 `moduleGeneration`/`snapshotVersion`，并发行为按 §2.3.3 合同）
-    - 外部依赖 `com.github.SuperIceCN:gdparser` 0.6.0（独立仓库）
+    - 外部依赖：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.0`，见 §3。
 - 关联文档：
     - `doc/module_impl/common_rules.md`
     - `doc/module_impl/frontend/frontend_rules.md`
@@ -57,8 +57,8 @@
    版本号），并提供进程内 Java 查询接口：按光标位置查符号定义、用法、类型与成员候选。
 3. 分析基于 VFS 冻结快照在模块门闩外执行；同模块分析期间 `putFile` 等写操作不被阻塞；
    同模块多个分析可并行，结果按版本单调发布；分析不等待已预约/进行中的编译。
-4. gdparser 0.6.0 提供错误节点映射、未完成成员访问的部分链保留与补全上下文提取，
-   GDCC 基于此实现成员候选枚举。
+4. gdparser 提供容错 AST、带 owner/facet 的恢复信息与光标上下文。GDCC 基于快照事实枚举
+   成员、标识符、类型与 callable suite 起始候选，并为预期关键字位置提供语法候选。
 5. 编辑器插件可经 JSON-RPC 频繁 `vfs.putFile`；RPC 方法名与请求 schema 不变。
 
 ---
@@ -91,7 +91,7 @@
   `ClassRegistry.freeze()` 只关闭类成员变更——`getVirtualMethods`/
   `getEngineVirtualMethods` 的惰性缓存在冻结后仍可填充（`ConcurrentHashMap`，并发读
   安全），这是刻意保留的读路径缓存，不是冻结漏洞。
-- AST 对象图深不可变：gdparser 0.6.0 在 AST record 构造时冻结子节点集合
+- AST 对象图深不可变：gdparser 在 AST record 构造时冻结子节点集合
   （`List.copyOf`，见 §3）。
 - 容器内可达的模型对象（`Scope`/`ClassDef` 等自有修改器不受容器冻结覆盖）只能经
   **无修改器视图**访问：`Scope` 一律经 `ReadOnlyScope` 门面（`setParentScope` 抛
@@ -113,17 +113,21 @@
 整次分析失败（`INTERNAL_FAILED`），**绝不**把半提交的 `FrontendAnalysisData` 放进快照
 （patch transaction 非原子，见 §4）。
 
-#### 2.2.1 gdparser 侧两类错误形态（0.6.0）
+#### 2.2.1 gdparser 的恢复形态
 
 - **确缺成员名的成员访问**（`obj.`，`.` 后无任何标识符）：映射为**正常
-  `AttributeExpression` 链 + 缺失末步标记**（`MissingAttributeStep`），错误仅作为
-  `parse.lowering` 诊断存在，不产错误节点、**不**标注 skipped——receiver 前缀保持可
+  `AttributeExpression` 链 + 缺失末步标记**（`MissingAttributeStep`），保留
+  `parse.attribute.missing_name`；该 recovery **不**标注 skipped，receiver 前缀保持可
   绑定与定型，补全可读其 `expressionTypes`。`obj.par` 是合法完整语法，普通解析没有
   光标信息，**不得**产缺失标记或诊断；"正在输入"由补全上下文 API 按光标偏移判定（§3）。
-  部分链归约的 FAILED 事实保留，但根表达式诊断被抑制（parser 的 `Missing identifier`
-  保持诊断单一 owner）。
-- **其余 `ERROR`/`MISSING` 结构**：映射为专用错误节点（`ErrorStatement`/
-  `ErrorExpression`），携带 range 与 issue kind；sibling 映射继续。
+  部分链归约保留具体步骤的 FAILED 事实并向外层传播 failure origin，已有活跃错误覆盖时
+  外层不重报。`super` 缺名/调用/访问与缺 suite 或 match 冒号的 recovery 也不自行触发 skipped。
+- **其他损坏结构**可以产出 `ErrorExpression` 或 `RecoveredInfixExpression`，也可以保留
+  普通 AST 节点。纯 Java parser 不合成 `ErrorStatement`；该节点仍属于兼容 AST 与
+  S-expression 序列化模型。`AstDiagnostic.recovery()` 返回可空 link，非空时由
+  link 的 `owner()` / `facet()` 指出受损部位；没有 link 的独立诊断也保留。节点形态
+  与 recovery 共同决定跳过哪棵子树；不能只按诊断 range 猜 owner，也不能认为只要有
+  parser ERROR 就要跳过整个 callable。
 
 #### 2.2.2 错误子树标注（scope 之前的独立步骤）
 
@@ -131,12 +135,13 @@
 （含函数体、控制流、match、lambda、参数默认值 island）：
 
 - 错误节点向上提升到**最小 statement 或 declaration 根**，写入 `skippedSubtreeRoots()`。
-- 只含错误表达式的合法语句（`var x = <err>`、`if <err>:`）同样提升到该语句根。
+- 损坏的初始化器、条件、返回值等可提升到所属语句根；参数默认值 island 使用默认表达式根。
+  callable 签名、参数类型、suite body 等 facet 保持由各自 owner 处理，不因 facet 一律跳过。
 - 空名 match 绑定（gdparser 把 `var :` 映射为 `name=""` 的 `PatternBindingExpression`
   而非错误节点）视为损坏，标记所属 statement 根；
   `FrontendMatchSupport.collectPatternBindingsInto` 再防御性跳过空名。
 - 类成员位置的错误节点走与 enum 拒绝相同的 `markSkippedSubtreeRoots` 路径。
-- 不新发诊断（parser 已发 `parse.lowering`），保持诊断单一 owner。
+- 不新发诊断；有效 parser ERROR/claim 的覆盖与未覆盖 ERROR 的收尾回放见 `diagnostic_manager.md` §2.4。
 
 #### 2.2.3 scope 与 body 消费 skipped 合同
 
@@ -152,18 +157,17 @@
 - expression island 入口（参数默认值 sweep、属性初始化器根）不经过 suite 逐句解析，
   各自在进入表达式前消费 skipped 根：命中时跳过的是**默认值表达式或该属性声明**，
   而不是整个 callable——不得把 `Parameter`/`FunctionDeclaration` 整体标为 skipped 根。
-  参数默认值 island 命中即回收元数据并静默返回。
+  参数默认值 island 命中时回收元数据，按诊断 owner 合同结束（见 `diagnostic_manager.md`）。
 - `FrontendVariableAnalyzer` 不为无 scope 的声明建 locals；
   `FrontendTypeCheckAnalyzer.walkStatements` 消费 skipped 根。
-- 幻影参数（`func f(x = 1 +)`）覆盖在 parse 诊断范围内时抑制
-  `sema.invalid_parameter_default_order`。
+- parser 已为签名发出对应 ERROR 时，以 recovery 覆盖抑制重复的参数默认值顺序诊断。
 
 #### 2.2.4 analyzer 防御性加固
 
 - 对"假设 well-formed AST"的入口做防御性改造：遇到错误节点/缺失子结构按跳过处理，
   不抛异常；guard rail 异常仅保留给 programmer error / 协议不变量破坏。
-- 任何错误形态下管线不向调用方抛异常；parse/sema 未预期异常 → `INTERNAL_FAILED`
-  且无载荷。
+- parser 未预期运行时异常在单元级转换为 `parse.internal`，其余文件仍可分析。共享语义
+  管线自身的未预期异常才使整次分析为 `INTERNAL_FAILED` 且无载荷。
 
 #### 2.2.5 `parse.internal` 源单元的显式失败状态
 
@@ -175,8 +179,8 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
 - 其他文件引用失败单元的类时走正常 `sema.type_resolution` 未解析诊断，不得命中虚构
   类声明。
 - 查询服务（nodeAt/definitionAt/usagesAt/typeAt/documentationAt）对失败单元一律返回空
-  结果，不抛 NPE（其诊断 range 允许为 null）；补全对失败单元仍回传上下文 kind 与净化后
-  的 `replaceableRange`，仅候选列表为空（见 §2.5）。
+  结果，不抛 NPE（其诊断 range 允许为 null）；对失败单元的有效补全位置不再次解析，
+  直接返回 `UNKNOWN`、光标处零宽 `replaceableRange` 与空候选（见 §2.5）。
 
 #### 2.2.6 与 lowering 路径的分工
 
@@ -201,16 +205,14 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
   异常时 runner 捕获，outcome 仍为 `COMPLETED`，并补发单条 `sema.lowering` error
   携带异常原因（可观测性）。
 
-#### 2.2.7 gdparser 0.6.0 实测形态锚点
+#### 2.2.7 gdparser 恢复形态锚点
 
-- `if :`/`for i in :`/`match :`/`return = 3` → 错误表达式落在条件/迭代/值位置。
-- `var x = true if  else false`（函数尾）与 `var hp = (1`（类尾）→ `ErrorStatement`。
-- `func f(x = 1 +)` → 幻影 Parameter（无错误节点；参数默认值 island 的 skipped 消费
-  是纯防御路径，由手写 AST 单测锚定）。
-- `var x = self.`（函数尾）→ `MissingAttributeStep` 部分链 + `Missing identifier`
-  诊断，不标 skipped。
-- 0.6.0 无法从真实源码产生"仅 WARNING 无 ERROR"的 parse 诊断形态；lowering 诊断保留
-  解析警告的口径由"无重复锚点 + 代码审查"覆盖。
+- `if :` / `for i in :` / `match :` 的条件、迭代值或匹配值损坏时，跳过相应 statement，
+  后续健康语句仍发布事实；损坏默认值不阻断 callable body。
+- `var x = self.` 保留 `MissingAttributeStep`，只发具体 parser 缺名诊断，receiver 仍可定型。
+- `var x = value as + 1` 保留 `RecoveredInfixExpression`，`parse.missing_type.cast`
+  的 `variable.initializer` recovery 标记损坏部位。
+- `func f(a=1,a,b)` 保留签名 recovery，重复参数被 parser 丢弃；同一 range 的不同诊断可以共存。
 
 ### 2.3 VFS 内容版本与并发模型
 
@@ -246,13 +248,12 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
    **不进入** `ManagedModule.busy`，**不等待** `queuedCompileTaskId`——已排队/进行中的
    编译不阻塞分析冻结。同时捕获当前 `ManagedModule` 实例引用。
 2. **闩外执行段**：`AnalysisRunner` 对冻结请求做 parse + sema，不持任何闩。gdparser
-   0.6.0 线程安全（每次 parse 新建 `TSParser`、`CstToAstMapper` 无状态），
-   `GdScriptParserService` 保持共享实例，不新建 facade。
+   pure-Java facade 的解析状态按调用隔离；`GdScriptParserService` 保持共享实例。
 3. **发布段**：在 `ManagedModule` 的同步边界内做**条件发布**——仅当（a）注册表中当前
    实例与冻结段捕获的实例**为同一对象**（防止删除后同 id 重建的模块收到旧分析），
    （b）该实例未删除，（c）新版本**严格大于**已发布版本时，原子替换
    `AtomicReference<ModuleAnalysisSnapshot>`；否则丢弃。同版本的并发分析内容等价
-   （tree-sitter 解析对同一输入是确定性的），先发布者胜出，后到者丢弃快照但仍向各自
+   （对同一输入的解析是确定性的），先发布者胜出，后到者丢弃快照但仍向各自
    调用方返回自己的 `AnalysisResult`。已删除模块上发布是**无操作**，不是异常。
 
 `getModuleContentVersion`/`getLatestAnalysisSnapshot` 在 `ManagedModule` monitor 内
@@ -278,14 +279,16 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
 - **发布期索引**：快照构造时一次性构建 `SnapshotAstIndex`（按 normalized logicalPath
   配对 `SourceView` 与 unit；`parseFailed` 单元建空索引，查询恒空）与每单元
   `AstUnitIndex`（parent / range / line 三索引；line 索引按 UTF-8 字节累计换算
-  (0 基行, 0 基字节列) 入参；`byteOffsetAt` 先比行内长度再相加以防整数溢出）。发布期
+  (0 基行, 0 基字节列) 入参，合法 surrogate pair 按 4 字节、孤立 surrogate 按 Java UTF-8
+  编码器的单字节 `?` 替代计算，与 gdparser 坐标一致；`byteOffsetAt` 先比行内长度再相加
+  以防整数溢出）。发布期
   遍历时同步填充 `unitOf`（`IdentityHashMap<Node, AstUnitIndex>`），反向索引构建为
   O(站点)。AST 无父指针，查询不得重建树遍历。
 - `nodeAt`（公开）：从 `SourceFile` 根按 `Node.range()` 字节偏移下行定位**最深**覆盖
   节点。覆盖判定为半开区间 `[startByte, endByte)`；零宽 range 不覆盖任何偏移，永远不
   被选中；同 span 取最深节点。AST 图深不可变故节点只读暴露给外部包，而 side table 与
   registry 保持包级私有，节点身份键无法在外部跨代解析。光标停在标识符**之后**时由
-  调用方/适配层换算到标识符内偏移（补全场景不经过 nodeAt，走 §2.5 上下文 API）。
+  调用方/适配层换算到标识符内偏移（补全先独立分类，再用快照节点定位语义事实，见 §2.5）。
   失败单元/无覆盖返回空。
 - `definitionAt`：声明来源归一化——`symbolBindings()` 的 `declarationSite`、
   `resolvedMembers()`/`resolvedCalls()` 的声明来源**不保证是带 range 的 AST 节点**
@@ -360,16 +363,33 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
 `FrontendSnapshotCompletionService.completionCandidatesAt`（字节偏移与行/列两个重载），
 结果 DTO `CompletionLookupResult`（`CompletionContextKind` + 可空 `QuerySourceRange`
 replaceableRange + `List<CompletionCandidate>`）；候选 DTO
-`CompletionCandidate(name, CompletionCandidateKind(PROPERTY/METHOD/VALUE/TYPE),
+`CompletionCandidate(name, CompletionCandidateKind(PROPERTY/METHOD/VALUE/TYPE/KEYWORD),
 typeText, signatureText)`，不携带任何内部对象。参数策略：负偏移抛
 `IllegalArgumentException`（编程错误）；越过源尾的偏移返回空 `UNKNOWN`（与行/列越界
 一致）。
 
-1. **补全上下文解析**：单个共享 `GdParserFacade`（gdparser 每次解析新建 `TSParser`、
-   实例无状态，线程安全）；解析对象是**快照自身保存的源文本**（陈旧快照自洽）。补全
-   解析产出**新一代 CST**，只消费 `kind`/`replaceableRange`/`receiverRange`，节点身份
-   绝不接触快照 side table。`replaceableRange` 做"必须包含光标"净化，否则钳制为光标处
-   零宽（`AstUnitIndex.queryRangeAt` 按行索引投影任意字节区间）。
+解析对象是**快照自身保存的源文本**。正常单元由共享 pure-Java `GdScriptParserFacade` 提取
+`kind` / `replaceableRange` / `receiverRange`；分类结果不携带供 side table 使用的节点身份。
+`replaceableRange` 必须包含光标（两端都可），否则钳为光标处零宽。未知路径或越界返回
+`UNKNOWN` + null range + 空候选；`parseFailed` 单元在合法位置跳过分类，返回
+`UNKNOWN` + 光标处零宽 range + 空候选。
+
+| 上下文 kind | 候选合同 |
+|---|---|
+| `MEMBER_ACCESS` | 枚举 receiver 的成员；被跳过或无可用事实时为空 |
+| `IDENTIFIER` | 枚举词法可见值、方法及全局名字；被跳过或空槽门命中时为空 |
+| `TYPE_POSITION` | 枚举类型名；光标落在被跳过子树时为空 |
+| `CALL_ARGUMENT` | 仅分类，不产候选 |
+| `PARAMETER_NAME` | 仅分类，不产候选 |
+| `EXPECTED_KEYWORD` | 产一个 `KEYWORD("in")`，不依赖语义事实或 skipped 门 |
+| `SUITE_START` | callable suite 冒号归属校验后，枚举词法可见名字和 statement 关键字；否则为空 |
+| `UNKNOWN` | 空候选 |
+
+候选实现：
+
+1. **语义锚点**：`MEMBER_ACCESS`、`IDENTIFIER`、`TYPE_POSITION` 优先用包含光标的
+   非零宽 replaceable 起点定位光标节点，否则用光标字节，再回退前一个字节；命中
+   `skippedSubtreeRoots()` 的根或后代只清空候选，不改 kind/range。
 2. **成员访问**：receiverRange 在快照 AST（同一代）中定位"末端恰好对齐 receiver 末尾
    且最深"的已发布事实节点（含 attribute step 键）；命中则按类型枚举成员：
     - `TYPE_META` 绑定走静态面（static 属性/方法 + 脚本常量/engine/builtin 类常量与
@@ -395,8 +415,10 @@ typeText, signatureText)`，不携带任何内部对象。参数策略：负偏�
 4. **标识符前缀**：复用 `FrontendVisibleValueEnumerator`（先字节序过滤再遮蔽；字节
    偏移重载的 use-site 枢轴即光标字节本身——非零宽且包含光标的 replaceable 取其起点，
    其余（零宽或被错误恢复粘到下一 token）取原始光标偏移）+ 沿 parent 索引回退到最近
-   有 scope 的祖先 + 外围类层次方法（不做 static 上下文过滤）+ 全局命名空间。零宽
-   IDENTIFIER 上下文实测只出现在错误子树内（被 skipped 门拦截）。
+   有 scope 的祖先 + 外围类层次方法（不做 static 上下文过滤）+ 全局命名空间。parser
+   给出光标处零宽 `IDENTIFIER` 时，空白可能落在语句 range 外；只有光标前最后一个已结束的
+   显著 token 是 `:` 或 `=`，且以该 token 起点定位确实位于 skipped 子树内，才额外拦截。
+   该检查不改普通 scope 锚点，也不拦截健康的空字典值槽。
    `Scope` 枚举 API：`valuesHere()`/`collectVisibleValues()`/`enumerationParentScope()`；
    declaration-after-use 字节序过滤中 `Parameter` 节点豁免，其余所有
    `VariableDeclaration`（含 CAPTURE）按声明顺序过滤。
@@ -405,45 +427,34 @@ typeText, signatureText)`，不携带任何内部对象。参数策略：负偏�
    `ClassDeclaration` 语句扫描）。
 6. **全局命名空间枚举**：`ClassRegistry` 只读列表 accessor `getGlobalConstantList`/
    `getGlobalEnumList`/`getGdScriptLanguageConstantList`/`getGdScriptLanguageFunctionList`。
-7. **skipped/error 子树门**：光标节点（含祖先）命中 `skippedSubtreeRoots` 即返回空候选
-   （部分链不标 skipped，成员路径不受影响）；上下文 kind 与净化后的 `replaceableRange`
-   仍照常回传，供适配层定位空补全请求。`CALL_ARGUMENT` 分类但不产候选。
+7. **suite 起始位置**：光标前最后一个已结束的显著 token 必须是冒号（不计 EOF、换行和
+   缩进 token），从冒号末端到光标只能在同一逻辑行。未续行时只允许空格/tab；完整显式
+   LF/CRLF 续行后才允许跨空行或完整注释行，不得借用光标后的 LF 拼成 CRLF。快照以冒号
+   起点查最近的 function、constructor 或 lambda，并核对参数/返回类型结束和 body 起点，
+   确认冒号确实引入该 body（被 parser 丢弃的重复参数里的 lambda 冒号不得误归给外层）。
+   callable 不得在 skipped 子树中；lambda 必须有已发布的 `lambdaPlans()`，只有结构 scope
+   不够。优先用 body scope、缺失时用 callable scope，以冒号起点为声明顺序枢轴枚举名字
+   （不会看见尚在初始化的 lambda 变量），再添加 `pass`、`return`、`var`、`const`、`if`、
+   `for`、`while`、`match`、`assert`。前缀过滤与展示顺序仍由调用方决定。
 
 ---
 
-## 3. gdparser 0.6.0 依赖合同与已知限制
+## 3. gdparser 依赖合同与已知限制
 
-GDCC 依赖 gdparser 0.6.0 的下列能力（均为已发布合同，升级时需逐项回归）：
-
-1. **缺失成员名的部分链映射**：`receiver.` 映射为正常 `AttributeExpression` 链 +
-   `MissingAttributeStep` 缺失末步标记，receiver 前缀保持可分析；`MISSING` 诊断照旧。
-   `receiver.par` 是完整语法，按普通链映射、不产生任何标记或诊断。
-2. **错误节点映射**：`ErrorStatement`/`ErrorExpression` record 携带 `Range`、
-   `CstIssueKind`（`ERROR`/`MISSING`）与原始 CST 片段文本；`CstToAstMapper` 遇到其余
-   CST `ERROR`/`MISSING` 节点构造错误节点，不再用 `requireField` 猜测补齐；sibling
-   映射继续；`AstMappingResult` 诊断照旧携带错误节点 range。
-3. **MISSING 诊断增强**：诊断消息带期望 token/符号名。
-4. **补全上下文 API**：`parseCompletionContext(String source, long byteOffset)` →
-   `CompletionContext`：`kind`（`MEMBER_ACCESS`/`IDENTIFIER`/`TYPE_POSITION`/
-   `CALL_ARGUMENT`/`UNKNOWN`）；`replaceableRange` 为光标所在标识符的完整 range（过滤
-   前缀由调用方按光标偏移从起点截取）；`receiverRange` 为 `MEMBER_ACCESS` 时 `.` 左侧
-   片段的字节 range。语法完整的成员访问（光标落在成员名前缀内，如 `obj.pa|r`）也必须
-   能沿正常 attribute CST 判定 `MEMBER_ACCESS`。
-5. **线程安全**：每次 parse 新建 `TSParser`，`GdParserFacade`/`CstToAstMapper` 实例
-   无状态——GDCC 侧共享 facade 实例，不加锁池化。
-6. **AST 集合冻结**：AST record 构造时对子节点集合做 `List.copyOf` 防御性冻结，
-   保证发布后的 AST 对象图不可变（§2.1 不可变合同的前提）。
-7. Tree-sitter 增量重解析（edit + reparse 复用旧树）**未纳入**，列为后续性能优化；
-   当前全量重解析（单文件解析为毫秒级，可接受）。
-
-实测限制与 GDCC 侧对策：
-
-- 行尾 `receiver.` 的补全 `replaceableRange` 可能覆盖**下一语句**的首 token——服务
-  统一做"replaceable 必须包含光标"净化，否则钳制为光标处零宽。
-- 部分链后接同函数下一条语句时 receiver 事实保留（补全可用）；位于函数尾且后接下一
-  `func` 时 receiver 事实静默丢失（补全返回空）。
-- 行尾 `call().`（如 `v.normalized().`）映射为 `ErrorStatement` 且补全上下文分类可能
-  退化为 `UNKNOWN`/`IDENTIFIER`——该形态不承诺成员候选。
+1. **容错 AST 和具体诊断**：`GdScriptParserFacade.parse(...)` 保留恢复节点与可继续分析的 AST。
+   `AstDiagnostic` 携带 code、severity、message、range 与可空 recovery link；owner 和 facet
+   属于 link，不是诊断自身字段，见 §2.2.1。
+   `receiver.`（含 `call().`）可以保留部分链；`receiver.par` 是完整语法，不产缺名诊断。
+2. **补全上下文**：`parseCompletionContext(...)` 按 UTF-8 字节偏移返回 §2.5 的八种 kind。
+   `replaceableRange` 识别光标所在标识符的完整范围；如 `obj.pa|r` 也应为 `MEMBER_ACCESS`，
+   且 `receiverRange` 给出点号左侧片段。若 parser range 不含光标，GDCC 使用零宽范围；
+   receiver 没有快照事实时不猜类型。
+3. **共享 facade 与 AST 冻结**：解析状态按调用隔离，GDCC 可以共享 facade；AST record
+   冻结子节点集合，支撑 §2.1 的快照不可变合同。
+4. **纯 Java 依赖**：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.0` 不含 Tree-sitter
+   运行库、旧 CST adapter/mapper 或旧五分类补全入口，JPMS 模块 `gdparser` 不再要求
+   `tree.sitter`。`frontend.cst.CstIssueKind` 仍是 AST 兼容枚举，不表示依赖 CST
+   解析器。分析与补全均未引入增量解析；§2.3 的发布与并发合同不变。
 
 ---
 
@@ -452,8 +463,8 @@ GDCC 依赖 gdparser 0.6.0 的下列能力（均为已发布合同，升级时�
 1. **patch/export 非原子**：body 分析中 patch 冲突会丢弃整个 `FrontendAnalysisData`。
    容错路径不得把"错误子树"误判为 patch 冲突；未预期异常一律整次失败
    （`INTERNAL_FAILED`）且不发布半成品数据。
-2. **身份键跨代误用**：查询层所有入口强制以快照为唯一入口；补全解析产出的新一代
-   CST 只用于分类与 range，禁止与快照 AST 混用；`nodeAt` 公开仅因 AST 图深不可变、
+2. **身份键跨代误用**：查询层所有入口强制以快照为唯一入口；补全分类只提供 kind 与
+   range，语义锚点只能取自该快照 AST；`nodeAt` 公开仅因 AST 图深不可变、
    节点身份键无法在外部跨代解析，side table 与 registry 始终保持包级私有。
 3. **快照可变对象泄漏**：仅靠"发布即只读"的约定不成立——`FrontendAnalysisData` 的
    getter 返回活表、`ClassRegistry` 有公开修改方法、`Scope.setParentScope` 无冻结闸。
@@ -471,9 +482,8 @@ GDCC 依赖 gdparser 0.6.0 的下列能力（均为已发布合同，升级时�
    `CanvasItem.material`）抛 `IllegalArgumentException`，已由联合类型 NCA 映射根治
    （加载期按 dump 继承链预计算，见 `scope_type_resolver_implementation.md` §3.1）。
    补全路径不得重新引入 Variant 降级保底——未进表的未知元数据保持严格失败行为。
-8. **诊断单一 owner**：错误节点的诊断归 parser（`parse.lowering`），标注器与共享语义
-   不得就同一结构重发诊断；部分链根表达式诊断与幻影参数顺序诊断按 §2.2.1/§2.2.3 的
-   抑制规则执行。
+8. **诊断单一 owner**：保留 parser 的具体 code，标注器不发诊断；共享语义依活跃 ERROR
+   或 claim 抑制回声，收尾回放未覆盖的 parser ERROR。见 `diagnostic_manager.md` §2.4。
 
 ---
 
@@ -491,8 +501,8 @@ GDCC 依赖 gdparser 0.6.0 的下列能力（均为已发布合同，升级时�
   `DocumentationAtTest`（documentationAt 归属规则）、`SnapshotQueryEdgeTest`（手工快照
   锚定集合归一化、混合集合、全失败、parseFailed 单元、FOUND_BLOCKED、
   `GdScriptClassConstant` 解包）、`ReadOnlyScopeTest`（门面保留 `ClassScope` 沿链语义）。
-- 补全：`CompletionServiceTest`（成员/标识符/类型位置三类候选、遮蔽语义、skipped 门、
-  陈旧快照自洽；BUILTIN 夹具含 CJK 注释锚定 UTF-8 字节正确性）、
+- 补全：`CompletionServiceTest`（八种 kind、遮蔽语义、skipped/空槽门、suite 冒号归属与
+  continuation、陈旧快照自洽；CJK、成对与孤立 surrogate 的 UTF-8 坐标）、
   `FrontendVisibleValueEnumeratorTest`（Scope 枚举 API 与字节序过滤）。
 - RPC wire：`RpcJsonCodecTest`、`RpcApiRoundTripHttpTest`（响应含
   `moduleGeneration`/`snapshotVersion`）。

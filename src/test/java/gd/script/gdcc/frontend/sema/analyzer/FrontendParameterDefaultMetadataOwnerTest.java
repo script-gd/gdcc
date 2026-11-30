@@ -1,13 +1,16 @@
 package gd.script.gdcc.frontend.sema.analyzer;
 
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
+import dev.superice.gdparser.frontend.ast.BreakStatement;
 import dev.superice.gdparser.frontend.ast.CallExpression;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.GetNodeExpression;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
+import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -30,6 +33,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.ScopeLookupStatus;
+import gd.script.gdcc.type.GdIntType;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -482,6 +486,108 @@ class FrontendParameterDefaultMetadataOwnerTest {
     }
 
     @Test
+    void illegalBreakInDefaultLambdaKeepsOnlyParserErrorAndReclaimsMetadata() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "broken_default_lambda.gd"), """
+                class_name BrokenDefaultLambda
+                extends RefCounted
+                func ping(cb = func(): break, kept = 1):
+                    return kept
+                func healthy() -> int:
+                    return 2
+                """, parserDiagnostics);
+        var function = findFunction(unit.ast(), "ping");
+        var lambda = assertInstanceOf(LambdaExpression.class, function.parameters().getFirst().defaultValue());
+        var jump = assertInstanceOf(BreakStatement.class, lambda.body().statements().getFirst());
+        var keptDefault = function.parameters().getLast().defaultValue();
+        var healthy = findFunction(unit.ast(), "healthy");
+        var returned = assertInstanceOf(ReturnStatement.class, healthy.body().statements().getFirst());
+        assertEquals(1, unit.parseRecoveries().size());
+        var recovery = unit.parseRecoveries().getFirst();
+        var range = FrontendRange.fromAstRange(jump.range());
+        var expected = FrontendDiagnostic.error(
+                DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, "Cannot use \"break\" outside of a loop.",
+                "tmp/broken_default_lambda.gd", range
+        );
+        assertEquals(73, range.startByte());
+        assertEquals(78, range.endByte());
+        assertEquals(List.of(expected), parserDiagnostics.snapshot().asList());
+        assertSame(jump, recovery.owner());
+        assertEquals("statement.control", recovery.facet());
+        assertEquals(expected.category(), recovery.code());
+        assertEquals(range, recovery.range());
+
+        for (var compileMode : List.of(false, true)) {
+            for (var active : List.of(parserDiagnostics, new DiagnosticManager())) {
+                var input = analyzeUnit(unit, active, compileMode);
+                var data = input.analysisData();
+                assertEquals(List.of(expected), active.snapshot().asList(), "compile mode: " + compileMode);
+                assertEquals(List.of(expected), data.diagnostics().asList());
+                var claims = data.claimedParseRecoveries();
+                if (active == parserDiagnostics) {
+                    assertEquals(1, claims.size());
+                    assertEquals(expected, claims.get(recovery));
+                } else {
+                    assertTrue(claims.isEmpty());
+                }
+                assertNull(requireParameterDef(input, "BrokenDefaultLambda", "ping", "cb").getDefaultValueFunc());
+                assertEquals("_default_ping$kept",
+                        requireParameterDef(input, "BrokenDefaultLambda", "ping", "kept").getDefaultValueFunc());
+                assertEquals(GdIntType.INT, data.expressionTypes().get(keptDefault).publishedType());
+                assertTrue(data.scopesByAst().containsKey(function.body()));
+                assertTrue(data.scopesByAst().containsKey(healthy.body()));
+                assertEquals(GdIntType.INT, data.expressionTypes().get(returned.value()).publishedType());
+                assertFalse(data.skippedSubtreeRoots().containsKey(function));
+                assertFalse(data.skippedSubtreeRoots().containsKey(lambda));
+                assertFalse(data.expressionTypes().containsKey(lambda));
+                assertTrue(data.lambdaPlans().isEmpty());
+                assertTrue(data.lambdaIdentities().isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void damagedDefaultLambdaDoesNotHideSiblingDefaultErrorOrExecutableLambdaLoop() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "independent_default_error.gd"), """
+                class_name IndependentDefaultError
+                extends RefCounted
+                func ping(cb = func(): break, failed = missing_default):
+                    pass
+                func healthy():
+                    var cb = func():
+                        while true:
+                            break
+                """, parserDiagnostics);
+        var function = findFunction(unit.ast(), "ping");
+        var failed = function.parameters().getLast().defaultValue();
+        var failedRange = FrontendRange.fromAstRange(failed.range());
+        var healthy = findFunction(unit.ast(), "healthy");
+        var executable = findNode(healthy.body(), LambdaExpression.class, _ -> true);
+        var loopBreak = findNode(executable.body(), BreakStatement.class, _ -> true);
+        assertEquals(1, parserDiagnostics.snapshot().asList().size());
+        var parserError = parserDiagnostics.snapshot().getFirst();
+        assertEquals(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, parserError.category());
+        assertTrue(parserError.range().endByte() <= failedRange.startByte());
+
+        var input = analyzeUnit(unit, new DiagnosticManager(), true);
+        var diagnostics = input.analysisData().diagnostics().asList();
+        var independentError = FrontendDiagnostic.error(
+                "sema.binding", "Unable to resolve value binding 'missing_default'", parserError.sourcePath(), failedRange
+        );
+        assertEquals(1, diagnostics.stream().filter(parserError::equals).count());
+        assertEquals(1, diagnostics.stream().filter(independentError::equals).count());
+        assertTrue(diagnostics.stream().allMatch(diagnostic ->
+                parserError.equals(diagnostic) || failedRange.equals(diagnostic.range())), diagnostics::toString);
+        assertNull(requireParameterDef(input, "IndependentDefaultError", "ping", "failed").getDefaultValueFunc());
+        var data = input.analysisData();
+        assertEquals(1, data.lambdaPlans().size());
+        assertNotNull(data.lambdaPlans().get(executable));
+        assertEquals(0, data.lambdaIdentities().get(executable).ordinal());
+        assertFalse(data.skippedSubtreeRoots().containsKey(loopBreak));
+    }
+
+    @Test
     void missingDefaultExpressionReclaimsOnlyItsOwnMetadata() throws Exception {
         var original = new DiagnosticManager();
         var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "empty_default_slot.gd"), """
@@ -887,11 +993,17 @@ class FrontendParameterDefaultMetadataOwnerTest {
     private static @NotNull AnalyzedInput analyzeUnit(
             @NotNull FrontendSourceUnit unit, @NotNull DiagnosticManager diagnostics
     ) throws Exception {
-        var analysisData = new FrontendSemanticAnalyzer().analyze(
-                new FrontendModule("test_module", List.of(unit)),
-                new ClassRegistry(ExtensionApiLoader.loadDefault()),
-                diagnostics
-        );
+        return analyzeUnit(unit, diagnostics, false);
+    }
+
+    private static @NotNull AnalyzedInput analyzeUnit(
+            @NotNull FrontendSourceUnit unit, @NotNull DiagnosticManager diagnostics, boolean compileMode
+    ) throws Exception {
+        var analyzer = new FrontendSemanticAnalyzer();
+        var module = FrontendModule.singleUnit("test_module", unit);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var analysisData = compileMode ? analyzer.analyzeForCompile(module, registry, diagnostics)
+                : analyzer.analyze(module, registry, diagnostics);
         return new AnalyzedInput(unit, analysisData, diagnostics);
     }
 

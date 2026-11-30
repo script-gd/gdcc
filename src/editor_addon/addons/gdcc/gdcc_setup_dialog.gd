@@ -549,8 +549,8 @@ func _apply_configuration() -> void:
     var previous := {key: ProjectSettings.get_setting(key, ""),
             "gdcc/compilation_server/host": ProjectSettings.get_setting("gdcc/compilation_server/host", "127.0.0.1"),
             "gdcc/compilation_server/port": ProjectSettings.get_setting("gdcc/compilation_server/port", 6099)}
-    var command := '"%s" --enable-native-access=ALL-UNNAMED "-Dgdparser.gdscript.resourceDir=%s/native" -jar "%s" serve --host {host} --port {port}' \
-            % [_valid_java, jar.get_base_dir(), jar]
+    var command := '"%s" --enable-native-access=ALL-UNNAMED -jar "%s" serve --host {host} --port {port}' \
+            % [_valid_java, jar]
     ProjectSettings.set_setting(key, command)
     ProjectSettings.set_setting("gdcc/compilation_server/host", "127.0.0.1")
     ProjectSettings.set_setting("gdcc/compilation_server/port", reservation.get_local_port())

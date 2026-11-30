@@ -1,6 +1,7 @@
 package gd.script.gdcc.frontend.sema.analyzer;
 
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
+import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -314,11 +315,11 @@ public final class FrontendParameterDefaultMetadataOwner {
                 "parameter-default island requires a default expression"
         );
         var recoveries = defaultRecoveries(parameter, defaultValue, analysisData);
-        // Parameter-default islands do not pass through the suite statement loop, so they consume
-        // the skipped-subtree contract on their own: a parser-damaged default expression skips only
-        // this default (placeholder metadata is reclaimed, leaving the parameter required), never
-        // the whole callable. No diagnostic is emitted — the parser already owns one.
-        if (analysisData.skippedSubtreeRoots().containsKey(defaultValue)) {
+        // Only this default is discarded; the callable and its other defaults still resolve.
+        // A lambda default has no executable suite. If a parser error already blocks it, running
+        // binding, chain, and typing would each reject the lambda without examining its body.
+        if (analysisData.skippedSubtreeRoots().containsKey(defaultValue)
+                || (defaultValue instanceof LambdaExpression && !recoveries.isEmpty())) {
             reclaimDefaultMetadata(island);
             claimCoveredDefaultRecoveries(recoveries, island, interfaceSurface, analysisData, diagnosticManager);
             if (recoveries.isEmpty()) {

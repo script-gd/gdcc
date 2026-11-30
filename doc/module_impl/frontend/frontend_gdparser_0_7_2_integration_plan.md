@@ -887,6 +887,44 @@ flowchart TD
   - 小批 3（5 个文件）：`frontend_unary_binary_expr_semantic_implementation.md`（同步 `L-01` 最小整数预认领与超界整数字面量 `FAILED` 定型）、`frontend_compile_check_analyzer_implementation.md`、`frontend_parameter_default_implementation.md`、`frontend_loop_control_flow_analyzer_implementation.md`、`frontend_lowering_cfg_pass_implementation.md`（同步 `ConstantValueItem` 与最小整数 `IntConstantItem` 降级）
   - 小批 4（4 个文件）：`frontend_resolution_pipeline_implementation.md`（更新裸 Lambda 语句 `ExpressionStatement(LambdaExpression)` 解析首报与手工语句声明守卫分工）、`frontend_conditional_expression_implementation.md`（更新纯 Java `0.7.2` 解析基线）、`frontend_annotation_implementation.md`（更新 `@tool` 位置/参数/重复注解的解析首报、手工 AST Sema 保底与 `@export_range` 最小整数契约）、以及最后回写本计划 `frontend_gdparser_0_7_2_integration_plan.md` 完成状态。
 
+#### Phase 5 实施记录（5A–5I 已完成）
+
+- **未改源码基线已验证**：`8e638052` 与 upstream 一致，工作区干净；Phase 4 七路径已在此提交内。一次定向 wrapper 执行 **48 类、1,488/1,488**（5A–5H 的 37 个在用类 **1,320/1,320**，Phase 1/2 等 11 个前置类 **168/168**），48 份新鲜 JUnit XML，零失败、错误或跳过；未执行无断言探针或 Addon。本结果只证明现有测试基线，不能代替 Phase 5 逐项覆盖验收。
+- **覆盖审核与分批原则**：已完成探索，按 5A–5H 对照现有断言和 `0.7.2` 契约，补真实缺口；已有有效断言不强改，留具名执行证据。各文件独占写入，每 patch ≤5 文件；计划状态与实现分开，只记录观察到的里程碑。若发现生产缺陷或批外路径，先核验并协调授权，本阶段不以弱化断言掩盖问题。
+- **5A 验收 48/48**：仅修改 `FrontendCfgGraphBuilderMatchTest`。闭合混合字典复用同一组 CFG 断言，同时验证源码经公开编译语义入口发布的自然事实与预播事实的消费隔离；open 八键用例验证每个源 AST 键的 `ConstantValueItem`、`MatchHasKeyItem` 与分支连接。四个定向 parser 类和 `FrontendCfgGraphBuilderTest` 的最小整数用例均复用；新鲜 XML 确认 closed 两组和 open 八键均执行。
+- **5B 验收 172/172**：`FrontendBodyOwnerProceduresChainBindingTest` 新增函尾 `var dropped = v.`。仅保留声明初始化槽的 parser 缺名诊断，不跳过声明；`v` 保持 `RESOLVED Vector2`，链和缺名末步为 `FAILED`，前一健康 `v.x` 成员保持 `RESOLVED`。其余容器/条件/枚举/类骨架及 `self.`、`super` 传播用例复用。
+- **5C 验收 99/99**：`FrontendErrorRecoveryIntegrationTest` 补 standalone 恢复的双公开入口，以及 `Parameter`、`TypeRef` 两条 A → 空 B → A claim/诊断保真；`FrontendBareLambdaStatementTest` 补真实括号裸 Lambda 在双入口、两种 manager 状态下的归属与序号覆盖。复用已有的手工裸 Lambda、默认 `super`、循环与传播诊断用例。默认值 Lambda 的修复与回归见下两项。
+- **5C 默认值 Lambda 内非法 `break` 红门已复现，未验收**：基线 Java 25 只读探针见 `func f(cb = func(): break): pass` 的唯一解析错误 `parse.syntax.unexpected_token` `[20,25)`，归属 `BreakStatement` / `statement.control`；API 编译仅以该错误 `FRONTEND_FAILED` 早退。`analyze`、`analyzeForCompile` 在原或空 manager 均另报 Lambda `[12,25)` 上三条 `sema.unsupported_*`（binding、chain、expression），无编译门回声；坏默认元数据仍为空，正常兄弟方法和 `kept = 1` 的默认元数据保留。合法默认 Lambda 解析零错但语义仍不支持；普通可执行 Lambda 的非法 `break` 每种 manager 仅一条、合法循环零条。此为基线红门，不是修复结果。
+- **5C 默认值 Lambda 局部修复复验通过**：`FrontendParameterDefaultMetadataOwner.analyzeIsland` 仅对有同默认子树 ERROR 恢复的直接 `LambdaExpression` 复用既有默认槽回收和解析诊断消费分支，不改全局 `statement.control`。新 classes 同源探针复跑两入口 × 两种 manager，额外三条诊断消失，仅保留 `[20,25)` 原解析错误；实际 `API.analyze` 同样四变一，`API.compile` 仍以该错误早退。健康默认仍拒绝，普通可执行 Lambda 合法与非法循环对照不变。终验再次核对生产源码、编译 class 与 `gdparser` JAR 哈希相同，并确认两个新回归在标准门均通过。
+- **5D 验收 120/120**：`ApiCompileDiagnosticsTest` 补三个直接调用可用编译门、使用空 manager B 的用例，分别覆盖失败单元诊断兜底、解析失败消息保留和 `_init` 返回诊断重放，各验证同 B 重入无回声；删除无断言的 `TmpDiagDump3Test`，终验 XML 无该探针。复用现有 `CompletionServiceTest`、`AnalysisRunnerRecoveryTest` 和 `ApiAnalyzeTest`。
+- **5E 验收 193/193**：仅改 `FrontendCompileCheckAnalyzerTest`，补五个真实源码的公开编译入口用例：链尾缺属性单锚点、不吞接收者；受损 cast 与无迭代变量 `for` 精确跳过、不吞兄弟；健康推导标记续行；超界整数和被拒绝的容器常量诊断对照。构造器重放、类型检查、受损子树矩阵和失败快照均复用既有断言。
+- **5F 验收 183/183，四文件零改**：`FrontendAnnotationUsageAnalyzerTest`、`FrontendClassSkeletonAnnotationTest`、`FrontendVariableAnalyzerTest`、`FrontendCfgGraphBuilderTest` 的既有用例通过。分别复用 `@tool` 对照和诊断重放、坏转义与骨架标记、源码及手工 AST 重名参数首绑定、直接 CFG `break` / `continue` 无 loop frame 失败用例。
+- **5G 验收 237/237**：仅改 `FrontendBodyOwnerProceduresExprTypeTest`、`FrontendMatchSemanticsTest`、`FrontendConstantEvaluatorTest`。双语义入口锁定超界整数失败在链、调用、下标与赋值中的实际 AST 来源身份，不借用后续来源、不吞独立错误；补合法十进制/十六进制最小值和 `StringName` / `NodePath` 单、三引号四种字面量定型。match 折叠验证特殊常量键正例、非常量和超界键反例，以及普通 `const` 不放宽。首轮失败的 RHS 对照终验通过。
+- **5H 验收 299/299**：仅改 `GdConstantValueTest` 与 `FrontendLoweringBodyInsnPassTest`，五个具名方法共七个实例通过。覆盖扩展常量非空约束、真实源码最小整数局部及返回、四种前缀字面量，以及折叠字典键经过默认编译门后逐一物化、`has` 和绑定、无运行期重算；复用既有导出注解、物化与体降级支持测试。首轮两条断言修正后均通过。
+- **首轮统一门未通过，等候重验**：`8e638052` 上冻结 15 个未暂存路径（1 生产、13 测试含删除 1 个无断言探针、1 本计划实施记录），无暂存及未跟踪路径。实际 `classes` 成功；原 48 类 **1,516/1,519**，48 份新鲜 XML、3 失败、零错误或跳过。按批次计数 A/B/C/D/E/F/G/H/前置分别为 48/48、172/172、99/99、120/120、193/193、183/183、236/237、297/299、168/168。保留失败 XML；按失败停门，Addon 未运行。HEAD、index 和首轮冻结差异未变。
+- **首轮失败归因，修正限两测试文件**：5G 的独立 `missing_identifier` 在普通和超界左值路径上有同样两条精确诊断，源位置归一后完全一致；健康右值的超界左侧仅数字一错，首轮多出的不是溢出回声。5H 的被直接负号消费的幅值可以是 `RESOLVED(int)`，但不得单独物化；开放字典模式的 Variant family `EQUAL` 与大小 `GREATER_EQUAL` 均是必需 guard，应检查各自输入，而不是假定只有一条二元指令。仅授权原 owner 修相应断言，生产不变；之后重跑统一门，不提前标绿。
+- **第二轮统一门通过**：首轮三失败按上述归因仅修两测试文件，生产内容未变。`classes` 退出 0（7.983 秒，`compileJava` 已是最新）；原 48 类 **1,519/1,519**（22.811 秒），前置 **168/168** 已计入，跨批复用不重复计数；带标签 Addon JVM 夹具 **5/5**（10.656 秒）。49 份新鲜 XML，零失败、错误、跳过；三项首轮失败方法和新增参数实例均执行，无旧生产解析器引用。HEAD、index 和 15 路径范围不变；全局和暂存 `git diff --check` 通过。代码与测试 binary diff SHA-256 `cfcd4cebaa443169c682ffec5d87ba4803e6157cb7ce6a607e15823086427c32`。
+- **5I 十八份正式文档已同步并核验**：四小批正式文档均已交接，跨批核对及独立双审通过；第十九个路径为本计划的最终回写，见末条。不改 Phase 4 或 §4。
+- **5I-1 五份正式文档已同步并停写，待跨批核对与双审**：`frontend_rules.md` 同步纯 Java 生产路径与精确恢复边界；`diagnostic_manager.md` 同步诊断快照、活跃 claim 与编译门回放；`frontend_lsp_foundation_implementation.md` 同步八种补全、零宽候选及坐标；`frontend_enum_implementation.md` 同步三类失败枚举的诊断和不发布规则；`frontend_super_call_implementation.md` 同步源码首报与部分链失败传播。五路径限定差异检查通过，未改 Java。
+- **5I-2 五份正式文档已同步并停写，待跨批核对与双审**：`frontend_match_statement_implementation.md` 同步仅键字典、专属键求值与 CFG/LIR 物化；`frontend_cast_expression_implementation.md` 同步优先级和受损目标；`frontend_lambda_implementation.md` 同步裸 Lambda 恢复及受损直接默认 Lambda 边界；`frontend_const_implementation.md` 同步三类扩展载荷及普通 `const` 不扩权；`frontend_container_literal_implementation.md` 同步值位 rest 的精确拒绝。五路径限定差异检查通过，未改 Java。
+- **5I-3 五份正式文档已同步并停写，待跨批核对与双审**：`frontend_unary_binary_expr_semantic_implementation.md` 同步最小整数认领与失败传播；`frontend_compile_check_analyzer_implementation.md` 同步公开编译早退、诊断重放及窄门；`frontend_parameter_default_implementation.md` 同步受损直接默认 Lambda 回收而不扩权；`frontend_loop_control_flow_analyzer_implementation.md` 同步可执行循环控制首报与保底；`frontend_lowering_cfg_pass_implementation.md` 同步折叠键的 `ConstantValueItem` 与有符号最小整数直接物化。五路径限定差异检查通过，未改 Java。
+- **5I-4 三份正式文档已同步并停写，待跨批核对与双审**：`frontend_resolution_pipeline_implementation.md` 同步同代恢复、分阶段诊断覆盖、裸 Lambda 与直接默认 Lambda；`frontend_conditional_expression_implementation.md` 同步纯 Java 0.7.2 优先级和受损臂归属；`frontend_annotation_implementation.md` 同步 `@tool` 位置/参数/重复诊断、元数据保留与 `@export_range` 最小整数。最后一份计划完成状态保留到双审、IDE 与终门之后。
+- **5I 跨批一致性通过，A/D 首轮已回**：18 份正式文档 binary diff SHA-256 `4b97f06709920a458c4c044dba057387e3a1861c3a64aa48c3ff5c05d7af6731`，28 个相对链接与锚点核对通过，Java 候选为 `cfcd4cebaa443169c682ffec5d87ba4803e6157cb7ce6a607e15823086427c32`。A（`211c0aad…`）对该原冻结候选正式 `APPROVE`、无发现；D（`cb741fdb…`）要求如下修正。A 的首轮批准不代替修正候选复审。
+- **D 首轮 `REQUEST_CHANGES`，四项中风险已逐项确认，正在处理**：未报告架构问题；四项均未关闭。
+  - **D1 默认 Lambda 双 manager 归属**：`FrontendParameterDefaultMetadataOwnerTest` 需要区分原 manager 对活跃首报的 claim，与空 manager 对原始报告的回放而不产生 claim，并保留不受损对照。
+  - **D2 字典八键必须值互异**：CFG 与 LIR 主用例不能用同值的两个枚举投影掩盖串线；改用互异折叠值以验证各键的独立消费，另保留枚举 `+ 1` 源码拼写的独立覆盖。
+  - **D3 编译门文档边界**：`frontend_rules.md` 需区分普通 gate 与已经发布的带参构造器诊断例外。
+  - **D4 LSP 文档残留**：更新 `frontend_lsp_foundation_implementation.md` 的两个旧 facade 引用与恢复链接的访问器。
+- **D1–D4 处置范围已批准**：D1 仅 `FrontendParameterDefaultMetadataOwnerTest.java`；D2 仅 `FrontendCfgGraphBuilderMatchTest.java`、`FrontendLoweringBodyInsnPassTest.java`；D3/D4 仅 `frontend_rules.md`、`frontend_lsp_foundation_implementation.md`。这三处测试路径、两处已授权正式文档由三位负责人处理，不改生产或架构。等全部停写并授权后验证，之后交 A/D 对同一修正候选复核；复核前不做 IDEA 清理，不关闭 5I。
+- **D2 两测试已停写，待验收与复核**：两个真实八键用例使用 `Side.SIDE_LEFT + 1`（值 1）与 `Vector2.AXIS_X + 2`（值 2），避免同值投影掩盖逐键消费。保留原 AST 身份、长度门、独立 `has`/fetch 与无重算断言；`FrontendMatchSemanticsTest` 的两处 `+ 1` 拼写覆盖不变。
+- **D1 测试已停写，待验收与复核**：两个入口各比较原 manager 上同代 `BreakStatement` 记录的精确 claim，与空 manager 的原始错误回放且无 claim；保留诊断全值、坏默认 metadata 回收与健康兄弟断言。
+- **D3/D4 两文档已停写，待验收与复核**：规则区分普通 compile surface 与已发布带参构造器专用 guard，后者可检查被拒默认值且仍剪掉跳过或恢复子树；LSP 两处改用 `GdScriptParserFacade`，补明 `AstDiagnostic.recovery()` 可空，`owner()` / `facet()` 属于 recovery link。文档 18 路径冻结，不含本计划。
+- **D1–D4 处置候选验证通过，待 A/D 复核**：相对原双审候选仅三测试与两正式文档变化。`classes` 退出 0（7.904 秒，`compileJava` 已是最新）；48 类 **1,519/1,519**（23.161 秒），带标签 Addon **5/5**（9.885 秒），共 49 份新鲜 XML、零失败/错误/跳过。具名执行确认 D1 双 manager、D2 CFG/LIR 八键及独立 `+ 1` 语义覆盖均通过。生产源码、编译 class 和 gdparser 0.7.2 JAR 哈希均同已通过的 5C probe，未重复 API 探针或单类。代码与测试 binary diff SHA-256 `9abf059826247af71f1f408443385910dff309dc266a0fcf3320536381263a34`，18 份正式文档为 `5c63a09abda3c24f33f1f2d6f7c16b124f69dd12b80d34227e78e95ba889a1a8`，29 个相对链接及锚点通过。HEAD/index 与 33 路径范围不变，旧生产引用零命中，全局和暂存 diff-check 通过。无 IDEA 清理，不写最终关闭。
+- **A/D 同候选复核均 `APPROVE`，双审闭环**：冻结为 Java `9abf0598…`、18 份正式文档 `5c63a09a…`。D1 的精确 claim 与无 claim 回放、D2 的 CFG/LIR 互异键及独立 `+ 1`、D3 的构造器专用门、D4 的 facade 与 recovery link 均逐项关闭。A/D 均无新增问题，无待决策项。
+- **IDEA 白名单终检完成**：GDCC 项目的 13 个现存修改 Java 文件逐个串行检查，零错误、零超时，告警 **296 → 288**。仅 `FrontendBodyOwnerProceduresExprTypeTest.java:233–234` 一处两行 Java 文本块去除 8 个冗余引号转义，生成的 GDScript 155 个 UTF-8 字节完全相同；同文件复扫零告警。保留 261 个 diff 外及 27 个测试可空或故意传 null 的提示，不格式化、不改生产。
+- **最终候选验证覆盖完整**：`classes` 退出 0（7.629 秒），受影响表达式测试整类 **89/89**（12.852 秒、1 份新鲜 XML，零失败、错误、跳过）。标准 48 类 **1,519/1,519** 及带标签 Addon JVM 夹具 **5/5** 来自双审冻结；其余 47 类、Addon、生产与依赖字节不变，经文本块字节等价与受影响类隔离复测覆盖最终候选，不重复运行。5C 同源诊断四变一的生产源码、class 和解析器 JAR 身份不变。
+- **Phase 5 与 5I 已完成**：18 份正式文档及本计划最终回写已验收，29 个相对链接及锚点通过；最终 Java binary diff SHA-256 `127dae4e033cc492044436aba003291921ca2b5283672fae430a85a12bf7cfbe`，18 份正式文档 `5c63a09abda3c24f33f1f2d6f7c16b124f69dd12b80d34227e78e95ba889a1a8`。零旧生产解析器引用；限定和全局 diff-check 通过。33 个授权路径内只有未暂存改动，HEAD/index 不变；不暂存、不提交。
+
 ---
 
 ## 4. 最终完成定义（Definition of Done）
@@ -903,3 +941,81 @@ flowchart TD
    - `var hp = (1`、`@export_range(1, 2`、`var x := value as + 1` 均精确隔离且不产生次生 `sema.*` / `sema.compile_check` 级联报错，而 `var dropped = v.` 等尾随点号链完整保留接收者类型并支持补全；
    - `GdScriptParserService` 零诊断预删，保证 `CompileTaskRunner` 早退、参数默认值 Lambda `break`、受损 `return 1+`、`func f(a = 1, a):` 零漏报，同时下游 Sema 在源码路径精确去重、在手工 AST 路径完整保底；
    - `class:`、`for in arr:`、`var = 1` 等残缺输入零 NPE、零 `INTERNAL_FAILED`。
+
+---
+
+## 5. Phase 6：升级已发布的 GDParser 0.8.0，移除 GDCC 侧剩余的 Tree-sitter 配置
+
+**状态：Phase 6 已完成本地接入与验收，D 复审 `APPROVE`，未提交。公开分发仍因上游许可证元数据差异阻塞。** 上文 Phase 0–5 与 §4 是 `0.7.2` 的历史记录，不改写。这里是 GDCC 新增的依赖与分发升级阶段，不是 gdparser 的历史 Phase 6（FC-8），也不重复实施上下游 `R6` 联调。
+
+### 5.1 基线、目标与权限
+
+- **基线**：GDCC `feat/frontend/pure-java-parser` 与本地 upstream 同为 `8e638052`；Phase 5 的 33 个未暂存路径已验收但未提交，索引没有暂存项。原计划字节 SHA-256 `1e2db8db10f3bf75542a91ace49f40226536cc2f29b4eff80e68538cbe7ebe32`。保留原计划的全部字节，只在文件尾追加本阶段。四份现行文档允许在 Phase 5 候选上做 6C 的获授权窄改；其余 Phase 5 路径不动。实施交付只收本阶段增量，不混入 Phase 5 差异。分批最多 5 文件，不新建 checkout、分支、worktree，不改索引、不提交、不格式化。
+- **目标工件**：上游 [`0.8.0`](https://github.com/SuperIceCN/gdparser/releases/tag/0.8.0) 标签与核对时远端 `master` 均指向 [`ab949173`](https://github.com/SuperIceCN/gdparser/commit/ab949173bf0e6c26f43095791ca70821990e5ea8)。使用真实 JitPack `com.github.SuperIceCN:gdparser:0.8.0`，沿用 `settings.gradle.kts` 的仓库和现有 group/module，不代用源码、提交哈希版本或 `mavenLocal()`。上游 `0.8.0` 移除 Tree-sitter 原生加载、旧 CST adapter/mapper 和五类旧补全入口；纯 Java facade、八类语法补全、`AstDiagnostic.recovery()`、模块名 `gdparser` 及 `frontend.cst.CstIssueKind` 保留。后者仍被手工 AST 测试使用，不按包名误删。
+- **非目标**：不改 GDCC 的解析、诊断、补全、语义、CFG/LIR 或公共 RPC 契约；不引入 Web Explorer、签名提示、增量解析；不重写已保存的用户启动命令。保留 `requires gdparser`、`jAstyle` 模块映射、TinyCC bundle 与所有用于 `libtcc` FFM 的 `--enable-native-access=ALL-UNNAMED`。保留适用许可证，不借本次升级改授权条款或分发结构。
+- **开闸条件**：计划已先落盘；用户明确授权修改 `build.gradle.kts` 两处及下列六个运行时/测试路径、五份现行文档。超出清单须再授权。遇依赖解析失败、实际 API/语义偏差或未经授权的前序字节漂移，停止相关门并另行报告；不放宽断言或替换工件掩盖问题。
+
+### 5.2 分批实施
+
+| 批次 | 限定路径 | 完成条件 |
+| --- | --- | --- |
+| 6A：切换真实依赖 | `build.gradle.kts`（1 个） | 只把 `:63` 升至 `0.8.0`、移除 `:261` 的 `tree-sitter-0.26.3.jar` 映射。其他依赖、仓库、自动模块、测试标签与 JVM 选项不动。 |
+| 6B-1：移除项目生成的旧 JVM 参数 | `src/launcher/zig/src/main.zig`、`src/editor_addon/addons/gdcc/gdcc_setup_dialog.gd`、`src/test/java/gd/script/gdcc/rpc/RpcPackagedTinyCcIntegrationTest.java`、`src/test/java/gd/script/gdcc/rpc/EditorAddonSetupEngineTest.java`（4 个） | launcher 去掉 `gdparser_resource_dir` 及其 argv 项；Addon 配置生成命令不再拼接 `jar.get_base_dir()/native`，同时删除对应格式化参数，保留 Java 和 JAR 的引号、`serve` 与 host/port 占位符。实际打包 RPC 测试去掉过时参数及仅为它创建的临时目录，保留空用户目录、FFM 与已发布 TinyCC 自解包断言。编辑器 setup 驱动在原成功路径追加负断言：保存命令无 `gdparser.gdscript` 参数，保留已有 FFM、安装路径与配置成功检查；保留已有用户命令和设置迁移行为。 |
+| 6B-2：移除发行测试的旧 parser 原生目录 | `src/test/java/gd/script/gdcc/launcher/LauncherSmokeTest.java`、`src/test/java/gd/script/gdcc/cli/ProjectCompileEndToEndTest.java`（2 个） | 去掉 `PARSER_NATIVE_DIR` 及只为它做的 staging copy；保留 launcher、主 JAR、运行时 `lib/`、TinyCC 及现有输出、Godot 加载断言。 |
+| 6C：同步现行事实源 | `doc/module_impl/frontend/frontend_rules.md`、`doc/module_impl/frontend/frontend_lsp_foundation_implementation.md`、`doc/module_impl/frontend/frontend_match_statement_implementation.md`、`doc/module_impl/frontend/diagnostic_manager.md`、`doc/module_impl/cli/cli_implementation.md`（5 个） | 代码运行门通过后，同步现行依赖、纯 Java 导出和旧参数移除，明确 FFM 保留。四份重叠的前端文档只修改获授权行，保留其余 Phase 5 内容；记录只含本阶段的精确增量补丁。不把历史对照或已关闭计划批量替换版本号。 |
+
+### 5.3 验收顺序与证据
+
+所有 Gradle 命令由单一验证负责人在现有 GDCC 根目录串行执行，使用 Java 25、本仓 wrapper、`--no-daemon --info --console=plain`；Linux 测试走 `script/run-gradle-targeted-tests.sh`。Zig 与 Godot 使用现有已核对的绝对路径；不得用跳过、旧 XML 或 `--version` 单独替代运行验收。
+
+1. **冻结和真实工件门。** 记录运行前的 HEAD、upstream、raw index SHA-256、原 33 路径差异与 Phase 0–5/§4 的前缀哈希。分别核对 Gradle `compileClasspath` 和 `runtimeClasspath` 的 `dependencyInsight --dependency gdparser` 与完整依赖树：只出现预期 0.8.0 坐标，没有 `io.github.bonede:tree-sitter` 或 GDParser 0.7.2。读取 Gradle 实际解析到的 JitPack POM/JAR，记录来源、JAR SHA-256、`jar --describe-module` 与条目清单；不含 `requires tree.sitter`、旧加载路径或 Tree-sitter 原生资源，并确认正式 AST/纯 Java facade 仍在。扫描生产、测试、launcher/Addon，并在 6C 后核对现行文档，不得仍配置旧参数或加载旧库；防回归的负断言、历史计划和保留的 `CstIssueKind` 不算残留。
+2. **编译和前端/公开 API 回归。** `./gradlew classes --no-daemon --info --console=plain`；用 Phase 5 双审后验证的**同一组 48 个完整类名**跑标准定向门（预期不低于原 **1,519** 项，核对每个类与具名用例、0 失败/错误/跳过）。重点保留同代 owner/facet 和诊断重放、非法默认 Lambda 原错误仅一条并阻断编译、恢复/空快照的八类补全与 UTF-8/CRLF、匹配常量键和最小整数到 CFG/LIR。随后显式启用 `includeEditorAddonTest`，串行单跑 `gd.script.gdcc.api.EditorAddonDiagnosticsFixtureTest`（预期 **5/5**）。标准门恢复默认标签，逐门保留新鲜 XML，不以 0.7.2 历史运行代替。
+3. **Linux x86-64 新鲜分发。** 预先列出 `build/libs/lib/`、当前 JAR/ZIP 和正常 TinyCC bundle 输入。执行 `./gradlew packageDistributionLinuxX86_64 --no-daemon --info --console=plain`，走既有 `jar`、`syncRuntimeLibs` 与 Zig launcher 依赖。让已配置的 `Sync` 处理其自己的 `build/libs/lib/`；不手工删除未知路径或运行 `clean`。最终 ZIP 须由本阶段候选生成（核对本次任务状态、时间与实物哈希）；比对 `runtimeClasspath`、JAR manifest `Class-Path`、`build/libs/lib/` 与 ZIP 的 `lib/`，恰有一份 JitPack 0.8.0，旧解析器/Tree-sitter JAR 或原生资源均不存在，主 JAR 的 TinyCC MANIFEST/载荷仍在，launcher 内容和权限符合既有合同。若旧 JAR 或库残留使来源不明，停门查明，不以预存文件报通过。只测 Linux x86-64 ZIP，不在本阶段运行全平台分发、原生 Addon 打包或发布任务；后者可能改 `src/editor_addon`，不能拿 JVM 夹具结果替代。
+4. **实际启动与编辑器路径。** 从新鲜 Linux ZIP 解包的 launcher（仅生成物，放在限定 `tmp`，不建另一个源码环境）用真实 `.gd` 执行一次 `--backend tcc` 编译，核对退出 0 和共享库输出。串行用定向 wrapper 执行 `gd.script.gdcc.launcher.LauncherSmokeTest.tccBackendCompilesThroughLauncherWithoutZig` 和 `gd.script.gdcc.cli.ProjectCompileEndToEndTest`，覆盖测试 staging 不携带旧 parser 原生目录、项目发布及实际 Godot 加载。执行 `gd.script.gdcc.rpc.RpcPackagedTinyCcIntegrationTest.packagedServerDiscoversAndBuildsTinyCcInAutomaticMode`，验证打包 JAR 真正启动、从空缓存发现自带 TinyCC、自动编译成功并正常停服。显式启用 `includeEditorAddonTest` 运行 `gd.script.gdcc.rpc.EditorAddonSetupEngineTest.setupInstallsAndValidatesCachedCompilersWithoutBlockingEditor`，使用真实 Godot 加载和使用配置对话框，核对保存命令、FFM 保留及无旧参数，另以 JVM 夹具证实诊断流。测试条件不足、宿主测试被跳过或真正的包装入口失败，按对应门未验收记录。跨平台构建与全量 `clean build` 不在本阶段。
+5. **匹配同一候选的审阅与关闭。** 代码运行过门后同步 6C 文档；代码与五份文档均停写后，由用户指定的 `review-expert-d` 独立审阅。优先看工件来源与依赖图、持续存在的 TinyCC 需求、launcher/Addon 引号和 argv、分发内容与回归覆盖。处理反馈后在最终候选上重验必要门并由 D 复审；IDEA 只读检查本次改动 Java。最后核对 `git diff --check`（含 cached）、原 33 路径（只允许本附录和四份 6C 重叠文档的精确增量）及索引；不暂存、不提交。只将实际测试、审阅和包身份写入以下记录，不改写旧阶段。
+
+### 5.4 实施与验收记录
+
+| 项目 | 状态 |
+| --- | --- |
+| 6A/6B 实施、工件来源与依赖图 | 已实施并验证。首轮 7 个构建/源码路径实测前后字节相同；初审后仅一测试文件变更，另 6 路径不变，修后 setup 类已重验 |
+| 标准测试、Addon JVM 夹具与实际编辑器 setup | 通过；下表列出新鲜 JUnit XML 计数 |
+| Linux x86-64 打包、launcher 与打包 RPC 运行 | 通过；验证新鲜打包、ZIP 实际 launcher、真实打包 RPC 与 Godot 加载 |
+| 五份现行文档、D 审阅、只读 IDE 与最终冻结 | 6C 精确增量校验通过；D 最终 `APPROVE`，只读 IDE 零错误或超时，按下列边界封版 |
+
+**工件及构建（2026-11-30）**：Java 25.0.4、Gradle 9.1.0、Zig 0.15.2、Godot 4.5.1。`compileClasspath` 与 `runtimeClasspath` 的完整依赖图和 `dependencyInsight` 均只解析一个 `com.github.SuperIceCN:gdparser:0.8.0`，无 Tree-sitter、0.7.2 或失败依赖。`classes` 退出 0，实际执行 `compileJava`。真实 JitPack JAR 382,164 字节，SHA-256 `baeafc5bfd668a3787f48c7019b0b974b9c14e93024701e497b625d6524cb3ec`，POM SHA-256 `43e2de7c8e14f61ecbefe693b92edf83fb33d7bd4266a75fdeb5244a63642566`。`jar --describe-module` 确认 `gdparser`，仍导出 `frontend.ast`、`frontend.cst`、`frontend.gdscript`、`frontend.serialize`，没有 `requires tree.sitter`；177 条目内无旧 loader、mapper 或 parser 原生载荷。
+
+| 运行门（均经定向 wrapper） | 类数 | tests / failure / error / skipped |
+| --- | ---: | ---: |
+| Phase 5 原 48 类，同类名及同每项 testcase 身份 | 48 | **1,519 / 0 / 0 / 0** |
+| 带标签 `EditorAddonDiagnosticsFixtureTest`（JVM） | 1 | **5 / 0 / 0 / 0** |
+| 真实 launcher、项目发布/加载、打包 RPC | 3 | **4 / 0 / 0 / 0** |
+| 独立真实 launcher JVM 参数探针 | 1 | **1 / 0 / 0 / 0** |
+| 带标签 `EditorAddonSetupEngineTest` 首轮（真实 Godot `--headless --editor`） | 1 | **1 / 0 / 0 / 0** |
+| D 修订后带标签执行完整 `EditorAddonSetupEngineTest` | 1 | **1 / 0 / 0 / 0**（替代首轮，不重复计入） |
+
+具名运行：
+
+- `LauncherSmokeTest.tccBackendCompilesThroughLauncherWithoutZig` 成功走真实 launcher 和 TinyCC；不复制旧 parser 原生目录。
+- `LauncherSmokeTest.launcherEnablesNativeAccessWithoutSettingTheParserResourceDir` 单独定向通过，新鲜 XML 为 1 项、无失败、错误、跳过。launcher 实际启动探针 JVM，断言 `PARSER_RESOURCE_DIR_SET=false` 和 `NATIVE_ACCESS_ENABLED=true`。
+- `ProjectCompileEndToEndTest.projectCompilePublishesThroughRealLauncher`、`ProjectCompileEndToEndTest.publishedProjectLoadsInGodotRuntime` 均通过，实际 GDCC 发布及 Godot 加载通过。
+- `RpcPackagedTinyCcIntegrationTest.packagedServerDiscoversAndBuildsTinyCcInAutomaticMode` 在无旧 parser 参数、无已安装 TinyCC 负载的隔离缓存里启动实际 GDCC JAR；确认自解包、自动 Debug 编译和正常停服。
+- `EditorAddonSetupEngineTest.setupInstallsAndValidatesCachedCompilersWithoutBlockingEditor` 在实际 Godot 编辑器进程中通过，核对保存的启动命令保留 FFM、无旧 parser 参数。
+
+**分发及实跑**：开始前 `build/libs/lib/` 尚有 `gdparser-0.7.2.jar` 和 `tree-sitter-0.26.3-module.jar`，没有旧的 Linux 分发 ZIP。既有 Gradle `Sync` 在测试所需 JAR 准备期间更新 `lib/`，打包时 `syncRuntimeLibs` 为 `UP-TO-DATE`；`buildZigLauncher` 与 `packageDistributionLinuxX86_64` 实际执行，退出 0。最终 `lib/`、主 JAR 的 `Class-Path` 和新鲜 ZIP 逐一相同，唯一 gdparser 为已核对的 0.8.0；旧 JAR 和 Tree-sitter 均无。ZIP 中 launcher 权限 `0755`，主 JAR 保留四平台 TinyCC MANIFEST。新鲜 Linux ZIP SHA-256 `ec5263d208b2112bfc5200222a115583392b266488ea5a31487b497d289e7578`、其中主 JAR `56bf8751056941cf4e8753ff1a2112ab331449d58fa685f61cd213d8e0c85b4e`。从带空格路径解包后真实执行 `--backend tcc`，退出 0，并生成 `libphase6_debug_x86_64.so`。包和 JAR 哈希在全部测试后未变。
+
+**平台边界**：本轮 JUnit 没有跳过；Addon setup 的 Windows 专用、需预存 JRE 制品的内嵌分发 smoke 分支在 Linux 未运行。未运行其他平台 ZIP/启动器、原生 Addon 打包或全量 `clean build`。四平台 TinyCC MANIFEST 的条目存在不等于运行覆盖。
+
+**不对外发布**：上游 0.8.0 标签的 LICENSE/README 标注 LGPL-3.0，而实际 JitPack POM 声明 MIT，JAR 无 LICENSE/NOTICE。该差异是对外分发前留项，不影响本地证据；未修改任何许可证、未发布发行物。
+
+**首轮冻结证据**：七代码路径 binary diff SHA-256 `4fb551a5db554b3997cacd5483b142a451b18115f4382b4674ada0095b460fce`；实测前后逐文件相同。日志、工件清单、命令和新鲜 JUnit XML 归档位于 `tmp/ci-investigation-20261028/gdcc-phase6-gate-v1/`。合入五份现行文档后初审候选的完整工作树 binary diff SHA-256 `ac9dbd0734637196d72acacaa47f4dfcd98df70df62a76c48c56d684ad5ac157`；五文档精确增量 `7398e6483cb15e54c9fc4ef4852fd953797313b11cdffc19ca20516eb5ecf07a`。可逐文件逆向重建四份重叠文档至 Phase 5 原冻结，CLI 回到 HEAD 基线。
+
+**D 初审 `CHANGES_REQUESTED`（历史）**：首轮 Addon setup 只验证保存后的命令文本，不足以证明实际消费者能从带空格路径启动 JAR。审阅未发现生产实现错误。许可证差异仍独立阻塞对外分发。
+
+**初审修订及正式复验**：仅对 `EditorAddonSetupEngineTest.java` 补测试，修后 SHA-256 `5a906ab2eebb69919837a6460e54d579983a6dd97573a619134e97f387d95002`。启用 Addon 标签并用仓库定向 wrapper 复跑**整个类**，退出 0（61.708 秒），1 份新鲜 XML，**1/1**，0 失败、错误或跳过。真实 `server_launcher.gd::ensure_running_async` 读磁盘配置，从 `compiler cache/compilers/release-0/gdcc.jar` 启动探针 JVM；观察到 `serve --host 127.0.0.1 --port 43509`、`native-access=true`、`parser-resource-dir-set=false`，PID 与 launcher 一致，`ProcessHandle` 回收验证通过。Godot 的 `saved_launch_command`、`apply_configuration`、`process_teardown` 均为 true，无 `ERROR:`。新鲜 XML 包 SHA-256 `73b01c25ede9927643c9209bf3f9340b4d16be488c9125c2d5a70bd9e5e126dc`，探针、日志与 XML 证据在 `tmp/ci-investigation-20261028/gdcc-phase6-addon-review-fix/`。
+
+另 6 个构建/源码路径（含其他测试）、5 份 6C 文档、真实 gdparser JAR、GDCC 主 JAR 与 Linux ZIP 均逐字节不变，保留其余验收证据，不重复运行。四个改动 Java 文件只读 IDEA 检查总计零错误、零超时、29 个非改动行提示；修订测试的复查仍是原一条测试夹具提示。未作格式化。
+
+**最终复审与交付（2026-11-30）**：同一 `review-expert-d` 任务 `4f4bfe44-05e4-4d79-a4b7-31d050b137b9` 对修订候选 `APPROVE`。原本地 WARNING 关闭，无剩余本地阻塞；D 复核真实生产启动链、带空格 JAR、PID、完整 argv、FFM、退出及候选签名。审阅的七路径 binary diff SHA-256 `61c7b4f56d919c36c783b1634b05967ed09b43b14542ee889a3f9b006de412fc`，五文档精确增量 `7398e6483cb15e54c9fc4ef4852fd953797313b11cdffc19ca20516eb5ecf07a`，审阅时完整工作树 `38155370c5bbbc479b29cea700ddc711f1485e526f04ab06019bac1725ac6a39`。复审后仅在本附录记录关闭状态；除计划附录和 6C 的四份精确重叠增量外，原 Phase 5 内容不变。三个本阶段补丁合并后通过 `git apply --check --reverse`；41 个未暂存路径，0 暂存/未跟踪，HEAD/index 未变，工作区和暂存区 `git diff --check` 通过。未提交。
+
+**发布边界**：封版只覆盖本地 GDCC 接入及 Linux x86-64 实测，不是对外分发批准。非 Linux 未运行；上游标签 LGPL-3.0、JitPack POM MIT、JAR 无许可文本的差异须先解决才可公开分发。本次共享交付只有完整计划、Phase 6 精确实施补丁和验收索引，没有运行包。

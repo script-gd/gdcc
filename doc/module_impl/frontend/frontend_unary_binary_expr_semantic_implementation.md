@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中
-- 更新时间：2026-09-07
+- 更新时间：2026-11-24
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/frontend/sema/analyzer/**`
@@ -43,11 +43,9 @@
     - 静态类型 object 之间的 `==` / `!=` 在 analyzer 层即被接受并归约为 `bool`
   - Godot `core/variant/variant_op.cpp`
     - `OBJECT/OBJECT` 的 `OP_EQUAL` / `OP_NOT_EQUAL` 为 identity 比较，不要求两侧类相关
-  - `E:/Projects/gdparser/vendor/tree-sitter-gdscript/grammar.js`
-    - binary grammar 同时接受 `and` / `&&`、`or` / `||`、`in` / `not in`
-    - unary grammar 同时接受 `not` / `!`
-  - `E:/Projects/gdparser/src/main/java/dev/superice/gdparser/frontend/lowering/CstToAstMapper.java`
-    - `UnaryExpression.operator()` / `BinaryExpression.operator()` 保存源码字面量，而不是 extension metadata canonical operator name
+  - gdparser 0.7.2 的 `GdTokenizer` / `GdScriptParser`
+    - 源码仍接受 `and` / `&&`、`or` / `||`、`not` / `!` 与 `in` / `not in`
+    - `UnaryExpression.operator()` / `BinaryExpression.operator()` 使用源码运算符拼写而非 extension metadata canonical name；复合 `not in` 规范化为单个空格（§4.4）
 - 明确非目标：
   - 不在这里扩张 `Dictionary`、packed array family 或其他 container 的保型规则
   - 不在这里引入 numeric promotion 或 typed-boundary widening；`StringName` / `String` 互转由 ordinary typed boundary helper 管理，unary / binary 语义不拥有这条规则
@@ -156,7 +154,7 @@ frontend 当前将 unary / binary 语义冻结在 shared expression helper，而
 
 ### 3.1 当前求值顺序与状态传播
 
-`resolveUnaryExpressionType(...)` 当前冻结为：
+除 §3.4 的有符号最小值特例外，`resolveUnaryExpressionType(...)` 当前冻结为：
 
 1. 先解析 operand
 2. 若 operand 为 `BLOCKED` / `DEFERRED` / `FAILED` / `UNSUPPORTED`
@@ -193,6 +191,12 @@ unary 当前有意保持保守精度：
 - 不错误承诺过窄类型
 - 不阻断 downstream 对 stable fact 的消费
 - 不把当前工作膨胀成“整套 Variant-return precision”任务
+
+### 3.4 有符号最小整数与超界锚点
+
+gdparser 保留一元符号与正幅值的 AST 结构。`FrontendBodyOwnerProcedures` 在预览与最终定型时均先用 `StringUtil.isGdLongMinUnary(...)` 检查一元 `-` 是否直接消费精确幅值 $2^{63}$ 的整数字面量，例如 `-9223372036854775808`、`-0x8000000000000000`。匹配时先按 AST identity 认领幅值，再为**幅值节点和有符号一元根**都发布 `RESOLVED(int)`。幅值的类型事实只服务这个操作数，不代表该正整数能独立成值；CFG 只为有符号根发出 `IntConstantItem(Long.MIN_VALUE)` 并保留调用方首选的结果 ID，不物化幅值，也不发运行期取负（见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §4）。
+
+没有被该一元 `-` 直接消费的超界幅值（包括裸整数、一元 `+`、链头和实参）仍为 `FAILED`，没有可用类型。`sema.expression_resolution` 锚定数字 token，不含运算符或外层表达式；该失败用数字节点本身登记 `primaryAnchor`，没有 parser recovery。
 
 ---
 
@@ -273,11 +277,11 @@ binary metadata 路由当前统一按 raw builtin 名称参与匹配：
 
 `not in` 按源码层复合规则 `not (lhs in rhs)` 落地，本节为其长期事实源。
 
-Godot 对齐语义依据（`godotengine/godot` `modules/gdscript` 与 tree-sitter-gdscript）：
+Godot 对齐语义与当前 parser 形状：
 
 - Godot tokenizer 没有 `NOT_IN` token；parser 先构造普通 `in` 二元节点，再用 `UnaryOpNode(OP_LOGIC_NOT)` 包裹；`Variant::Operator` 与 VM 层只有 `OP_IN`，没有 `OP_NOT_IN`
 - `OP_IN` evaluator 返回类型恒为 `bool`；`Variant`/dynamic 操作数保持 runtime-open（不在编译期判非法，运行时非法配对报错），不改变结果类型；错误消息锚定内层 `in` 配对
-- tree-sitter-gdscript 把 `not in` 作为单个 binary operator，AST operator 字段保留源码字面量 `"not in"`，因此 gdparser 产出的 `BinaryExpression("not in", left, right)` 无需 parser 改动
+- gdparser 0.7.2 的纯 Java parser 识别 `not` 与 `in` 并在 AST 发布规范化的 `BinaryExpression("not in", left, right)`；两词之间的源码空白不进入 operator。GDCC 直接消费该形状，不依赖旧 tree-sitter 轨道。
 
 规则要点：
 
@@ -355,6 +359,7 @@ body expression resolver 当前需要继续保持：
 - 区分 root-owned 非成功结果与 upstream 传播结果
 - 只为 root-owned `FAILED` / `UNSUPPORTED` 补 expr-owned diagnostic
 - 对 propagated 结果复用 upstream owner
+- 当实际选中的失败依赖带有 §3.4 的数字来源时，外层结果继续保持 `FAILED`，沿用同一数字节点而不再重报。调用、下标、链步骤、赋值等只能继承它们实际选中的失败依赖，不能借用另一实参、索引或独立右值的失败来源；其他独立错误仍照常发布。
 
 ### 5.2 `FrontendTypeCheckAnalyzer`
 
@@ -390,6 +395,7 @@ compile gate 当前只把以下状态视为 blocker：
 - `not in` 经 §4.4 复合规则发布 `RESOLVED(bool)`（非法配对为 `FAILED`），同样不再命中 generic compile blocker
 - 字符串格式化 `%` 不进入 compile-gate 特判：支持面组合发布 `RESOLVED(String)` 不命中 blocker；fail-closed 组合（如 `String % null`）由 upstream `sema.expression_resolution` 阻断且不补 `sema.compile_check`
 - `ConditionalExpression` 已不再依赖显式 compile-only block：与 unary/binary 一样只依赖 published fact 是否 lowering-ready（见 `frontend_conditional_expression_implementation.md`）
+- 对已发布 `primaryAnchor` 的失败，compile gate 仅在符合 [诊断归属](frontend_compile_check_analyzer_implementation.md) §5.2 的覆盖条件时抑制替代锚点的 blocker；数字 token 的源错误仍阻止 lowering。
 
 ---
 
@@ -414,9 +420,10 @@ compile gate 当前只把以下状态视为 blocker：
   - object identity equality 正反例（同类、继承相关、继承无关、GDCC/engine 混合、ordering 拒绝、Variant/DYNAMIC 保持 runtime-open）
   - `not in` 复合规则正反例（typed / dynamic / Variant 恒 `RESOLVED(bool)`，非法配对 `FAILED` 且消息锚定 `'in'`）
   - 字符串格式化 `%`（§4.7）：metadata 抽样矩阵（含容器归一化与精确名 `Object`）恒 `RESOLVED(String)`；runtime-open 右操作数 `RESOLVED(String)`；具名 object 子类 / `null`（`Nil`）/ `int % String` fail-closed 且文案不变；左 runtime-open 与 `StringName` 左操作数保持 `DYNAMIC(Variant)`
-- `FrontendBodyOwnerProcedures` / body expression resolver 路径
+- `FrontendBodyOwnerProceduresExprTypeTest` / body expression resolver 路径
   - unary / binary 结果发布
   - root-owned 与 upstream-propagated 区分
+  - `minimumSignedIntegerPublishesDirectOperandAndConstFactsInBothModes`：一元根与认领幅值均定型；`integerOverflowFailuresKeepOnlyTheirLiteralAnchorsInBothModes` 和 `overflowingChainReceiversKeepTheLiteralAsTheOnlyOwnerInBothModes`：未认领幅值失败、选中依赖保留同一数字锚点，独立错误不吞
   - 字符串格式化恢复路径：script class 右操作数恰好一条 `sema.expression_resolution`，坏 subtree FAILED，同 module 前后合法格式化表达式仍 `RESOLVED(String)`
 - `FrontendTypeCheckAnalyzerTest`
   - unary / binary 稳定结果进入 condition / initializer / return 消费面
@@ -432,6 +439,7 @@ compile gate 当前只把以下状态视为 blocker：
   - object/nil equality 继续进入 ordinary `BinaryOpInsn` lowering 路由
   - object identity equality 进入 ordinary `BinaryOpInsn`，结果 `bool`，不经 `Pack/UnpackVariantInsn`
   - `not in` 复合 lowering：`BinaryOpInsn(IN, 固定 bool 中间槽) -> UnaryOpInsn(NOT)`，覆盖 typed / dynamic 操作数与 condition 语境分支极性
+  - `runLowersSourceMinimumIntegerLocalAndReturnAsDirectSignedLiterals`：本地初始化与返回直接发 `LiteralIntInsn(Long.MIN_VALUE)`，不物化幅值、不发取负指令
   - 字符串格式化：字面量左 / 数组字面量右 lowering 为 `BinaryOpInsn(MODULE)`（String/Array slot 类型锚定，数组先 `construct_container_literal`）；`%=` lowering 为 `BinaryOpInsn(MODULE)` + 本地 store
 - `FrontendAssignmentSemanticSupportTest`
   - `%=` 字符串格式化（`String %= Array`）与数值取模（`int %= int`）均 RESOLVED 且 writeback 边界通过

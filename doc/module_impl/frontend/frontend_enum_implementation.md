@@ -65,7 +65,7 @@
 EnumDeclaration（类体，含 inner class 体）
   └─ skeleton 枚举预 pass（FrontendClassSkeletonBuilder + FrontendEnumConstantEvaluator）
        ├─ 冲突校验 → 求值成员常量表达式（受限子集，见 §4.4）
-       ├─ 全部成功才落地事实；失败发 sema.class_skeleton + skippedSubtreeRoots，不留半成品
+       ├─ 全部成功才落地事实；损坏或校验失败按 §4.6 诊断并标记 skipped，不留半成品
        └─ 落地物：ClassDef 常量表条目 + declared-type scaffold 上的 GDCC_ENUM type-meta
             └─ scope phase
                  ├─ ClassScope 索引常量 → value 命名空间 ScopeValueKind.CONSTANT
@@ -157,12 +157,13 @@ EnumDeclaration（类体，含 inner class 体）
 | 嵌套类限定符 | `Outer.Inner.State.IDLE`：`.Inner` 在 GDCC static-load 路线中无 inner-class 成员分支，维持 UNSUPPORTED 延后 |
 | 类型标注的继承可见 | 子类内 `var x: ParentEnum`：type-meta 查找纯词法不沿继承 walk，回退 Variant + `sema.type_resolution` warning；与 inner class 类型现状一致 |
 | inner class 内的枚举 Dictionary 操作 | inner class 内仅 `State.IDLE` 可用；裸 `State` 值、`State.keys()`、`State["IDLE"]` 按既有值隔离/type-meta 合同拒绝（见 §4.6），**不**为枚举放开 inner-class 值隔离 |
-| 成员值引用命名枚举成员 | `enum {A = State.IDLE}`：求值器子集不含 attribute 表达式，`sema.class_skeleton` error |
-| 成员值引用 class `const` | `enum {A = FOO}`（`const FOO = 5`）：class `const` 整体延后，求值器查不到即发 `sema.class_skeleton` error |
-| 成员值引用父类枚举常量 | `class Child extends Parent:` 内 `enum {NEXT = BASE + 1}`：skeleton 按源码序而非继承序填充类，求值器看不到父类常量表；发 `sema.class_skeleton` error（继承序求值属独立工作） |
-| 成员值为非 int / 非受支持形态 | 浮点、字符串、bool、调用、三元、`**`、attribute、subscript 等：`sema.class_skeleton` error + 跳过该枚举 |
+| 成员值引用命名枚举成员 | `enum {A = State.IDLE}`：求值器子集不含 attribute 表达式，`sema.enum_declaration` error |
+| 成员值引用 class `const` | `enum {A = FOO}`（`const FOO = 5`）：class `const` 整体延后，求值器查不到即发 `sema.enum_declaration` error |
+| 成员值引用父类枚举常量 | `class Child extends Parent:` 内 `enum {NEXT = BASE + 1}`：skeleton 按源码序而非继承序填充类，求值器看不到父类常量表；发 `sema.enum_declaration` error（继承序求值属独立工作） |
+| 成员值为非 int / 非受支持形态 | 浮点、字符串、bool、调用、三元、`**`、attribute、subscript 等：parser 保留合法语法的表达式，skeleton 发 `sema.enum_declaration` error + 跳过该枚举 |
 | 匿名/命名枚举成员的重复值 | `enum {A = 1, B = 1}`：**允许**（对齐 Godot），非边界 |
-| 空枚举 `enum State {}` | gdparser 0.6.0 起由 parser 报 `parse.lowering` error（`Missing enumerator`/`Missing identifier`，仍保留 phantom 空名成员 AST）；skeleton 经 `hasParserDiagnosticInside` 跳过该枚举，不重复发 sema 诊断（Godot 要求至少一个成员） |
+| 空枚举 `enum State {}` | gdparser 0.7.2 保留零成员的 `EnumDeclaration`；skeleton 发 `sema.enum_declaration`（`must declare at least one member`）并跳过 |
+| 损坏枚举（如成员初值缺失） | owner/facet recovery 使声明在求值前被跳过；优先沿用有效的原始 parser ERROR 或 claim，未覆盖时发 `sema.enum_declaration`（`is damaged and will be skipped`）。恢复丢弃的初值不是自动递增 |
 | 枚举 Dictionary 的运行时只读性 | Godot 对枚举字典 `make_read_only()` 且共享单例；当前每次求值（裸 `State` 或 `Other.State`）物化新 Dictionary，`State["X"] = 1` 不做写保护（Godot 为运行时错误）；见 §8 |
 
 ### 4.3 数据模型（`gd.script.gdcc.scope` 包）
@@ -216,7 +217,7 @@ public record GdScriptClassConstant(
 | `UnaryExpression` | `-` / `+` / `~` 作用于 int |
 | `BinaryExpression` | `+ - * / % << >> & \| ^` 作用于 int；`/`、`%` 遇除数 0 报错 |
 | `IdentifierExpression` | 依次查：同枚举前序成员 → 同类已收集常量（int 才可用）→ 祖先枚举名 blocker（见下）→ `ClassRegistry.findGlobalEnumValueByBareName` / 全局 int 常量；命中 GDScript 语言常量（PI 等 float）报「enum 值必须是 int」 |
-| 其他 | 报错（`sema.class_skeleton`，锚定成员节点），整枚枚举跳过 |
+| 其他 | 报错（`sema.enum_declaration`，锚定成员节点），整枚枚举跳过 |
 
 - 自动递增：未赋值成员 = 前成员 + 1（首成员 0），按 `long` 语义。
 - 算术遵循 Java `long` 语义（与 Godot int64 一致）：`+`/`-`/`*` 溢出回绕，`/` 向零截断，
@@ -227,7 +228,7 @@ public record GdScriptClassConstant(
   直接落到全局 fallback 会静默求出错误的值。因此求值器在全局 fallback 之前先查
   「祖先枚举名集合」：预 pass 启动时对本类的 GDCC 祖先类（经 header discovery 的类图与
   sourceClassRelations 拿 AST，不要求祖先已完成求值）做一次纯结构扫描，收集其枚举声明的
-  组名与匿名成员名；identifier 命中该集合即报 `sema.class_skeleton` error
+  组名与匿名成员名；identifier 命中该集合即报 `sema.enum_declaration` error
   （「暂不支持引用继承的枚举常量」），不落到全局查找。引擎祖先不收集（其常量本就不可裸访问）。
 
 ### 4.5 命名空间注册矩阵
@@ -256,11 +257,12 @@ public record GdScriptClassConstant(
 
 ### 4.6 诊断 owner 与 category
 
-不新增 category。各 category 语义以 `diagnostic_manager.md` 为准：
+各 category 语义以 `diagnostic_manager.md` 为准：
 
 | category | owner | 场景 |
 |---|---|---|
-| `sema.class_skeleton` | skeleton（枚举预 pass） | 枚举成员重名、成员/组名与同类 property/signal/function/常量/inner class 冲突、值表达式不可求值或非 int、空枚举 |
+| `sema.class_skeleton` | skeleton（枚举预 pass） | 枚举成员重名、成员/组名与同类 property/signal/function/常量/inner class 冲突 |
+| `sema.enum_declaration` | skeleton（枚举预 pass） | 空枚举、值表达式不可求值或非 int、没有活跃诊断覆盖的损坏枚举 recovery |
 | `sema.unsupported_binding_subtree` | top binding（`runUnsupported` 的 `EnumDeclaration` 分支） | 函数体内 `enum` 语句 |
 | `sema.member_resolution` | chain binding（既有 FAILED member trace 路径） | `State.MISSING`：枚举分支只拦截已存在成员，miss fall through 到既有 Dictionary/builtin miss 路径；跨类 `Other.State.MISSING` 同路径（组延续拦截不命中 → Dictionary miss） |
 | `sema.unsupported_chain_route` | chain binding（既有 UNSUPPORTED route 路径） | 跨类 `Other.FOO` / `Other.MISSING`：class `const` 与未声明名的 GDCC static-load 延后边界（枚举常量/枚举组不在本类目） |
@@ -269,9 +271,9 @@ public record GdScriptClassConstant(
 
 恢复合同按枚举位置区分两类：
 
-- **类体（含 inner class 体）内的非法枚举**：skeleton 枚举预 pass 发诊断 +
-  记入 `skippedSubtreeRoots()`（scope phase 消费该 side table），同类其他成员与同 module
-  其他类不受影响。
+- **类体（含 inner class 体）内的非法枚举**：skeleton 枚举预 pass 沿用已有覆盖诊断或发出新诊断，再
+  记入 `skippedSubtreeRoots()`（scope phase 消费该 side table）。失败枚举不发布常量行或 type-meta，
+  同类其他成员与同 module 其他类不受影响。
 - **函数体内的枚举**：body 阶段 `runUnsupported` 发诊断后由 statement resolver 结构性停止
   下钻（不为该子树发布任何 fact），**不写 `skippedSubtreeRoots()`**——该 side table 是
   skeleton→scope 的阶段间协议，body 阶段晚于 scope phase，写入无消费者。兄弟 statement
@@ -376,8 +378,8 @@ func f():
    行为锚点：`State["X"] = 1` 不产生编译期写保护诊断，维持普通 subscript 写入语义。
 4. **声明顺序**：枚举值只允许引用同枚举前序成员与同类已收集（源码序更早）常量；
    Godot 对类级声明为两阶段、允许前向引用，当前按源码序求值是有意收窄，诊断信息需明确。
-5. **parser 依赖**：`EnumDeclaration`/`EnumMember` 形态由外部 `gdparser:0.5.5` 决定；
-   空枚举、trailing comma、成员值缺失等边界形态由解析测试锁定 AST 产物后再定诊断行为。
+5. **parser 依赖**：`EnumDeclaration`/`EnumMember` 及其 recovery 由外部 `gdparser:0.7.2` 提供；
+   skeleton 区分空枚举、损坏的成员初值与语法合法但不能求成 int 的成员值（见 §4.2/§4.6）。
 6. **半成品事实防范**：枚举预 pass「单枚全部成功才落地」。type-meta 已注册而求值失败的
    场景不存在——失败枚举既不落常量行也不落 type-meta，下游 phase 永不观察到半求值枚举。
 7. **bare TYPE_META misuse 诊断 owner 的既有偏差**：`frontend_rules.md` 冻结「top binding 发

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 import dev.superice.gdparser.frontend.ast.*;
+import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.*;
 import gd.script.gdcc.frontend.parse.*;
 import gd.script.gdcc.frontend.sema.*;
@@ -3352,6 +3353,174 @@ class FrontendCompileCheckAnalyzerTest {
         );
     }
 
+    @Test
+    void analyzeForCompileKeepsMissingAttributeFailureAtTheTerminalStep() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "compile_missing_attribute.gd"), """
+                func probe():
+                    var value: Vector2 = Vector2.ZERO
+                    return value.
+                """, parserDiagnostics);
+        var returned = findNode(unit.ast(), ReturnStatement.class, _ -> true);
+        var attribute = assertInstanceOf(AttributeExpression.class, returned.value());
+        var step = assertInstanceOf(MissingAttributeStep.class, attribute.steps().getLast());
+        var original = assertSingleParserRecovery(
+                unit, parserDiagnostics, returned, "return.value", DiagnosticCodes.ATTRIBUTE_MISSING_NAME, "."
+        );
+        assertEquals(step.range().startByte(), original.range().endByte());
+        var recovery = unit.parseRecoveries().getFirst();
+        for (var manager : List.of(parserDiagnostics, new DiagnosticManager())) {
+            var data = analyzeForCompile(unit, manager);
+            var expected = manager == parserDiagnostics ? original : FrontendDiagnostic.error(
+                    "sema.member_resolution", "Attribute chain ends with a missing member name already reported by the parser",
+                    original.sourcePath(), original.range()
+            );
+            assertEquals(List.of(expected), data.diagnostics().asList());
+            assertEquals(expected, data.claimedParseRecoveries().get(recovery));
+            assertFalse(data.skippedSubtreeRoots().containsKey(returned));
+            assertEquals(GdFloatVectorType.VECTOR2, data.expressionTypes().get(attribute.base()).publishedType());
+            for (var failed : List.of(attribute, step)) {
+                assertEquals(FrontendExpressionTypeStatus.FAILED, data.expressionTypes().get(failed).status());
+                var origin = data.propagatedFailureOrigins().get(failed);
+                assertSame(step, origin.primaryAnchor());
+                assertSame(recovery, origin.originRecovery());
+            }
+        }
+    }
+
+    @Test
+    void analyzeForCompilePrunesRecoveredCastInitializerButKeepsFollowingLocal() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "compile_recovered_cast.gd"), """
+                func probe(value):
+                    var x := value as + 1
+                    var after := 1
+                    return after
+                """, parserDiagnostics);
+        var function = findFunction(unit.ast().statements(), "probe");
+        var declaration = findVariable(function.body().statements(), "x");
+        var binary = assertInstanceOf(BinaryExpression.class, declaration.value());
+        var recovered = assertInstanceOf(RecoveredInfixExpression.class, binary.left());
+        assertEquals("as", recovered.operator());
+        var original = assertSingleParserRecovery(
+                unit, parserDiagnostics, declaration, "variable.initializer", DiagnosticCodes.MISSING_TYPE_CAST, "as"
+        );
+        var data = analyzeForCompile(unit, new DiagnosticManager());
+        assertEquals(List.of(original), data.diagnostics().asList());
+        assertTrue(data.skippedSubtreeRoots().containsKey(declaration));
+        assertFalse(data.scopesByAst().containsKey(declaration));
+        for (var expression : List.of(binary, recovered, recovered.operand(), binary.right())) {
+            assertFalse(data.expressionTypes().containsKey(expression));
+        }
+        assertFollowingLocalIsUsable(data, function);
+    }
+
+    @Test
+    void analyzeForCompilePrunesForWithoutIteratorButKeepsFollowingLocal() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "compile_missing_iterator.gd"), """
+                func probe(arr: Array[int]):
+                    for in arr:
+                        pass
+                    var after := 1
+                    return after
+                """, parserDiagnostics);
+        var function = findFunction(unit.ast().statements(), "probe");
+        var loop = assertInstanceOf(ForStatement.class, function.body().statements().getFirst());
+        var original = assertSingleParserRecovery(
+                unit, parserDiagnostics, loop, "for.iterator", DiagnosticCodes.FOR_MISSING_ITERATOR, "for"
+        );
+        var data = analyzeForCompile(unit, new DiagnosticManager());
+        assertEquals(List.of(original), data.diagnostics().asList());
+        assertTrue(data.skippedSubtreeRoots().containsKey(loop));
+        assertFalse(data.scopesByAst().containsKey(loop.body()));
+        assertFalse(data.expressionTypes().containsKey(loop.iterable()));
+        assertFollowingLocalIsUsable(data, function);
+    }
+
+    @Test
+    void analyzeForCompileAcceptsExplicitlyContinuedInferredLocalTypeMarker() throws Exception {
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "compile_continued_inferred_type.gd"),
+                "func probe():\n    var x : \\\n = 1\n    var after = x\n", parserDiagnostics);
+        assertTrue(parserDiagnostics.isEmpty(), parserDiagnostics.snapshot()::toString);
+        assertTrue(unit.parseRecoveries().isEmpty());
+        var function = findFunction(unit.ast().statements(), "probe");
+        var declaration = findVariable(function.body().statements(), "x");
+        assertNotNull(declaration.type());
+        assertEquals(": \\\n =", declaration.type().sourceText());
+
+        var data = analyzeForCompile(unit, new DiagnosticManager());
+        assertTrue(data.diagnostics().asList().isEmpty(), data.diagnostics()::toString);
+        assertFalse(data.skippedSubtreeRoots().containsKey(declaration));
+        var read = findIdentifier(function, "after", "x");
+        var binding = data.symbolBindings().get(read);
+        assertEquals(FrontendBindingKind.LOCAL_VAR, binding.kind());
+        assertSame(declaration, binding.declarationSite());
+        assertEquals(GdIntType.INT, data.expressionTypes().get(read).publishedType());
+    }
+
+    @Test
+    void analyzeForCompileSeparatesLiteralOverflowFromRejectedLocalConstant() throws Exception {
+        var overflow = analyzeForCompile("compile_const_overflow.gd", """
+                func probe():
+                    const BAD = +9223372036854775808
+                    return 0
+                """);
+        var overflowDeclaration = findNode(overflow.unit().ast(), VariableDeclaration.class, _ -> true);
+        var unary = assertInstanceOf(UnaryExpression.class, overflowDeclaration.value());
+        var literal = assertInstanceOf(LiteralExpression.class, unary.operand());
+        assertEquals("9223372036854775808", literal.sourceText());
+        assertEquals(List.of(FrontendDiagnostic.error(
+                "sema.expression_resolution", "Integer literal '9223372036854775808' is malformed or overflows 64-bit signed int",
+                FrontendDiagnostic.sourcePathText(overflow.unit().path()), FrontendRange.fromAstRange(literal.range())
+        )), overflow.diagnostics().asList());
+
+        var unsupported = analyzeForCompile("compile_const_array.gd", """
+                func probe():
+                    const BAD = [1]
+                    return 0
+                """);
+        var arrayDeclaration = findNode(unsupported.unit().ast(), VariableDeclaration.class, _ -> true);
+        var array = assertInstanceOf(ArrayExpression.class, arrayDeclaration.value());
+        var sourcePath = FrontendDiagnostic.sourcePathText(unsupported.unit().path());
+        var reason = "expression of kind 'ArrayExpression' is not a supported constant expression";
+        assertEquals(List.of(
+                FrontendDiagnostic.error("sema.constant_resolution", "Constant 'BAD' failed to evaluate: " + reason,
+                        sourcePath, FrontendRange.fromAstRange(array.range())),
+                FrontendDiagnostic.error("sema.compile_check",
+                        "Local constant 'BAD' is missing a resolved constant fact in compile mode: " + reason,
+                        sourcePath, FrontendRange.fromAstRange(arrayDeclaration.range()))
+        ), unsupported.diagnostics().asList());
+    }
+
+    private static FrontendDiagnostic assertSingleParserRecovery(
+            FrontendSourceUnit unit, DiagnosticManager manager, Node owner, String facet, String code, String anchor
+    ) {
+        var diagnostics = manager.snapshot().asList();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        assertEquals(1, unit.parseRecoveries().size());
+        var original = diagnostics.getFirst();
+        var recovery = unit.parseRecoveries().getFirst();
+        var range = original.range();
+        assertEquals(code, original.category());
+        assertEquals(FrontendDiagnosticSeverity.ERROR, original.severity());
+        assertEquals(FrontendDiagnostic.sourcePathText(unit.path()), original.sourcePath());
+        assertEquals(anchor, unit.source().substring(range.startByte(), range.endByte()));
+        assertSame(owner, recovery.owner());
+        assertEquals(facet, recovery.facet());
+        assertEquals(range, recovery.range());
+        return original;
+    }
+
+    private static void assertFollowingLocalIsUsable(FrontendAnalysisData data, FunctionDeclaration function) {
+        var after = findVariable(function.body().statements(), "after");
+        var returned = assertInstanceOf(ReturnStatement.class, function.body().statements().getLast());
+        assertFalse(data.skippedSubtreeRoots().containsKey(after));
+        assertSame(after, data.symbolBindings().get(returned.value()).declarationSite());
+        assertEquals(GdIntType.INT, data.expressionTypes().get(returned.value()).publishedType());
+    }
+
     private static @NotNull AnalyzedScript analyzeShared(
             @NotNull String fileName,
             @NotNull String source
@@ -3396,12 +3565,20 @@ class FrontendCompileCheckAnalyzerTest {
         assertTrue(parseDiagnostics.isEmpty(), () -> "Unexpected parse diagnostics: " + parseDiagnostics.snapshot());
 
         var diagnosticManager = new DiagnosticManager();
-        var analysisData = new FrontendSemanticAnalyzer().analyzeForCompile(
-                new FrontendModule("test_module", List.of(unit), topLevelCanonicalNameMap),
-                new ClassRegistry(ExtensionApiLoader.loadDefault()),
-                diagnosticManager
+        var module = new FrontendModule("test_module", List.of(unit), topLevelCanonicalNameMap);
+        return new AnalyzedScript(unit, analyzeForCompile(module, diagnosticManager).diagnostics(), diagnosticManager);
+    }
+
+    private static FrontendAnalysisData analyzeForCompile(FrontendSourceUnit unit, DiagnosticManager diagnosticManager)
+            throws Exception {
+        return analyzeForCompile(FrontendModule.singleUnit("test_module", unit), diagnosticManager);
+    }
+
+    private static FrontendAnalysisData analyzeForCompile(FrontendModule module, DiagnosticManager diagnosticManager)
+            throws Exception {
+        return new FrontendSemanticAnalyzer().analyzeForCompile(
+                module, new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnosticManager
         );
-        return new AnalyzedScript(unit, analysisData.diagnostics(), diagnosticManager);
     }
 
     private static @NotNull PreparedCompileCheckInput prepareCompileCheckInput(

@@ -32,6 +32,8 @@ class FrontendBodyOwnerProceduresExprTypeTest {
                         pass
 
                     func probe() -> void:
+                        var bare = 9223372036854775808
+                        var signed = +9223372036854775808
                         self.take(+9223372036854775808)
                         take(+9223372036854775808)
                         (9223372036854775808).member = 1
@@ -44,18 +46,10 @@ class FrontendBodyOwnerProceduresExprTypeTest {
             var data = analyzed.analysisData();
             var literalAnchors = findNodes(probe, LiteralExpression.class,
                     literal -> literal.sourceText().equals("9223372036854775808"));
-            assertEquals(7, literalAnchors.size());
-            var errors = data.diagnostics().asList().stream()
-                    .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
-                    .toList();
-            assertEquals(literalAnchors.size(), errors.size(), errors::toString);
+            assertEquals(9, literalAnchors.size());
+            assertOnlyExpressionErrors(data, literalAnchors);
             for (var anchor : literalAnchors) {
-                var exactRange = FrontendRange.fromAstRange(anchor.range());
-                assertEquals(1, errors.stream().filter(diagnostic ->
-                        diagnostic.category().equals("sema.expression_resolution")
-                                && exactRange.equals(diagnostic.range())).count(), errors::toString);
-                assertEquals(FrontendExpressionTypeStatus.FAILED, data.expressionTypes().get(anchor).status());
-                assertSame(anchor, data.propagatedFailureOrigins().get(anchor).primaryAnchor());
+                assertFailedFrom(data, anchor, anchor);
             }
             for (var statement : probe.body().statements()) {
                 var root = statement instanceof ExpressionStatement expressionStatement
@@ -63,9 +57,102 @@ class FrontendBodyOwnerProceduresExprTypeTest {
                         : assertInstanceOf(VariableDeclaration.class, statement).value();
                 var anchor = findNode(root, LiteralExpression.class,
                         literal -> literal.sourceText().equals("9223372036854775808"));
-                assertEquals(FrontendExpressionTypeStatus.FAILED, data.expressionTypes().get(root).status());
-                assertSame(anchor, data.propagatedFailureOrigins().get(root).primaryAnchor());
+                assertFailedFrom(data, anchor, root);
             }
+            var step = findNode(probe, AttributeCallStep.class, call -> call.name().equals("take"));
+            var argument = assertInstanceOf(UnaryExpression.class, step.arguments().getFirst());
+            assertFailedFrom(data, argument.operand(), step);
+            var call = data.resolvedCalls().get(step);
+            assertEquals(FrontendCallResolutionStatus.FAILED, call.status());
+            assertEquals(FrontendCallResolutionKind.INSTANCE_METHOD, call.callKind());
+
+            var indexWrite = findNode(probe, AssignmentExpression.class, assignment ->
+                    assignment.left() instanceof SubscriptExpression left
+                            && left.arguments().getFirst() instanceof UnaryExpression);
+            var left = assertInstanceOf(SubscriptExpression.class, indexWrite.left());
+            var index = assertInstanceOf(UnaryExpression.class, left.arguments().getFirst());
+            assertNull(data.expressionTypes().get(left), "A subscript write target is not typed as a read");
+            assertSame(index.operand(), data.propagatedFailureOrigins().get(left).primaryAnchor());
+        }
+    }
+
+    @Test
+    void overflowingChainReceiversKeepTheLiteralAsTheOnlyOwnerInBothModes() throws Exception {
+        var fileName = "overflow_chain_receivers.gd";
+        var sourcePath = FrontendDiagnostic.sourcePathText(Path.of("tmp", fileName));
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture(fileName, """
+                    extends Node
+                    func probe():
+                        var bare = (9223372036854775808).foo
+                        var signed = (+9223372036854775808).foo
+                        var chained = (0x8000000000000000).missing_method().tail
+                        (9223372036854775808).foo = missing_identifier
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            var probe = findFunction(analyzed.ast(), "probe");
+            var statements = probe.body().statements();
+            var bare = assertInstanceOf(AttributeExpression.class, findVariable(statements, "bare").value());
+            var signed = assertInstanceOf(AttributeExpression.class, findVariable(statements, "signed").value());
+            var chained = assertInstanceOf(AttributeExpression.class, findVariable(statements, "chained").value());
+            var assignment = findNode(probe, AssignmentExpression.class, _ -> true);
+            var target = assertInstanceOf(AttributeExpression.class, assignment.left());
+            var signedBase = assertInstanceOf(UnaryExpression.class, signed.base());
+            var anchors = List.of(
+                    assertInstanceOf(LiteralExpression.class, bare.base()),
+                    assertInstanceOf(LiteralExpression.class, signedBase.operand()),
+                    assertInstanceOf(LiteralExpression.class, chained.base()),
+                    assertInstanceOf(LiteralExpression.class, target.base())
+            );
+            var reads = List.of(bare, signed, chained);
+            for (var i = 0; i < reads.size(); i++) {
+                var read = reads.get(i);
+                var anchor = anchors.get(i);
+                assertFailedFrom(data, anchor, read, read.base());
+                for (var step : read.steps()) {
+                    assertFailedFrom(data, anchor, step);
+                }
+            }
+            assertInstanceOf(AttributeCallStep.class, chained.steps().getFirst());
+            assertInstanceOf(AttributePropertyStep.class, chained.steps().getLast());
+            assertFailedFrom(data, anchors.getLast(), assignment, target.steps().getFirst());
+
+            var control = analyzeIntegerFixture(fileName, """
+                    extends Node
+                    func probe():
+                        var target: int = 0
+                        target = missing_identifier
+                    """, compileMode);
+            var controlAssignment = findNode(control.ast(), AssignmentExpression.class, _ -> true);
+            var controlMissing = assertInstanceOf(IdentifierExpression.class, controlAssignment.right());
+            var controlRange = FrontendRange.fromAstRange(controlMissing.range());
+            // Only the RHS token diagnostics are independent of the assignment target.
+            var controlRhsErrors = errorDiagnostics(control.analysisData()).stream()
+                    .filter(error -> controlRange.equals(error.range()))
+                    .toList();
+            assertEquals(2, controlRhsErrors.size(), controlRhsErrors::toString);
+            assertEquals(Set.of(
+                    FrontendDiagnostic.error("sema.binding",
+                            "Unable to resolve value binding 'missing_identifier'", sourcePath, controlRange),
+                    FrontendDiagnostic.error("sema.expression_resolution",
+                            "Identifier 'missing_identifier' does not resolve to a typed value", sourcePath, controlRange)
+            ), Set.copyOf(controlRhsErrors));
+
+            var missing = assertInstanceOf(IdentifierExpression.class, assignment.right());
+            var missingRange = FrontendRange.fromAstRange(missing.range());
+            var expectedErrors = new HashSet<FrontendDiagnostic>();
+            for (var anchor : anchors) {
+                assertTrue(expectedErrors.add(FrontendDiagnostic.error("sema.expression_resolution",
+                        "Integer literal '" + anchor.sourceText() + "' is malformed or overflows 64-bit signed int",
+                        sourcePath, FrontendRange.fromAstRange(anchor.range()))));
+            }
+            for (var error : controlRhsErrors) {
+                expectedErrors.add(new FrontendDiagnostic(
+                        error.severity(), error.category(), error.message(), error.sourcePath(), missingRange));
+            }
+            var errors = errorDiagnostics(data);
+            assertEquals(anchors.size() + controlRhsErrors.size(), errors.size(), errors::toString);
+            assertEquals(expectedErrors, Set.copyOf(errors));
         }
     }
 
@@ -82,6 +169,9 @@ class FrontendBodyOwnerProceduresExprTypeTest {
                         const MINIMUM = -9223372036854775808
                         self.take(-0x8000000000000000)
                         self.take(MINIMUM)
+
+                    func minimum() -> int:
+                        return (-9223372036854775808)
                     """, compileMode);
             var data = analyzed.analysisData();
             assertFalse(data.diagnostics().hasErrors(), data.diagnostics().asList()::toString);
@@ -102,35 +192,189 @@ class FrontendBodyOwnerProceduresExprTypeTest {
             for (var step : takeSteps) {
                 assertEquals(FrontendCallResolutionStatus.RESOLVED, data.resolvedCalls().get(step).status());
             }
+            var returned = findNode(findFunction(analyzed.ast(), "minimum"), ReturnStatement.class, _ -> true);
+            var unary = assertInstanceOf(UnaryExpression.class, returned.value());
+            assertEquals(FrontendExpressionType.resolved(GdIntType.INT), data.expressionTypes().get(unary));
+            assertEquals(FrontendExpressionType.resolved(GdIntType.INT), data.expressionTypes().get(unary.operand()));
+        }
+    }
+
+    @Test
+    void minimumSignedIntegerReceiverKeepsTheIndependentMissingMemberErrorInBothModes() throws Exception {
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("minimum_literal_receiver.gd", """
+                    extends Node
+                    func probe():
+                        var value = (-9223372036854775808).missing_member
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            var chain = findNode(analyzed.ast(), AttributeExpression.class, _ -> true);
+            var unary = assertInstanceOf(UnaryExpression.class, chain.base());
+            var step = assertInstanceOf(AttributePropertyStep.class, chain.steps().getFirst());
+            assertEquals(FrontendExpressionType.resolved(GdIntType.INT), data.expressionTypes().get(unary));
+            assertEquals(FrontendExpressionType.resolved(GdIntType.INT), data.expressionTypes().get(unary.operand()));
+            assertEquals(FrontendExpressionTypeStatus.FAILED, data.expressionTypes().get(chain).status());
+            assertNull(data.propagatedFailureOrigins().get(unary.operand()));
+            var errors = errorDiagnostics(data);
+            assertErrorAt(errors, "sema.member_resolution", step);
+            assertTrue(errors.stream().noneMatch(error -> error.message().contains("overflows")
+                    || FrontendRange.fromAstRange(unary.operand().range()).equals(error.range())), errors::toString);
+        }
+    }
+
+    @Test
+    void singleAndTripleQuotedPrefixedLiteralsHaveTheirDeclaredTypesInBothModes() throws Exception {
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("prefixed_literal_types.gd", """
+                    extends Node
+                    func probe():
+                        var single_name = &'name'
+                        var single_path = ^'Node/Child'
+                        var triple_name = &"\""b"\""
+                        var triple_path = ^"\""a"\""
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            assertFalse(data.diagnostics().hasErrors(), data.diagnostics().asList()::toString);
+            var literals = findNodes(findFunction(analyzed.ast(), "probe"), LiteralExpression.class, _ -> true);
+            assertEquals(List.of("&'name'", "^'Node/Child'", "&\"\"\"b\"\"\"", "^\"\"\"a\"\"\""),
+                    literals.stream().map(LiteralExpression::sourceText).toList());
+            var expected = List.of(GdStringNameType.STRING_NAME, GdNodePathType.NODE_PATH,
+                    GdStringNameType.STRING_NAME, GdNodePathType.NODE_PATH);
+            for (var i = 0; i < literals.size(); i++) {
+                assertEquals(FrontendExpressionType.resolved(expected.get(i)), data.expressionTypes().get(literals.get(i)));
+            }
         }
     }
 
     @Test
     void assignmentFailureSelectsLeftDependencyAndStillReportsTheRightFailure() throws Exception {
-        var analyzed = analyze("assignment_selected_operands.gd", """
-                extends Node
-                var items: Array[int] = [0]
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("assignment_selected_operands.gd", """
+                    extends Node
+                    func probe() -> void:
+                        var items: Array[int] = [0]
+                        var n: int = 0
+                        items[+9223372036854775808] = +9223372036854775808
+                        n = +9223372036854775808
+                    """, compileMode);
+            var assignments = findNodes(analyzed.ast(), AssignmentExpression.class, _ -> true);
+            assertEquals(2, assignments.size());
+            var both = assignments.getFirst();
+            var left = assertInstanceOf(SubscriptExpression.class, both.left());
+            var index = assertInstanceOf(UnaryExpression.class, left.arguments().getFirst());
+            var right = assertInstanceOf(UnaryExpression.class, both.right());
+            var rightOnly = assignments.getLast();
+            assertInstanceOf(IdentifierExpression.class, rightOnly.left());
+            var rightOnlyValue = assertInstanceOf(UnaryExpression.class, rightOnly.right());
+            assertNotSame(index.operand(), right.operand());
 
-                func probe() -> void:
-                    items[+9223372036854775808] = +99999999999999999999
-                """);
-        var assignment = findNode(analyzed.ast(), AssignmentExpression.class, _ -> true);
-        var left = assertInstanceOf(SubscriptExpression.class, assignment.left());
-        var leftIndex = assertInstanceOf(UnaryExpression.class, left.arguments().getFirst());
-        var right = assertInstanceOf(UnaryExpression.class, assignment.right());
-        var data = analyzed.analysisData();
-        assertNull(data.expressionTypes().get(left), "A subscript write target is not typed as a read");
-        assertSame(leftIndex.operand(), data.propagatedFailureOrigins().get(left).primaryAnchor());
-        assertSame(leftIndex.operand(), data.propagatedFailureOrigins().get(assignment).primaryAnchor());
-        assertSame(right.operand(), data.propagatedFailureOrigins().get(right).primaryAnchor());
-        var errors = data.diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
-                .toList();
-        assertEquals(2, errors.size(), errors::toString);
-        for (var operand : List.of(leftIndex.operand(), right.operand())) {
-            assertTrue(errors.stream().anyMatch(error ->
-                    error.category().equals("sema.expression_resolution")
-                            && FrontendRange.fromAstRange(operand.range()).equals(error.range())), errors::toString);
+            var data = analyzed.analysisData();
+            assertNull(data.expressionTypes().get(left), "A subscript write target is not typed as a read");
+            assertSame(index.operand(), data.propagatedFailureOrigins().get(left).primaryAnchor());
+            assertFailedFrom(data, index.operand(), both);
+            assertFailedFrom(data, right.operand(), right);
+            assertFailedFrom(data, rightOnlyValue.operand(), rightOnly, rightOnlyValue);
+            assertOnlyExpressionErrors(data, List.of(index.operand(), right.operand(), rightOnlyValue.operand()));
+        }
+    }
+
+    @Test
+    void frozenSubscriptWriteKeepsItsOwnErrorAndTheIndependentIndexErrorInBothModes() throws Exception {
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("frozen_subscript_target.gd", """
+                    extends Node
+                    func probe():
+                        const FROZEN = "immutable"
+                        FROZEN[+9223372036854775808] = "new"
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            var assignment = findNode(analyzed.ast(), AssignmentExpression.class, _ -> true);
+            var left = assertInstanceOf(SubscriptExpression.class, assignment.left());
+            var index = assertInstanceOf(UnaryExpression.class, left.arguments().getFirst());
+            var type = data.expressionTypes().get(assignment);
+            assertEquals(FrontendExpressionTypeStatus.FAILED, type.status());
+            assertEquals("Constant 'FROZEN' is frozen and cannot be assigned through a member or element write",
+                    type.detailReason());
+            assertNull(data.propagatedFailureOrigins().get(left));
+            assertNull(data.propagatedFailureOrigins().get(assignment));
+            assertFailedFrom(data, index.operand(), index);
+            assertOnlyExpressionErrors(data, List.of(assignment, index.operand()));
+        }
+    }
+
+    @Test
+    void nestedCallArgumentsAndPropertyIndexesKeepTheirSelectedOverflowInBothModes() throws Exception {
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("selected_chain_arguments.gd", """
+                    extends Node
+                    var items: Array[Vector2] = [Vector2.ZERO]
+
+                    func number(value: int) -> int:
+                        return value
+                    func take(_first: int, _second: int) -> Vector2:
+                        return Vector2.ZERO
+                    func probe():
+                        var called = self.take(self.number(+9223372036854775808), +9223372036854775809).x
+                        var indexed = self.items[self.number(+9223372036854775808)].x
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            var statements = findFunction(analyzed.ast(), "probe").body().statements();
+            var called = assertInstanceOf(AttributeExpression.class, findVariable(statements, "called").value());
+            var indexed = assertInstanceOf(AttributeExpression.class, findVariable(statements, "indexed").value());
+            var take = assertInstanceOf(AttributeCallStep.class, called.steps().getFirst());
+            var lookup = assertInstanceOf(AttributeSubscriptStep.class, indexed.steps().getFirst());
+            var second = assertInstanceOf(UnaryExpression.class, take.arguments().getLast());
+            assertFailedFrom(data, second.operand(), second);
+            var expectedAnchors = new ArrayList<Expression>();
+            expectedAnchors.add(second.operand());
+            for (var chain : List.of(called, indexed)) {
+                var firstStep = chain.steps().getFirst();
+                var arguments = firstStep instanceof AttributeCallStep call
+                        ? call.arguments() : assertInstanceOf(AttributeSubscriptStep.class, firstStep).arguments();
+                var nested = assertInstanceOf(AttributeExpression.class, arguments.getFirst());
+                var number = assertInstanceOf(AttributeCallStep.class, nested.steps().getFirst());
+                var unary = assertInstanceOf(UnaryExpression.class, number.arguments().getFirst());
+                var literal = assertInstanceOf(LiteralExpression.class, unary.operand());
+                var tail = assertInstanceOf(AttributePropertyStep.class, chain.steps().getLast());
+                assertFailedFrom(data, literal, unary, number, nested, firstStep, tail, chain);
+                var failedCall = data.resolvedCalls().get(number);
+                assertEquals(FrontendCallResolutionStatus.FAILED, failedCall.status());
+                assertEquals(FrontendCallResolutionKind.INSTANCE_METHOD, failedCall.callKind());
+                expectedAnchors.add(literal);
+            }
+            assertEquals("items", lookup.name());
+            assertEquals(FrontendCallResolutionStatus.FAILED, data.resolvedCalls().get(take).status());
+            assertEquals(FrontendCallResolutionKind.INSTANCE_METHOD, data.resolvedCalls().get(take).callKind());
+            assertOnlyExpressionErrors(data, expectedAnchors);
+        }
+    }
+
+    @Test
+    void memberCallDoesNotBorrowLaterOverflowWhenItsFirstFailureHasNoOriginInBothModes() throws Exception {
+        for (var compileMode : List.of(false, true)) {
+            var analyzed = analyzeIntegerFixture("unanchored_first_chain_argument.gd", """
+                    extends Node
+                    func take(_first: int, _second: int):
+                        pass
+                    func probe():
+                        self.take(1 + "x", +9223372036854775808)
+                    """, compileMode);
+            var data = analyzed.analysisData();
+            var chain = findNode(analyzed.ast(), AttributeExpression.class, _ -> true);
+            var call = assertInstanceOf(AttributeCallStep.class, chain.steps().getFirst());
+            var first = assertInstanceOf(BinaryExpression.class, call.arguments().getFirst());
+            var later = assertInstanceOf(UnaryExpression.class, call.arguments().getLast());
+            for (var node : List.of(first, call, chain)) {
+                assertEquals(FrontendExpressionTypeStatus.FAILED, data.expressionTypes().get(node).status());
+                assertNull(data.propagatedFailureOrigins().get(node));
+            }
+            assertEquals(FrontendCallResolutionStatus.FAILED, data.resolvedCalls().get(call).status());
+            assertEquals(FrontendCallResolutionKind.INSTANCE_METHOD, data.resolvedCalls().get(call).callKind());
+            assertFailedFrom(data, later.operand(), later);
+            var errors = errorDiagnostics(data);
+            assertErrorAt(errors, "sema.expression_resolution", first);
+            assertErrorAt(errors, "sema.expression_resolution", later.operand());
+            assertErrorAt(errors, "sema.call_resolution", call);
         }
     }
 
@@ -485,13 +729,38 @@ class FrontendBodyOwnerProceduresExprTypeTest {
     private static void assertOnlyExpressionErrors(
             @NotNull FrontendAnalysisData data, @NotNull List<? extends Expression> expectedAnchors
     ) {
-        var errors = data.diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
-                .toList();
+        var errors = errorDiagnostics(data);
         assertEquals(expectedAnchors.size(), errors.size(), errors::toString);
         for (var anchor : expectedAnchors) {
-            assertEquals(1, errors.stream().filter(error -> error.category().equals("sema.expression_resolution")
-                    && error.range().equals(FrontendRange.fromAstRange(anchor.range()))).count(), errors::toString);
+            assertErrorAt(errors, "sema.expression_resolution", anchor);
+        }
+    }
+
+    private static @NotNull List<FrontendDiagnostic> errorDiagnostics(@NotNull FrontendAnalysisData data) {
+        return data.diagnostics().asList().stream()
+                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                .toList();
+    }
+
+    private static void assertErrorAt(
+            @NotNull List<FrontendDiagnostic> errors, @NotNull String category, @NotNull Node anchor
+    ) {
+        var range = FrontendRange.fromAstRange(anchor.range());
+        assertEquals(1, errors.stream().filter(error -> error.category().equals(category)
+                && range.equals(error.range())).count(), errors::toString);
+    }
+
+    private static void assertFailedFrom(
+            @NotNull FrontendAnalysisData data, @NotNull Node anchor, @NotNull Node... dependents
+    ) {
+        for (var dependent : dependents) {
+            var type = data.expressionTypes().get(dependent);
+            assertNotNull(type, () -> "Missing expression type at " + dependent.range());
+            assertEquals(FrontendExpressionTypeStatus.FAILED, type.status());
+            var origin = data.propagatedFailureOrigins().get(dependent);
+            assertNotNull(origin, () -> "Missing propagated failure origin at " + dependent.range());
+            assertSame(anchor, origin.primaryAnchor());
+            assertNull(origin.originRecovery());
         }
     }
 

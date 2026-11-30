@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（executable-body CFG build / body lowering、property-initializer CFG/body lowering、parameter-default CFG/body lowering（`buildPropertyInitializer()` 同构 expression-rooted 构图 + 共享 body session）、constructor materialization、compound assignment、explicit self assignment-target prefix consumption、dynamic receiver runtime-gated writeback、`StopNode.kind` 空-return 图修复、`for-in` CFG build（`FrontendForRegion` / 四个 `ForLoop*Item` / source-slot / hidden-state registry / build-artifact 跨表验证）与 `for-in` range route body lowering（hidden-state / source-slot 预声明 + 四个 `ForLoop*Item` processor 生成 `gdcc.for_range_iter.*` intrinsic 与 temp-then-commit assign）均已落地）
-- 更新时间：2026-09-03
+- 更新时间：2026-11-24
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/frontend/lowering/cfg/**`
@@ -153,6 +153,8 @@ fully-terminated 的 `if` / `elif` / `else` 允许把 region `mergeId` 指向 `S
 
 `FrontendMatchRegion` 记录 `match` 的 header（subject 单次求值）、每 section 的 `testEntryId` / `bodyEntryId`，以及 `mergeId`（全终止时为 `TERMINAL_MERGE`，不得作为 `goto` 目标）。所有 bind（顶层 `var x` 与解构嵌套 bind）走独立 `frontendMatchBindSlots` registry（key = `PatternBindingExpression`，slot id = 源码名，类型来自 `slotTypes()`），且在 section 建图前一次性预分配——与 Godot 在 pattern 编译前创建 bind local 一致，静态折叠的容器 pattern 也保留槽位供不可达 body 读取，只是不提交 `MatchBindItem`（跨表验证按 `foldedMatchBindDeclarations` 集合豁免）。同名 bind 的 exposed type 分歧（顶层精化类型 vs 嵌套恒 `Variant`）在 sema 的 `MATCH_PATTERN_RESOLUTION` 即预统一——同一 match 内分歧名字组整组保留 `Variant` 库存基线（Godot match bind 本无运行时类型）；跨 match 同名分歧只在 CFG `finishBuild` 统一为 `Variant`，被重定型的 bind 若是某 lambda 的非 `Variant` capture 来源则 fail-fast。bind 读取一律观察共享存储类型。顶层 `MatchBindItem` 挂在 section body 入口序列头部（guard 之前）；嵌套 bind 的 `MatchBindItem` 直接挂在取到元素的测试片段内，guard 同样可读。LITERAL / EXPRESSION 测试用 `MatchEqualItem` / `GetVariantTypeItem` / `IntConstantItem` / `VariantIsNilItem` / `BoolConstantItem`，多 pattern OR 与 String/StringName 交叉一律用 `BranchNode` 短路，禁止 value-context `BinaryOp(OR)`。ARRAY / DICTIONARY 解构按 route-A 分解为 `MatchContainerMaterializeItem`（typeof gate 后单次物化到静态容器槽）→ `MatchLengthCheckItem`（无 `..` 为 `==`，有 `..` 为 `>=`）→ 逐元素/entry 的 `MatchHasKeyItem`（仅字典）与 `MatchElementFetchItem` + 递归子测试；subject 静态族不兼容时整个容器 pattern 在分派处折叠到 miss 目标（无测试片段、不物化子表达式，子 pattern 表达式在运行时 typeof gate 失败时本就不会求值，折叠保持可观察行为）。
 
+字典模式逐 entry 消费同代 key AST identity 上已经发布的折叠值（§6.2），为每个 entry 物化一次 `ConstantValueItem`，接 `MatchHasKeyItem` 与真假分支。仅当有非 wildcard 的 value pattern 时才在 `has` 真边上取值，复用同一个 key value ID 做递归匹配或绑定；key-only（`value() == null`）与显式 wildcard 都不 fetch，但两种 AST 形态仍相互独立。键语义详见 [match 合同](frontend_match_statement_implementation.md)。
+
 `FrontendForRegion` 记录 `for-in` 循环的五个结构锚点与两个独立 iterator slot：`initEntryId`（即 `entryId()`，init 子图入口，物化 source operands 并运行 init operation 写入 hidden state slot）、`conditionEntryId`（should-continue 条件子图入口）、`bodyEntryId`（body 入口，运行 get operation 提交 source-facing iterator local 后再执行 body statements）、`updateEntryId`（运行 next operation 并跳回 condition，是 `continue` target）、`exitId`（`break` target）、`sourceIteratorSlotId` 与 `iteratorStateSlotId`。后两者是 slot reference，不是 frontend CFG node id，分别经由 source-slot registry 与 hidden-state registry 解析，且不共享 id/type/lifecycle。
 
 除 `frontendCfgRegions` 外，build pass 还会为 compile-ready `for-in` 发布两张 AST identity keyed registry：
@@ -196,6 +198,8 @@ fully-terminated 的 `if` / `elif` / `else` 允许把 region `mergeId` 指向 `S
 
 - `OpaqueExprValueItem`
 - `BoolConstantItem`
+- `IntConstantItem`
+- `ConstantValueItem`
 - `LocalDeclarationItem`
 - `AssignmentItem`
 - `CompoundAssignmentBinaryOpItem`
@@ -222,6 +226,10 @@ fully-terminated 的 `if` / `elif` / `else` 允许把 region `mergeId` 指向 `S
 - `ForLoopNextItem`：读取并经独立 `nextTempSlotId` 更新 hidden state slot，`resultValueIdOrNull() == null` 且 `hasStandaloneMaterializationSlot() == false`
 
 item 携带的 operation descriptor 直接来自 `FrontendForLoweringContract`，lowering 不重新查询 route 或硬编码 intrinsic 名称。
+
+有符号最小整数走 `IntConstantItem(Long.MIN_VALUE)`：`buildValue(...)` 识别直接一元 `-` 与精确整数字面量幅值后，以**带符号的一元根**作 anchor，并保留调用方传入的 `preferredResultValueId`。幅值与根虽均有 `RESOLVED(int)`，幅值只是父表达式认领的操作数，不分配独立 value ID，不产生幅值 item 或运行期取负。LIR 直接生成 `LiteralIntInsn(Long.MIN_VALUE)`。未被认领的超界幅值在分析阶段失败，不进入 lowering（见 [一元语义](frontend_unary_binary_expr_semantic_implementation.md) §3.4）。
+
+`ConstantValueItem` 持有已经折叠的 `GdConstantValue` 及结果 ID，不以子表达式为运行期 operands。body lowering 用载荷自身的类型声明 `TEMP_SLOT`，不要求 key AST 再提供可物化的 `expressionTypes` fact。
 
 `LambdaConstructItem` 表示外层 body 中一处已 record lambda 的构造：
 
@@ -426,13 +434,15 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 
 ### 6.2 允许读取的 published facts
 
-当前 body lowering 只允许读取：
+普通表达式与槽位的已发布输入包括：
 
 - `analysisData.symbolBindings()`
 - `analysisData.resolvedMembers()`
 - `analysisData.resolvedCalls()`
 - `analysisData.expressionTypes()`
 - `analysisData.slotTypes()`
+
+字典模式的 key 由 shared semantic 在 `EvaluationPolicy.matchConstant()` 下求值，`Evaluation.Resolved` 按 key AST identity 存到 `constantFacts()`。CFG 按该 identity 取值并转成 `ConstantValueItem`；缺失或拒绝的 fact 如果绕过编译门仍到达构图，则 fail-fast。不从 `FrontendMatchPlan` 取折叠值，不对 key AST 或其子树再次求值；body lowering 只读取已经发布在 item 上的值。匹配专用策略与普通 `const` 的支持范围各自独立（见 [常量合同](frontend_const_implementation.md)）。
 
 其中 explicit `SelfExpression` 的 assignment-target prefix fact 是正式输入，不是 lowering fallback 的提示：
 
@@ -447,13 +457,14 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 - 为 local slot type 重新透视 `scopesByAst()` / `BlockScope`
 - 重新推断哪些 child 先求值
 
-### 6.3 字符串字面量 source / payload 合同
+### 6.3 字符串类字面量 source / payload 合同
 
 字符串字面量当前也已经冻结为 body lowering 的正式 published-fact 合同：
 
 - parser / AST 继续把 `LiteralExpression.sourceText()` 视为源码 lexeme
-- body lowering 在把 `string` / `string_name` opaque literal materialize 成 LIR 时，必须先做 lexeme -> runtime payload 归一化
-- 因而 downstream `LiteralStringInsn.value()` / `LiteralStringNameInsn.value()` 只承载 normalized payload，不再保留外围引号、`&` 前缀或原始转义写法
+- body lowering 在把 `string` / `string_name` / `node_path` opaque literal materialize 成 LIR 时，先解码源码 lexeme，包括相应的前缀、单/双引号与三引号
+- `LiteralStringInsn` / `LiteralStringNameInsn` / `LiteralNodePathInsn` 只承载解码后的 payload，不再保留外围引号、`&` / `^` 前缀或原始转义拼写
+- `ConstantValueItem` 的折叠载荷已经归一化；`NullValue`、`StringNameValue`、`NodePathValue` 分别物化为既有 `LiteralNilInsn`、`LiteralStringNameInsn`、`LiteralNodePathInsn`，不再从源码解码第二遍
 
 这条 split contract 是长期事实，不属于临时兼容行为：
 
@@ -470,6 +481,8 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 - `AttributeSubscriptStep`
 
 因此 lowering helper 若扫描或读取该表，必须把“step keyed published fact”视为正式输入，而不是兼容例外。
+
+shared 数据还可以保留 `MissingAttributeStep` / `UnknownAttributeStep` 的失败事实供诊断锚定，但它们不是可运行的 step，不进入 lowering。编译前置条件见 [编译门](frontend_compile_check_analyzer_implementation.md) §4.3、§4.4。
 
 `AttributeSubscriptStep` 现在已经是 compile-ready lowering 的正式 key。直接结果是：
 
@@ -559,6 +572,7 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 - value-context 与 condition-context 的 `and` / `or` / `not`
 - identifier / literal / `self`
 - eager unary 与非短路 eager binary
+- 直接有符号最小整数（§4）：仅物化带符号的根
 - bare/global/static/instance method call（含 runtime-open dynamic instance call）
 - member/property access
 - subscript
@@ -773,6 +787,12 @@ body-lowering 合同：
   - constructor route lower 为 `UnpackVariantInsn` / `ConstructBuiltinInsn` / `ConstructObjectInsn`
   - compound assignment 只在最终 store boundary 做 `(un)pack Variant`
   - compile gate 绕过时的 lowering exception 质量
+  - `runLowersSourceMinimumIntegerLocalAndReturnAsDirectSignedLiterals`：本地初始化与返回只发带符号的 `LiteralIntInsn`；`runLowersSourceFoldedDictionaryKeysWithoutRuntimeRecomputation`：折叠键只物化一次，容器类型/长度检查并非 key 的运行期计算
+  - `runLowersSourceStringNameQuoteFormsToDecodedLiteral` / `runLowersSourceNodePathQuoteFormsToDecodedLiteral`：单引号和三引号的前缀字面量保留正确载荷
+- `FrontendCfgGraphBuilderTest.buildExecutableBodyEmitsMinimumIntegerWithoutMaterializingItsMagnitude`
+  - signed literal 保留源声明的首选 value ID；不为幅值发布 item
+- `FrontendCfgGraphBuilderMatchTest.buildsClosedDictionaryPatternWithKeyOnlyGateBeforeBind` / `buildsSourceOpenDictionaryWithAllFoldedKeyKinds`
+  - 保留逐 entry 的 `has` 分支；key-only 不 fetch，取值时复用已发布的 key ID
 - `FrontendLoweringPassManagerTest`
   - 默认 pipeline 顺序
   - executable body materialization
@@ -824,6 +844,7 @@ body-lowering 合同：
 - `frontend_chain_binding_expr_type_implementation.md`
 - `frontend_analysis_inspection_tool_implementation.md`
 - `frontend_loop_control_flow_analyzer_implementation.md`
+- [match 结构与键语义](frontend_match_statement_implementation.md)、[常量策略](frontend_const_implementation.md)、[一元整数语义](frontend_unary_binary_expr_semantic_implementation.md)（涉及相应事实生产者或物化合同变更时）
 - `diagnostic_manager.md`
 - 本文档
 

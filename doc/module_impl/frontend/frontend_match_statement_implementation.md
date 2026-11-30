@@ -13,7 +13,7 @@
   精化、type-check、route-aware compile gate、CFG region/items、body lowering 均已落地；
   `WILDCARD` / `BINDING` / `LITERAL` / `EXPRESSION` / `ARRAY` / `DICTIONARY` 六 route 全部
   compile-ready）
-- 更新时间：2026-08-23
+- 更新时间：2026-11-24
 - Godot 对齐基线：官方文档 `gdscript_basics.html#match`；`godotengine/godot`
   `modules/gdscript/gdscript_parser.cpp` / `gdscript_analyzer.cpp` / `gdscript_compiler.cpp`
 - 适用范围：
@@ -39,6 +39,7 @@
   - `doc/module_impl/frontend/frontend_lowering_cfg_pass_implementation.md`
   - `doc/module_impl/frontend/frontend_local_type_stabilization_implementation.md`
   - `doc/module_impl/frontend/frontend_container_literal_implementation.md`（`openEnded` 边界）
+  - `doc/module_impl/frontend/frontend_const_implementation.md`（键求值策略与值模型）
   - `doc/module_impl/frontend/frontend_global_constant_implementation.md`（常量 pattern 叶子）
   - `doc/module_impl/frontend/diagnostic_manager.md`
   - `doc/gdcc_low_ir.md`
@@ -46,8 +47,7 @@
   - 不把 `match` 改造成表达式；不支持在表达式位置使用 `match`
   - 不做穷尽性（exhaustiveness）检查（Godot 也不要求）
   - 不做 unreachable-section-after-wildcard warning（Godot 有 `UNREACHABLE_PATTERN`，列为后续可选）
-  - 不在 parser 层精确复刻 `..` 的位置/唯一性校验（gdparser 0.5.3 只暴露 `openEnded`）
-  - 不支持仅键字典形态 `{"a", "b"}`（gdparser 无法表示，见 §10）
+  - GDCC 不重做 parser 的 `..` 位置校验；合法模式只消费 AST 的 `openEnded`
   - 不毕业 parameter default 中的 const 场景；block-local 与 class-level `const` 作 match key 已按 `Resolved`-fact 门毕业（见 §13）
   - 不为 match 引入 `GdCompilerType` 或新 LIR 指令 / intrinsic
 
@@ -120,8 +120,9 @@ match <value_expr>:
    bind 不得与逗号多 pattern 混用；同 section bind 名不得重复。
 5. **数组 pattern**：`typeof == ARRAY`；无 `..` 时 `len == 元素数`，有 `..` 时 `len >= 元素数`；
    逐元素递归匹配。`..` 不计数、不捕获剩余元素。
-6. **字典 pattern**：`typeof == DICTIONARY`；长度规则同数组；每个 key 先 `has(key)`，再对 value
-   pattern 递归。gdparser 的 `DictEntry.value` 非空，仅键形态不在支持面。
+6. **字典 pattern**：`typeof == DICTIONARY`；长度规则同数组，仅键项与键值项都计数。
+   每项先 `has(key)`；只有带非 wildcard 的值模式才取值并递归。`{"a", "b": var y}`
+   混用也合法：要求两个键都存在，只取 `b` 绑定到 `y`。
 7. **多 pattern OR**：惰性短路，禁止 eager 求值全部 pattern。
 8. **Guard**：仅 pattern 命中后求值；false 落到下一 section。guard 可见该 section 的 bind。
 9. **循环控制**：对齐 Godot 4.x。`match` 内 `break` / `continue` 只属于外层循环；3.x 的
@@ -131,7 +132,7 @@ match <value_expr>:
 
 ## 3. gdparser AST 形状
 
-库坐标 `com.github.SuperIceCN:gdparser:0.5.3`。match 只有两层 record，**没有独立 Pattern 类型**，
+使用 gdparser 的纯 Java parser（见[依赖合同](frontend_lsp_foundation_implementation.md#3-gdparser-依赖合同与已知限制)）。match 只有两层 record，**没有独立 Pattern 类型**，
 pattern 全部复用 `Expression`：
 
 ```java
@@ -147,7 +148,7 @@ public record PatternBindingExpression(String name, Range range) implements Expr
 | 绑定 `var x` | `PatternBindingExpression` | 必须带 `var`；裸 `x` 不是绑定 |
 | 裸标识符 / attribute / 任意表达式 | 普通 `Expression` | `EXPRESSION` route |
 | 数组 `[1, _, var x, ..]` | `ArrayExpression(..., openEnded)` | `..` → `openEnded==true` |
-| 字典 `{"k": var v, ..}` | `DictionaryExpression(..., openEnded)` | 同上 |
+| 字典 `{"a", "k": var v, ..}` | `DictionaryExpression(..., openEnded)` | `DictEntry.key()` 均保留；仅键项的 `value()==null`，不是值模式 `_` 或 `null` |
 | 多 pattern `1, 2:` | `MatchSection.patterns().size() > 1` | 列表长度 |
 | guard `when expr` | `MatchSection.guard()` | 非 null |
 
@@ -155,9 +156,11 @@ public record PatternBindingExpression(String name, Range range) implements Expr
 
 1. `_` **仅在 match pattern 递归上下文**内是 wildcard；普通表达式上下文不受影响。
 2. 裸标识符永远不是 bind；解析失败走既有 `sema.binding` / chain，不由 match 另发。
-3. grammar 只接受尾位 `..`（`[.., 1]` 为 parse 错误）；`openEnded==true` 一律按尾位 rest 处理。
-4. 普通 executable 上下文的 `openEnded==true` 仍 fail-closed
-   （`frontend_container_literal_implementation.md`）；match pattern 是 `openEnded` 的唯一合法消费点。
+3. 仅尾位 `..` 合法。`[.., 1]`、`{.., "k": 1}` 的 `..` 由 section 的 `match.pattern`
+   facet 报 `MATCH_REST_NOT_LAST`（`parse.match.rest_not_last`）；恢复 AST 仍可能为
+   `openEnded==true` 并保留后续项，不能把恢复树当作合法尾位。
+4. 普通值位 `..` 是 parser 错误；即使手工提供 `openEnded==true` 也 fail-closed
+   （见[容器字面量 §2.6](frontend_container_literal_implementation.md#26-openended)）。
 5. `PatternBindingExpression` 在 match pattern 之外保持 fail-closed。
 
 ---
@@ -286,8 +289,17 @@ pattern 递归上下文与普通 executable 表达式管线严格隔离。`runSu
 |---|---|
 | `WILDCARD` | 不发布 binding / `expressionTypes`；`_` 不是引用 |
 | `BINDING` | 不进入表达式 typing；节点只作 declaration identity |
-| `ARRAY` / `DICTIONARY` | 只做结构递归；不发布 `FrontendContainerLiteralPlan` / `expressionTypes`；`openEnded` 仅此处合法 |
+| `ARRAY` / `DICTIONARY` | 容器节点只做结构递归，不发布 `FrontendContainerLiteralPlan` / `expressionTypes`；字典键另走下述求值，值模式非 null 才递归 |
 | `LITERAL` / `EXPRESSION` | 叶子走普通 owner 管线；无形状白名单；解析失败由普通管线诊断 |
+
+`FrontendBodyOwnerProcedures.runMatchDictionaryKeyConstResolution` 在 `CONST_RESOLUTION`
+以键根为查找上下文，用 `FrontendLocalConstLookupContext.forMatchDictionaryKey` 和
+`FrontendConstantEvaluator.evaluate(..., EvaluationPolicy.matchConstant())` 折叠字典键。
+结果以同一 AST 的 key 根身份写入 `constantFacts`，不写进结构性的 `FrontendMatchPlan`，
+也不以求值结果改写声明或 slot 类型。仅键项与键值项使用同一路由；
+可接受的复合键例子包括 `1 + 2`、可见局部 const 运算、`Side.SIDE_LEFT + 1`、
+`Vector2.AXIS_X + 1`、`(&"a" if true else &"b")` 以及 `-9223372036854775808`。
+三种特殊字面量及普通 `const` 不扩权的界线见[常量文档 §3](frontend_const_implementation.md#3-常量值模型与求值接口)。
 
 ---
 
@@ -298,9 +310,9 @@ pattern 递归上下文与普通 executable 表达式管线严格隔离。`runSu
 1. section `patterns().size() > 1` 且含 `BINDING` → error。
 2. `EXPRESSION` 一律合法；不设常量性/形状白名单。上游 `sema.binding` / chain 错误不重复包装。
 3. guard 复用 Godot-compatible condition contract：只要稳定 typed fact，允许非 `bool`。
-4. 字典 key 必须是已发布常量，否则报 Godot 原文
+4. 字典 key 必须有 `Evaluation.Resolved`；定型稳定但非常量时报 Godot 原文
    `Expression in dictionary pattern key must be a constant.`（锚定 key 节点）。
-   gdcc 常量域 ⊂ Godot `is_constant` 域（无通用常量折叠）。
+   裸或一元 `+` 的超界整数属于上游表达式错误，只在数字字面量处报告，不再复述键错误。
 5. 始终 walk 全部 section body。
 6. 已有 upstream `BLOCKED` / `DEFERRED` / `FAILED` / `UNSUPPORTED` 时不追加诊断。
 
@@ -360,6 +372,7 @@ header (subject once)
 - `MatchEqualItem` — `binary_op EQUAL`
 - `MatchContainerMaterializeItem` — typeof gate 后物化为静态 `Array` / `Dictionary`
 - `MatchLengthCheckItem` — `size() == n` 或 `size() >= n`
+- `ConstantValueItem` — 从键根的已折叠 `Resolved` fact 物化 typed 常量
 - `MatchHasKeyItem` — `has(key)`
 - `MatchElementFetchItem` — `variant_get_indexed` / `variant_get_keyed`
 
@@ -388,12 +401,17 @@ header (subject once)
 
 零新指令。顺序：
 
-1. typeof gate（`ARRAY` / `DICTIONARY`）
+1. Variant / 静态未知 subject 先过 typeof gate（`ARRAY` / `DICTIONARY`）；已知同族省略此门
 2. `MatchContainerMaterializeItem`：Variant 解包到 untyped 容器槽；已是静态容器则保留已发布类型
 3. 长度门：无 `..` → `==`，有 `..` → `>=`（`..` 不计入）
-4. 字典：每 key `has(key)`，再 fetch value
-5. 数组：`variant_get_indexed`；字典：`variant_get_keyed`
-6. 子 pattern 递归完整 route 分派（含 `EXPRESSION` 运行时子模式与嵌套 bind）
+4. 字典：`FrontendCfgGraphBuilder` 只消费同代 key fact，缺少 `Resolved` 是 fail-fast；
+   不回降键 AST。每项 `ConstantValueItem` 先物化一次，`MatchHasKeyItem` 消费该 key
+   槽。失败走该 pattern 的 miss，成功才走后续键测试或取值。
+5. 数组用 `variant_get_indexed`；字典在需要值模式时以同一 key 槽发
+   `variant_get_keyed`。仅键项与显式 `_` 都不取值、不绑定。
+6. 实际有值测试时递归完整 route（含 `EXPRESSION` 运行时子模式与嵌套 bind）。
+   body lowering 直接物化冻结载荷，例如 `LiteralNilInsn`、`LiteralStringNameInsn`、
+   `LiteralNodePathInsn`，没有键表达式的运行期重算。
 
 静态不可能命中的容器 pattern：在 route 分派处直接接 falseTarget，不发测试片段；bind 槽仍预分配
 供不可达 body 读取，但不提交 `MatchBindItem`。跨表验证以 `foldedMatchBindDeclarations` 豁免。
@@ -444,12 +462,13 @@ header (subject once)
 
 主要类：
 
-- `FrontendMatchParseBehaviorTest` — AST 形状、`..`、仅键字典不可表示
+- `FrontendMatchParseBehaviorTest` — AST 形状、错位与尾位 `..`、仅键字典保留 key
 - `FrontendMatchSupportTest` — 分类、bind 收集、六 route readiness
 - `FrontendMatchSemanticsTest` — 可见性、冲突、精化、分歧组 `Variant`、compile gate、lambda
 - `FrontendCfgGraphBuilderMatchTest` — region、惰性 OR、guard、解构、嵌套 bind
 - `FrontendCompileCheckAnalyzerTest` — compile surface、body 重扫、lambda 内 match
 - `FrontendLoweringBodyInsnPassTest` — CFG items → LIR
+  （`runLowersSourceFoldedDictionaryKeysWithoutRuntimeRecomputation` 覆盖真实八键、`has`、按需 fetch 和两道容器门）
 - `FrontendLambdaLoweringTest` — bind capture 与跨 match 分歧
 - `FrontendVisibleValueResolverTest` / `FrontendVariableAnalyzerTest` / `FrontendScopeAnalyzerTest`
 - `FrontendLoopControlFlowAnalyzerTest` — match 不切断 loop
@@ -465,15 +484,14 @@ header (subject once)
 
 ## 13. 当前局限与已知边界
 
-- **`..` 无位置信息**：grammar 只接受尾位；AST 只有 `openEnded`。不为此升级 parser。
-- **仅键字典 `{"a", "b"}`**：gdparser mapper 丢弃键并发 `parse.lowering` WARNING，映射为零 entry。
-  用户改写 `{"k": _}`。不为此修改 parser。
+- **`..` 无独立 AST 节点**：错位由 parser 诊断，合法尾位只保留 `openEnded`。
 - **expression pattern 超集**：Godot 合法 ⇒ gdcc 合法且行为一致；逆不成立。`f()` / `a+1` /
   `d["k"]` / `self.prop` 等在 Godot 编辑器会报错，**不可移植**。不新增 portability lint。
   字典 key 不在超集内。
-- **`const` pattern**：block-local 与 class-level `const` 已毕业——持 `Resolved` fact 的
-  常量作 compile-time key；求值失败的常量降级为 runtime operand，诊断由 upstream / const
-  owner 持有。类枚举成员 pattern（`State.IDLE`、跨类 `Other.State.IDLE`、匿名成员裸名）
+- **`const` pattern**：block-local 与 class-level `const` 可作键求值的输入，但声明
+  必须成功求值；键求值失败不降级为 runtime operand。裸 namespace `Side`、
+  `runtime_var + 1`、`Other.State["IDLE"]` 都不是合法常量键。
+  类枚举成员 pattern（`State.IDLE`、跨类 `Other.State.IDLE`、匿名成员裸名）
   经 EXPRESSION 合同已转正（见 `frontend_enum_implementation.md`）。
   限定式全局枚举 chain（`Variant.Type.TYPE_NIL`）已毕业。
 - **跨 match 同名 bind + 非 Variant lambda capture**：CFG fail-fast，暂不支持。

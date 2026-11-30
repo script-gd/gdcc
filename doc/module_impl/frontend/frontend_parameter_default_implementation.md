@@ -7,7 +7,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（语义、pipeline、synthetic shell、backend 接线与 argc 感知 wrapper 均已落地并端到端闭环）
-- 更新时间：2026-09-04
+- 更新时间：2026-11-24
 - 适用范围：GDScript source function（instance / static）声明的参数默认值。
 - 关联文档：
   - `doc/module_impl/frontend/frontend_rules.md`
@@ -39,7 +39,7 @@
 
 以 godotengine/godot 的 `modules/gdscript` 为准，gdcc 复现以下用户可观察语义：
 
-1. **顺序规则**：必填参数前缀 + 带默认值参数的连续后缀 + 可选 variadic 尾部。带默认值参数之后不允许再出现无默认值参数；variadic 参数必须最后且不能有默认值。违反即 error diagnostic（对齐 Godot parser 错误 "Cannot have mandatory parameters after optional parameters." / "The rest parameter cannot have a default value."）。
+1. **顺序规则**：必填参数前缀 + 带默认值参数的连续后缀 + 可选 variadic 尾部。带默认值参数之后不允许再出现无默认值参数；variadic 参数必须最后且不能有默认值。源码中的违规优先由 parser 报错，GDCC 仍校验保留下来的参数和元数据（§3.1、§6）。
 2. **默认值是普通表达式，不要求常量**：字面量、常量/枚举引用、容器字面量、builtin 构造器、函数调用等均合法；每次调用且对应参数被省略时**重新求值**（数组/字典等可变默认值不得共享静态实例）。
 3. **求值时机**：语义上是"调用发生且缺参时按声明顺序求值"。实现合同：默认表达式降低为 hidden synthetic function；静态路由由 backend 在调用点对省略参数逐一调用对应 synthetic function（caller-side 补全），dynamic/引擎侧路由由 argc 感知 callee-prologue wrapper 补全（§5）——两条路径在用户可观察语义上与 Godot callee prologue 等价（每次调用重新求值、声明顺序求值），且满足 LIR 既有 `default_value_func` 合同。
 4. **类型规则**：
@@ -81,6 +81,7 @@
 - static 方法的默认表达式引用 `self` / 实例成员：发明确 error diagnostic（instance 方法允许，见 §1.5）。
 - 默认表达式内 `await`：fail-closed。
 - lambda 参数默认值、constructor 参数默认值：fail-closed。
+- lambda **作为默认表达式**也不支持；参数 island 没有 executable lambda 的 suite/录制路径（§3.2）。
 - signal 声明参数默认值、`@rpc` 参数、`Callable.bind` / callable-value invocation 的参数省略。
 - **GDScript 侧静态分析分歧**：`method_info.default_argument_count` 恒 0（§5.2），因此 GDScript 调用者对 GDCC 方法省略实参会被 GDScript analyzer 报静态 too-few——这是 GDExtension ABI 的固有分歧（注册真实默认值会让 VM 用 bind 期常量先行填充、prologue 失效），文档化不解决。
 - **override 默认值语义**：只按静态解析到的 `FunctionDef` 的 `defaultValueFunc` 补全；不继承/合并父类默认值，子类 override 可声明不同默认值但只对静态类型为子类的调用生效；engine virtual override 的签名匹配不因默认值差异额外报错（签名仍不含 defaults）。dynamic/prologue 路径按实际注册类的 wrapper 执行。
@@ -93,7 +94,7 @@
 
 | 阶段 | 类 | 职责 |
 | --- | --- | --- |
-| parse | `GdScriptParserService` + gdparser | AST 暴露 `Parameter.defaultValue()`，默认表达式属于参数 AST 子树 |
+| parse | `GdScriptParserService` + gdparser | AST 暴露 `Parameter.defaultValue()`；保留的损伤和签名错误携带同代 recovery。同名复项可以不进入 AST，不为其补造 `Parameter`。 |
 | scope graph | `FrontendScopeAnalyzer` | 遍历默认表达式，把参数与其默认表达式记录进同一个 `CallableScope` |
 | lexical inventory | `FrontendVariableAnalyzer` | source function 参数照常登记 binding、不发诊断；lambda 参数默认值维持 `sema.unsupported_parameter_default_value` |
 | class skeleton | `FrontendClassSkeletonBuilder` | `_default_` 列入 compiler-owned 保留前缀，用户成员撞名发 `sema.class_skeleton` 并 skip；`fillFunctionParameters()` 恒写 `defaultValueFunc = null`（元数据由 §3.1 owner 统一写入） |
@@ -114,15 +115,15 @@
 
 **触发时机与范围**：body 阶段、任何 callable body 解析开始**之前**统一执行三阶段 sweep。sweep **只**处理非 `_init` 的 `FunctionDeclaration`——`ConstructorDeclaration`、名为 `_init` 的函数、`LambdaExpression` 一律跳过（lambda 参数默认值维持现有 unsupported 诊断；有参 `_init` 维持既有拒绝路径；lambda 在 suite 阶段尚无 `LirFunctionDef`，对其改写参数元数据会 fail-fast）：
 
-1. **结构校验与占位**：先做顺序规则校验（默认值后缀连续性、variadic 无默认值），违规参数发 `sema.invalid_parameter_default_order` 且永不进入后续阶段。对结构合法且 `defaultValue() != null` 的参数，立即通过 `LirFunctionDef.removeParameter(index)` + `addParameter(index, ...)` 成对原地改写，写入确定性 synthetic 名（此时默认表达式尚未分析）。**同名兄弟函数 fail-closed 前置**：若类内存在同名（任意 static 位/arity）兄弟函数，该函数的每个**结构合法**默认参数直接发 `sema.unsupported_parameter_default_expression`（锚定默认表达式根）并整体跳过占位写入与 island 分析；结构违规参数仍只携带顺序诊断，不重复发同名诊断。
+1. **结构校验与占位**：对保留的参数检查默认值后缀连续性及 variadic 不带默认值。违规参数不进入后续阶段；匹配到活跃的同代顺序 recovery 时保留原诊断，无活跃覆盖时由 `sema.invalid_parameter_default_order` 保底（§6）。对结构合法且 `defaultValue() != null` 的参数，立即通过 `LirFunctionDef.removeParameter(index)` + `addParameter(index, ...)` 成对原地改写，写入确定性 synthetic 名（此时默认表达式尚未分析）。**同名兄弟函数 fail-closed 前置**：若类内存在同名（任意 static 位/arity）兄弟函数，该函数的每个**结构合法**默认参数直接发 `sema.unsupported_parameter_default_expression`（锚定默认表达式根）并整体跳过占位写入与 island 分析；结构违规参数不重复发同名诊断。
 2. **island 语义分析**：逐个默认表达式根按 §3.2 的 island 设计做 chain/expr 分析，发布 `symbolBindings()` / `expressionTypes()` / `resolvedCalls()` facts 到既有 AST-identity side tables——与 body 表达式同表同构，**不得**新建平行 side table 或第二语义 owner。占位元数据已就位，因此默认表达式中对其他 source function 的**交叉缺省调用**（`func g(x = f(1))`，`f` 带默认值）能读到 `f` 的 `defaultValueFunc` 并正确放行。
-3. **失败回收**：分析失败（可见性违规、表达式 facts 不完整）的参数发 `sema.unsupported_parameter_default_expression`（单条同级诊断，锚定默认表达式根），并以同样的 `removeParameter`/`addParameter` 对把 `defaultValueFunc` 清回 `null`。
+3. **失败回收**：受损或不被接受的默认值以同样的 `removeParameter`/`addParameter` 对把 `defaultValueFunc` 清回 `null`。已有 parser recovery 或 island 自己的错误时不再包装；缺少错误说明时才由 owner 发 `sema.unsupported_parameter_default_expression`。
 
 **闭包与已知角落**：
 
 - body 阶段的 bare/exact call arity 检查（`getDefaultValueFunc() != null`）只看到已定案的元数据——失败参数自然按 required 处理，`f(x)` 缺参产生 too-few 诊断。shared `analyze(...)` 路径同样满足该闭包，不依赖 compile gate 兜底。
 - 交叉引用角落：若 `f` 的默认值在阶段 3 被回收，而 `g` 的默认表达式已在阶段 2 带着省略实参解析了对 `f` 的调用，该 call fact 不做追溯失效——模块已因 `f` 的诊断 fail-closed，不会进入 compile/lowering。
-- "被接受"的判定 = 可见性合规 + 表达式 facts 完整，**不含** 类型检查（type-check 在 suite 之后运行，见 §3.4）；类型不兼容的默认值保留 `defaultValueFunc`，由类型诊断 fail-closed 该模块。
+- "被接受"要求没有阻断 recovery 且根发布 `RESOLVED` 或 `DYNAMIC`；**不含**后续赋值兼容检查（type-check 在 suite 之后运行，见 §3.4）。类型不兼容的默认值保留 `defaultValueFunc`，由类型诊断 fail-closed 该模块。
 
 ### 3.2 `PARAMETER_DEFAULT` visible-value island
 
@@ -135,14 +136,14 @@
 5. **域内过滤器（参数/局部停在本层）**：`PARAMETER_DEFAULT` 域命中 PARAMETER / CAPTURE / LOCAL 时**立即停在本层**（`FOUND_BLOCKED` 等价语义），禁止记入 `filteredHits` 后继续外查——否则 `static var a = 1` + `func f(a, b = a)` 会把 `a` 绑到外层 static 属性，与 Godot 语义相反。**实例成员命中不受此限**：instance 方法的默认表达式经 ClassScope 正常命中实例属性/方法。诊断由 owner 升为恰好一条 `sema.unsupported_parameter_default_expression`，不得退化为 `NOT_FOUND` 或绑到外层同名成员。配套地，`bindIdentifier` 在该 island 收到 `FOUND_BLOCKED` 时**不得**先发 `sema.binding`——由 owner 统一发锚定默认根的那一条诊断；`bindSelf` 仅在 **static** 方法的 island 中发该诊断，instance 方法的 island 中 `self` 正常绑定。
 6. **await 边界**：`awaitFailClosedBoundaryReason()` 识别 parameter-default island 并返回默认值专用原因，由 owner 升为 `sema.unsupported_parameter_default_expression`，确保默认表达式内的 `await` 维持 fail-closed 且不误入 coroutine 分类。
 7. **get-node 与 self 链式路径**：`resolveGetNodeExpressionType()` 与 `resolveSelfReceiver()` 特判 parameter-default island——`$`/`%` get-node 维持 fail-closed（并入 `sema.unsupported_parameter_default_expression`，不借用 "static function" 文案）；`self` 链式在 **instance** 方法的 island 中正常走 instance receiver 解析，在 **static** 方法的 island 中由 `resolveSelfReceiver`/`bindSelf` 统一汇入单条 `sema.unsupported_parameter_default_expression`，避免再发第二条 `sema.binding`。
-8. **lambda 嵌套**：island context 的 `nestedLambdaResolver` 恒为 `null`；默认表达式内的 lambda 值维持 `tryResolveRecordedLambda` fail-closed 路径。
+8. **lambda 边界**：island context 的 `nestedLambdaResolver` 恒为 `null`。没有阻断恢复的未记录 lambda 仍经 `tryResolveRecordedLambda` 等既有路径拒绝，不会因 AST 或 scope 存在而开放。默认值根是直接 `LambdaExpression` 且有 §6 的阻断恢复时，在进入 island 的 binding/chain/type 前回收，不让三条不会分析 lambda body 的路径重复拒绝它。此早退不推广到嵌在其他默认表达式内的 lambda。
 9. **expected type 接线**：island 分析入口把参数 slot 类型（interface baseline / `CallableScope` PARAMETER binding 的类型）作为 `expectedType` 传入表达式类型发布（否则 `func f(a: Array[int] = [1, 2])` 的容器字面量失去目标类型）；`Variant`/无类型参数按既有 `contextualExpectedOrNull` 规则丢弃。
 10. 该 domain 的开放范围只覆盖 §2.2 形态；任何新形态必须先扩展 domain 规则再开放，不得静默放行。
 
 ### 3.3 compile surface
 
 - `FrontendCompileCheckAnalyzer` 在 `walkCallableBody(...)` 中对每个**已接受**的参数默认表达式根显式 `walkExpression()`，重扫其 published facts（exprTypes 及存在的 bindings / resolvedCalls 均为 lowering-ready）。
-- **"已接受"谓词**：compile gate 只消费已发布 facts、不回读 LIR 元数据——对 `parameter.defaultValue() != null` 且该根已存在 published `expressionTypes`、且默认根 range 跨度内无任何阻断性上游诊断的参数执行 walk（`resolvedCalls` 可选——纯字面量默认没有 call facts，不得把它当必需条件）；被 §3.1 拒绝的根（无 published facts，或 island 已在子树内发出诊断）不进入 compile surface，不重复包装。compile visitor 拿不到 class skeleton，**不得**按 name/static/arity 反查 `LirParameterDef`。
+- **"已接受"谓词**：compile gate 只消费已发布 facts、不回读 LIR 元数据——对非空、未跳过且有 `expressionTypes` fact 的 `parameter.defaultValue()`，只在参数槽未被活跃 recovery 覆盖、根范围内也无冲突 blocker 时执行 walk（`resolvedCalls` 可选，纯字面量默认没有 call facts）。已被拒绝的默认值不重新深入。独立的 constructor guard 仍可检查已发布的带参 GDCC constructor fact；见 [编译门](frontend_compile_check_analyzer_implementation.md) §2.2、§3.3。
 
 ### 3.4 类型检查
 
@@ -221,14 +222,18 @@ C 模板层细节的事实源为 `godot_binding_implementation.md` 的参数默�
 
 当前诊断集合：
 
-- `sema.invalid_parameter_default_order`：带默认值参数后出现无默认值参数，或 variadic 参数带默认值（锚定违规参数；违规参数不获得 `defaultValueFunc`）。
+- 顺序错误：`parse.signature.mandatory_after_optional` / `parse.signature.rest_with_default` 为源码诊断。owner 按同代函数的 `function.signature` recovery 中的 code 和违规参数范围匹配，保留活跃覆盖。没有匹配或有未覆盖项时，`sema.invalid_parameter_default_order` 锚定违规参数并认领未覆盖项（也为手工 AST 保底）；违规参数不获得 `defaultValueFunc`。parser 已丢弃的同名复项只保留其解析诊断（含 `parse.signature.duplicate_parameter`），不恢复 parameter slot 或为该复项启动 island。
 - `sema.unsupported_parameter_default_expression`：默认表达式引用参数（含先行参数）/局部变量/capture，含 `await`，使用 `$`/`%` get-node，在 **static** 方法中引用 `self`/实例成员，或类内存在同名兄弟函数（锚定默认表达式根，单条同级诊断；identifier/self/get-node/await 各路径在 island 内不得另发 `sema.binding` 等前置诊断）。instance 方法引用 `self`/实例成员为合法形态，不发诊断。
 - 类型不兼容：复用既有赋值兼容诊断通道，锚定默认表达式。
 - `sema.class_skeleton`：用户成员使用 `_default_` 保留前缀（沿用既有保留前缀诊断通道）。
 - lambda 参数默认值：维持 `sema.unsupported_parameter_default_value`。
 - 有参 `_init`：维持既有拒绝诊断链（声明侧 `FrontendTypeCheckAnalyzer` 拒绝 → 调用侧 `FrontendConstructorResolutionSupport` 拒绝实参 → compile gate 拦截 → lowering 不传 `_init` 实参）。
 
-恢复策略：诊断 + skip 默认表达式子树；参数按无默认值参与 arity 检查；同 module 其他子树继续。普通源码错误不抛异常；phase-order/side-table/metadata 不变量损坏（如 shell 名不一致、元数据悬空）才 fail-fast。
+恢复只回收受影响的参数默认元数据；该参数按无默认值参与 arity 检查，同级健康默认值、函数体和其他子树继续。已有默认表达式 skip 根时沿用该边界；直接 lambda 默认值在当前参数的 `parameter.default` 槽或其默认表达式子树中存在 `ERROR` recovery 时，也走相同的回收/认领早退。此分支只跳过该 island 的分析，不把 lambda、`break`/`continue` 或 callable 标成全局 skipped root。新 manager 缺少活跃覆盖时，未覆盖的 parser 错误由共有收尾重放，不为未运行的 island 合成语义错误。
+
+例如 `func f(cb = func(): break, kept = 1): pass` 在两种语义入口的原/空管理器中都只保留 `BreakStatement` 的 `statement.control` 解析错误；`cb` 无 default helper、无 lambda plan，`kept` 的 helper 仍保留。独立默认表达式的错误与可执行 lambda 的循环都不受影响。回归见 `FrontendParameterDefaultMetadataOwnerTest.illegalBreakInDefaultLambdaKeepsOnlyParserErrorAndReclaimsMetadata` 和 `damagedDefaultLambdaDoesNotHideSiblingDefaultErrorOrExecutableLambdaLoop`；无解析损伤的对照见 `unrecordedLambdaDefaultWithMatchStaysFailClosedAndReclaims`。循环语义见 [loop-control 合同](frontend_loop_control_flow_analyzer_implementation.md) §2.4。
+
+普通源码错误不抛异常；phase-order/side-table/metadata 不变量损坏（如 shell 名不一致、元数据悬空）才 fail-fast。
 
 ---
 

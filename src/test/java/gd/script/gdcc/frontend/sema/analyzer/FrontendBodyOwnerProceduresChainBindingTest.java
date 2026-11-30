@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 import dev.superice.gdparser.frontend.ast.*;
+import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.*;
 import gd.script.gdcc.frontend.parse.*;
 import gd.script.gdcc.frontend.sema.*;
@@ -19,6 +20,51 @@ import gd.script.gdcc.scope.*;
 import gd.script.gdcc.type.*;
 
 class FrontendBodyOwnerProceduresChainBindingTest {
+    @Test
+    void functionTailMissingMemberKeepsTypedVectorReceiverWithoutDiagnosticEcho() throws Exception {
+        var analyzed = analyze("missing_vector_member.gd", """
+                extends RefCounted
+
+                func probe(v: Vector2):
+                    var ready = v.x
+                    var dropped = v.
+
+                func after():
+                    pass
+                """);
+        var unit = analyzed.unit();
+        var data = analyzed.analysisData();
+        var body = findFunction(unit.ast(), "probe").body();
+        var ready = assertInstanceOf(VariableDeclaration.class, body.statements().getFirst());
+        var dropped = assertInstanceOf(VariableDeclaration.class, body.statements().getLast());
+        var healthy = assertInstanceOf(AttributeExpression.class, ready.value());
+        var partial = assertInstanceOf(AttributeExpression.class, dropped.value());
+        var receiver = assertInstanceOf(IdentifierExpression.class, partial.base());
+        var missing = assertInstanceOf(MissingAttributeStep.class, partial.steps().getLast());
+
+        assertFalse(data.skippedSubtreeRoots().containsKey(dropped));
+        var baseType = data.expressionTypes().get(receiver);
+        assertNotNull(baseType);
+        assertEquals(FrontendExpressionTypeStatus.RESOLVED, baseType.status());
+        assertEquals(GdFloatVectorType.VECTOR2, baseType.publishedType());
+        for (var expression : List.of(partial, missing)) {
+            var type = data.expressionTypes().get(expression);
+            assertNotNull(type);
+            assertEquals(FrontendExpressionTypeStatus.FAILED, type.status());
+        }
+        var healthyMember = data.resolvedMembers().get(healthy.steps().getLast());
+        assertNotNull(healthyMember);
+        assertEquals(FrontendMemberResolutionStatus.RESOLVED, healthyMember.status());
+
+        assertEquals(1, unit.parseRecoveries().size());
+        var recovery = unit.parseRecoveries().getFirst();
+        assertSame(dropped, recovery.owner());
+        assertEquals("variable.initializer", recovery.facet());
+        assertEquals(DiagnosticCodes.ATTRIBUTE_MISSING_NAME, recovery.code());
+        assertEquals(List.of(FrontendDiagnostic.error(recovery.code(), recovery.message(),
+                FrontendDiagnostic.sourcePathText(unit.path()), recovery.range())), data.diagnostics().asList());
+    }
+
     @Test
     void attributeCallFailureUsesOnlyItsSelectedArgumentAndKeepsTheCallRoute() throws Exception {
         var analyzed = analyze("chain_selected_arguments.gd", """

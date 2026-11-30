@@ -722,6 +722,7 @@ class FrontendConstantEvaluatorTest {
                 func probe(value):
                     match value:
                         {1 + 2, null: _, &'a\\'b': _, ^'''Node/Child''': _,
+                            &'''quoted "name"''': _, ^'Node/Leaf': _,
                             (&"left" if true else &"right"): _, -0x8000000000000000: _, ..}:
                             pass
                 """);
@@ -739,6 +740,8 @@ class FrontendConstantEvaluatorTest {
                 new GdConstantValue.NullValue(),
                 new GdConstantValue.StringNameValue("a'b"),
                 new GdConstantValue.NodePathValue("Node/Child"),
+                new GdConstantValue.StringNameValue("quoted \"name\""),
+                new GdConstantValue.NodePathValue("Node/Leaf"),
                 new GdConstantValue.StringNameValue("left"),
                 new GdConstantValue.IntValue(Long.MIN_VALUE)
         ), values);

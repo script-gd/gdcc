@@ -41,8 +41,6 @@ import static org.junit.jupiter.api.Assertions.fail;
 class LauncherSmokeTest {
     private static final Path PROJECT_ROOT = Path.of("").toAbsolutePath().normalize();
     private static final Path LAUNCHER_BINARY = PROJECT_ROOT.resolve("build/launcher/zig/bin/linux-x86_64/gdcc");
-    private static final Path DIST_LIBS_DIR = PROJECT_ROOT.resolve("build/libs");
-    private static final Path PARSER_NATIVE_DIR = PROJECT_ROOT.resolve("native");
     private static final Path TINYCC_BUNDLE_DIR = PROJECT_ROOT.resolve("build/tinycc-bundle/linux-x86_64");
     /// The launcher's hardcoded fallback locations for Linux (see `zigCommonPaths`).
     private static final List<Path> LAUNCHER_COMMON_ZIG_PATHS = List.of(
@@ -88,6 +86,17 @@ class LauncherSmokeTest {
             var artifacts = walk.filter(path -> path.getFileName().toString().endsWith(".so")).toList();
             assertFalse(artifacts.isEmpty(), () -> "expected a shared library under " + outputTarget + "\n" + result.describe());
         }
+    }
+
+    @Test
+    void launcherEnablesNativeAccessWithoutSettingTheParserResourceDir(@TempDir Path tempDir) throws Exception {
+        var stage = stageProbeDistribution(tempDir);
+
+        var result = run(List.of(stage.resolve("gdcc").toString()), scrubbedEnvironment(tempDir));
+
+        assertEquals(0, result.exitCode(), result::describe);
+        assertTrue(result.stdout().lines().anyMatch("PARSER_RESOURCE_DIR_SET=false"::equals), result::describe);
+        assertTrue(result.stdout().lines().anyMatch("NATIVE_ACCESS_ENABLED=true"::equals), result::describe);
     }
 
     @Test
@@ -201,26 +210,23 @@ class LauncherSmokeTest {
         }
     }
 
-    /// Stages a minimal but complete distribution: launcher binary + main jar + its `lib/`
-    /// dependencies + the parser's `native/` resources, mirroring the packaged layout the
-    /// launcher expects next to itself.
+    /// Stages the launcher, the current distribution jar and its `lib/` dependencies.
     private static Path stageFullDistribution(Path tempDir) throws IOException {
         var stage = Files.createDirectories(tempDir.resolve("stage"));
         copyExecutable(LAUNCHER_BINARY, stage.resolve("gdcc"));
         var jar = requireDistJar();
         Files.copy(jar, stage.resolve(jar.getFileName().toString()));
-        var libDir = DIST_LIBS_DIR.resolve("lib");
+        var libDir = jar.getParent().resolve("lib");
         if (!Files.isDirectory(libDir)) {
             Assumptions.abort("distribution dependency directory is missing: " + libDir);
             return stage; // unreachable, abort throws
         }
         copyRecursively(libDir, stage.resolve("lib"));
-        copyRecursively(PARSER_NATIVE_DIR, stage.resolve("native"));
         return stage;
     }
 
-    /// Stages the launcher with a probe jar that just prints its `ZIG_HOME` environment variable:
-    /// the probe observes the launcher's child-environment contract without the full compiler.
+    /// Stages the launcher with a probe jar that observes its child environment and JVM arguments
+    /// without the full compiler.
     private static Path stageProbeDistribution(Path tempDir) throws IOException {
         var stage = Files.createDirectories(tempDir.resolve("stage"));
         copyExecutable(LAUNCHER_BINARY, stage.resolve("gdcc"));
@@ -239,10 +245,16 @@ class LauncherSmokeTest {
         var probeBuild = Files.createDirectories(tempDir.resolve("probe-build"));
         var sourceFile = probeBuild.resolve("Main.java");
         Files.writeString(sourceFile, """
+                import java.lang.management.ManagementFactory;
+
                 public final class Main {
                     public static void main(String[] args) {
                         var zigHome = System.getenv("ZIG_HOME");
                         System.out.println("ZIG_HOME=" + (zigHome == null ? "<unset>" : zigHome));
+                        System.out.println("PARSER_RESOURCE_DIR_SET="
+                                + (System.getProperty("gdparser.gdscript.resourceDir") != null));
+                        System.out.println("NATIVE_ACCESS_ENABLED=" + ManagementFactory.getRuntimeMXBean()
+                                .getInputArguments().contains("--enable-native-access=ALL-UNNAMED"));
                     }
                 }
                 """);
@@ -315,21 +327,12 @@ class LauncherSmokeTest {
     }
 
     private static Path requireDistJar() {
-        if (Files.isDirectory(DIST_LIBS_DIR)) {
-            try (var entries = Files.list(DIST_LIBS_DIR)) {
-                var jar = entries.filter(entry -> {
-                    var name = entry.getFileName().toString();
-                    return name.startsWith("gdcc-") && name.endsWith(".jar") && !name.endsWith("-update.jar");
-                }).findFirst();
-                if (jar.isPresent()) {
-                    return jar.get();
-                }
-            } catch (IOException exception) {
-                // Fall through to the abort below.
-            }
-        }
-        Assumptions.abort("distribution jar not built; run the Gradle `jar` task first");
-        throw new IllegalStateException("unreachable");
+        // The build output directory may hold jars from previous versions.
+        var configured = System.getProperty("gdcc.test.jar");
+        Assumptions.assumeTrue(configured != null, "Run via Gradle to build the current distribution jar");
+        var jar = Path.of(configured).toAbsolutePath();
+        Assumptions.assumeTrue(Files.isRegularFile(jar), "Current distribution jar is missing: " + jar);
+        return jar;
     }
 
     private static Path writeFixtureSource(Path tempDir) throws IOException {

@@ -78,6 +78,8 @@ class GdConstantValueTest {
                 () -> assertSame(GdNodePathType.NODE_PATH, path.type()),
                 () -> assertEquals("name'", name.value()),
                 () -> assertEquals("Node/Child", path.value()),
+                () -> assertThrows(NullPointerException.class, () -> new GdConstantValue.StringNameValue(null)),
+                () -> assertThrows(NullPointerException.class, () -> new GdConstantValue.NodePathValue(null)),
                 () -> assertFalse(GdConstantValue.isSupportedConstantType(GdNilType.NIL)),
                 () -> assertFalse(GdConstantValue.isSupportedConstantType(GdStringNameType.STRING_NAME)),
                 () -> assertFalse(GdConstantValue.isSupportedConstantType(GdNodePathType.NODE_PATH))

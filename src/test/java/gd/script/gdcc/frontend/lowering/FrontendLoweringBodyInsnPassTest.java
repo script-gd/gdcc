@@ -12,7 +12,9 @@ import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
 import gd.script.gdcc.frontend.lowering.cfg.item.AssignmentItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.CallItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.CompoundAssignmentBinaryOpItem;
+import gd.script.gdcc.frontend.lowering.cfg.item.ConstantValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.FrontendWritableRoutePayload;
+import gd.script.gdcc.frontend.lowering.cfg.item.IntConstantItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.MemberLoadItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.MergeValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.OpaqueExprValueItem;
@@ -103,6 +105,7 @@ import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
+import gd.script.gdcc.type.GdExtensionTypeEnum;
 import gd.script.gdcc.type.GdccForArrayIterType;
 import gd.script.gdcc.type.GdccForDictionaryIterType;
 import gd.script.gdcc.type.GdccForFloatIterType;
@@ -147,6 +150,8 @@ import dev.superice.gdparser.frontend.ast.WhileStatement;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -10170,6 +10175,58 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
+    void runLowersSourceMinimumIntegerLocalAndReturnAsDirectSignedLiterals() throws Exception {
+        var ping = lowerSourcePingFunction("body_insn_source_minimum_integer.gd", "BodyInsnSourceMinimumInteger", """
+                class_name BodyInsnSourceMinimumInteger
+                extends RefCounted
+
+                func ping() -> int:
+                    var minimum = -9223372036854775808
+                    return -9223372036854775808
+                """);
+        var declaration = assertInstanceOf(FunctionDeclaration.class, ping.sourceOwner());
+        var local = assertInstanceOf(VariableDeclaration.class, declaration.body().statements().getFirst());
+        var returned = assertInstanceOf(ReturnStatement.class, declaration.body().statements().getLast());
+        var initializer = assertInstanceOf(UnaryExpression.class, local.value());
+        var returnedValue = assertInstanceOf(UnaryExpression.class, returned.value());
+        var types = ping.analysisData().expressionTypes();
+        var resolvedInt = FrontendExpressionType.resolved(GdIntType.INT);
+        var valueOps = ping.requireFrontendCfgGraph().nodes().values().stream()
+                .filter(FrontendCfgGraph.SequenceNode.class::isInstance)
+                .map(FrontendCfgGraph.SequenceNode.class::cast)
+                .flatMap(sequence -> sequence.items().stream())
+                .filter(ValueOpItem.class::isInstance)
+                .map(ValueOpItem.class::cast)
+                .toList();
+        var constants = valueOps.stream().filter(IntConstantItem.class::isInstance).map(IntConstantItem.class::cast).toList();
+        assertEquals(2, constants.size());
+
+        var function = ping.targetFunction();
+        var instructions = allInstructions(function);
+        var literals = instructions.stream().filter(LiteralIntInsn.class::isInstance).map(LiteralIntInsn.class::cast).toList();
+        assertEquals(List.of(Long.MIN_VALUE, Long.MIN_VALUE), literals.stream().map(LiteralIntInsn::value).toList());
+        var localLiteralId = literals.getFirst().resultId();
+        assertNotNull(localLiteralId);
+        var localPack = requirePackOf(function, localLiteralId);
+        assertAll(
+                () -> assertEquals(resolvedInt, types.get(initializer)),
+                () -> assertEquals(resolvedInt, types.get(returnedValue)),
+                () -> assertEquals(resolvedInt, types.get(initializer.operand()), "Sema claims the local magnitude"),
+                () -> assertEquals(resolvedInt, types.get(returnedValue.operand()), "Sema claims the return magnitude"),
+                () -> assertFalse(valueOps.stream().anyMatch(item ->
+                        item.anchor() == initializer.operand() || item.anchor() == returnedValue.operand()
+                ), "CFG must not evaluate either magnitude separately"),
+                () -> assertSame(initializer, constants.getFirst().anchor()),
+                () -> assertSame(returnedValue, constants.getLast().anchor()),
+                () -> assertEquals(List.of(Long.MIN_VALUE, Long.MIN_VALUE), constants.stream().map(IntConstantItem::value).toList()),
+                () -> assertEquals("cfg_tmp_minimum_0", localLiteralId),
+                () -> assertEquals(localPack.resultId(), assignSourcesByTarget(instructions).get("minimum")),
+                () -> assertEquals(literals.getLast().resultId(), requireOnlyReturnInsn(function).returnValueId()),
+                () -> assertEquals(0, countInstructions(instructions, UnaryOpInsn.class))
+        );
+    }
+
+    @Test
     void runLowersIntegerLiteralsAcrossRadixesAndSeparators() throws Exception {
         var prepared = prepareContext(
                 "body_insn_int_literal_lexemes.gd",
@@ -13381,9 +13438,152 @@ class FrontendLoweringBodyInsnPassTest {
         );
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"&'hero\\tname'", "&\"\"\"hero\\tname\"\"\""})
+    void runLowersSourceStringNameQuoteFormsToDecodedLiteral(String sourceLiteral) throws Exception {
+        var ping = lowerSourcePingFunction("body_insn_source_string_name.gd", "BodyInsnSourceStringName", """
+                class_name BodyInsnSourceStringName
+                extends RefCounted
+
+                func ping() -> StringName:
+                    return %s
+                """.formatted(sourceLiteral));
+        var function = ping.targetFunction();
+        var literal = requireOnlyInstruction(function, LiteralStringNameInsn.class);
+        var resultId = literal.resultId();
+        assertNotNull(resultId);
+        assertAll(
+                () -> assertEquals("hero\tname", literal.value()),
+                () -> assertEquals(GdStringNameType.STRING_NAME, requireVariableType(function, resultId)),
+                () -> assertEquals(resultId, requireOnlyReturnInsn(function).returnValueId())
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"^'Node/Child'", "^\"\"\"Node/Child\"\"\""})
+    void runLowersSourceNodePathQuoteFormsToDecodedLiteral(String sourceLiteral) throws Exception {
+        var ping = lowerSourcePingFunction("body_insn_source_node_path.gd", "BodyInsnSourceNodePath", """
+                class_name BodyInsnSourceNodePath
+                extends RefCounted
+
+                func ping() -> NodePath:
+                    return %s
+                """.formatted(sourceLiteral));
+        var function = ping.targetFunction();
+        var literal = requireOnlyInstruction(function, LiteralNodePathInsn.class);
+        var resultId = literal.resultId();
+        assertNotNull(resultId);
+        assertAll(
+                () -> assertEquals("Node/Child", literal.value()),
+                () -> assertEquals(GdNodePathType.NODE_PATH, requireVariableType(function, resultId)),
+                () -> assertEquals(resultId, requireOnlyReturnInsn(function).returnValueId())
+        );
+    }
+
+    @Test
+    void runLowersSourceFoldedDictionaryKeysWithoutRuntimeRecomputation() throws Exception {
+        var ping = lowerSourcePingFunction("body_insn_source_folded_keys.gd", "BodyInsnSourceFoldedKeys", """
+                class_name BodyInsnSourceFoldedKeys
+                extends RefCounted
+
+                func ping(value):
+                    match value:
+                        {1 + 2, null: _, &"ok": _, ^'Node/Child': var captured, Side.SIDE_LEFT + 1: _, Vector2.AXIS_X + 2: _, (&"a" if true else &"b"): _, -9223372036854775808: _, ..}:
+                            return captured
+                        _:
+                            return null
+                """);
+        var expectedKeys = List.of(
+                new GdConstantValue.IntValue(3),
+                new GdConstantValue.NullValue(),
+                new GdConstantValue.StringNameValue("ok"),
+                new GdConstantValue.NodePathValue("Node/Child"),
+                new GdConstantValue.IntValue(1),
+                new GdConstantValue.IntValue(2),
+                new GdConstantValue.StringNameValue("a"),
+                new GdConstantValue.IntValue(Long.MIN_VALUE)
+        );
+        var declaration = assertInstanceOf(FunctionDeclaration.class, ping.sourceOwner());
+        var match = assertInstanceOf(MatchStatement.class, declaration.body().statements().getFirst());
+        var dictionary = assertInstanceOf(DictionaryExpression.class, match.sections().getFirst().patterns().getFirst());
+        var constants = ping.requireFrontendCfgGraph().nodes().values().stream()
+                .filter(FrontendCfgGraph.SequenceNode.class::isInstance)
+                .map(FrontendCfgGraph.SequenceNode.class::cast)
+                .flatMap(sequence -> sequence.items().stream())
+                .filter(ConstantValueItem.class::isInstance)
+                .map(ConstantValueItem.class::cast)
+                .toList();
+        var function = ping.targetFunction();
+        var instructions = allInstructions(function);
+        var packedSourceByTarget = instructions.stream()
+                .filter(PackVariantInsn.class::isInstance)
+                .map(PackVariantInsn.class::cast)
+                .collect(Collectors.toMap(PackVariantInsn::resultId, PackVariantInsn::valueId));
+        var hasCalls = matchContainerCalls(instructions, "has");
+        var hasByLiteralId = new LinkedHashMap<String, CallMethodInsn>();
+        for (var has : hasCalls) {
+            assertEquals(1, has.args().size());
+            var argument = assertInstanceOf(LirInstruction.VariableOperand.class, has.args().getFirst());
+            var literalId = packedSourceByTarget.get(argument.id());
+            assertNotNull(literalId, "The has key must be packed from a literal");
+            assertNull(hasByLiteralId.put(literalId, has), "Each dictionary key literal is used by one has call");
+        }
+        var fetch = requireOnlyInstruction(function, VariantGetKeyedInsn.class);
+        assertEquals(expectedKeys.size(), dictionary.entries().size());
+        assertEquals(expectedKeys.size(), constants.size());
+        assertEquals(expectedKeys.size(), hasCalls.size());
+        for (var index = 0; index < expectedKeys.size(); index++) {
+            var entry = dictionary.entries().get(index);
+            var expected = expectedKeys.get(index);
+            var constant = constants.stream().filter(item -> item.anchor() == entry.key()).findFirst().orElseThrow();
+            var literalId = FrontendBodyLoweringSupport.cfgTempSlotId(constant.resultValueId());
+            var literal = instructions.stream().filter(insn -> literalId.equals(insn.resultId())).findFirst().orElseThrow();
+            var emitted = switch (literal) {
+                case LiteralIntInsn value -> new GdConstantValue.IntValue(value.value());
+                case LiteralNilInsn _ -> new GdConstantValue.NullValue();
+                case LiteralStringNameInsn value -> new GdConstantValue.StringNameValue(value.value());
+                case LiteralNodePathInsn value -> new GdConstantValue.NodePathValue(value.value());
+                default -> fail("Expected a literal for dictionary key but found " + literal);
+            };
+            assertEquals(expected, emitted, "Dictionary entry " + index);
+            var has = hasByLiteralId.get(literalId);
+            assertNotNull(has, "One has call must consume dictionary entry " + index);
+            if (expected instanceof GdConstantValue.NodePathValue) {
+                assertEquals(literalId, packedSourceByTarget.get(fetch.keyId()));
+                assertEquals(has.objectId(), fetch.keyedVariantId());
+            }
+        }
+        var typeOf = requireOnlyInstruction(function, GetVariantTypeInsn.class);
+        var sizes = matchContainerCalls(instructions, "size");
+        assertEquals(1, sizes.size());
+        var size = sizes.getFirst();
+        var binaries = instructions.stream().filter(BinaryOpInsn.class::isInstance).map(BinaryOpInsn.class::cast).toList();
+        assertEquals(2, binaries.size(), "Only the dictionary family and length gates need binary ops");
+        var familyGate = binaries.stream().filter(insn -> insn.op() == GodotOperator.EQUAL).findFirst().orElseThrow();
+        var lengthGate = binaries.stream().filter(insn -> insn.op() == GodotOperator.GREATER_EQUAL).findFirst().orElseThrow();
+        var familyLiteral = assertInstanceOf(LiteralIntInsn.class, instructions.stream()
+                .filter(insn -> familyGate.rightId().equals(insn.resultId())).findFirst().orElseThrow());
+        var lengthLiteral = assertInstanceOf(LiteralIntInsn.class, instructions.stream()
+                .filter(insn -> lengthGate.rightId().equals(insn.resultId())).findFirst().orElseThrow());
+        var assignSources = assignSourcesByTarget(instructions);
+        assertAll(
+                () -> assertEquals("value", assignSources.get(typeOf.variantId())),
+                () -> assertEquals(typeOf.resultId(), familyGate.leftId()),
+                () -> assertEquals(GdExtensionTypeEnum.DICTIONARY.ordinal(), familyLiteral.value()),
+                () -> assertTrue(size.args().isEmpty()),
+                () -> assertEquals(fetch.keyedVariantId(), size.objectId()),
+                () -> assertTrue(hasCalls.stream().allMatch(has -> has.objectId().equals(size.objectId()))),
+                () -> assertEquals(size.resultId(), lengthGate.leftId()),
+                () -> assertEquals(8, lengthLiteral.value()),
+                () -> assertEquals(0, countInstructions(instructions, UnaryOpInsn.class)),
+                () -> assertEquals(0, countInstructions(instructions, VariantGetIndexedInsn.class)),
+                () -> assertEquals(fetch.resultId(), assignSources.get("captured"))
+        );
+    }
+
     @Test
     void runLowersSourceDictionaryPatternIntoHasGateAndKeyedFetch() throws Exception {
-        var ping = lowerSourceMatchFunction("body_insn_source_match_dict.gd", "BodyInsnSourceMatchDict", """
+        var ping = lowerSourcePingFunction("body_insn_source_match_dict.gd", "BodyInsnSourceMatchDict", """
                 class_name BodyInsnSourceMatchDict
                 extends RefCounted
                 func ping(value) -> int:
@@ -13444,7 +13644,7 @@ class FrontendLoweringBodyInsnPassTest {
 
     @Test
     void runLowersSourceNestedDictionaryPatternWithBothFetchKinds() throws Exception {
-        var ping = lowerSourceMatchFunction("body_insn_source_match_nested.gd", "BodyInsnSourceMatchNested", """
+        var ping = lowerSourcePingFunction("body_insn_source_match_nested.gd", "BodyInsnSourceMatchNested", """
                 class_name BodyInsnSourceMatchNested
                 extends RefCounted
                 func ping(value) -> int:
@@ -13936,7 +14136,7 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     /// Runs the default pass loop so semantic errors stop before CFG and no test facts are injected.
-    private static @NotNull FunctionLoweringContext lowerSourceMatchFunction(
+    private static @NotNull FunctionLoweringContext lowerSourcePingFunction(
             @NotNull String fileName,
             @NotNull String className,
             @NotNull String source
