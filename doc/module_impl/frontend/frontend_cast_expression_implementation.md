@@ -65,7 +65,7 @@ CastExpression
 
 shared semantic 负责解析并发布 target-typed result；type-check 负责 hard invalid cast error；compile gate 不再为 `CastExpression` 建立显式 blocker；CFG/body lowering 只消费已发布的 source/target type；backend 按 decision 路径执行 runtime cast。
 
-### 1.1 Parser 形状（gdparser 0.7.2）
+### 1.1 Parser 形状
 
 - `a + b as float` 与 `(a + b) as float` 均产生外层 `CastExpression`，其 `value()` 为 `BinaryExpression("+")`。二元 `+` 比 `as` 绑定更紧，与 Godot 对齐。
 - `x as int as float` 外层 Cast operand 是内层 CastExpression（左结合）。

@@ -13,10 +13,11 @@
 - `FrontendSourceUnit.parseRecoveries()` 和 `FrontendAnalysisData.parseRecoveriesByOwner()` 是恢复事实，不是第二份诊断存储。诊断仍由 `DiagnosticManager` 追加并从不可变快照暴露；恢复先查当前 manager 中五字段完全相等的原始 ERROR，再查仍活跃的 ERROR claim。共享分析收尾补回未覆盖的 parser ERROR（含无 owner 项），回放不写 claim，不按同 range 合并。详见 [`diagnostic_manager.md` §2.4](diagnostic_manager.md#24-parser--skeleton--analyzer-的共享-manager-规则)。
 - skeleton / 当前 analyzers / 后续新增 frontend phase 对可恢复错误都必须采用“diagnostic + skip subtree”策略；不要因为单个坏节点打断整条 frontend pipeline。
 - 若 skeleton phase 已判定某个 member subtree 必须跳过，必须把该 root 显式发布到 `FrontendAnalysisData.skippedSubtreeRoots()`，并由 scope phase 停止为该 subtree 发布 scope；后续 analyzer 只能沿用既有 skipped-subtree 合同恢复，不得再假设这些节点仍拥有完整 skeleton metadata。
-- parser 损坏节点（`ErrorStatement`/`ErrorExpression`、`UnknownStatement`/`UnknownExpression`、`RecoveredInfixExpression`）统一走同一 skipped-subtree 合同：
+- 损坏 AST 节点统一走同一 skipped-subtree 合同。除解析器产生的 `ErrorExpression`、`RecoveredInfixExpression` 等形态外，也防御性处理 AST 兼容模型中的 `ErrorStatement` 与 `Unknown*` 节点：
   - skeleton 发布后、scope 之前的独立标注步骤（`FrontendErrorSubtreeAnalyzer`）把错误节点提升到**最小 enclosing statement/declaration 根**写入 `skippedSubtreeRoots()`；参数默认值 island 的恢复根是默认值表达式自身，绝不是整个 callable；属性初始化器的恢复根是该 `VariableDeclaration`。
   - 标注步骤不发诊断。标注依据是 malformed AST 形态与 owner/facet；callable 签名、参数类型等由各自的 owner 恢复，不将整个 callable 标为 skipped。已有活跃 parser ERROR 或 recovery claim 时，消费点不得重报同一根源错误。
   - 成员缺名（`obj.` → `MissingAttributeStep`）、`super` 缺名/调用/访问，以及缺 suite 或 match 冒号的 recovery 本身不触发 skipped。部分链保留可定型前缀及精确失败 fact（供补全与下游使用）；缺冒号不使可恢复的 body 一并消失。下游沿用传播的 failure origin，不再从外层表达式重报（见 `frontend_lsp_foundation_implementation.md` §2.2.1）。
+  - 最终定型（final typing）保留父表达式的依赖错误归属，但仍检查可独立检查的其他子表达式，报告其自身错误；预览（preview）可以提前停止。条件未能定型时，依赖它的分支不算独立。
 - 参数默认值 owner 在默认值根已 skipped，或其根是带关联 recovery 的直接 `LambdaExpression` 时，回收该默认值的 `_default_` metadata 并认领仍活跃的覆盖诊断；只有没有相关 recovery 的该类拒绝路径才发既有 unsupported 诊断。这不改变嵌套表达式或未记录 lambda 的支持面。
 - `skippedSubtreeRoots()` 的消费者包括：scope phase（不为 skipped 根及后代发布 `scopesByAst()`，所有专用 handler 入口先检查）、body phase（`FrontendSuiteResolver` 逐 statement 循环与 `FrontendStatementResolver` 防御入口逐句消费；参数默认值 sweep 与属性初始化器 island 在进入表达式前各自消费；`FrontendVariableAnalyzer` 不为无 scope 声明建立 locals）、type-check 等 diagnostics-only phase（逐 statement 遍历时同样跳过）。
 - 带 `parseFailed` 标记的源单元（parser `parse.internal` 恢复路径）不进入 skeleton：不合成顶层类头、不收集 annotation；其他文件引用其类名时走正常未解析诊断（如 `sema.type_resolution`）。

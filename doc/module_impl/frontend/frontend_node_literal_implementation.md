@@ -1,10 +1,10 @@
 # Frontend GetNode 与 NodePath 字面量实现说明
 
-> 本文档作为 `get_node` 简写（`$` / `%`，AST 为 `GetNodeExpression`）与 NodePath 字面量（`^"..."`）从 semantics 到 C codegen 的长期事实源。本文档替代原 `frontend_get_node_node_path_plan.md` 与 `frontend_onready_node_literal_implementation_plan.md`，不保留分步骤实施计划、阶段状态、完成清单、验收流水账或进度记录。
+> 本文档作为 `get_node` 简写（`$` / `%`，AST 为 `GetNodeExpression`）与 NodePath 字面量（`^` 前缀）从 semantics 到 C codegen 的长期事实源。本文档替代原 `frontend_get_node_node_path_plan.md` 与 `frontend_onready_node_literal_implementation_plan.md`，不保留分步骤实施计划、阶段状态、完成清单、验收流水账或进度记录。
 
 ## 文档状态
 
-- 状态：事实源维护中（`^"..."` 端到端闭环；Node 派生类非 static 函数体与已记录 lambda 体内的 `$` / `%` 经隐式 `self` capture 端到端闭环；合法 `@onready` 属性初始化器内的 `$` / `%` 及显式表达式 receiver 实例成员后缀端到端闭环；普通 / `static` property initializer 与 parameter default 中的 `$` / `%` 仍 DEFERRED / fail-closed）
+- 状态：事实源维护中（NodePath 字面量端到端闭环；Node 派生类非 static 函数体与已记录 lambda 体内的 `$` / `%` 经隐式 `self` capture 端到端闭环；合法 `@onready` 属性初始化器内的 `$` / `%` 及显式表达式 receiver 实例成员后缀端到端闭环；普通 / `static` property initializer 与 parameter default 中的 `$` / `%` 仍 DEFERRED / fail-closed）
 - 更新时间：2026-10-27
 - 适用范围：
   - `src/main/java/gd/script/gdcc/util/StringUtil.java`
@@ -49,7 +49,7 @@
 
 当前 compile-ready 支持面：
 
-1. NodePath 字面量 `^"path"`：sema → CFG → body lowering → LIR `literal_node_path` → C codegen 全链路可用。可用位置包括函数体、property initializer、static var initializer、引擎调用实参与容器字面量 value 元素。
+1. NodePath 字面量（如 `^"path"`）：sema → CFG → body lowering → LIR `literal_node_path` → C codegen 全链路可用。可用位置包括函数体、property initializer、static var initializer、引擎调用实参与容器字面量 value 元素。
 2. `get_node` 简写：
    - `$Child`、`$A/B`、`$"Path With Spaces"`
    - `%UniqueName`、`%"Unique Name"`
@@ -59,7 +59,7 @@
 
 边界矩阵：
 
-| 场景 | `$` / `%` | `^"..."` |
+| 场景 | `$` / `%` | NodePath 字面量 |
 |---|---|---|
 | Node 派生类非 static 函数体 / 构造函数体 | `RESOLVED(Node)`，compile-ready | compile-ready |
 | 上述函数体内的已记录 lambda | `RESOLVED(Node)`，leading `self` capture | compile-ready |
@@ -90,7 +90,7 @@
 - compiler desugar 为 `self.get_node(NodePath(full_path))`。这是 `get_node`（缺失节点时报引擎错误），不是 `get_node_or_null`。
 - `@onready` 变量在 Godot 中等价于把赋值推迟到 ready 时执行：此时对象已入树、children 可见，构造期字段先持默认值。
 - runtime：相对路径从当前节点找，`/` 开头走场景树根，`.` 当前节点，`..` 父节点，`%Name` 走 owner 的 `owned_unique_nodes`。
-- `^"..."` 按 GDScript 字符串规则转义解码后构造 `NodePath`。
+- NodePath 字面量按 GDScript 字符串规则解码后构造 `NodePath`。
 - 引擎绑定层存在 `String → NodePath` 严格转换，所以解释版 `get_node("Foo")` 合法；GDCC 选择不支持该隐式转换。
 
 GDCC 对齐：
@@ -108,13 +108,13 @@ GDCC 对齐：
 ### 3.1 Parser（外部 gdparser，不可修改）
 
 - `GetNodeExpression(String sourceText, Range)`：`sourceText` 保留完整原始文本（含 `$` / `%` 前缀与可选引号）。
-- `LiteralExpression(kind="node_path", sourceText, Range)`：`sourceText` 保留完整 `^"..."` lexeme。
+- `LiteralExpression(kind="node_path", sourceText, Range)`：`sourceText` 保留含 `^` 前缀的完整原始 lexeme。
 
 ### 3.2 解码合同（`StringUtil`）
 
 遵循 `common_rules.md` 字符串处理约定，解码集中于 `StringUtil`：
 
-- `decodeNodePathLexeme`：剥 `^` 前缀后按 GDScript 引号规则解码；非 `^"..."` 形态抛 `IllegalArgumentException`。
+- `decodeNodePathLexeme`：`^` 后按 GDScript 字符串规则解码，接受单引号、双引号及两者的三重形式。
 - `decodeGetNodePathLexeme`：
   - `$"..."` → 字符串解码；`$X`（bare）→ `X` 原样（含 `/root/...` 的 `/` 前缀）
   - `%"..."` → `%` + 字符串解码；`%X`（bare）→ `%X`（**保留 `%` 前缀**）
@@ -177,7 +177,7 @@ assign(receiverTmp, self)       // receiverTmp 静态类型 Node
 call_method(result, "get_node", receiverTmp, [pathTmp])
 ```
 
-- `^"..."` 走 `FrontendLiteralOpaqueExprInsnLoweringProcessor` 的 `kind == "node_path"` 分支，产出 `LiteralNodePathInsn`；未知 literal kind 仍 fail-fast。
+- NodePath 字面量走 `FrontendLiteralOpaqueExprInsnLoweringProcessor` 的 `kind == "node_path"` 分支，产出 `LiteralNodePathInsn`；未知 literal kind 仍 fail-fast。
 - opaque item 必须零 operand；必须存在 self slot（lambda 仅在 capture 规划合成 leading `self` 时才有）。
 - GetNode lowering 对 property initializer **无任何特判**：同一 opaque processor 在 `PROPERTY_INIT` helper（hidden、non-static、首参 owning `self`、返回 property type，见 `FrontendLoweringFunctionPreparationPass.createPropertyInitShell`）内发射相同三指令；后缀指令（`LoadPropertyInsn` / `CallMethodInsn` / `ConstructCallableInsn` / `ConstructSignalInsn`）沿用既有 chain reduction 产物在 `get_node` 调用之后发射，alias 形态走完全相同管线、无 provenance 分支；条件表达式中的链保持惰性（未选分支块不含 lookup / suffix 指令），容器元素按源码顺序逐个求值；untyped（Variant）属性的 Node 结果经 `PackVariantInsn` 回 helper return。
 
@@ -217,7 +217,7 @@ call_method(result, "get_node", receiverTmp, [pathTmp])
 
 - **D1**：NodePath 字面量走独立 `literal_node_path`；payload 已解码；backend 不做 raw-lexeme 形状拒绝。
 - **D2**：解码集中于 `StringUtil`；容器 constant key 复用同一解码并保持 null-on-miss。
-- **D3**：`^"..."` lowering 走既有 literal processor 分支，函数体 / property-init / static var / 容器 value 自动打通。
+- **D3**：NodePath 字面量 lowering 走既有 literal processor 分支，函数体 / property-init / static var / 容器 value 自动打通。
 - **D4**：GetNode sema 发布 `RESOLVED(Node)` 或边界 `FAILED` / `DEFERRED`；不发布 `resolvedCalls`；lambda 必须 overlay-aware 消费 `FrontendLambdaPlan`。
 - **D5**：GetNode lowering 固定三指令；receiver 静态类型钉住 `Node`；调用 `get_node` 而非 `get_node_or_null`。
 - **D6**：backend 仅物化非 ref 结果槽；ref 结果槽 fail-closed。

@@ -28,7 +28,7 @@
 
 ## 1. 当前定位与数据流
 
-### 1.1 Parser 形状（GDParser 0.7.2，纯 Java）
+### 1.1 Parser 形状
 
 - 纯 Java parser 直接产生 `dev.superice.gdparser.frontend.ast.ConditionalExpression`（`condition/left/right/range`）；`left` 是 `if` 前的真值臂，`right` 是 `else` 后的假值臂。GDCC 不交换字段或重建表达式。
 - 三元表达式优先级最低，向右结合：`a if c1 else b if c2 else d` 的假值臂是另一个三元表达式，`a + b if c else d` 的真值臂是 `a + b`。`(a if c1 else b) if c2 else d` 以括号形成左嵌套，AST 不增设括号节点。
@@ -157,8 +157,7 @@ return conditionBuild;
 - `frontend/lowering/pass/body/FrontendSequenceItemInsnLoweringProcessors.java`：`FrontendMergeValueInsnLoweringProcessor`（`merge_write`）。
 - `frontend/lowering/pass/body/FrontendCfgNodeInsnLoweringProcessors.java`：`FrontendBranchNodeInsnLoweringProcessor`（terminator 组装；truthiness 归一化收口到 `FrontendBodyLoweringSupport.materializeTruthinessToBool`）。
 - `frontend/sema/analyzer/FrontendCompileCheckAnalyzer.java`：`walkExpression` default 递归与 exact-range 去重。
-- Godot：`modules/gdscript/gdscript_analyzer.cpp` `reduce_ternary_op`。GDParser 0.7.2：纯 Java
-  `frontend.gdscript.GdScriptParserFacade`、`frontend.ast.ConditionalExpression`；GDCC 入口为 `frontend/parse/GdScriptParserService.java`。
+- Godot：`modules/gdscript/gdscript_analyzer.cpp` `reduce_ternary_op`；GDCC 解析入口：`frontend/parse/GdScriptParserService.java`。
 
 ## 8. 回归锚点
 

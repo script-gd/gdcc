@@ -6,7 +6,7 @@
 
 - 状态：事实源维护中（parser 契约、generic/contextual shared semantic、expected-type 传播、overload preview/rank、CFG `ContainerLiteralItem`、`construct_container_literal` LIR、C backend 填充路径与 compile gate 放行均已纳入当前实现；Array/Dictionary literal 属于 compile-ready 支持面）
 - 更新时间：2026-11-24
-- Godot 对齐基线：`4.5.1-stable`；纯 Java GDParser `0.7.2`
+- Godot 对齐基线：`4.5.1-stable`
 - 适用范围：
   - 普通 executable body 与当前已支持的 property initializer island
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
@@ -78,7 +78,7 @@ ArrayExpression / DictionaryExpression (gdparser AST)
 
 shared semantic 负责发布字面量结果类型与元素边界 plan；type-check 只消费 plan、不重新归约；compile gate 不再拦截；CFG 显式记录源码求值顺序；body lowering 与 backend 只消费已求值的变量，不重放 AST。
 
-### 1.1 Parser 形状（gdparser 0.7.2）
+### 1.1 Parser 形状
 
 当前依赖提供以下 AST 记录：
 

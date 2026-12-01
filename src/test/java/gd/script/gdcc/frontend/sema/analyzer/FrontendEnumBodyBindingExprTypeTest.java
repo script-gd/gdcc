@@ -390,8 +390,7 @@ class FrontendEnumBodyBindingExprTypeTest {
                 value != null ? value.range().endByte() : memberStart + memberName.length()));
         var declaration = new EnumDeclaration(group, List.of(member), enumLineRange(start, base, start, end));
 
-        // Insert the current parser's rejected shape without any attached recovery so the same
-        // frontend entry can exercise its independent semantic guard.
+        // Insert a local enum without parser recovery to exercise the semantic guard on its own.
         var function = findFunction(rejected.ast(), "ping");
         var body = new ArrayList<>(function.body().statements());
         var insertion = 0;

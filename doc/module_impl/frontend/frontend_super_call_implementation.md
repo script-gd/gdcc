@@ -13,7 +13,7 @@
 
 `super` 是**词法父类调用**语义：目标从词法当前类的 canonical 父类起解析最近祖先实现，绕过虚分派（含 GDCC vtable）。前端负责把两种语法形态解析为 `FrontendCallResolutionKind.SUPER_METHOD` 事实；lowering 据此发射 `CallSuperMethodInsn`；目标 owner 的 C 代码生成由后端 `CallSuperMethodInsnGen` 完成。
 
-- parser（gdparser 0.7.2）**没有**专用 super AST 节点：`super.m(args)` 映射为 `AttributeExpression(IdentifierExpression("super"), [AttributeCallStep])`，裸 `super(args)` 映射为 `CallExpression(IdentifierExpression("super"), args)`。前端不得以新建 AST 节点的方式实现 super。
+- parser 不使用专用 super AST 节点：`super.m(args)` 映射为 `AttributeExpression(IdentifierExpression("super"), [AttributeCallStep])`，裸 `super(args)` 映射为 `CallExpression(IdentifierExpression("super"), args)`。前端不得以新建 AST 节点的方式实现 super。
 - `super` 是关键字位置标记，不是值符号：top binding 发布 `FrontendBindingKind.SUPER`（无值负载），super 标识符本身不进入值命名空间竞争。
 
 ## 2. 支持的语法形态与边界

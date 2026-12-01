@@ -1,6 +1,6 @@
 # FrontendLoopControlFlowAnalyzer 实施记录
 
-> §2、§4 是现行合同。§1、§3、§5–6 保留引入 analyzer 时的背景与实施记录；其中早于 parser 0.7.2 的诊断归属不代表现状。
+> §2、§4 是现行合同。§1、§3、§5–6 保留引入 analyzer 时的背景与实施记录；其中的旧诊断归属不代表现状。
 
 ## 文档状态
 
@@ -52,7 +52,7 @@
 
 ### 2.2 AST 与现有遍历能力
 
-当前 gdparser 0.7.2 在源码非法循环控制时仍保留 `BreakStatement` / `ContinueStatement`，把错误关联到对应语句的 `statement.control`，不会用损伤表达式替换整个 callable。GDCC 以同代 AST 和已发布 scope 遍历：
+源码中的非法 `break` / `continue` 仍解析为 `BreakStatement` / `ContinueStatement`，错误归属对应语句的 `statement.control`。恢复保留外层 callable；GDCC 以同代 AST 和已发布 scope 遍历：
 
 - `BreakStatement`
 - `ContinueStatement`

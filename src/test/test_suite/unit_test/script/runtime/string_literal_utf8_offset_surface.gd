@@ -18,7 +18,7 @@ func branch_value(flag: bool) -> String:
     return payload
 
 func escaped_after_multibyte() -> String:
-    # 多字节注释🙂用于锚定源码 byte offset 到 literal lexeme 的映射
+    # Keep 🙂 and é here to catch UTF-16 indices mistaken for UTF-8 byte offsets.
     var banner = "中文🙂"
     var payload: String = "\u706B"
     payload += "\U01F680"

@@ -41,7 +41,7 @@
 
 ### 3.1 Parser 与 attachment
 
-- GDParser 0.7.2 的纯 Java parser 把注解解析为独立 `AnnotationStatement`，参数保留为 AST
+- 纯 Java parser 把正常注解解析为独立 `AnnotationStatement`，参数保留为 AST
   `Expression`；同行与前一行写法在 AST 层同构。`LiteralExpression` 保留字面量种类与源词素，
   负数是一元表达式 `UnaryExpression`。源码注解位置、参数与重复使用等语法约束可以由 parser 首报，
   不因 AST 仍保留注解而改归 Sema。
@@ -51,6 +51,7 @@
     - 其余注解（`abstract`、`warning_ignore`、未知注解）挂到紧随的 statement，但不关闭 preamble——`@abstract` / `@warning_ignore` 之后的 `@tool` 仍合法。
     - `CommentStatement` 与 preamble 开放期内的字符串字面量 `ExpressionStatement`（docstring，任意 statement list 的前导位置均生效，含 class body；preamble 关闭后的字符串表达式是普通 statement）是透明 trivia：不触发 flush、不关闭 preamble。
     - list 末尾仍 pending 的注解：preamble 开放且为 script-scoped（`tool` / `icon`）→ 挂到 list owner（合法顶层 `@tool` 的路径之一）；否则锚定到其自身 `AnnotationStatement`，作为 placement 诊断的稳定锚点，skeleton 不会当成 member 注解消费。同批中 member-target 注解会在 list-end flush 内关闭 preamble（`@export` 之后且无后续 statement 的 `@tool` 因此自锚定并报错）。
+- 被丢弃的属性访问器套件可把注解保留在 `VariableDeclaration.recoveryAnnotations()` 中。这些恢复投影不参加正常的 statement-list 挂载，不发布 metadata；它们被标记为跳过，但 usage analyzer 可专门读取以处理诊断归属（§4.3）。
 - skeleton build 先运行 collector 再创建 class shell，shell 创建时注解事实已可读。
 
 ### 3.2 Skeleton 与 LIR

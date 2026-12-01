@@ -135,8 +135,8 @@ Parser AST 为 `dev.superice.gdparser.frontend.ast.LambdaExpression`，提供
 `parameters()` / `returnType()` / `body()`。它不是 `FunctionDeclaration`；
 即使节点带名字，也不进入 class member namespace。
 
-函数体中裸写的 `func(): ...`、`func inner(): ...` 或 `(func(): ...)` 在 GDParser 0.7.2
-中保留为 `ExpressionStatement(LambdaExpression)`，由 `parse.lambda.bare_statement` 首报；
+函数体中裸写的 `func(): ...`、`func inner(): ...` 或 `(func(): ...)` 保留为
+`ExpressionStatement(LambdaExpression)`，由 `parse.lambda.bare_statement` 首报；
 带括号时诊断范围仍锚定 lambda 本身。它不是可执行 lambda，也不是嵌套 `FunctionDeclaration`。
 手工 AST 如果在函数体中放入 `FunctionDeclaration` / `ConstructorDeclaration`，则由独立的
 结构防御拒绝：Interface 不记录 callable owner，enclosing suite 的 top binding

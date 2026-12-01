@@ -216,7 +216,7 @@ Body 层：
 - 将已转正 AST 节点的 body inventory 延迟到 typed fact 可用后。
 - 将 `GdCompilerType` 写入 source-facing lexical baseline。
 
-- **源码裸 Lambda**：GDParser 0.7.2 将 `func(): pass` 和 `(func(): pass)` 等语句位裸 Lambda
+- **源码裸 Lambda**：parser 将 `func(): pass` 和 `(func(): pass)` 等语句位裸 Lambda
   保留为 `ExpressionStatement(LambdaExpression)`；`parse.lambda.bare_statement` ERROR 归属外层
   `ExpressionStatement` 的 `expression` facet。`FrontendErrorSubtreeAnalyzer` 同时标记 statement
   与 Lambda，作用域、interface 和 Lambda inventory 不进入这棵子树。`SuiteResolver` 对该形状只处理

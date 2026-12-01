@@ -21,11 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Freezes gdparser {@code CastExpression} AST shape for explicit cast support.
-///
-/// Precedence, associativity, and RHS {@code TypeRef} contracts come from Godot (4.5.1/4.7.1
-/// identical for {@code as}) and the already-shipped gdparser dependency; this suite only
-/// characterization-tests the consumed AST.
+/// Checks the gdparser `CastExpression` shape used by the frontend: `as` precedence,
+/// associativity, and the RHS type reference.
 class FrontendCastParseBehaviorTest {
     private final GdScriptParserService parserService = new GdScriptParserService();
 

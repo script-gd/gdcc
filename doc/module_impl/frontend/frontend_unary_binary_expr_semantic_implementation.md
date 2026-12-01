@@ -43,7 +43,7 @@
     - 静态类型 object 之间的 `==` / `!=` 在 analyzer 层即被接受并归约为 `bool`
   - Godot `core/variant/variant_op.cpp`
     - `OBJECT/OBJECT` 的 `OP_EQUAL` / `OP_NOT_EQUAL` 为 identity 比较，不要求两侧类相关
-  - gdparser 0.7.2 的 `GdTokenizer` / `GdScriptParser`
+  - gdparser 的 `GdTokenizer` / `GdScriptParser`
     - 源码仍接受 `and` / `&&`、`or` / `||`、`not` / `!` 与 `in` / `not in`
     - `UnaryExpression.operator()` / `BinaryExpression.operator()` 使用源码运算符拼写而非 extension metadata canonical name；复合 `not in` 规范化为单个空格（§4.4）
 - 明确非目标：
@@ -281,7 +281,7 @@ Godot 对齐语义与当前 parser 形状：
 
 - Godot tokenizer 没有 `NOT_IN` token；parser 先构造普通 `in` 二元节点，再用 `UnaryOpNode(OP_LOGIC_NOT)` 包裹；`Variant::Operator` 与 VM 层只有 `OP_IN`，没有 `OP_NOT_IN`
 - `OP_IN` evaluator 返回类型恒为 `bool`；`Variant`/dynamic 操作数保持 runtime-open（不在编译期判非法，运行时非法配对报错），不改变结果类型；错误消息锚定内层 `in` 配对
-- gdparser 0.7.2 的纯 Java parser 识别 `not` 与 `in` 并在 AST 发布规范化的 `BinaryExpression("not in", left, right)`；两词之间的源码空白不进入 operator。GDCC 直接消费该形状，不依赖旧 tree-sitter 轨道。
+- gdparser 发布规范化的 `BinaryExpression("not in", left, right)`，两词之间的源码空白不进入 operator；GDCC 直接消费该形状。
 
 规则要点：
 

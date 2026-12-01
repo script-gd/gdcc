@@ -47,7 +47,7 @@
 
 ### 1.2 当前支持面
 
-- 声明形态：类体 `const` 与函数体 local `const`；**必须有初始化器**。GDParser 0.7.2
+- 声明形态：类体 `const` 与函数体 local `const`；**必须有初始化器**。parser
   对 `static const X = 1` 在 `static` 处报 `parse.syntax.unexpected_token`，恢复出非 static
   声明；缺初值保留 `VariableDeclaration(CONST)` 和 `ErrorExpression`，由声明的
   `constant.value` facet 持有 `SLOT_CONSTANT_VALUE`（`parse.missing_expression.constant_value`）。
@@ -800,8 +800,8 @@
 - 值模型与求值：`GdConstantValueTest`、`FrontendConstantEvaluatorTest`、
   `FrontendConstCallableRegistryTest`、`FrontendBuiltinConstantDecoderTest`、
   `FrontendEnumConstantEvaluatorTest`（旧行为锚定）。
-- parser 形状：`FrontendConstParseBehaviorTest`（GDParser 0.7.2：
-  三种合法声明，`static` 恢复、缺初值保留声明与错误值槽、注解位置错误）。
+- parser 形状：`FrontendConstParseBehaviorTest` 覆盖三种合法声明、`static` 恢复、
+  缺初值时保留声明与错误值槽，以及注解位置错误。
 - class / skeleton / lowering：`FrontendConstSkeletonTest`、
   `FrontendConstLoweringTest`、`FrontendEnumSkeletonTest`（联合 prepass 后
   断言锚定）、`FrontendEnumScopeTest`、`FrontendEnumBodyBindingExprTypeTest`、

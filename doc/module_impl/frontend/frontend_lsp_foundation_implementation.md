@@ -354,9 +354,9 @@ parser 异常路径返回空 `SourceFile`，但 skeleton 会为**每个**源单�
     - 未绑定标识符、`FAILED`/`DEFERRED`/`UNSUPPORTED`/`DYNAMIC`/`BLOCKED` 站点返回空
       结果，不抛异常；绑定侧的 BLOCKED 形态是 `FOUND_BLOCKED` 值绑定（声明前使用、
       参数默认值 island），同样返回空。
-- 坐标约定：入参接受字节偏移或 (0 基行, 0 基列)；内部规范形式为字节偏移。返回位置
-  统一 displayPath + 1 基行列 range（与诊断一致）+ 字节偏移（`QuerySourceRange`）；
-  UTF-16 列换算属未来 LSP 适配层职责。
+- 坐标约定：入参接受 UTF-8 字节偏移或 (0 基行, 0 基 UTF-8 字节列)。`QuerySourceRange`
+  返回 displayPath、1 基行和 1 基 UTF-8 字节列（与诊断一致），以及原始字节范围。
+  使用 UTF-16 列的客户端由适配层换算，不能直接将 UTF-16 列传给查询服务。
 
 ### 2.5 补全候选枚举
 
@@ -441,9 +441,9 @@ typeText, signatureText)`，不携带任何内部对象。参数策略：负偏�
 
 ## 3. gdparser 依赖合同与已知限制
 
-1. **容错 AST 和具体诊断**：`GdScriptParserFacade.parse(...)` 保留恢复节点与可继续分析的 AST。
-   `AstDiagnostic` 携带 code、severity、message、range 与可空 recovery link；owner 和 facet
-   属于 link，不是诊断自身字段，见 §2.2.1。
+1. **容错 AST 和具体诊断**：GDCC 使用 `GdScriptParserFacade.parse(...)`，不使用遇到
+   ERROR 即抛出的 `parseStrict(...)`。容错入口返回同一次解析的 AST 与诊断，诊断归属见
+   §2.2.1；共享分析与 lowering 的分流见 §2.2.6。
    `receiver.`（含 `call().`）可以保留部分链；`receiver.par` 是完整语法，不产缺名诊断。
 2. **补全上下文**：`parseCompletionContext(...)` 按 UTF-8 字节偏移返回 §2.5 的八种 kind。
    `replaceableRange` 识别光标所在标识符的完整范围；如 `obj.pa|r` 也应为 `MEMBER_ACCESS`，

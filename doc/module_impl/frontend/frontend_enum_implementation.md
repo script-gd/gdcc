@@ -162,7 +162,7 @@ EnumDeclaration（类体，含 inner class 体）
 | 成员值引用父类枚举常量 | `class Child extends Parent:` 内 `enum {NEXT = BASE + 1}`：skeleton 按源码序而非继承序填充类，求值器看不到父类常量表；发 `sema.enum_declaration` error（继承序求值属独立工作） |
 | 成员值为非 int / 非受支持形态 | 浮点、字符串、bool、调用、三元、`**`、attribute、subscript 等：parser 保留合法语法的表达式，skeleton 发 `sema.enum_declaration` error + 跳过该枚举 |
 | 匿名/命名枚举成员的重复值 | `enum {A = 1, B = 1}`：**允许**（对齐 Godot），非边界 |
-| 空枚举 `enum State {}` | gdparser 0.7.2 保留零成员的 `EnumDeclaration`；skeleton 发 `sema.enum_declaration`（`must declare at least one member`）并跳过 |
+| 空枚举 `enum State {}` | parser 保留零成员的 `EnumDeclaration`；skeleton 发 `sema.enum_declaration`（`must declare at least one member`）并跳过 |
 | 损坏枚举（如成员初值缺失） | owner/facet recovery 使声明在求值前被跳过；优先沿用有效的原始 parser ERROR 或 claim，未覆盖时发 `sema.enum_declaration`（`is damaged and will be skipped`）。恢复丢弃的初值不是自动递增 |
 | 枚举 Dictionary 的运行时只读性 | Godot 对枚举字典 `make_read_only()` 且共享单例；当前每次求值（裸 `State` 或 `Other.State`）物化新 Dictionary，`State["X"] = 1` 不做写保护（Godot 为运行时错误）；见 §8 |
 
@@ -378,7 +378,7 @@ func f():
    行为锚点：`State["X"] = 1` 不产生编译期写保护诊断，维持普通 subscript 写入语义。
 4. **声明顺序**：枚举值只允许引用同枚举前序成员与同类已收集（源码序更早）常量；
    Godot 对类级声明为两阶段、允许前向引用，当前按源码序求值是有意收窄，诊断信息需明确。
-5. **parser 依赖**：`EnumDeclaration`/`EnumMember` 及其 recovery 由外部 `gdparser:0.7.2` 提供；
+5. **parser 边界**：`EnumDeclaration`/`EnumMember` 及其 recovery 由 gdparser 提供；
    skeleton 区分空枚举、损坏的成员初值与语法合法但不能求成 int 的成员值（见 §4.2/§4.6）。
 6. **半成品事实防范**：枚举预 pass「单枚全部成功才落地」。type-meta 已注册而求值失败的
    场景不存在——失败枚举既不落常量行也不落 type-meta，下游 phase 永不观察到半求值枚举。
