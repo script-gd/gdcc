@@ -223,7 +223,8 @@ return contract 当前冻结为：
 
 - callable return slot 直接消费 skeleton 已发布的 metadata
 - constructor 与 `_init` 当前统一建模为 `void`
-- `return expr` on `void` callable -> `sema.type_check`
+- `_init`（含 `ConstructorDeclaration`）与 `_static_init` 均禁止 `return expr`，不取决于返回槽类型。解析与语义检查共用同一错误归属，避免重复报告。
+- 其他 `void` callable 的 `return expr` 发 `sema.type_check`
 - bare `return` 只允许用于 `void` callable 或 return slot = `Variant` 的 callable
 - bare `return` on `Variant` callable -> 语义上等价于返回 `nil`
 - bare `return` on 非 `void` 且非 `Variant` callable -> `sema.type_check`

@@ -16,14 +16,13 @@ import java.util.Objects;
 /// (`frontend_lsp_foundation_implementation.md` §2.4). Holds three derived views over one
 /// immutable AST generation:
 ///
-/// - **parent index**: identity-keyed child → parent map, because gdparser AST nodes have no
-///   parent pointers and ancestor walk-back is required by queries and (later) completion;
+/// - **parent index**: identity-keyed child → parent map for ancestor lookups in queries and
+///   completion; gdparser AST nodes have no parent pointers;
 /// - **range index**: the preorder node list of the whole tree; `nodeAt` descends this tree by
 ///   range containment instead of rescanning, and `unitOf` checks membership by identity;
 /// - **line index**: the UTF-8 byte offset of every line start, converting (0-based row,
-///   0-based byte column) inputs to the canonical byte-offset form. gdparser ranges are UTF-8
-///   byte spans and tree-sitter point columns are UTF-8 byte columns, so the index walks the
-///   source text accumulating UTF-8 lengths rather than Java char counts.
+///   0-based byte column) inputs to the canonical byte-offset form. The index counts UTF-8
+///   bytes rather than Java `char` values to match gdparser's ranges.
 ///
 /// Units flagged `parseFailed` carry a synthetic empty AST that queries must not expose; their
 /// index answers every lookup with empty results.
@@ -221,7 +220,7 @@ final class AstUnitIndex {
                 charBytes = utf8Length(ch);
             }
             utf8Offset += charBytes;
-            // tree-sitter rows split on `\n` only; `\r` is ordinary content.
+            // As in gdparser, only LF starts a new row; CR counts toward the byte column.
             if (ch == '\n') {
                 starts.add(utf8Offset);
             }
@@ -250,7 +249,7 @@ final class AstUnitIndex {
         if (ch <= 0x7FF) {
             return 2;
         }
-        // Lone surrogates cannot appear in well-formed parsed source; encode as U+FFFD (3 bytes).
-        return 3;
+        // The callers handle valid pairs; Java's UTF-8 encoder replaces a lone surrogate with one '?' byte.
+        return Character.isSurrogate(ch) ? 1 : 3;
     }
 }

@@ -44,7 +44,7 @@ class EditorAddonSetupEngineTest {
         Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig is required");
         var addon = temporary.resolve("addons/gdcc");
         Files.createDirectories(addon.resolve("util"));
-        for (var name : List.of("gdcc_dock.gd", "gdcc_setup_dialog.gd")) {
+        for (var name : List.of("gdcc_dock.gd", "gdcc_setup_dialog.gd", "server_launcher.gd")) {
             Files.copy(Path.of("src/editor_addon/addons/gdcc").resolve(name), addon.resolve(name));
         }
         var compiled = EditorAddonProjectInstaller.compileClientLibrary(temporary.resolve("build"), TargetPlatform.getNativePlatform());
@@ -75,8 +75,31 @@ class EditorAddonSetupEngineTest {
         Files.createDirectories(fixture.resolve("lib"));
         var mainSource = fixture.resolve("FixtureMain.java");
         Files.writeString(mainSource, """
+                import java.net.InetSocketAddress;
+                import java.net.ServerSocket;
+                import java.nio.file.Files;
+                import java.nio.file.Path;
+                import java.util.ArrayList;
+                import java.util.List;
+
                 public class FixtureMain {
                     public static void main(String[] args) throws Exception {
+                        if (args.length > 0 && args[0].equals("serve")) {
+                            var observed = new ArrayList<String>();
+                            observed.add(Long.toString(ProcessHandle.current().pid()));
+                            observed.addAll(List.of(args));
+                            observed.add("native-access=" + FixtureMain.class.getModule().isNativeAccessEnabled());
+                            observed.add("parser-resource-dir-set="
+                                    + (System.getProperty("gdparser.gdscript.resourceDir") != null));
+                            Files.writeString(Path.of(System.getenv("GDCC_SETUP_LAUNCH_PROBE")),
+                                    String.join("\\n", observed));
+                            try (var server = new ServerSocket()) {
+                                server.bind(new InetSocketAddress(args[2], Integer.parseInt(args[4])));
+                                // Stay connectable for the launcher, but self-expire if Godot exits early.
+                                Thread.sleep(20_000);
+                            }
+                            return;
+                        }
                         if (args.length > 0 && args[0].equals("--hang")) {
                             Thread.sleep(30000);
                         }
@@ -189,6 +212,11 @@ class EditorAddonSetupEngineTest {
                 for (var key : List.of("APPDATA", "LOCALAPPDATA", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")) {
                     processBuilder.environment().put(key, home.toString());
                 }
+                for (var key : List.of("JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")) {
+                    processBuilder.environment().remove(key);
+                }
+                var launchProbe = temporary.resolve("launch-probe.txt");
+                processBuilder.environment().put("GDCC_SETUP_LAUNCH_PROBE", launchProbe.toString());
                 var outputPath = temporary.resolve("godot.log");
                 var process = processBuilder.redirectErrorStream(true).redirectOutput(outputPath.toFile()).start();
                 if (!process.waitFor(90, TimeUnit.SECONDS)) {
@@ -209,7 +237,7 @@ class EditorAddonSetupEngineTest {
                 if (distributionSmoke) {
                     expected.addAll(List.of("real_windows_jre", "real_linux_tar", "jre_publish", "jre_reuse", "jre_repair", "download_window_bounds", "all_java_list", "download_size", "jre_phases", "jre_copy_reuse", "jre_changed_checksum", "locked_jre_copy", "incomplete_runtime_hidden", "hidden_cleanup"));
                 }
-                expected.addAll(List.of("finish_enabled", "apply_configuration", "connected_apply_restarts", "busy_apply_rejected", "restart_failure_reported",
+                expected.addAll(List.of("finish_enabled", "saved_launch_command", "apply_configuration", "connected_apply_restarts", "busy_apply_rejected", "restart_failure_reported",
                         "process_teardown", "download_teardown", "worker_teardown", "busy_cleanup"));
                 var actual = new ArrayList<String>();
                 for (var step : steps) {
@@ -217,6 +245,12 @@ class EditorAddonSetupEngineTest {
                     assertTrue(step.getAsJsonObject().get("ok").getAsBoolean(), step + "\n" + output);
                 }
                 assertEquals(expected, actual, output);
+                // Godot 4.5 on Unix may log ECHILD when asked to poll a PID it already reaped.
+                var fixturePid = Long.parseLong(Files.readAllLines(launchProbe).getFirst());
+                var fixtureProcess = ProcessHandle.of(fixturePid).filter(ProcessHandle::isAlive);
+                if (fixtureProcess.isPresent()) {
+                    fixtureProcess.get().onExit().get(2, TimeUnit.SECONDS);
+                }
                 assertFalse(output.contains("ERROR:"), output);
                 assertFalse(output.contains("Unicode parsing error"), output);
             } finally {
@@ -274,6 +308,7 @@ class EditorAddonSetupEngineTest {
             extends EditorPlugin
             const Dock = preload("res://addons/gdcc/gdcc_dock.gd")
             const Setup = preload("res://addons/gdcc/gdcc_setup_dialog.gd")
+            const ServerLauncher = preload("res://addons/gdcc/server_launcher.gd")
             var steps: Array = []
 
             class Owner extends Node:
@@ -289,6 +324,7 @@ class EditorAddonSetupEngineTest {
                 var restarts := 0
                 var restart_error := OK
                 var previous_endpoint: Array = []
+                var first_restart: Callable
                 func status_text() -> String:
                     return "fixture status"
                 func is_server_connected() -> bool:
@@ -302,8 +338,11 @@ class EditorAddonSetupEngineTest {
                     restarts += 1
                     connected = false
                     await get_tree().process_frame
-                    connected = restart_error == OK
-                    return restart_error
+                    var result := restart_error
+                    if restarts == 1:
+                        result = await first_restart.call()
+                    connected = result == OK
+                    return result
 
             func _enter_tree() -> void:
                 _run.call_deferred()
@@ -315,6 +354,35 @@ class EditorAddonSetupEngineTest {
             func _capture_result(operation: Variant, state: Dictionary) -> void:
                 state["result"] = await Setup.await_result(operation)
                 state["done"] = true
+
+            func _launch_saved_command(owner: Owner) -> int:
+                var saved := ConfigFile.new()
+                var loaded := saved.load("res://project.godot")
+                var command: String = saved.get_value("gdcc", "compilation_server/launch_command", "")
+                var host: String = saved.get_value("gdcc", "compilation_server/host", "")
+                var port: int = saved.get_value("gdcc", "compilation_server/port", 0)
+                if loaded != OK or command.is_empty() or host != "127.0.0.1" or port <= 0 or port > 65535:
+                    check_step("saved_launch_command", false, "Missing saved launch configuration: " + str(loaded))
+                    return ERR_INVALID_DATA
+                # Feed the on-disk command through the editor's settings lookup without masking
+                # the separate comparison between the live setting and the saved project file.
+                var live_command: String = ProjectSettings.get_setting(ServerLauncher.SETTING_LAUNCH_COMMAND, "")
+                ProjectSettings.set_setting(ServerLauncher.SETTING_LAUNCH_COMMAND, command)
+                var launcher := ServerLauncher.new()
+                launcher.setup(Callable(owner, "_report_busy"))
+                owner.add_child(launcher)
+                var launched: Array = await launcher.ensure_running_async(host, port)
+                ProjectSettings.set_setting(ServerLauncher.SETTING_LAUNCH_COMMAND, live_command)
+                var pid := int(launcher._find_spawned(host, port).get("pid", -1))
+                launcher.shutdown_owned()
+                launcher.queue_free()
+                var probe_path := "res://launch-probe.txt"
+                var observed := FileAccess.get_file_as_string(probe_path) if FileAccess.file_exists(probe_path) else ""
+                var expected := "\\n".join(PackedStringArray([str(pid), "serve", "--host", host, "--port", str(port),
+                        "native-access=true", "parser-resource-dir-set=false"]))
+                var ok := launched == [OK, true] and pid > 0 and observed == expected
+                check_step("saved_launch_command", ok, str({"launch": launched, "pid": pid, "observed": observed}))
+                return OK if ok else FAILED
 
             func _run() -> void:
                 var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://config.json"))
@@ -351,7 +419,7 @@ class EditorAddonSetupEngineTest {
                 dialog._set_busy(false)
                 dialog._busy = false
                 var service := dialog._service
-                service.cache_root = ProjectSettings.globalize_path("res://cache")
+                service.cache_root = ProjectSettings.globalize_path("res://compiler cache")
                 service.api_base = config["api"]
                 service.set_busy(true)
                 var operation: Variant = service.work(func() -> int: return 7)
@@ -539,13 +607,20 @@ class EditorAddonSetupEngineTest {
                 dialog._show_step(1)
                 check_step("finish_enabled", dialog._compiler_check.visible and not dialog._next_button.disabled and dialog._next_button.text == "Finish compiler configuration")
                 manager.connected = false
+                manager.first_restart = Callable(self, "_launch_saved_command").bind(owner)
                 dialog._valid_java = config["java"]
                 dialog._selected_jar = installed
                 await dialog._apply_configuration()
                 var saved_command: String = ProjectSettings.get_setting("gdcc/compilation_server/launch_command", "")
                 var saved := ConfigFile.new()
                 var loaded := saved.load("res://project.godot")
-                check_step("apply_configuration", loaded == OK and saved_command.contains(installed["path"]) and saved_command.contains("--enable-native-access=ALL-UNNAMED") and saved.get_value("gdcc", "compilation_server/host", "") == "127.0.0.1", saved_command)
+                check_step("apply_configuration", loaded == OK
+                        and saved.get_value("gdcc", "compilation_server/launch_command", "") == saved_command
+                        and installed["path"].contains(" ")
+                        and saved_command.contains(installed["path"])
+                        and saved_command.contains("--enable-native-access=ALL-UNNAMED")
+                        and not saved_command.contains("-Dgdparser.gdscript.resourceDir=")
+                        and saved.get_value("gdcc", "compilation_server/host", "") == "127.0.0.1", saved_command)
                 var old_port: int = ProjectSettings.get_setting("gdcc/compilation_server/port")
                 manager.connected = true
                 dialog._selected_jar = imported

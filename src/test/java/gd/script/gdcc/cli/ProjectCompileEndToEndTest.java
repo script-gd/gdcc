@@ -37,7 +37,6 @@ class ProjectCompileEndToEndTest {
     private static final Path PROJECT_ROOT = Path.of("").toAbsolutePath().normalize();
     private static final Path LAUNCHER_BINARY = PROJECT_ROOT.resolve("build/launcher/zig/bin/linux-x86_64/gdcc");
     private static final Path DIST_LIBS_DIR = PROJECT_ROOT.resolve("build/libs");
-    private static final Path PARSER_NATIVE_DIR = PROJECT_ROOT.resolve("native");
     private static final Path TINYCC_BUNDLE_DIR = PROJECT_ROOT.resolve("build/tinycc-bundle/linux-x86_64");
     private static final Path BUILD_SCRIPT = PROJECT_ROOT.resolve("build.gradle.kts");
 
@@ -283,7 +282,7 @@ class ProjectCompileEndToEndTest {
     }
 
     /// Stages the packaged layout the launcher resolves: the binary, exactly one current-version
-    /// `gdcc-*.jar`, `lib/` dependencies, and the parser `native/` resources beside it.
+    /// `gdcc-*.jar`, and its `lib/` dependencies.
     private static @org.jetbrains.annotations.NotNull Path stageDistribution(Path tempDir) throws IOException {
         if (!Files.isExecutable(LAUNCHER_BINARY)) {
             Assumptions.abort("launcher binary missing; run the Gradle `buildZigLauncher` task first");
@@ -299,7 +298,6 @@ class ProjectCompileEndToEndTest {
         }
         Files.copy(requireCurrentDistJar(), stage.resolve(requireCurrentDistJar().getFileName().toString()));
         copyRecursively(DIST_LIBS_DIR.resolve("lib"), stage.resolve("lib"));
-        copyRecursively(PARSER_NATIVE_DIR, stage.resolve("native"));
         return stage;
     }
 

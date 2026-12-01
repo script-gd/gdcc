@@ -60,7 +60,7 @@ dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
-    implementation("com.github.SuperIceCN:gdparser:0.6.0")
+    implementation("com.github.SuperIceCN:gdparser:0.8.0")
 }
 
 tasks.test {
@@ -258,5 +258,4 @@ sourceSets {
 
 extraJavaModuleInfo {
     automaticModule("jAstyle-1.3.jar", "jAstyle")
-    automaticModule("tree-sitter-0.26.3.jar", "tree.sitter")
 }

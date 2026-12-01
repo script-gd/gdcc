@@ -5,13 +5,18 @@ import java.util.*;
 import java.util.function.Predicate;
 
 import org.jetbrains.annotations.NotNull;
+
 import static org.junit.jupiter.api.Assertions.*;
+
 import org.junit.jupiter.api.Test;
 
 import dev.superice.gdparser.frontend.ast.*;
+import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
+import gd.script.gdcc.frontend.diagnostic.FrontendRange;
 import gd.script.gdcc.frontend.parse.FrontendModule;
+import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.scope.*;
 import gd.script.gdcc.frontend.sema.*;
@@ -25,6 +30,154 @@ import gd.script.gdcc.type.*;
 
 class FrontendExpressionSemanticSupportTest {
     private static final @NotNull Range TINY = new Range(0, 1, new Point(0, 0), new Point(0, 1));
+
+    @Test
+    void resolveIntegerLiteralsRejectsSignedOverflowWithoutPublishingType() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("integer_bounds.gd"), """
+                var highest = 9223372036854775807
+                var overflow = 9223372036854775808
+                var hex_overflow = 0xFFFFFFFFFFFFFFFF
+                """, diagnostics);
+        assertTrue(diagnostics.isEmpty());
+        var literals = unit.ast().statements().stream()
+                .map(statement -> assertInstanceOf(VariableDeclaration.class, statement))
+                .map(declaration -> assertInstanceOf(LiteralExpression.class, declaration.value()))
+                .toList();
+        var support = newBareSupport();
+        assertEquals(
+                FrontendExpressionType.resolved(GdIntType.INT),
+                support.resolveLiteralExpressionType(literals.getFirst()).expressionType()
+        );
+        assertEquals(
+                FrontendExpressionType.resolved(GdFloatType.FLOAT),
+                support.resolveLiteralExpressionType(new LiteralExpression("number", "1.5", TINY)).expressionType()
+        );
+        for (var literal : List.of(
+                literals.get(1), literals.getLast(), new LiteralExpression("number", "9223372036854775808", TINY)
+        )) {
+            var result = support.resolveLiteralExpressionType(literal);
+            assertTrue(result.rootOwnsOutcome());
+            assertEquals(
+                    FrontendExpressionType.failed(
+                            "Integer literal '" + literal.sourceText() + "' is malformed or overflows 64-bit signed int"
+                    ),
+                    result.expressionType()
+            );
+        }
+    }
+
+    @Test
+    void finalizeExpressionTypingVisitsIndependentOperandsAndKeepsFirstFailure() throws Exception {
+        var support = newBareSupport();
+        var first = identifier("first");
+        var second = identifier("second");
+        var third = identifier("third");
+        var condition = identifier("condition");
+        var firstFailure = FrontendExpressionType.failed("first dependency");
+        var secondFailure = FrontendExpressionType.failed("second dependency");
+        var expectedArray = new GdArrayType(GdIntType.INT);
+        for (var finalizeWindow : List.of(false, true)) {
+            var visited = new ArrayList<Expression>();
+            NestedExpressionResolver resolver = (expression, actualWindow) -> {
+                assertEquals(finalizeWindow, actualWindow);
+                visited.add(expression);
+                return expression == first ? firstFailure : secondFailure;
+            };
+            var binary = support.resolveBinaryExpressionType(
+                    new BinaryExpression("+", first, second, TINY), resolver, finalizeWindow
+            );
+            assertEquals(finalizeWindow ? List.of(first, second) : List.of(first), visited);
+            assertEquals(firstFailure, binary.expressionType());
+            assertFalse(binary.rootOwnsOutcome());
+
+            visited.clear();
+            var subscript = support.resolveSubscriptExpressionType(
+                    new SubscriptExpression(first, List.of(second, third), TINY), resolver, finalizeWindow
+            );
+            assertEquals(finalizeWindow ? List.of(first, second, third) : List.of(first), visited);
+            assertEquals(firstFailure, subscript.expressionType());
+            assertFalse(subscript.rootOwnsOutcome());
+
+            visited.clear();
+            var conditional = new ConditionalExpression(condition, first, second, TINY);
+            var conditionalResult = support.resolveConditionalExpressionType(
+                    conditional, (expression, window, contextualType) -> {
+                        if (expression == condition) {
+                            assertNull(contextualType);
+                            visited.add(condition);
+                            return FrontendExpressionType.resolved(GdIntType.INT);
+                        }
+                        assertSame(expectedArray, contextualType);
+                        return resolver.resolve(expression, window);
+                    }, finalizeWindow, expectedArray
+            );
+            assertEquals(finalizeWindow ? List.of(condition, first, second) : List.of(condition, first), visited);
+            assertEquals(firstFailure, conditionalResult.expressionType());
+            assertFalse(conditionalResult.rootOwnsOutcome());
+
+            var failedCondition = support.resolveConditionalExpressionType(conditional, (expression, _, _) -> {
+                assertSame(condition, expression, "an unstable condition must not visit either arm");
+                return secondFailure;
+            }, finalizeWindow, expectedArray);
+            assertEquals(secondFailure, failedCondition.expressionType());
+            assertFalse(failedCondition.rootOwnsOutcome());
+        }
+    }
+
+    @Test
+    void finalizeCallArgumentsContinuesWithSelectedFixedParameterTypes() throws Exception {
+        var analyzed = analyze("finalize_call_arguments.gd", """
+                class_name FinalizeCallArguments
+                extends RefCounted
+                
+                func take(first: int, second: String, third: Array[int]) -> int:
+                    return first
+                
+                func probe():
+                    take(1, "ok", [1])
+                """);
+        var probe = findFunction(analyzed.ast(), "probe");
+        var statement = assertInstanceOf(ExpressionStatement.class, probe.body().statements().getFirst());
+        var call = assertInstanceOf(CallExpression.class, statement.expression());
+        var arguments = call.arguments();
+        var support = createSupport(analyzed, ResolveRestriction.instanceContext(), false);
+        var firstFailure = FrontendExpressionType.failed("first argument");
+
+        var preview = support.resolveCallExpressionType(call, (expression, window, _) -> {
+            assertFalse(window);
+            if (expression == call.callee()) {
+                return FrontendExpressionType.resolved(new GdCallableType());
+            }
+            assertSame(arguments.getFirst(), expression, "preview must stop at the first unstable argument");
+            return firstFailure;
+        }, true, false);
+        assertEquals(firstFailure, preview.expressionType());
+        assertFalse(preview.rootOwnsOutcome());
+
+        var finalized = new ArrayList<Expression>();
+        var finalizedTypes = new ArrayList<GdType>();
+        var publishedResolver = publishedExpressionResolver(analyzed);
+        var result = support.resolveCallExpressionType(call, (expression, window, expectedType) -> {
+            if (!window || expression == call.callee()) {
+                return publishedResolver.resolve(expression, false);
+            }
+            finalized.add(expression);
+            finalizedTypes.add(expectedType);
+            if (expression == arguments.getFirst()) {
+                return firstFailure;
+            }
+            if (expression == arguments.get(1)) {
+                return FrontendExpressionType.failed("second argument");
+            }
+            return publishedResolver.resolve(expression, false);
+        }, true, true);
+        assertEquals(arguments, finalized);
+        assertEquals(List.of(GdIntType.INT, GdStringType.STRING, new GdArrayType(GdIntType.INT)), finalizedTypes);
+        assertEquals(firstFailure, result.expressionType());
+        assertFalse(result.rootOwnsOutcome());
+        assertNull(result.publishedCallOrNull());
+    }
 
     @Test
     void resolveIdentifierExpressionTypeMaterializesCallableValuesAndRejectsBareTypeMeta() throws Exception {
@@ -174,6 +327,7 @@ class FrontendExpressionSemanticSupportTest {
                         
                         func ping():
                             helper(1)
+                            self.make_cb()
                             self.make_cb()()
                         """
         );
@@ -184,9 +338,14 @@ class FrontendExpressionSemanticSupportTest {
                 CallExpression.class,
                 assertInstanceOf(ExpressionStatement.class, pingFunction.body().statements().getFirst()).expression()
         );
-        var unsupportedDirectCall = assertInstanceOf(
-                CallExpression.class,
+        var callable = assertInstanceOf(
+                AttributeExpression.class,
                 assertInstanceOf(ExpressionStatement.class, pingFunction.body().statements().get(1)).expression()
+        );
+        var invalidStatement = assertInstanceOf(ExpressionStatement.class, pingFunction.body().statements().getLast());
+        var invalidDirectCall = assertInstanceOf(
+                CallExpression.class,
+                invalidStatement.expression()
         );
         var blockedBareCall = assertInstanceOf(
                 CallExpression.class,
@@ -238,18 +397,47 @@ class FrontendExpressionSemanticSupportTest {
                 () -> assertNotNull(blockedCall.declarationSite())
         );
 
-        var unsupportedResult = unrestrictedSupport.resolveCallExpressionType(
-                unsupportedDirectCall,
-                publishedResolver,
-                true,
-                false
-        );
-        assertAll(
-                () -> assertTrue(unsupportedResult.rootOwnsOutcome()),
-                () -> assertEquals(FrontendExpressionTypeStatus.UNSUPPORTED, unsupportedResult.expressionType().status()),
-                () -> assertTrue(unsupportedResult.expressionType().detailReason().contains("Direct invocation of callable values")),
-                () -> assertNull(unsupportedResult.publishedCallOrNull())
-        );
+        var data = analyzed.analysisData();
+        var invalidCallee = assertInstanceOf(AttributeExpression.class, invalidDirectCall.callee());
+        var invalidStep = assertInstanceOf(AttributeCallStep.class, invalidCallee.steps().getLast());
+        assertTrue(data.skippedSubtreeRoots().containsKey(invalidStatement));
+        assertNull(data.expressionTypes().get(invalidDirectCall));
+        assertNull(data.expressionTypes().get(invalidCallee));
+        assertNull(data.expressionTypes().get(invalidStep));
+        assertNull(data.resolvedCalls().get(invalidDirectCall));
+        assertNull(data.resolvedCalls().get(invalidStep));
+        var recoveries = data.parseRecoveriesByOwner().get(invalidStatement);
+        assertNotNull(recoveries);
+        assertEquals(1, recoveries.size());
+        var recovery = recoveries.getFirst();
+        assertSame(invalidStatement, recovery.owner());
+        assertEquals("expression", recovery.facet());
+        assertEquals(DiagnosticCodes.CALL_INVALID_CALLEE, recovery.code());
+        var calleeRange = FrontendRange.fromAstRange(invalidCallee.range());
+        assertEquals(calleeRange, recovery.range());
+        var errors = data.diagnostics().asList().stream()
+                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                .toList();
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals(recovery.code(), errors.getFirst().category());
+        assertEquals(calleeRange, errors.getFirst().range());
+
+        var callableType = data.expressionTypes().get(callable);
+        assertNotNull(callableType);
+        assertEquals(FrontendExpressionTypeStatus.RESOLVED, callableType.status());
+        assertInstanceOf(GdCallableType.class, callableType.publishedType());
+        var handBuiltCall = new CallExpression(callable, List.of(), callable.range());
+        for (var finalizeWindow : List.of(false, true)) {
+            var unsupportedResult = unrestrictedSupport.resolveCallExpressionType(
+                    handBuiltCall, publishedResolver, true, finalizeWindow
+            );
+            assertAll(
+                    () -> assertTrue(unsupportedResult.rootOwnsOutcome()),
+                    () -> assertEquals(FrontendExpressionTypeStatus.UNSUPPORTED, unsupportedResult.expressionType().status()),
+                    () -> assertTrue(unsupportedResult.expressionType().detailReason().contains("Direct invocation of callable values")),
+                    () -> assertNull(unsupportedResult.publishedCallOrNull())
+            );
+        }
     }
 
     @Test
@@ -468,10 +656,9 @@ class FrontendExpressionSemanticSupportTest {
                 },
                 () -> {
                     // Cast is no longer deferred: Variant source + hard target publishes RESOLVED(target).
-                    var publishedCastType = castType;
-                    assertNotNull(publishedCastType);
-                    assertEquals(FrontendExpressionTypeStatus.RESOLVED, publishedCastType.status());
-                    assertEquals("int", publishedCastType.publishedType().getTypeName());
+                    assertNotNull(castType);
+                    assertEquals(FrontendExpressionTypeStatus.RESOLVED, castType.status());
+                    assertEquals("int", castType.publishedType().getTypeName());
                 }
         );
     }
@@ -814,7 +1001,7 @@ class FrontendExpressionSemanticSupportTest {
                 .map(UnaryExpression.class::cast)
                 .toList();
 
-        var negateResult = support.resolveUnaryExpressionType(expressions.get(0), publishedResolver, false);
+        var negateResult = support.resolveUnaryExpressionType(expressions.getFirst(), publishedResolver, false);
         assertTrue(negateResult.rootOwnsOutcome());
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, negateResult.expressionType().status());
         assertEquals("int", negateResult.expressionType().publishedType().getTypeName());
@@ -865,7 +1052,7 @@ class FrontendExpressionSemanticSupportTest {
         var support = newBareSupport();
         var unknownOperatorResult = support.resolveUnaryExpressionType(
                 new UnaryExpression("??", integerLiteral("1"), TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdIntType.INT),
+                (_, _) -> FrontendExpressionType.resolved(GdIntType.INT),
                 false
         );
         assertTrue(unknownOperatorResult.rootOwnsOutcome());
@@ -1045,7 +1232,7 @@ class FrontendExpressionSemanticSupportTest {
                 .map(ExpressionStatement::expression)
                 .map(BinaryExpression.class::cast)
                 .toList();
-        var pointType = publishedResolver.resolve(((BinaryExpression) expressions.getFirst()).left(), false);
+        var pointType = publishedResolver.resolve(expressions.getFirst().left(), false);
         assertEquals(
                 new GdObjectType("ExpressionSemanticSupportObjectNilBinary__sub__Point"),
                 pointType.publishedType()
@@ -1171,7 +1358,7 @@ class FrontendExpressionSemanticSupportTest {
                 .map(BinaryExpression.class::cast)
                 .toList();
 
-        var resolvedInResult = support.resolveBinaryExpressionType(expressions.get(0), publishedResolver, false);
+        var resolvedInResult = support.resolveBinaryExpressionType(expressions.getFirst(), publishedResolver, false);
         assertTrue(resolvedInResult.rootOwnsOutcome());
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, resolvedInResult.expressionType().status());
         assertEquals("bool", resolvedInResult.expressionType().publishedType().getTypeName());
@@ -1188,7 +1375,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var unknownOperatorResult = newBareSupport().resolveBinaryExpressionType(
                 new BinaryExpression("??", integerLiteral("1"), integerLiteral("2"), TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdIntType.INT),
+                (_, _) -> FrontendExpressionType.resolved(GdIntType.INT),
                 false
         );
         assertTrue(unknownOperatorResult.rootOwnsOutcome());
@@ -1202,7 +1389,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var logicalAndResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("&&", integerLiteral("1"), integerLiteral("2"), TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdIntType.INT),
+                (_, _) -> FrontendExpressionType.resolved(GdIntType.INT),
                 false
         );
         assertTrue(logicalAndResult.rootOwnsOutcome());
@@ -1211,7 +1398,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var logicalOrResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("||", identifier("payload"), integerLiteral("0"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression
+                (expression, _) -> expression instanceof IdentifierExpression
                         ? FrontendExpressionType.dynamic("synthetic runtime-open payload")
                         : FrontendExpressionType.resolved(GdIntType.INT),
                 false
@@ -1228,7 +1415,7 @@ class FrontendExpressionSemanticSupportTest {
         // Happy path: a typed Variant right operand keeps static String precision.
         var variantRightResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("payload"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.resolved(GdVariantType.VARIANT),
@@ -1241,7 +1428,7 @@ class FrontendExpressionSemanticSupportTest {
         // Happy path: an untyped (dynamic) right operand keeps static String precision.
         var dynamicRightResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("payload"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.dynamic("synthetic runtime-open payload"),
@@ -1259,7 +1446,7 @@ class FrontendExpressionSemanticSupportTest {
         // Invariant: exact static right operands still resolve through metadata unchanged.
         var exactIntResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("value"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.resolved(GdIntType.INT),
@@ -1273,7 +1460,7 @@ class FrontendExpressionSemanticSupportTest {
         // has no entry for "Node"), and the FAILED detail wording stays unchanged.
         var nodeRightResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("node"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.resolved(new GdObjectType("Node")),
@@ -1288,7 +1475,7 @@ class FrontendExpressionSemanticSupportTest {
         // Negative: a `null` right operand stays fail-closed and reports the Nil type name.
         var nilRightResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("payload"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.resolved(GdNilType.NIL),
@@ -1303,7 +1490,7 @@ class FrontendExpressionSemanticSupportTest {
         // Negative: MODULE with a non-String left operand is unchanged numeric-modulo semantics.
         var intLeftResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("value"), identifier("fmt"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringType.STRING)
                         : FrontendExpressionType.resolved(GdIntType.INT),
@@ -1318,7 +1505,7 @@ class FrontendExpressionSemanticSupportTest {
         // Invariant: a runtime-open left operand still routes through Variant semantics.
         var variantLeftResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("payload"), identifier("value"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("payload")
                         ? FrontendExpressionType.resolved(GdVariantType.VARIANT)
                         : FrontendExpressionType.resolved(GdIntType.INT),
@@ -1331,7 +1518,7 @@ class FrontendExpressionSemanticSupportTest {
         // Invariant: a StringName left operand does not use the String-format precision rule.
         var stringNameLeftResult = support.resolveBinaryExpressionType(
                 new BinaryExpression("%", identifier("fmt"), identifier("payload"), TINY),
-                (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                (expression, _) -> expression instanceof IdentifierExpression identifier
                         && identifier.name().equals("fmt")
                         ? FrontendExpressionType.resolved(GdStringNameType.STRING_NAME)
                         : FrontendExpressionType.resolved(GdVariantType.VARIANT),
@@ -1350,7 +1537,7 @@ class FrontendExpressionSemanticSupportTest {
         // container normalization entries (Array[T] -> "Array", Dictionary[K,V] -> "Dictionary")
         // and the exact-name "Object" entry. The full matrix is inherited from the Godot
         // evaluator and is not enumerated exhaustively here.
-        var sampledRightTypes = List.<GdType>of(
+        var sampledRightTypes = List.of(
                 GdIntType.INT,
                 GdFloatType.FLOAT,
                 GdBoolType.BOOL,
@@ -1365,7 +1552,7 @@ class FrontendExpressionSemanticSupportTest {
         for (var rightType : sampledRightTypes) {
             var result = support.resolveBinaryExpressionType(
                     new BinaryExpression("%", identifier("fmt"), identifier("payload"), TINY),
-                    (expression, finalizeWindow) -> expression instanceof IdentifierExpression identifier
+                    (expression, _) -> expression instanceof IdentifierExpression identifier
                             && identifier.name().equals("fmt")
                             ? FrontendExpressionType.resolved(GdStringType.STRING)
                             : FrontendExpressionType.resolved(rightType),
@@ -1497,7 +1684,7 @@ class FrontendExpressionSemanticSupportTest {
         var right = identifier("right_arm");
         var conditional = new ConditionalExpression(condition, left, right, TINY);
         FrontendExpressionSemanticSupport.ContextualNestedExpressionResolver resolver =
-                (expression, finalizeWindow, expectedType) -> {
+                (expression, _, _) -> {
                     if (expression == condition) {
                         return FrontendExpressionType.failed("synthetic condition failure");
                     }
@@ -1548,7 +1735,7 @@ class FrontendExpressionSemanticSupportTest {
         var right = identifier("right_arm");
         var conditional = new ConditionalExpression(condition, left, right, TINY);
         FrontendExpressionSemanticSupport.ContextualNestedExpressionResolver resolver =
-                (expression, finalizeWindow, expectedType) -> {
+                (expression, _, expectedType) -> {
                     if (expression == condition) {
                         assertNull(expectedType, "condition must resolve in a pure control-flow context");
                         return FrontendExpressionType.resolved(GdIntType.INT);
@@ -1595,7 +1782,7 @@ class FrontendExpressionSemanticSupportTest {
         var right = identifier("right_arm");
         var conditional = new ConditionalExpression(condition, left, right, TINY);
         FrontendExpressionSemanticSupport.ContextualNestedExpressionResolver resolver =
-                (expression, finalizeWindow, expectedType) -> {
+                (expression, _, _) -> {
                     if (expression == condition) {
                         return conditionType;
                     }
@@ -1616,7 +1803,6 @@ class FrontendExpressionSemanticSupportTest {
         var support = newBareSupport();
         var nestedResolver = resolvedVariantResolver();
         var typeRef = new TypeRef("String", TINY);
-        var literal = integerLiteral("1");
         var cases = List.of(
                 new RemainingExpressionCase(
                         new PatternBindingExpression("captured", TINY),
@@ -1757,6 +1943,35 @@ class FrontendExpressionSemanticSupportTest {
                         false
                 )
         );
+    }
+
+    @Test
+    void resolveRecoveredInfixExpressionRejectsParsedCastWithoutResolvingOperand() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(
+                Path.of("recovered_cast.gd"), "var broken = value as void\n", diagnostics
+        );
+        var declaration = assertInstanceOf(VariableDeclaration.class, unit.ast().statements().getFirst());
+        var recovered = assertInstanceOf(RecoveredInfixExpression.class, declaration.value());
+        assertEquals("value", assertInstanceOf(IdentifierExpression.class, recovered.operand()).name());
+        assertEquals("as", recovered.operator());
+        var parseDiagnostics = diagnostics.snapshot();
+        assertEquals(1, parseDiagnostics.size());
+        assertEquals(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, parseDiagnostics.getFirst().category());
+
+        var support = newBareSupport();
+        for (var finalizeWindow : List.of(false, true)) {
+            var result = support.resolveRemainingExplicitExpressionType(
+                    recovered, (_, _) -> fail("Recovered infix must not resolve children"), true, finalizeWindow
+            );
+            assertTrue(result.rootOwnsOutcome());
+            assertEquals(FrontendExpressionTypeStatus.UNSUPPORTED, result.expressionType().status());
+            assertNull(result.expressionType().publishedType());
+            assertEquals(
+                    "Parser recovered infix expression 'as' cannot participate in expression typing",
+                    result.expressionType().detailReason()
+            );
+        }
     }
 
     @Test
@@ -2235,7 +2450,7 @@ class FrontendExpressionSemanticSupportTest {
         var noParamSignal = new AwaitExpression(identifier("pinged"), TINY);
         var noParamResult = support.resolveAwaitExpressionType(
                 noParamSignal,
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(new GdSignalType()),
+                (_, _) -> FrontendExpressionType.resolved(new GdSignalType()),
                 _ -> null,
                 null,
                 false
@@ -2250,7 +2465,7 @@ class FrontendExpressionSemanticSupportTest {
         var oneParamSignal = new AwaitExpression(identifier("pinged"), TINY);
         var oneParamResult = support.resolveAwaitExpressionType(
                 oneParamSignal,
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(
+                (_, _) -> FrontendExpressionType.resolved(
                         new GdSignalType(List.of(GdIntType.INT))
                 ),
                 _ -> null,
@@ -2265,7 +2480,7 @@ class FrontendExpressionSemanticSupportTest {
         var multiParamSignal = new AwaitExpression(identifier("pinged"), TINY);
         var multiParamResult = support.resolveAwaitExpressionType(
                 multiParamSignal,
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(
+                (_, _) -> FrontendExpressionType.resolved(
                         new GdSignalType(List.of(GdIntType.INT, GdStringType.STRING))
                 ),
                 _ -> null,
@@ -2291,7 +2506,7 @@ class FrontendExpressionSemanticSupportTest {
         var dynamicAwait = new AwaitExpression(identifier("target"), TINY);
         var dynamicResult = support.resolveAwaitExpressionType(
                 dynamicAwait,
-                (expression, finalizeWindow) -> FrontendExpressionType.dynamic("runtime-dynamic operand"),
+                (_, _) -> FrontendExpressionType.dynamic("runtime-dynamic operand"),
                 _ -> null,
                 null,
                 false
@@ -2337,7 +2552,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var result = support.resolveAwaitExpressionType(
                 new AwaitExpression(callOperand, TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdIntType.INT),
+                (_, _) -> FrontendExpressionType.resolved(GdIntType.INT),
                 expression -> expression == callOperand ? operandCall : null,
                 null,
                 false
@@ -2361,7 +2576,7 @@ class FrontendExpressionSemanticSupportTest {
         );
         var voidResult = support.resolveAwaitExpressionType(
                 new AwaitExpression(callOperand, TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdVoidType.VOID),
+                (_, _) -> FrontendExpressionType.resolved(GdVoidType.VOID),
                 expression -> expression == callOperand ? voidCall : null,
                 null,
                 false
@@ -2389,7 +2604,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var result = support.resolveAwaitExpressionType(
                 new AwaitExpression(callOperand, TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdVariantType.VARIANT),
+                (_, _) -> FrontendExpressionType.resolved(GdVariantType.VARIANT),
                 expression -> expression == callOperand ? variantCall : null,
                 null,
                 false
@@ -2417,7 +2632,7 @@ class FrontendExpressionSemanticSupportTest {
         );
         var signalResult = support.resolveAwaitExpressionType(
                 new AwaitExpression(callOperand, TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(signalCall.returnType()),
+                (_, _) -> FrontendExpressionType.resolved(signalCall.returnType()),
                 expression -> expression == callOperand ? signalCall : null,
                 null,
                 false
@@ -2453,7 +2668,7 @@ class FrontendExpressionSemanticSupportTest {
         );
         var voidResult = support.resolveAwaitExpressionType(
                 new AwaitExpression(callOperand, TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdVoidType.VOID),
+                (_, _) -> FrontendExpressionType.resolved(GdVoidType.VOID),
                 expression -> expression == callOperand ? voidCall : null,
                 null,
                 false
@@ -2475,7 +2690,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var plainValueResult = support.resolveAwaitExpressionType(
                 new AwaitExpression(identifier("counter"), TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdIntType.INT),
+                (_, _) -> FrontendExpressionType.resolved(GdIntType.INT),
                 _ -> null,
                 null,
                 false
@@ -2492,7 +2707,7 @@ class FrontendExpressionSemanticSupportTest {
 
         var boundaryResult = support.resolveAwaitExpressionType(
                 new AwaitExpression(identifier("pinged"), TINY),
-                (expression, finalizeWindow) -> FrontendExpressionType.resolved(new GdSignalType()),
+                (_, _) -> FrontendExpressionType.resolved(new GdSignalType()),
                 _ -> null,
                 // The lambda boundary accepts await; the property-initializer
                 // boundary stays fail-closed and anchors the classifier's reason pass-through.
@@ -2512,7 +2727,7 @@ class FrontendExpressionSemanticSupportTest {
         var dependencyIssue = FrontendExpressionType.blocked(GdIntType.INT, "operand still blocked");
         var result = support.resolveAwaitExpressionType(
                 new AwaitExpression(identifier("blocked_operand"), TINY),
-                (expression, finalizeWindow) -> dependencyIssue,
+                (_, _) -> dependencyIssue,
                 _ -> null,
                 null,
                 false
@@ -2714,22 +2929,23 @@ class FrontendExpressionSemanticSupportTest {
 
     @Test
     void endToEndTypeTestPublishesExpressionTypeTargetAndUnresolvedLint() throws Exception {
-        var analyzed = analyze(
-                "type_test_expression_semantic.gd",
-                """
-                        class_name TypeTestExpressionSemantic
-                        extends RefCounted
-                        
-                        func probe(value):
-                            var known = value is int
-                            var is_not = value is not Node
-                            var unknown = value is FutureEnemy
-                            var nested = value is Array[Array[int]]
-                        """
-        );
-        var function = findFunction(analyzed.ast(), "probe");
+        var source = """
+                class_name TypeTestExpressionSemantic
+                extends RefCounted
+
+                func probe(value):
+                    var known = value is int
+                    var is_not = value is not Node
+                    var unknown = value is FutureEnemy
+                    var nested = value is Array[Array[int]]
+                    var typed_array = value is Array[int]
+                """;
+        var functionPath = Path.of("tmp", "type_test_expression_semantic.gd");
+        var parserDiagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(functionPath, source, parserDiagnostics);
+        var function = findFunction(unit.ast(), "probe");
         var typeTests = findNodes(function, TypeTestExpression.class, _ -> true);
-        assertEquals(4, typeTests.size());
+        assertEquals(5, typeTests.size());
 
         var known = typeTests.stream()
                 .filter(typeTest -> typeTest.targetType().sourceText().equals("int"))
@@ -2743,59 +2959,114 @@ class FrontendExpressionSemanticSupportTest {
                 .filter(typeTest -> typeTest.targetType().sourceText().equals("FutureEnemy"))
                 .findFirst()
                 .orElseThrow();
-        var nested = typeTests.stream()
-                .filter(typeTest -> typeTest.targetType().sourceText().equals("Array[Array[int]]"))
-                .findFirst()
-                .orElseThrow();
+        var damagedDeclaration = findNode(function, VariableDeclaration.class, variable -> variable.name().equals("nested"));
+        var nested = assertInstanceOf(TypeTestExpression.class, damagedDeclaration.value());
+        var typedArray = findNode(function, TypeTestExpression.class,
+                typeTest -> typeTest.targetType().sourceText().equals("Array[int]"));
+        assertEquals("Array[Array[int]]", nested.targetType().sourceText());
+        assertEquals(1, unit.parseRecoveries().size());
+        var recovery = unit.parseRecoveries().getFirst();
+        assertSame(damagedDeclaration, recovery.owner());
+        assertEquals("variable.initializer", recovery.facet());
+        assertEquals(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, recovery.code());
+        var innerCloser = source.indexOf("]]");
+        var recoveryRange = recovery.range();
+        assertNotNull(recoveryRange);
+        assertEquals(innerCloser, recoveryRange.startByte());
+        assertEquals(innerCloser + 1, recoveryRange.endByte());
 
-        var knownType = analyzed.analysisData().expressionTypes().get(known);
-        assertNotNull(knownType);
-        assertEquals(FrontendExpressionTypeStatus.RESOLVED, knownType.status());
-        assertEquals("bool", knownType.publishedType().getTypeName());
-        var knownTarget = assertInstanceOf(
-                FrontendTypeTestTarget.TargetKnown.class,
-                analyzed.analysisData().typeTestTargets().get(known)
+        var module = new FrontendModule("test_module", List.of(unit));
+        for (var diagnostics : List.of(parserDiagnostics, new DiagnosticManager())) {
+            var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+            var data = new FrontendSemanticAnalyzer().analyze(module, registry, diagnostics);
+            for (var healthy : List.of(known, isNot, unknown, typedArray)) {
+                var type = data.expressionTypes().get(healthy);
+                assertNotNull(type);
+                assertEquals(FrontendExpressionTypeStatus.RESOLVED, type.status());
+                assertSame(GdBoolType.BOOL, type.publishedType());
+            }
+            var knownTarget = assertInstanceOf(FrontendTypeTestTarget.TargetKnown.class, data.typeTestTargets().get(known));
+            assertEquals("int", knownTarget.type().getTypeName());
+            assertTrue(isNot.negated());
+            var negatedTarget = assertInstanceOf(FrontendTypeTestTarget.TargetKnown.class, data.typeTestTargets().get(isNot));
+            assertEquals("Node", negatedTarget.type().getTypeName());
+            var unresolvedTarget = assertInstanceOf(
+                    FrontendTypeTestTarget.TargetUnresolvedObject.class, data.typeTestTargets().get(unknown)
+            );
+            assertEquals("FutureEnemy", unresolvedTarget.typeName());
+            var arrayTarget = assertInstanceOf(FrontendTypeTestTarget.TargetKnown.class, data.typeTestTargets().get(typedArray));
+            assertEquals("Array[int]", arrayTarget.type().getTypeName());
+
+            assertTrue(data.skippedSubtreeRoots().containsKey(damagedDeclaration));
+            assertNull(data.scopesByAst().get(damagedDeclaration));
+            assertNull(data.expressionTypes().get(nested));
+            assertNull(data.typeTestTargets().get(nested));
+
+            var unresolvedDiagnostics = data.diagnostics().asList().stream()
+                    .filter(diagnostic -> diagnostic.category().equals("sema.type_test_unresolved_object"))
+                    .toList();
+            assertEquals(1, unresolvedDiagnostics.size());
+            assertEquals(FrontendDiagnosticSeverity.WARNING, unresolvedDiagnostics.getFirst().severity());
+            assertTrue(unresolvedDiagnostics.getFirst().message().contains("FutureEnemy"));
+            assertTrue(unresolvedDiagnostics.getFirst().message().contains("will be checked at runtime"));
+            var errors = data.diagnostics().asList().stream()
+                    .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                    .toList();
+            assertEquals(1, errors.size(), errors::toString);
+            assertEquals(recovery.code(), errors.getFirst().category());
+            assertEquals(recoveryRange, errors.getFirst().range());
+        }
+    }
+
+    @Test
+    void endToEndTypeTestRejectsUnsupportedArrayTargetsWithoutParserRecovery() throws Exception {
+        var parseDiagnostics = new DiagnosticManager();
+        var parsed = new GdScriptParserService().parseUnit(Path.of("tmp", "type_test_semantic_target.gd"), """
+                extends RefCounted
+                func probe(value):
+                    value is Array[FutureEnemy]
+                """, parseDiagnostics);
+        assertTrue(parseDiagnostics.isEmpty(), parseDiagnostics.snapshot().asList()::toString);
+        var probe = findFunction(parsed.ast(), "probe");
+        var statement = assertInstanceOf(ExpressionStatement.class, probe.body().statements().getFirst());
+        var sourceTypeTest = assertInstanceOf(TypeTestExpression.class, statement.expression());
+        var nestedTypeTest = new TypeTestExpression(
+                sourceTypeTest.value(), new TypeRef("Array[Array[int]]", sourceTypeTest.targetType().range()),
+                false, sourceTypeTest.range()
         );
-        assertEquals("int", knownTarget.type().getTypeName());
-
-        var isNotType = analyzed.analysisData().expressionTypes().get(isNot);
-        assertNotNull(isNotType);
-        assertEquals(FrontendExpressionTypeStatus.RESOLVED, isNotType.status());
-        assertEquals("bool", isNotType.publishedType().getTypeName());
-        assertTrue(isNot.negated());
-        assertInstanceOf(
-                FrontendTypeTestTarget.TargetKnown.class,
-                analyzed.analysisData().typeTestTargets().get(isNot)
+        var nestedStatement = new ExpressionStatement(nestedTypeTest, statement.range());
+        var body = new Block(List.of(nestedStatement), probe.body().range());
+        var syntheticProbe = new FunctionDeclaration(
+                probe.name(), probe.parameters(), probe.returnType(), probe.isStatic(), body, probe.range()
         );
-
-        var unknownType = analyzed.analysisData().expressionTypes().get(unknown);
-        assertNotNull(unknownType);
-        assertEquals(FrontendExpressionTypeStatus.RESOLVED, unknownType.status());
-        var unresolvedTarget = assertInstanceOf(
-                FrontendTypeTestTarget.TargetUnresolvedObject.class,
-                analyzed.analysisData().typeTestTargets().get(unknown)
+        var sourceStatements = new ArrayList<>(parsed.ast().statements());
+        assertSame(probe, sourceStatements.getLast());
+        sourceStatements.set(sourceStatements.size() - 1, syntheticProbe);
+        var synthetic = new FrontendSourceUnit(
+                parsed.path(), parsed.source(), new SourceFile(sourceStatements, parsed.ast().range())
         );
-        assertEquals("FutureEnemy", unresolvedTarget.typeName());
-
-        var nestedType = analyzed.analysisData().expressionTypes().get(nested);
-        assertNotNull(nestedType);
-        assertEquals(FrontendExpressionTypeStatus.FAILED, nestedType.status());
-        assertNull(analyzed.analysisData().typeTestTargets().get(nested));
-
-        var unresolvedDiagnostics = analyzed.analysisData().diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.category().equals("sema.type_test_unresolved_object"))
-                .toList();
-        assertEquals(1, unresolvedDiagnostics.size());
-        assertEquals(FrontendDiagnosticSeverity.WARNING, unresolvedDiagnostics.getFirst().severity());
-        assertTrue(unresolvedDiagnostics.getFirst().message().contains("FutureEnemy"));
-        assertTrue(unresolvedDiagnostics.getFirst().message().contains("will be checked at runtime"));
-
-        var expressionErrors = analyzed.analysisData().diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.category().equals("sema.expression_resolution"))
-                .filter(diagnostic -> diagnostic.message().contains("Array[Array[int]]"))
-                .toList();
-        assertEquals(1, expressionErrors.size());
-        assertEquals(FrontendDiagnosticSeverity.ERROR, expressionErrors.getFirst().severity());
+        for (var unit : List.of(parsed, synthetic)) {
+            assertTrue(unit.parseRecoveries().isEmpty());
+            var manager = new DiagnosticManager();
+            var data = new FrontendSemanticAnalyzer().analyze(
+                    new FrontendModule("test_module", List.of(unit)),
+                    new ClassRegistry(ExtensionApiLoader.loadDefault()),
+                    manager
+            );
+            var typeTest = unit == parsed ? sourceTypeTest : nestedTypeTest;
+            assertFalse(data.skippedSubtreeRoots().containsKey(unit == parsed ? statement : nestedStatement));
+            var type = data.expressionTypes().get(typeTest);
+            assertNotNull(type);
+            assertEquals(FrontendExpressionTypeStatus.FAILED, type.status());
+            assertNull(data.typeTestTargets().get(typeTest));
+            var errors = data.diagnostics().asList().stream()
+                    .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR)
+                    .toList();
+            assertEquals(1, errors.size(), errors::toString);
+            assertEquals("sema.expression_resolution", errors.getFirst().category());
+            assertEquals(FrontendRange.fromAstRange(typeTest.range()), errors.getFirst().range());
+            assertTrue(errors.getFirst().message().contains(typeTest.targetType().sourceText()));
+        }
     }
 
     @Test
@@ -2996,84 +3267,60 @@ class FrontendExpressionSemanticSupportTest {
                             var as_variant = hard_int as Variant
                             var as_float = hard_int as float
                             var unknown = value as FutureEnemy
-                            var as_void = value as void
-                            var nested = value as Array[Array[int]]
                         """
         );
         var function = findFunction(analyzed.ast(), "probe");
         var casts = findNodes(function, CastExpression.class, _ -> true);
-        assertEquals(6, casts.size());
-
-        var asInt = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("int"))
-                .findFirst()
-                .orElseThrow();
-        var asVariant = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("Variant"))
-                .findFirst()
-                .orElseThrow();
-        var asFloat = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("float"))
-                .findFirst()
-                .orElseThrow();
-        var unknown = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("FutureEnemy"))
-                .findFirst()
-                .orElseThrow();
-        var asVoid = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("void"))
-                .findFirst()
-                .orElseThrow();
-        var nested = casts.stream()
-                .filter(cast -> cast.targetType().sourceText().equals("Array[Array[int]]"))
-                .findFirst()
-                .orElseThrow();
+        assertEquals(
+                List.of("int", "Variant", "float", "FutureEnemy"),
+                casts.stream().map(cast -> cast.targetType().sourceText()).toList()
+        );
+        var asInt = casts.getFirst();
+        var asVariant = casts.get(1);
+        var asFloat = casts.get(2);
+        var unknown = casts.getLast();
 
         var asIntType = analyzed.analysisData().expressionTypes().get(asInt);
         assertNotNull(asIntType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, asIntType.status());
-        assertEquals("int", asIntType.publishedType().getTypeName());
+        assertEquals(GdIntType.INT, asIntType.publishedType());
 
         var asVariantType = analyzed.analysisData().expressionTypes().get(asVariant);
         assertNotNull(asVariantType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, asVariantType.status());
-        assertEquals("Variant", asVariantType.publishedType().getTypeName());
+        assertEquals(GdVariantType.VARIANT, asVariantType.publishedType());
 
         var asFloatType = analyzed.analysisData().expressionTypes().get(asFloat);
         assertNotNull(asFloatType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, asFloatType.status());
-        assertEquals("float", asFloatType.publishedType().getTypeName());
+        assertEquals(GdFloatType.FLOAT, asFloatType.publishedType());
 
         var unknownType = analyzed.analysisData().expressionTypes().get(unknown);
         assertNotNull(unknownType);
         assertEquals(FrontendExpressionTypeStatus.FAILED, unknownType.status());
+        assertNull(unknownType.publishedType());
 
-        var voidType = analyzed.analysisData().expressionTypes().get(asVoid);
-        assertNotNull(voidType);
-        assertEquals(FrontendExpressionTypeStatus.FAILED, voidType.status());
-
-        var nestedType = analyzed.analysisData().expressionTypes().get(nested);
-        assertNotNull(nestedType);
-        assertEquals(FrontendExpressionTypeStatus.FAILED, nestedType.status());
-
-        var unsafeWarnings = analyzed.analysisData().diagnostics().asList().stream()
+        var diagnostics = analyzed.analysisData().diagnostics().asList();
+        assertEquals(
+                2, diagnostics.size(), () -> "Expected only the cast warning and unknown target error: " + diagnostics
+        );
+        var unsafeWarnings = diagnostics.stream()
                 .filter(diagnostic -> diagnostic.category().equals("sema.unsafe_cast"))
                 .toList();
-        assertEquals(1, unsafeWarnings.size(), () -> "Expected one unsafe_cast warning, got: " + unsafeWarnings);
-        assertEquals(FrontendDiagnosticSeverity.WARNING, unsafeWarnings.getFirst().severity());
-        assertTrue(unsafeWarnings.getFirst().message().contains("Variant"));
-        assertTrue(unsafeWarnings.getFirst().message().contains("int"));
+        assertEquals(1, unsafeWarnings.size());
+        var warning = unsafeWarnings.getFirst();
+        assertEquals(FrontendDiagnosticSeverity.WARNING, warning.severity());
+        assertEquals("Casting \"Variant\" to \"int\" is unsafe.", warning.message());
+        assertEquals(FrontendRange.fromAstRange(asInt.range()), warning.range());
 
-        // value as Variant must not warn; hard int as float must not warn.
-        assertTrue(unsafeWarnings.stream().noneMatch(d -> d.message().contains("float")));
-
-        var expressionErrors = analyzed.analysisData().diagnostics().asList().stream()
+        var expressionErrors = diagnostics.stream()
                 .filter(diagnostic -> diagnostic.category().equals("sema.expression_resolution"))
                 .toList();
-        assertEquals(3, expressionErrors.size(), () -> "Expected three resolution errors, got: " + expressionErrors);
-        assertTrue(expressionErrors.stream().anyMatch(d -> d.message().contains("FutureEnemy")));
-        assertTrue(expressionErrors.stream().anyMatch(d -> d.message().contains("void")));
-        assertTrue(expressionErrors.stream().anyMatch(d -> d.message().contains("Array[Array[int]]")));
+        assertEquals(1, expressionErrors.size());
+        var error = expressionErrors.getFirst();
+        assertEquals(FrontendDiagnosticSeverity.ERROR, error.severity());
+        assertEquals("Cast target type 'FutureEnemy' cannot be resolved in the current scope", error.message());
+        assertEquals(FrontendRange.fromAstRange(unknown.range()), error.range());
     }
 
     @Test
@@ -3332,14 +3579,14 @@ class FrontendExpressionSemanticSupportTest {
                 ),
                 List.of(GdIntType.INT, GdStringType.STRING)
         );
-        assertTrue(crossParameterAmbiguousSelection.selected() == null);
+        assertNull(crossParameterAmbiguousSelection.selected());
         assertTrue(crossParameterAmbiguousSelection.detailReason().contains("Ambiguous bare call overload"));
 
         var stringFamilyVariantAmbiguousSelection = support.selectCallableOverload(
                 List.of(directString, stringNameBoundary),
                 List.of(GdVariantType.VARIANT)
         );
-        assertTrue(stringFamilyVariantAmbiguousSelection.selected() == null);
+        assertNull(stringFamilyVariantAmbiguousSelection.selected());
         assertTrue(stringFamilyVariantAmbiguousSelection.detailReason().contains("Ambiguous bare call overload"));
 
         var variantAmbiguous = List.of(
@@ -3350,11 +3597,11 @@ class FrontendExpressionSemanticSupportTest {
                 variantAmbiguous,
                 List.of(GdVariantType.VARIANT)
         );
-        assertTrue(variantAmbiguousSelection.selected() == null);
+        assertNull(variantAmbiguousSelection.selected());
         assertTrue(variantAmbiguousSelection.detailReason().contains("Ambiguous bare call overload"));
 
         var emptySelection = support.selectCallableOverload(List.of(), List.of(GdIntType.INT));
-        assertTrue(emptySelection.selected() == null);
+        assertNull(emptySelection.selected());
         assertEquals("Bare call resolves to an empty overload set", emptySelection.detailReason());
     }
 
@@ -3405,7 +3652,7 @@ class FrontendExpressionSemanticSupportTest {
     private static @NotNull FrontendExpressionSemanticSupport.NestedExpressionResolver publishedExpressionResolver(
             @NotNull AnalyzedScript analyzed
     ) {
-        return (expression, finalizeWindow) -> {
+        return (expression, _) -> {
             var published = analyzed.analysisData().expressionTypes().get(expression);
             return Objects.requireNonNull(
                     published,
@@ -3415,7 +3662,7 @@ class FrontendExpressionSemanticSupportTest {
     }
 
     private static @NotNull FrontendExpressionSemanticSupport.NestedExpressionResolver resolvedVariantResolver() {
-        return (expression, finalizeWindow) -> FrontendExpressionType.resolved(GdVariantType.VARIANT);
+        return (_, _) -> FrontendExpressionType.resolved(GdVariantType.VARIANT);
     }
 
     private static @NotNull AnalyzedScript analyze(

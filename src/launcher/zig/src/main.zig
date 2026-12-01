@@ -53,11 +53,6 @@ pub fn main() !void {
             std.process.exit(1);
         },
     };
-    const gdparser_resource_dir = try std.fmt.allocPrint(
-        arena,
-        "-Dgdparser.gdscript.resourceDir={s}/native",
-        .{exe_dir},
-    );
     const java_path = tool_search.findJava25(arena, &env, exe_dir) catch |err| {
         translate.printStderr(
             arena,
@@ -92,7 +87,6 @@ pub fn main() !void {
     var child_args: std.ArrayList([]const u8) = .empty;
     try child_args.append(arena, java_path);
     try child_args.append(arena, "--enable-native-access=ALL-UNNAMED");
-    try child_args.append(arena, gdparser_resource_dir);
     try child_args.append(arena, "-jar");
     try child_args.append(arena, jar_path);
     for (args[1..]) |arg| {

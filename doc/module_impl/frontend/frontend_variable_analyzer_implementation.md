@@ -144,7 +144,7 @@
 
 - `typeRef == null` -> `Variant`
 - `typeRef.sourceText().trim().isEmpty()` -> `Variant`
-- `typeRef.sourceText().trim().equals(\":=\")` -> 先以 `Variant` 作为初始类型登记
+- 共享规则从已解析的 `TypeRef` 识别 `:=`，两符号之间允许 GDScript 空白、注释或续行。命中时以 `Variant` 初始登记。
 - 其他显式类型文本 -> 走严格 declared-type 解析
 - declared-type 解析失败 -> 发出 `sema.type_resolution` warning，并回退到 `Variant`
 

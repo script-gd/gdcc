@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（shared sema 类型推导、compile gate 放行、CFG 双语境构图、body lowering `merge_write`、destroyable merge 槽生命周期与 9 对 e2e 均已纳入当前实现；三元表达式属于 compile-ready 支持面，README 支持面清单已同步）
-- 更新时间：2026-08-20
+- 更新时间：2026-11-24
 - Godot 对齐基线：`godotengine/godot` `modules/gdscript/gdscript_analyzer.cpp` `reduce_ternary_op`；runtime/GDExtension ABI 固定为 `4.5.1`
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
@@ -28,11 +28,16 @@
 
 ## 1. 当前定位与数据流
 
-### 1.1 Parser 形状（gdparser 0.5.3）
+### 1.1 Parser 形状
 
-- AST 节点 `dev.superice.gdparser.frontend.ast.ConditionalExpression`（record：`condition/left/right/range`）；`left` 是 `if` 前的真值臂，`right` 是 `else` 后的假值臂；映射原样透传，无字段交换。
-- 语法 `conditional_expression` 为 `prec.right(PREC.conditional=-1)`：右结合且为最低优先级。`a if c1 else b if c2 else d` 解析为 `a if c1 else (b if c2 else d)`；`a + b if c else d` 解析为 `(a+b) if c else d`；左结合必须括号（mapper 剥括号，无 `ParenthesizedExpression`）。
+- 纯 Java parser 直接产生 `dev.superice.gdparser.frontend.ast.ConditionalExpression`（`condition/left/right/range`）；`left` 是 `if` 前的真值臂，`right` 是 `else` 后的假值臂。GDCC 不交换字段或重建表达式。
+- 三元表达式优先级最低，向右结合：`a if c1 else b if c2 else d` 的假值臂是另一个三元表达式，`a + b if c else d` 的真值臂是 `a + b`。`(a if c1 else b) if c2 else d` 以括号形成左嵌套，AST 不增设括号节点。
 - `getChildren()=[condition, left, right]`（record 组件顺序 ≠ 源码顺序）。
+- 在 `return 1 if flag` 缺 `else` 的用例中，parser 保留 `ConditionalExpression` 的条件和真值臂，
+  以 `ErrorExpression` 占假值臂，只报一条 `parse.syntax.unexpected_token`，范围为 `flag`。
+  `return if flag else 1` 缺真值臂时，保留 `ReturnStatement`，但整个值是 `ErrorExpression`，
+  只报一条 `DiagnosticCodes.SLOT_RETURN_VALUE`，范围为 `if flag else 1`。这两例的恢复 owner
+  都是原来的 `ReturnStatement`（facet `return.value`），下一条 `return` 正常保留。
 
 ### 1.2 Godot 参考语义
 
@@ -125,6 +130,8 @@ return conditionBuild;
 
 ## 5. Compile gate 政策
 
+- §1.1 两个受损 `return` 不走下述合法三元分支：恢复标注跳过该语句，原解析错误阻断 lowering；
+  兄弟语句仍可分析。不得把缺臂作为合法三元继续做类型合并或 CFG 构图。
 - `FrontendCompileCheckAnalyzer.walkExpression` 对三元无显式 case，落入 `default`：`markCompileSurfaceNode` + `rememberBareCallCallee` + `walkNestedExpressionChildren`（`getChildren()=[condition,left,right]` 递归覆盖嵌套三元）。
 - generic `scanExpressionTypeCompileBlocks` 保持不变：未稳定的 conditional fact 仍按 `BLOCKED/DEFERRED/FAILED/UNSUPPORTED` 阻断（fail-closed 兜底）。
 - 诊断去重零 gate 改动：依赖 §2 binary 式 root 重持有 + `hasPublishedConflictingDiagnosticAt` exact-range 冲突去重。**明确禁止：** 扩展 `isCoveredByPropagatedValueOperandCompileBlock` 的 AST-kind 硬编码（维持 cast/type-test-only ownership 不变量）。
@@ -150,13 +157,16 @@ return conditionBuild;
 - `frontend/lowering/pass/body/FrontendSequenceItemInsnLoweringProcessors.java`：`FrontendMergeValueInsnLoweringProcessor`（`merge_write`）。
 - `frontend/lowering/pass/body/FrontendCfgNodeInsnLoweringProcessors.java`：`FrontendBranchNodeInsnLoweringProcessor`（terminator 组装；truthiness 归一化收口到 `FrontendBodyLoweringSupport.materializeTruthinessToBool`）。
 - `frontend/sema/analyzer/FrontendCompileCheckAnalyzer.java`：`walkExpression` default 递归与 exact-range 去重。
-- Godot：`modules/gdscript/gdscript_analyzer.cpp` `reduce_ternary_op`。gdparser：`frontend/ast/ConditionalExpression.java`、grammar `conditional_expression`。
+- Godot：`modules/gdscript/gdscript_analyzer.cpp` `reduce_ternary_op`；GDCC 解析入口：`frontend/parse/GdScriptParserService.java`。
 
 ## 8. 回归锚点
 
 Focused tests（compile-fail 场景锚定在 frontend focused tests，不进入 test_suite）：
 
-- `FrontendConditionalParseBehaviorTest` — parser 形状：字段映射、右结合、括号左结合、最低优先级、语句位、缺 `else`/缺臂负例。
+- `FrontendConditionalParseBehaviorTest` — parser 形状：字段、右结合、括号左嵌套、优先级、语句位和
+  条件位；`missingElsePreservesConditionAndMarksFalseArmDamaged` /
+  `missingTrueArmKeepsReturnWithDamagedValue` 锁定 §1.1 的两种 AST、精确错误码、范围、恢复归属
+  和健康兄弟语句。
 - `FrontendExpressionSemanticSupportTest` — 类型合并矩阵（§2 表）、诊断归属（FAILED 臂 arm+root 各一条不同 range；void 臂仅 root 一条 route）、expectedType 透传、嵌套类型。
 - `FrontendCompileCheckAnalyzerTest` — 支持面三元零 `sema.compile_check`、FAILED 臂 exact-range 去重、void 臂 route 压掉 compile_check；表达式级显式 intercept 已清空（GetNode 与 Preload 均已 compile-ready，GetNode 剩余边界经 generic scan 封口）。
 - `FrontendCfgGraphBuilderTest` / `FrontendCfgGraphTest` — 双语境图形状、双生产者 merge、嵌套多级（含 value 语境 `and/or` 臂）、merge-of-merge 合法化、悬空 source fail-fast。

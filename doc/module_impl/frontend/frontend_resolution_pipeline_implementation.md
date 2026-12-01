@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：已完成，事实源维护中
-- 更新时间：2026-07-23
+- 更新时间：2026-11-24
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/frontend/scope/**`
@@ -103,13 +103,14 @@ GDCC 的完整 lexical inventory 要求来自自己的 resolver filtered-hit 模
 - 保留 `updateXxx(...)` whole-table publication API 和测试。
 - 保留 `applyPatch(...)` 或等价 merge API 表达部分提交，但其输入必须是单一 owner patch。
 - 同一个 side table 的 stable reference 不替换。
+- AST 节点键按当前解析代的对象身份查表，不能用源码范围或另一次解析的节点代替。`parseRecoveriesByOwner()` 也遵守这一约束：共享入口在 skeleton 之前建立 owner 索引，以 `List.copyOf` 冻结每个 bucket；无 owner 的恢复项仍留在源单元的 `parseRecoveries()`，供诊断收尾使用。
 - 增量 merge 必须检测冲突，不能静默覆盖不兼容 fact。
 - `TypedLexicalEnvironment` 的 overlay fact 只有在 owner 合法、冲突校验和 compiler-only guard 通过后，才能封装为对应 owner patch 并导出到 stable side table。
 - 所有 production patch carrier、patch transaction 与 local slot update carrier 都位于 `gd.script.gdcc.frontend.sema.patch` 包。
 
 ### 3.4 skipped / deferred subtree 合同
 
-- skeleton 发布的 `skippedSubtreeRoots()` 仍是后续 phase 的硬边界。
+- `skippedSubtreeRoots()` 是后续 phase 的硬边界。Skeleton 发布自身拒绝的根，`FrontendErrorSubtreeAnalyzer` 在 scope 之前按错误节点、恢复项的 owner/facet 与豁免规则补齐；不是有解析诊断就跳过整个声明。部分成员链或纯缺头部冒号等豁免形态保留可分析部分，见 [Frontend Rules](frontend_rules.md)。
 - unsupported feature boundary 不能降级为 `NOT_FOUND`。
 - `DEFERRED` / `BLOCKED` / `DYNAMIC` / `FAILED` / `UNSUPPORTED` status 不能被压扁。
 - compile gate 仍只在 `analyzeForCompile(...)` 运行，且只消费最终 published facts。
@@ -136,7 +137,8 @@ Feature-specific `GdCompilerType` 只能作为 hidden compiler state contract �
 ### 3.6 Diagnostics owner 与去重合同
 
 - interface phase 与 body phase 都必须通过既有 `DiagnosticManager` 发布 diagnostics。
-- upstream 已有同 anchor error 时，下游 analyzer 不能补同级重复错误。
+- upstream 已持有同一根因时，下游 analyzer 不补同级重复错误。解析恢复的精确覆盖基于当前 `DiagnosticManager` 中的原始 ERROR 或同一恢复项的活跃 claim；仅有同范围或旧快照中的 claim 不算覆盖。独立错误即使同范围也不得合并，见 [DiagnosticManager](diagnostic_manager.md)。
+- 共享分析收尾恢复未覆盖的阻断解析错误，再发布诊断快照；共享入口不运行 compile-only gate。
 - `sema.binding` / `sema.member_resolution` / `sema.expression_resolution` / `sema.type_check` / `sema.compile_check` 的 owner 边界不能漂移。
 
 ### 3.7 已实施资产可回退但不能静默改变语义
@@ -158,8 +160,8 @@ Shared semantic pipeline 分成三层加一个 diagnostics-only 层。
 
 基础结构层：
 
-1. skeleton
-2. error-subtree annotation（`FrontendErrorSubtreeAnnotator`：skeleton 发布后、scope 之前，把 parser 错误节点提升到最小 enclosing statement/declaration 根写入 `skippedSubtreeRoots()`；参数默认值 island 的根是默认值表达式自身；不发诊断，parser 已持有）
+1. 索引同代 parser recovery（§3.3），再构建 skeleton
+2. error-subtree annotation（`FrontendErrorSubtreeAnalyzer`）：skeleton 发布后、scope 之前标记最小受损根（§3.4）；需要跳过的参数默认值 island 以默认值表达式为根，不跳过整个 callable。标注器本身不发诊断。
 3. scope graph
 4. baseline inventory
 
@@ -175,7 +177,7 @@ Interface 层：
 
 Body 层：
 
-1. `SuiteResolver` 按源码顺序进入 supported body suite；逐 statement 解析前先消费 `skippedSubtreeRoots()`，命中即整句跳过（不得再 `requireBlockScope` 或深入子结构——残缺语句一旦深入会触发结构性 fail-fast，并因 patch transaction 非原子（§5 R14）拖垮整次分析）
+1. `SuiteResolver` 按源码顺序进入 supported body suite；逐 statement 解析前先消费 `skippedSubtreeRoots()`，命中即不进入普通解析分发（裸 Lambda 的诊断分流见 §4.2）。不得再深入被跳过的子结构或要求其拥有 `BlockScope`。
 2. statement resolver 驱动 top binding / local stabilization / chain binding / expr typing / slot post 的 owner 子过程；`resolveStatement` 分发入口保留同一份 skipped 根的防御性检查
 3. `TypedLexicalEnvironment` 为当前 statement 和当前 suite 提供 effective typed lookup
 4. body suite 收敛后导出 stable side tables
@@ -187,7 +189,8 @@ Body 层：
 2. virtual override
 3. type check
 4. loop control
-5. compile-only final gate
+
+共享入口在上述检查后恢复尚未覆盖的阻断解析诊断；`analyzeForCompile(...)` 才额外执行 compile-only final gate。
 
 ### 4.2 Interface phase
 
@@ -213,15 +216,23 @@ Body 层：
 - 将已转正 AST 节点的 body inventory 延迟到 typed fact 可用后。
 - 将 `GdCompilerType` 写入 source-facing lexical baseline。
 
-Statement 位置的 `func ...` 声明（裸 lambda 语句，parser 映射为 statement 级
-`FunctionDeclaration` / `ConstructorDeclaration`）在 `supportedBodyDepth > 0` 时不被
-`recordCallable`：它永远不会有 class skeleton，因而不是合法 suite entry，其子树整体不进入
-interface surface。该形状的边界诊断由 enclosing body 的 top binding（`runUnsupported`）
-持有；`FrontendSuiteResolver.resolveCallableOwner` 入口另保留一条 fail-closed 守卫——
-已记录 `FunctionDeclaration` / `ConstructorDeclaration` 的 callable scope 若不是直接挂在
-`ClassScope` 下（即不是 class member），发 `sema.unsupported_binding_subtree` 诊断并跳过，
-不再深入 return-slot / baseline 解析。已记录 lambda 是合法 nested owner（其 skeleton 即
-published lambda plan），不受该守卫约束。
+- **源码裸 Lambda**：parser 将 `func(): pass` 和 `(func(): pass)` 等语句位裸 Lambda
+  保留为 `ExpressionStatement(LambdaExpression)`；`parse.lambda.bare_statement` ERROR 归属外层
+  `ExpressionStatement` 的 `expression` facet。`FrontendErrorSubtreeAnalyzer` 同时标记 statement
+  与 Lambda，作用域、interface 和 Lambda inventory 不进入这棵子树。`SuiteResolver` 对该形状只处理
+  诊断：优先复用活跃的解析错误或 claim，再查同一文件 Lambda / statement 两范围已有的 ERROR；
+  没有覆盖时才在 Lambda 上发一条 `sema.unsupported_binding_subtree`。无恢复记录的手工同形 AST
+  同样走该保底。在这些夹具中不发布 Lambda identity / plan、不占后续合法 Lambda 的序号，编译门也不
+  包装出第二条阻断错误。
+- **手工嵌套声明**：可执行体内的手工 `FunctionDeclaration` / `ConstructorDeclaration` 是另一条防御
+  路径，不是 parser 的裸 Lambda 形态。Interface 在 `supportedBodyDepth > 0` 时不记录该 callable；
+  进入普通语句分发时，由 enclosing body 的 top binding（`runUnsupported`）报告边界错误。若手工
+  interface surface 仍把这类声明列为入口，`FrontendSuiteResolver.resolveCallableOwner` 另检查其
+  `CallableScope` 是否直接挂在 `ClassScope` 下；否则报告 `sema.unsupported_binding_subtree`，
+  不进入 return-slot / baseline 解析。合法的已记录 Lambda 是独立 nested owner，不受类成员检查约束。
+
+两条路径分别由 `FrontendBareLambdaStatementTest` 的源码（含括号）、手工同形 AST 与手工 callable
+入口用例锁定。已记录 Lambda 的其余合同见 [Frontend Lambda](frontend_lambda_implementation.md)。
 
 ### 4.3 Body `SuiteResolver`
 
@@ -242,6 +253,13 @@ resolveSuite(context, block):
 ```
 
 Parameter-default island 不经过 `resolveSuite()`：它由 `FrontendStatementResolver.resolveParameterDefault(...)` 以独立 expression root 驱动同一组 owner 子过程（top binding → chain binding → expr typing，携带参数 slot 类型作为 expected type），复用同一套 AST-identity side tables，且不经过 `FrontendBodyStructuralCompleteness`。
+
+若默认值根本身是 `LambdaExpression`，且其默认值子树或当前参数的 `parameter.default` facet 已有解析
+ERROR 恢复项，`FrontendParameterDefaultMetadataOwner` 会在进入上述三个过程前回收该默认值的
+`_default_` 元数据。没有可执行 suite，因此不再层层拒绝同一个 Lambda：保留活跃的解析错误，或在
+新鲜 manager 的收尾恢复原始错误；合法兄弟默认值和语句不受影响。无解析错误的未记录默认值 Lambda
+仍按既有不支持路径处理。回归见 `FrontendParameterDefaultMetadataOwnerTest` 的默认值 Lambda `break`
+与健康兄弟对照，以及 [参数默认值合同](frontend_parameter_default_implementation.md)。
 
 参数是 callable-entry `VAR_TYPE_POST` facts，在进入 statement 循环前写入 pending overlay 并 flush 到 current-suite committed overlay。
 

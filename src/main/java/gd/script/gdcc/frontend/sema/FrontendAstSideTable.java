@@ -13,15 +13,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
-/// Identity-based side table keyed by AST node identity instead of structural equality.
-///
-/// Since `gdparser 0.5.x`, every frontend AST node, including `SourceFile`, implements `Node`.
-/// Frontend semantic side tables therefore key directly on `Node` and reject non-node objects
-/// instead of pretending arbitrary helper objects are valid AST keys.
-///
-/// The table now also implements `Map` so semantic phases can use ordinary map-style helpers
-/// such as `containsKey`, `entrySet`, `keySet`, and bulk `putAll` operations while still
-/// preserving identity-key semantics through the underlying identity map.
+/// A `Map` that compares AST node keys (including `SourceFile`) by identity rather than
+/// structural equality.
 ///
 /// `freeze()` permanently closes every mutation channel — including the collection views and any
 /// view obtained before the freeze (`frontend_lsp_foundation_implementation.md` §2.1: a published
