@@ -1,0 +1,428 @@
+# 共享指令、HIR CFG 与模块 XML：第一阶段实施计划
+
+状态：计划，尚未实施。本文不变更现有 LIR、类型系统或 C 后端规范。
+
+## 1. 目标与边界
+
+- 将 `gd.script.gdcc.lir.insn` 的 **57 条具体指令**迁到 `gd.script.gdcc.insn`，保留每条现有 LIR opcode 的具体实现、文本和运行语义。按 §4 逐条确定 HIR 资格：有可表达、可校验的语义形态就纳入一期，不只迁移示例集合；迁包本身不赋予 HIR 资格。
+- 新建可供后续编译器代码直接使用的扁平基本块 SSA HIR，不是测试夹具，也不是 Sea of Nodes。使用目标块参数和每条入边的实参表示合流；`goto`、`go_if` 各自只有一个两层共用的具体 record，边类型分层。
+- 交付生产 `HirModule` 及公开的 XML v1 读取和写出 API。每个文档保存整个模块，包括多个类、函数声明和具体函数的 SSA CFG；不以单函数片段或调试打印代替，不承诺单函数文件入口。可读格式沿用 LIR XML 布局与指令行风格，但两者不互读。
+- 不改默认编译管线。前端仍输出现有 `LirModule`，现有 frontend CFG 的多生产者合流槽不改写；`CompileTaskRunner` 仍把 LIR 直接交给 `CCodegen.prepare`。后续才设计 LIR → HIR → LIR，包括槽提升、边复制、SSA 消除和生命周期还原。本期不做转换、优化、CLI 接线、C 后端 HIR 接入、LIR 文本或构建配置改动。
+
+## 2. 共享指令 API 与既有 LIR 的边界
+
+**现状。** `lir/LirInstruction.java` 暴露字符串结果、`GdInstruction` 及展平的 `Operand`，`lir/insn/` 的族接口继承它。`VariableOperand` 不区分读入值、写入接收者或消费所有权，`BasicBlockOperand` 只有目标标签。函数变量表持有槽位类型、`ref` 等信息。`ReturnKind` 是 opcode 元数据，不等于 Java 可空性或当前 parser 的拒绝策略。
+
+**提议。** 在 `gd.script.gdcc.insn` 放 `Instruction<P>`、`LirInstruction<P>`、`HirInstruction<P>`、阶段和操作数角色、迁移后的族接口与具体指令。`lir` 保留自己的函数、块、变量表、文本读写和校验器；新 `gd.script.gdcc.hir` 持有 HIR 模块、类与函数、基本块和校验器，`hir` 下的独立 codec 负责 §3 的模块格式。现有族接口继续按职责分组，改为参数化；未逐条确认的家族成员不能仅因实现同一族接口就继承 HIR 资格。将既有 LIR 控制流族接入 LIR 终结接口，现有三个终结指令同时实现 HIR 终结接口；将来 HIR 专用终结指令不必加入该 LIR 族。
+
+类型关系示意（省略元数据和 Java 声明细节）：
+
+```text
+LirInstruction<P>, HirInstruction<P> <: Instruction<P>
+LirTerminator<P> <: LirInstruction<P>; HirTerminator<P> <: HirInstruction<P>
+LiteralIntInsn<P>(Def<P> result, long value) : LirInstruction<P>, HirInstruction<P>
+BinaryOpInsn<P>(Def<P> result, GodotOperator op, Use<P> left, Use<P> right) : 同上
+GotoInsn<P>(Edge<P> target) : LirTerminator<P>, HirTerminator<P>
+GoIfInsn<P>(Use<P> condition, Edge<P> yes, Edge<P> no) : 同上
+ReturnInsn<P>(@Nullable Use<P> returnValue) : 同上
+AwaitInsn : LirInstruction<Lir>
+LirSlot(id) : Use<Lir>, Def<Lir>
+HirUse(id) : Use<Hir>; HirDef(id, GdType type) : Def<Hir>
+LirEdge(label) : Edge<Lir>
+HirEdge(targetBlockId, List<HirUse> args) : Edge<Hir>
+```
+
+- 标记接口表达**语义资格**，同一个 `P` 表达该实例的阶段。`LiteralIntInsn<Hir>` 虽实现 `LirInstruction<Hir>`，也不能传给 LIR 消费者。块构造列表、普通指令读写入口（包括可变列表、`listIterator().add/set`）和终结槽均保持精确类型：LIR 用 `LirInstruction<Lir>` / `LirTerminator<Lir>`，HIR 用对应的 `<Hir>`。LIR parser 只构造 `<Lir>`，serializer、LIR 校验器、frontend LIR 生产方和 C 指令消费方不接收 `Instruction<?>`。用模式匹配解构，不允许 raw type、先转 `Object` 再恢复阶段、或新增 unchecked 跨层转换；不得扩大 C 现有 opcode 分发的 unchecked 范围。`Phase`、`Use`、`Def`、`Edge`、`Operand` 及指令/终结能力接口封闭，直接分支在公共包；将来新增 HIR 指令时显式维护 `permits`。独立 Java 25 探针已验证同参数双标记无需包装对象；尚未验证全仓迁移。
+- `Use<P>` 表示读入值身份并实现 `Operand<P>`，`Def<P>` 表示结果位置；LIR 可让一个槽实现两种角色，HIR 引用只含身份，类型只在定义上声明。receiver、索引、写入值、捕获和会消费的槽由具体指令区分。属性保留原有具体类型，作为变长列表元素时用带 `P` 的属性项。`ConstructBuiltin`、`ConstructContainerLiteral`、`ConstructLambda` 和五种 `Call` 的 record 组件统一用 **`List<Operand<P>>`**，递归 vararg 元素同样带 `P`。保留各构造器既有的早检、复制或允许共享列表的行为：填充容器仍复制并立即拒绝非 `Use` 元素；`ConstructLambda` 仍按原规则复制；其他原本后端才拒绝的 LIR 非变量参数仍可构造，不转移异常时点。HIR 发布前，逐项拒绝可准入的指令变长列表内的任何非 `HirUse`（包含 `VarargOperand` 和 literal），不把它们展开或跳过；发布时对需要冻结的列表用同一 record 重建，不改变 LIR 的列表别名行为。调用者已有 `List<HirUse>` 时经不同名的工厂或显式列表转换传入，不能新增与 canonical `List<Operand<P>>` 擦除冲突的重载。
+- **旧 LIR API 迁移。** 公共 `result()` 返回可空的 `Def<P>`；旧字符串 `resultId()`、展平 `operands()`、`checkEquals(...)` 迁入精确接受 `LirInstruction<Lir>` 的 `LirInstructionOps`。投影提取槽 ID、裸标签、属性和原有次序，serializer 仍单独追加 provenance；C 在精确 LIR 指令上解构后取槽 ID。不把 HIR 边展平。未使用的 `ControlFlowInstruction`、`NewDataInstruction` 的 `getAs*Insn()` 强转方法删除。`ControlFlowInstruction<P>` 继承 `LirTerminator<P>`；`LirBasicBlock` 终结读写、`ControlFlowIntegrityValidator`、`CCodegen` 和 `ControlFlowInsnGen` 同步使用 `LirTerminator<Lir>`，解构后的目标由 `LirEdge.label()` 取得。`exception/LirInsnSerializationException.java` 继续持有失败指令，类型收窄为 `LirInstruction<Lir>`。字符串适配仅走显式 `LirSlot`/`LirEdge` 或固定返回 `<Lir>` 的工厂（如 `LiteralIntInsn.lir(String, long)`）；不新增泛型字符串构造器、不创建第二套 HIR record 或指令 wrapper。
+- 公共 `Instruction<P>.opcode()` 返回中立 `Opcode`（稳定身份及助记符）。现有 `GdInstruction` 实现它，保留 LIR `ReturnKind`、操作数模式、次序和文本；`LirInstruction<P>` 协变返回 `GdInstruction`。`Opcode` 允许将来新增非 LIR 的身份，实际 HIR-only 指令仍须列入生产 sealed 层次，不加入 LIR enum。本期没有生产 HIR-only opcode。HIR 按具体能力及准入表判定，不以有同名 token 为准。LIR parser 从 `GdInstruction` 取表，`ParsedLirInstruction` 维持穷举分派；serializer 只接 `LirInstruction<Lir>`；C 注册表仍用 `GdInstruction` 和 `<Lir>` 消费者。不能靠包名、opcode 字符串或 marker 的通配符 `instanceof` 公用分派。
+- 延续 LIR 的 `resultId` 语义，包括历史宽松文本：有的 `REQUIRED` opcode 在 parser 层仍可缺结果，`assert` 的文本结果前缀会被丢弃，`await` 的缺结果仍报错。HIR 进入已校验模型时单独执行 §3–4 的结果规则，不把 HIR null/type 校验前移到通用 LIR 构造器。生命周期 provenance 是独立字段；保持 LIR serializer 的显式投影以及 strict/compat 验证，不用共有的 `opcode/result/operands` 三元组重建。保留既有 LIR `checkEquals` 的去重含义，不用它替代包含 provenance 的语义回归断言。保留 `NopInsn` 等现有可观察的比较行为。
+- **HIR codec 边界。** XML 直接构造或解构 `HirInstruction<Hir>` 及其阶段角色，只共享词法中确实无阶段含义的工具（如 `StringUtil` 字符串转义），不经 LIR 中转或另造一套指令实体。不用 `GdInstruction` 的 LIR operand/return 元数据决定 HIR 的格式与准入，不调用 `LirInstructionOps`、旧 LIR parser 或 C dispatcher。
+
+## 3. 生产 HIR 模型、校验与模块 XML
+
+### 3.1 函数 CFG 和验证
+
+**结构。** 函数拥有显式入口块 ID、函数签名（有序入参类型、返回类型）和有序块集合。入口块参数就是函数输入的定义，数目和类型必须与签名逐项相同，不能再有另一份输入定义。每块有有序参数、按执行顺序存放的普通指令和恰好一个末尾终结指令。构造可先使用 builder 进行前向引用；发布的函数必须通过 `validateHirFunction`，对外返回经过防御复制的列表（包括边实参和 HIR 变长操作数）。不提供可绕过校验、可直接修改已发布函数的入口；校验失败报告所属函数、块、指令位置或真/假边及实际/期望信息。
+
+**类型和身份。** SSA ID 是函数所属的值身份，不是名字或槽 ID；块 ID 查找也局限于本函数。构造时保留函数归属、拒绝外函数的值/块身份，不把相同的显示名或局部编号视为同一身份。每个定义携带一个 `GdType`，从块参数和指令结果统一建 `ID → (定义点, 类型)` 表；引用不重复声明类型。不引入 `ref`、协程帧或 iterator 状态。防御复制保证 CFG 结构和列表稳定，不保证 `GdCallableType` 等底层类型对象不可变；校验至消费期间类型事实只读，外部事实变更后重新校验。
+
+- **先校验类型图。** 校验签名、块参数、指令结果及所用的外部签名类型时，先遍历 Array/Dictionary 元素或键值、Packed 元素、Signal 参数和 Callable 参数/返回，再做比较或递归渲染。用对象身份跟踪**当前递归路径**以拒绝环（包括可变 `Callable` 经 `Array` 回到自身），不拒绝合法共享子树；诊断记录位置和类型族，不对有环对象调用 `equals`、`hashCode` 或 `getTypeName()`。任意深度禁止 compiler-only；`void` 只在函数或 Callable 的返回位置合法，不是值或容器成员。保留 Callable 的 `arguments == null`（未知参数）与已知空列表的区别；其他不合法空值拒绝。
+- **HIR v1 类型域。** 向量只承认标准 int/float 的 2、3、4 维结构；Packed 数值元素只承认 int 的 8、32、64 位（8 对应 `PackedByteArray`）和 float 的 32、64 位；Packed 向量元素只承认 float `Vector2`/`Vector3`/`Vector4` 或 `Color`，另有 `PackedStringArray`，共十种 Packed 族。按结构识别，不要求 Java 单例。不因 Java 构造器可创建 `Vector5`、Packed int16/float8 或 Packed 整型向量，或 ABI 把未知宽度转成默认值，就接纳它们。S07 定义同一个 HIR 局部门禁，S12a 将其用于模块中所有类型位点（包括无体签名、属性、signal、嵌套类型），reader、writer 同用。此域只约束 HIR，不改全局类型/ABI；可声明的复合类型不等于某个 opcode 有相应运行期/ABI 路线。
+- **再比较精确语义类型。** 边、入口和返回使用 HIR 局部的结构比较，不直接依赖 `GdType.equals`：如两个不同的 `new GdIntType()` 仍同型。经确认无状态的类型按具体种类比较；Object 比 canonical 类身份；向量比数值种类和维度；Packed 比族、元素 kind/宽度或元素结构；Array/Dictionary、Signal 参数和 Callable 签名逐成员递归，Callable 也比较 `nativeCallable` 和未知参数状态。未知类型形态拒绝。不得用对象引用、只比 `getTypeName()` 或改用 `checkAssignable`；不全局更改或 intern 现有类型。需要跨 CFG 边转换时须先用已有明确语义的指令物化，无适用指令的组合暂不接纳。
+
+**校验顺序。**
+
+1. 查块 ID 唯一、入口存在、普通指令与终结指令位置正确、所有边目标存在。为每条边保留其发送块和后继位置（包括同源同目标的真/假两条边），先校验实参数量等于目标参数数量。入口没有 CFG 前驱；一期拒绝所有不可达块（包括不可达环），循环用非入口块作为循环头。
+2. 收集所有定义并拒绝单函数范围内的重复身份，包括不同块的参数、参数与指令结果碰撞。当前无可直接复用的支配计算，不能用 LIR `ControlFlowIntegrityValidator` 代替。在最小 HIR 内由已校验的终结边建立前驱，入口支配集仅含自身，其余初始化为所有可达块，反复将各块更新为「各前驱支配集交集加该块」直至稳定；仅此处可按前驱块折叠重复边。逐条校验普通操作数、调用/构造变长值列表、条件、返回值及每条边的实参均引用已定义身份。边按各自目标参数顺序校验精确类型。同块参数在普通指令前可用；指令结果只在其后可用，不能作为该指令自身输入。跨块引用要求定义块支配使用点所在块。
+3. 终结边实参在**发送边的终结点**被使用，而不是在接收块中使用。回边引用循环头的参数或发送块内此前已定义的值可合法；不能引用只在目的块新定义、且不支配发送点的值。`go_if` 只接受 `bool`，不做 truthiness；`return` 在 `void` 函数中必须无值，其余必须有与签名严格同型的值。
+4. 执行 §4 的逐 opcode 合同；遇到 LIR-only、未识别形态、类型/名称事实不足或结果缺失时拒绝，不退回 LIR 规则。支持的有副作用指令保持原来顺序、运行失败行为和对象/容器身份。显式 CFG 仅描述正常控制转移；可失败操作的失败终止不是普通块分支，也不是可删的效果，不在 HIR 显式复制 C `__finally__`。SSA 许可不代表操作纯、没有别名、不会失败或可复制/可删除。此模型不分析内存 SSA、引用计数和生命周期安排。
+
+**对象存活前置条件。** 对已有 hard-fail 语义的 typed Object 路线（§4 的对象实例调用、属性读写、Signal 构造和对象 Callable 绑定），HIR 要求所有实参已物化，且同一块中紧前一条是检查**同一 SSA 接收者 ID**的 `assert_object_live`。不按 `%self` 显示名或 RefCounted 类型推导豁免，不跨任何指令或边沿用先前检查，不插入/移动守卫。`object_is_null`、类型测试/cast、Variant 索引的 `valid` 失败及 builtin receiver 不应用此规则。此约束只管新 HIR，不修改已有 LIR 守卫或求值顺序。
+
+**直接构造函数的 CFG 夹具（模型示意，不是 §3.4 的 XML）。**
+
+```text
+fn choose(%flag: bool) -> int:
+  entry(%flag: bool): go_if %flag, yes(), no()
+  yes():  %one: int = literal_int 1; goto join(%one)
+  no():   %two: int = literal_int 2; goto join(%two)
+  join(%r: int): return %r
+
+fn repeat(%again: bool) -> int:
+  entry(%again: bool):
+    %zero: int = literal_int 0; %one: int = literal_int 1; goto head(%zero)
+  head(%i: int): go_if %again, step(), exit(%i)
+  step(): %next: int = binary_op ADD %i %one; goto head(%next)
+  exit(%r: int): return %r
+
+同一目标的不同入边：go_if %flag, join(%a, %b), join(%b, %a)
+（发送块先定义两个 int，join 有两个 int 参数，两条边分别保留顺序。）
+```
+
+反例：`no → join()` 少传实参、改传两个实参或传 `float`；`no` 直接传仅由 `yes` 产生的 `%one`；首条入边用尚未支配它的 `%i`；`%next` 自用或在定义前读；重用 `%r` 作第二个结果；非法跳回入口；找不到目标、无终结指令或 `return` 参数与签名不符。同目标正例要从**已发布函数的终结指令**读回相同目标，以及真边 `[%a, %b]`、假边 `[%b, %a]` 的实际 SSA ID 次序；再只将假边第 2 项改成 `float`，要求诊断定位假边和该实参位置。对应的 LIR 仍为 `goto join` / `go_if $flag yes no`，没有块参数、边实参或新语法。
+
+### 3.2 模块声明、链接与发布
+
+`HirModule` 持有模块名及有序 `HirClass`。类以 canonical 名为键，持有父类引用和各自有序的 signal、property、函数。保留声明和体的所属关系，不变成无 owner 的模块扁平函数表。合法空模块、无成员类可原样保存；**抽象函数必须无体且非静态，owner 必须为抽象类**。抽象函数只持有签名和元数据，不合成入口或空 CFG。其余函数必须有 §3.1 的已验证函数体，最小空操作体仍有入口块和 `return;`，不能把无块或无 terminator 降格为声明。
+
+| XML 元素及位置 | 一期完整保留的声明数据 |
+| --- | --- |
+| `<hir>` | `name` 为模块自有名称（非空白，不代替任何类名）；直属类序列。 |
+| `<class_def>`（`hir` 下） | 必需 `name`、`super`（canonical 类/父类名），`is_abstract`、`is_tool`，可选 `source_file`、`source_class_name`（逻辑来源路径、源类名，均不充当符号）；直接注解、`<signals>`、`<properties>`、`<functions>`。 |
+| `<signal>`（`signals` 下） | `name`、直接注解、必需 `<parameters>` 及有序 `<parameter name="…">` 的类型；不接受信号默认值 helper。 |
+| `<property>`（`properties` 下） | `name`、类型、`is_static`、直接注解及可选同 owner 的 `init_func`；只有实例属性可声明 `getter_func`、`setter_func`。缺省不合成或执行 helper。 |
+| `<function>`（`functions` 下） | `name`、`is_static`、`is_abstract`、`is_vararg`、`is_hidden`、直接注解、必需 `<parameters>`（有序 `<parameter name="…">`，类型和可选 `default_value_func`）、`<return_type>`；按有无体附 §3.3 的 CFG。签名包括实例 receiver，按下述规则解释，不改名或删参数。 |
+| `<annotation key="…" value="…"/>` | class/signal/property/function 的直属数据，key 唯一，value 为自由字符串（含空串）；不把它当类型/指令准入事实或 backend 执行指令。 |
+
+布尔标志可省，默认 `false`，显式值只允许 `true`/`false`；规范写出只写 `true`。类成员容器各至多一个，空容器规范省略；函数、块及 signal 的 `<parameters>` 为空时仍写空元素。同 owner 同类别的成员名不得重复（不引入重载）；参数名在声明签名内唯一。这个模型不保存源码 AST、脚本常量/枚举声明、lambda 捕获及热重载元数据、协程声明/令牌、LIR `ref`、槽/计数器、C 合成清理状态、backend 默认初始化标记或未知扩展。如果输入要求这些未支持的字段或语义（包括 `is_lambda`、`is_coroutine`、`captures`、lambda `meta`），给出所在类/成员的错误并拒绝整个模块，不删除成员、不把标志改成 `false`。`line_number` 是普通 HIR 指令，类的可选来源路径独立保存，不要求读取源文件。
+
+**签名与 helper。** 局部 HIR 实例函数首项必须是精确同型的 Object owner receiver，可以叫 `receiver` 或其他合法名字，且不得有默认值。调用或绑定候选携带来源和实参起始索引：局部实例恰好略过首项一次，局部静态从第 0 项开始；外部候选仍按已有 resolver 的合同，不再剥离一次。投影只给 resolver，不删除签名、CFG 参数或名字，不能证明 lexical `self`。其余所有显式用户形参都是固定参数；`default_value_func` 只能形成连续后缀。`is_vararg` 只允许合同认可的额外实参，不标记任一显式形参为源码 rest，也不推断最后一项、增加槽或丢掉默认项。依赖区别源码 rest 身份的声明无法用 v1 表达；例如 `a=helper, b` 不能因 `is_vararg=true` 就把 `b` 当 rest 而通过。调用仍须显式物化固定实参。
+
+引用的 helper 必须是在**同一 owner** 查到的有体、非抽象函数，不允许在目标上再声明默认参数或变参。返回和参数按 §3.1 精确结构类型核对，不用可赋值或名字前缀代替角色校验：
+
+| 引用角色 | HIR v1 的目标签名和约束 |
+| --- | --- |
+| 属性 `init_func` | hidden，与属性静态性相同；实例只接 owner receiver，静态零参；返回该属性类型。 |
+| 参数 `default_value_func` | hidden，返回该参数类型。静态拥有函数仅可用零参静态 helper；实例拥有函数可用零参静态 helper，或只接 owner receiver 的实例 helper。 |
+| 实例属性 `getter_func` / `setter_func` | 非 hidden、非静态的可绑定一般方法；getter 只接 owner receiver，返回属性类型；setter 接 receiver 和一个同型值参数，返回 `void`。静态属性禁止两种引用，仍可有合格的静态 `init_func`。 |
+
+这是 HIR 子集的声明链接合同，并非现有 LIR reader/生成器已作这些检查。手写 LIR 允许默认 helper 返回可赋值但不同型等宽松情形，不因此改变。这里不执行 helper、不补实际调用参数，也不令 GDCC 属性指令路线准入。
+
+**链接与事务边界。** 公共模块 builder 及 XML reader 共用同一完成入口。先收全部 canonical owner，排除局部重名、外部 GDCC、engine、builtin/基础类型（含容器、已知类型/enum）、以及既有 compiler 保留域的碰撞。保留 `compiler::` 类型域与 `_gdcc_coro_state_…__coro__…` 等内部类身份，不把裸 `GdccCoroState` 的展示文字误判为保留类，也不禁合法 canonical `Outer__sub__Inner`。再建立局部声明视图解析父类、成员与签名，允许引用文档中后写的类和成员。`super` 必须是已知的 canonical Object 类，不是 `Vector2` 等 builtin、enum 或类型名匹配的猜测；拒绝继承环与未知符号。对本模块具体类，沿已验证父链检查可见的抽象实例契约：每个须有可绑定的具体实例实现，按去掉 receiver 的参数/返回精确结构类型与变参标志核对，不得以静态/hidden 同名函数充数；尚未实现或缺少必要外部事实则拒绝。抽象类可保留未实现声明。只校验声明契约，不建 vtable 或补合成体。
+
+**模块作用域的最小查询面。** 引擎、builtin、utility 与适用的外部 GDCC 事实由调用方提供只读查询。局部声明和外部事实合成隔离视图，不要求先注册模块；不继承 final `ClassRegistry`、不造假 `LirClassDef`、不写入再移除、不调用 binder、`CCodegen.prepare` 或 emitter。按下列读契约适配既有查询或为确需处增加窄入口（避免与现有传 `null` 的签名歧义），保留 LIR 现有签名和判定：
+
+| 窄查询/回调 | 使用范围与拒绝条件 |
+| --- | --- |
+| exact canonical Object 查询（分类、父类、abstract/构造事实）及父链关系 | 供 `construct_object`、`object_cast`、成员父链及 typed 容器。构造要求已知可构造非抽象类；按 §4 核对准确结果，不能用空事实、源类别名或 `trim` 让目标通过。 |
+| `(起点, 成员种类, 名称)` 的解析及实参匹配 | 返回实际声明 owner、成员与完整签名，供方法、signal、属性查找。局部候选用上述 receiver 投影，外部沿原规则；把 HIR 兼容谓词交给匹配阶段，不先让 LIR 展示名相等决定候选。查到 GDCC 声明不放开 accessor 路线。 |
+| 继承静态目标查询（保留起点及 declaring owner） | `construct_standalone_callable` 复用 `StandaloneCallableSpecSupport` 的静态目标事实，可抽只读的静态查找回调；`static_gdcc` 要求起点与声明 owner 都为 GDCC，`static_engine` 要求实际声明 owner 为已知 engine（可经 GDCC 子类访问继承成员），utility 走精确外部 utility 查询。计数/vararg/hash 不代表参数类型，完整 Callable 签名仍须由声明证明。`load_static`/`store_static` 的 GDCC 静态属性路线沿本地及外部父链取实际最近静态属性，同名非静态不遮断，保留原指令起点；原已准入的外部读取按原只读事实；只有已证可写的 GDCC 静态存储可写，singleton/常量不因此可写。 |
+| `TypedContainerAbiSupport` 的已知 Object leaf 谓词 | 外部 Engine 或已知 GDCC（含局部声明）才满足对象叶身份；无事实不使用 preview，也不扩大 typed 容器 ABI 的其他条件。 |
+
+兼容谓词先用 §3.1 结构同型，仅在 §4 明许处沿该父链作 Object 上转，或对 Array/Dictionary 的成员沿既有容器协变规则递归（如目标成员为 Variant）；其他槽仍精确同型，不以 `getTypeName()` 相等短路 Callable/Signal 或它们的容器。`ExplicitCastSupport` 的 HIR 适配同样以结构同型和对象父链关系为输入；不改变旧 LIR 的 `checkAssignable`、签名匹配或 cast 判定。
+
+**指令自身的 String 类型字段。** 保留原 typed record 的 String 字段。`object_cast` 等类名只取无歧义的 canonical Object 名；`builtin_cast`/`is_instance_of` 的目标与容器 hint 使用明确有限的语法：无歧义 builtin 或 exact canonical 类名，或原路线认可的单层 `Array[T]` / `Dictionary[K, V]`，逐个用局部加外部事实解析允许的叶，不收嵌套 typed 目标、外层空白、别名、猜名或未知类。`construct_array` 的 `Later` hint 是**元素**，不是 `Array[Later]`；字典 hint 各解析一侧。结果或已知声明不替空 hint、错误的显式拼写或不完整的类型字段补信息。`Callable`/`Signal` 简写如为原路线所接受，只表示可确定的 plain 形态；富签名不得用显示串重建或从结果倒推。类型解析成功后仍查 §4 的指令、ABI 与结果合同；例如复杂签名可在 XML 声明保存但不是合法的嵌套 typed 容器构造。现有字段不能表达或事实不能证明的形态拒绝，不改 record 形状来冒充支持。
+
+该视图只提供声明与已知事实，不证明 lexical `self`、accessor 调用角色、捕获或所有权，§4 的非准入路线不变。
+
+每个具体函数先预分配本函数块、块参数和指令结果身份再绑定实际 use/边，经 §3.1 的同一 `finish`、`validateHirFunction` 及 §4 校验；模块形状、符号链接与所有函数全通过才返回发布对象，失败不给出部分模块/未验证体，也不修改调用方事实。发布对象的类/成员、声明元数据、CFG/实参与列表防御复制；底层 `GdType` 的可变性仍遵守 §3.1，外部事实变化后重新校验。程序化发布和 XML 载入对同一语义无不同的豁免。
+
+### 3.3 HIR XML v1
+
+**外壳。** UTF-8 XML 1.0；根为 `<hir version="1" name="模块名">`，直接子项为有序 `<class_def>`。不接受 `<ir>`、函数片段、其他版本或额外命名空间。按 §3.2 和下文的父子层次读取直属元素；未定义的属性、子元素、扩展、重复单例元素和结构节点里的非空白裸文本均拒绝。元素缩进无语义，属性顺序不影响读取。不需外部 XSD。
+
+**符号、wire ID 与自由文本。** 声明名及引用（含 canonical `name`/`super`、Object 类型名、函数/成员/参数、helper）和注解 key 不是 wire ID；例如 `_default_m$n` 和 `_default_s_m$n` 可作合法 helper 名。符号和 key 非空、不含空白（包括 XML 会归一化的 Tab/CR/LF），并按角色核对命名/精确符号合同；大小写敏感，不 trim、不转换 C 名，不走自由文本转义。S12a 程序化发布与 reader 共享同一个原始符号门禁，writer 写前也重验：逐 Unicode **码点**检查 XML 1.0 可表示域，拒 NUL、非法 C0、孤立代理、U+FFFE/U+FFFF；允许符合命名规则的合法增补字符。只作 XML 自身的属性转义（如注解 key 中 `&`/`<`）；指令中的符号在读完行内转义后验其角色，不把整段类型字段的分隔符当符号的一部分。
+
+自由字符串（模块 `name`、来源、注解 `value` 和显示名）先用下述行内转义，不加包围引号，另将普通空格写成 `\u0020`，再做 XML 转义。这样 XML 解码所得属性不应有任何 XML 空白（包括归一化得到的空格）；反向解码保留空格、Tab/CR/LF、反斜线、XML 不能直写的 UTF-16 码元及空串与缺省的区别。坏转义或未转义的 XML 空白拒绝。该自由载荷和指令中的字符串 literal **不**受原始符号码点门禁。
+
+**生产 IO。** 提供整模块 `read(InputStream, facts)` 与 `write(HirModule, OutputStream, facts)`，调用方管理流。reader 禁止 DTD、外部实体、XInclude、外部 schema 或其他外部资源访问；先验 XML 外壳/直属结构，再按 §3.2 完成两级声明预收和函数绑定/校验，不信任文档自称已校验或已解析的路由。writer 只接已发布模块，写前用同一事实边界校验类型图、链接及可表示性，校验/编码失败不输出合法模块前缀；I/O 失败另报，不能承诺外部流的事务回滚。语法错误用 XML 位点或 `<instructions>` 文本内的 1 起物理行/UTF-16 列，模型错误带模块/owner/函数/块/指令或真/假边与实参序位；`line_number` 不替代诊断位置。自定义异常按 §5 的通用约定。
+
+**函数与块。** `<function>` 下 `<parameters>` 给出有序签名参数，`<return_type>` 给出返回类型；具体函数另有 `<variables>` 和 `<basic_blocks entry="块ID">`（至少一个直属 `<basic_block>`）。`<variables>` 的直属 `<variable id="值ID">` 每项只为一条实际指令结果提供类型，可选 `name` 是显示名。它不声明可写槽，也不产生另一份定义。缺条目、孤立条目、重复条目、同一指令结果 ID 重复定义或把块参数放进结果表均拒绝。每个 `<basic_block id="块ID">` 有自己的 `<parameters>`（直属 `<parameter id="值ID">`，逐项带类型）和 `<instructions>`。入口块参数按顺序与函数签名精确同型，只此一份输入 SSA 定义。块及块参数可带可选 `name`，与结果显示名一样不得用作绑定键。声明无体时不写 `<variables>` 或 `<basic_blocks>`，不把缺块的具体函数当声明。
+
+**指令行。** `<instructions>` 只接受直属文本或 CDATA，按原次序拼接，不取其他后代。空白行可跳过并计行；每个非空物理行只写一条，token 间可用空格或 Tab，必须有尾部 `;` 且之后只许空白。不接受行内或行尾注释。值读写都用 `$id`，有结果时写 `$id = mnemonic ...;`，无结果只有 `mnemonic ...;`，不能接受然后丢弃错误的结果前缀。块 ID 与值 ID 是同一函数内的两个独立名字空间，wire ID 认 `[A-Za-z_][A-Za-z0-9_]*` 或纯数字 `[0-9]+`（原样比较，不作数值转换）；参数/结果共享值名字空间。不接受跨函数限定 ID。块 ID 不加 `$`，边固定写 `target($arg1,$arg2)`，无实参写 `target()`；括号边记法内部没有空白。`goto` 带一条边，`go_if` 为条件、真边、假边；每次边出现独立解析并保留有序参数，不能按目标去重。`return;` 与 `return $value;` 分别表示无值和有值。LIR 仍只用裸标签。
+
+普通指令沿用 canonical mnemonic 和具体字段次序，操作数为带 `$` 的 SSA use、布尔、整数、浮点、双引号属性或有序 SSA use 尾部，由对应 HIR 指令形态决定。整数为有符号十进制 `long`（更窄组件检查范围）；浮点直接读为 `double`（十进制可带符号、小数或指数），非有限值只用 `NaN`、`Infinity`、`-Infinity`，有限记法溢出拒绝。写出用 `Double.toString`，保留 `-0.0`，不承诺 NaN 的 JVM 位载荷。运算符用双引号里的 enum 名。字符串先由 XML 解码，再按 `StringUtil` 的行内转义解码（`\\`、`\"`、`\n`、`\r`、`\t`、`\uXXXX`）；写出先行内转义，再由 XML writer 转义标记字符。不沿用 LIR 的分号截断、浮点窄化、兼容别名、缺结果宽容或生命周期 provenance。
+
+用一处双向 HIR 分派定义每种已注册生产形态的字段、构造和解构；它受 sealed 能力及 §4 准入约束，不另抄 50 条白名单。未注册、LIR-only、缺少或多出字段以及未准入的形态不回退 LIR。SSA 变长尾部逐项写出并按原顺序还原；`$c = construct_standalone_callable "utility" "" "absf";` 的 owner 字段不可省。先解码，再在送入共享 record **之前**检查 `owner.isEmpty()`，拒绝 `" "`、`"\u0020"`，不能用 LIR 兼容构造器的 `isBlank()` 归一化吞掉原输入；utility 名不作 `godot_` 归一化。`variant_*_named` 的名称是 SSA use，`load_property`/`store_property` 的名称是引号属性。可选结果有无分别往返，例如 `object_cast` 无结果仍经有效性校验，不替它补结果；四条转换 intrinsic 必须有结果。`construct_dictionary` 固定两个独立 hint 槽（key、value），未加引号的 `-` 代表缺省，和引号中的 `"Variant"` 或 `""` 不同，后两者照合同校验；支持 `$d = construct_dictionary "StringName" -;` 和 `$d = construct_dictionary - "StringName";`，分别匹配 `Dictionary[StringName,Variant]` 与 `Dictionary[Variant,StringName]`。不经 LIR 跳过 null 的展平，不从结果类型猜目标、owner 或 hint。
+
+**类型。** 每个类型位点恰有一种权威写法：无损叶用 `type="int"` 等固定 canonical 名，或用一个直属 `<type kind="...">` 递归编码复合类型；两者同现或同缺都拒绝。叶名只取现有 `GdType` 能无歧义恢复的标量、builtin、标准向量与 Packed 等映射，含 `Array`（Variant 元素）、`Dictionary`（双 Variant）、`void`（仅合法返回位）。不是任意 `ClassRegistry.findType()` 字符串；`Callable`/`Signal`、对象名或组合型显示串不是叶名。
+
+| `<type kind="…">` | 直属内容（子项承载类型时按同一规则递归） |
+| --- | --- |
+| `object` | `name` 为经过模块或外部类型事实核实的 exact canonical 类名；无子项。 |
+| `array` / `dictionary` | `array` 恰一 `<element>`；`dictionary` 依次为 `<key>`、`<value>`。规范写出时等同无损叶的形态用叶名。 |
+| `signal` | 一个 `<parameters>`，下接零个或多个有序 `<parameter>`。空表表示已知零参。 |
+| `callable` | 明示 `arguments="unknown\|known"` 与 `native="true\|false"`，先写一个 `<return_type>`；`known` 另有一个 `<parameters>`（可以为空），`unknown` 禁止它。 |
+
+§3.1 的标准向量和 Packed 结构均用无损 canonical 叶名，不另造同型结构 kind。不使用类型表或前向类型 ID，XML 组合本身是树；程序化传入的类型图仍须拒绝当前路径成环（合法共享子树可重复编码）。所有类型位点及其深层成员依旧禁止 compiler-only、非法 `void`、未知类型和无事实的 canonical 对象类型。解构和比较不信任展示串，也不把未知 Callable 参数还原成空表。
+
+**规范写出与等价。** 保留模块、类、成员、块、参数与指令的模型顺序；无顺序语义的注解按 key 排序，属性按固定 schema 次序写出。每个函数按块序分配 `b0、b1…`，按块序先计其参数、再计其指令结果分配 `v0、v1…`；结果类型表按定义顺序写出。原 wire 拼写不作为语义数据，显示名若有仍独立保存。在同一套外部事实下，读回的新函数域按上述对应关系逐一比较声明与可选字段、结构类型、精确指令字段、CFG/入口和边序位；不用 Java 引用、LIR `checkEquals` 或任意输入字节判等。规范输出再次读写后稳定。
+
+### 3.4 可直接读取的整模块 XML
+
+本例使用调用者提供的 `Object` 等正常引擎/builtin 事实，不预注册 `First` 或 `Later`。`First.pick` 使用后写的 `Later.seed` 与 `Later` 类型；`Later.pick` 同名但独立，也使用局部 `entry`、`a`。本例还包含一个带 `ADD` 的回边和一个无体声明；它是 S12c 的输入，不是 S08 的种子 CFG 测试。
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="demo">
+  <class_def name="First" super="Object" source_file="res://demo.gd">
+    <annotation key="note" value="a\u0020b\t\r\n&lt;&amp;\\\u0000"/>
+    <functions>
+      <function name="pick" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool"/>
+          <parameter name="a" type="int"/>
+          <parameter name="other" type="float"/>
+          <parameter name="later"><type kind="object" name="Later"/></parameter>
+        </parameters>
+        <return_type type="int"/>
+        <variables><variable id="seed" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters>
+              <parameter id="flag" type="bool"/>
+              <parameter id="a" type="int"/>
+              <parameter id="other" type="float"/>
+              <parameter id="later"><type kind="object" name="Later"/></parameter>
+            </parameters>
+            <instructions>
+              $seed = load_static "Later" "seed";
+              go_if $flag join($a,$seed) join($seed,$a);
+            </instructions>
+          </basic_block>
+          <basic_block id="join">
+            <parameters><parameter id="x" type="int"/><parameter id="y" type="int"/></parameters>
+            <instructions>return $x;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Object" is_abstract="true">
+    <signals>
+      <signal name="updated"><parameters><parameter name="value" type="int"/></parameters></signal>
+    </signals>
+    <properties><property name="seed" type="int" is_static="true"/></properties>
+    <functions>
+      <function name="pick" is_static="true">
+        <parameters><parameter name="a" type="int"/><parameter name="again" type="bool"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="one" type="int"/><variable id="next" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters><parameter id="a" type="int"/><parameter id="again" type="bool"/></parameters>
+            <instructions>
+              $one = literal_int 1;
+              goto head($a);
+            </instructions>
+          </basic_block>
+          <basic_block id="head">
+            <parameters><parameter id="i" type="int"/></parameters>
+            <instructions>go_if $again step() exit($i);</instructions>
+          </basic_block>
+          <basic_block id="step">
+            <parameters/>
+            <instructions>
+              $next = binary_op "ADD" $i $one;
+              goto head($next);
+            </instructions>
+          </basic_block>
+          <basic_block id="exit">
+            <parameters><parameter id="r" type="int"/></parameters>
+            <instructions>return $r;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="inspect" is_abstract="true">
+        <parameters>
+          <parameter name="receiver"><type kind="object" name="Later"/></parameter>
+          <parameter name="payload">
+            <type kind="dictionary">
+              <key type="String"/>
+              <value>
+                <type kind="array">
+                  <element>
+                    <type kind="callable" arguments="known" native="true">
+                      <return_type type="int"/>
+                      <parameters/>
+                    </type>
+                  </element>
+                </type>
+              </value>
+            </type>
+          </parameter>
+        </parameters>
+        <return_type type="void"/>
+      </function>
+    </functions>
+  </class_def>
+</hir>
+```
+
+上例 `payload` 是 `Dictionary` 的 String 键和 Array 值，元素 Callable 为 native、已知零参、返回 int；把 `arguments="known"` 单独改为 `unknown` 而保留 `<parameters/>`，必须报类型形状错误。把第一条 `go_if` 的假边单独改成 `join($seed,$other)`，必须定位 `First.pick` 的假边第 2 实参 `float` 对 `int`，不能只比较两边目标。只把 `note` 的 `\t` 改为非法 `\q` 则拒绝该注解。原正例读回后验证两个 `pick` 的值/块域不同、同目标边的有序实参分别反向、回边指向 `head` 且实参是 `$next` 的定义。
+
+## 4. 57 条现有 opcode 逐项矩阵
+
+以下均**迁移且保留 LIR**。**共享**：两层 record，HIR 执行所列基础合同。**限形共享**：同一 record 具备两层资格，但只有所列、可校验的用法才能发布到 HIR。**仅 LIR（缺模型）**：明确指出当前 HIR 缺少的语义；**仅 LIR（未证实）**：计划不宣称永远不可共享。未列形态不能靠默认宽松分支进入；资格与效果无关。值类型均指 §3 的定义类型，结果必需/无结果服从表中合同；显式可选结果单列。
+
+名称/签名从 §3.2 的模块声明与外部只读事实、既有 scope 查询规则取得（如 `ScopeSignalResolver`、`ScopeMethodResolver`、`ScopePropertyResolver`）。只复用或抽出无 `CBodyBuilder` 依赖的语义查询，不为 HIR 构造 `LirVariable`、调用 emitter、重跑 frontend binder 或相信调用者填写的「不回写」标志。无事实、目标不唯一或需要猜测动态分派则拒绝；矩阵明确列出的 Variant 求值/索引保留其原有动态失败合同。类归属不补已验证的访问器角色、捕获或 lexical `self`。
+
+CFG 边/入口/返回、构造或 cast 的精确结果、intrinsic 签名使用 §3 的结构同型。普通调用和明确采用声明类型的属性/静态存储按**该指令既有**的值兼容规则判定：结构同型之外，可在合同允许处接收可证明的 Object 上转和既有容器协变（如 `Node2D` 实参传给 `Node`、`Array[int]` 传给 `Array`），SSA 值本身的类型不变。`Variant` 固定参数或变参尾必须已显式 `pack_variant`，不得凭兼容规则自动装箱；只有已有明确 pack 合同的索引、plain 容器写入等可按合同把可装箱值作为输入。其他 widening/conversion 不在校验器补做，既有 C 行为不变。
+
+| Canonical opcode | 一期判定 | HIR 合同，或不共享的实质原因 |
+| --- | --- | --- |
+| `literal_bool`, `literal_int`, `literal_float` | 共享 | 结果分别精确为 `bool`、`int`、`float`，属性分别为 `boolean`、`long`、`double`；不重解释常量载荷。 |
+| `literal_string`, `literal_string_name`, `literal_node_path` | 共享 | 结果分别为 `String`、`StringName`、`NodePath`；属性是已解码字符串。物化可有资源生命周期，不因此变成纯值常量折叠规则。 |
+| `literal_null`, `literal_nil` | 共享 | 无输入；前者要求 Object 结果，后者要求 Nil 或 Variant，保留 Null 与 Variant Nil 区别。 |
+| `construct_builtin` | 限形共享 | 结果为已知 builtin，参数是有序 SSA 值。接受 `ClassRegistry` builtin 元数据精确签名；另将 `CBuiltinBuilder` 的四条可共用签名提到生成器无关的只读查询：`Transform2D`、`Transform3D`、`Basis`、`Projection` 分别用 6、12、9、16 个 `float`，不复制表或改 C 发射。typed 容器/packed 按各族既有参数与 ABI 条件校验。测 `Vector3(float, float, float)`、四条 shim、错误 arity 和未物化的 `int` 参数；typed/packed 各有正例。 |
+| `construct_array`, `construct_dictionary` | 共享 | 各自保留现有空构造及类型提示校验。按结果类型验证 Array/Dictionary family 与 hint；Packed 只走 `construct_array` 且不得有 hint。保留 typed ABI 边界。 |
+| `construct_container_literal` | 共享 | 结果只能是 `Array`/`Dictionary`，不含 Packed；按结果类型决定 family。已物化元素/键/值有序，字典键值交错且偶数，空表合法；typed slot 类型应已匹配，plain Variant 容器可接受可 pack 的值。测字典顺序、奇数、Packed。 |
+| `construct_object` | 限形共享 | 名称解析为已知可构造的 Object 类，结果为对应类型，语义是有顺序的新对象分配；不把 C 的 retain 或 `ref` 槽作为 SSA 数据。拒绝未知或不可构造的类。 |
+| `construct_signal` | 限形共享 | Object 实例、§3 紧邻守卫、名称经 `ScopeSignalResolver` 解析。用 `GdSignalType.from` 推导有序类型并与结果结构同型（空列表真的是零参）。测 `Node.child_entered_tree(Node)`；拒绝同一已知 signal 声称零参或 `String` 参数。 |
+| `construct_callable`, `construct_standalone_callable` | 限形共享 | 绑定的是实例或已知 standalone 目标，不是一次零实参调用。实例支持 Object（§3 守卫）及已知 builtin，拒绝 Variant/static/utility 假 receiver。Standalone 分别核对 `utility`（空 owner、真实扩展 utility）、`static_gdcc` 与 `static_engine` 的 owner/kind/声明。两者都保留普通 `Callable`（默认 Variant 返回、`arguments == null`、非 native）；有具体签名时必须由唯一且可表示的声明证明参数、返回和 native 标志，不靠结果倒推重载，不猜 vararg/native。测成员绑定、`utility "" "absf"`、正确具体签名，以及目标相同但伪造参数/返回/native 的拒绝；合成语言 utility 不具有 standalone 绑定资格。 |
+| `construct_lambda` | 仅 LIR（缺模型） | 捕获按 lambda 函数 shell 和 ABI 顺序，对应捕获按值写入 userdata、销毁及身份元数据；模块虽持有类和函数声明，本期不建模 closure 捕获及创建 ABI。 |
+| `destruct`, `try_own_object`, `try_release_object` | 仅 LIR（缺模型） | 目标槽、所有权及 provenance 限制涉及 `__finally__`/内部槽和临时身份；一般 SSA use 不能表达对该槽的管理操作。 |
+| `unary_op`, `binary_op` | 限形共享 | 静态路线按操作符 arity、现有有序元数据签名和既有特化确认结果；不使用 emitter 解析。明确准入至少一侧为 Variant 的现有 `binary_op` 动态 evaluator，操作符须为受支持的二元操作、另侧可 pack；结果可为 Variant，或在已有可检查并解箱的结果域内按原合同做运行时检查，不当作静态直算。正例 `NOT(bool) → bool`、`ADD(int,int) → int`、`ADD(Variant,int) → Variant`、`IN(Variant,int) → bool`；负例错 arity、错误静态结果、不可 pack 的输入或无法检查/解箱的结果。 |
+| `variant_get`, `variant_get_keyed` | 限形共享 | 有结果，receiver 和 key 是可 pack 的值；接受已知支持该寻址形式的 receiver 或保留现有 Variant 动态查找。`keyed` 对 typed Dictionary 校验已物化的键类型；验证结果为 Variant 或该已知 route 的类型。保留运行时失败，不静态折叠任意 get。 |
+| `variant_get_named`, `variant_get_indexed` | 限形共享 | 同属受序读取；`named` 的名称是 `StringName` SSA 值，`indexed` 的索引为 `int`。按寻址路线检查 receiver 及结果，保留失败/OOB；测试拒绝字面量属性代替名称 SSA 值、`float` 当索引。 |
+| `variant_set`, `variant_set_keyed` | 限形共享 | 无结果。`set` 接受 Object/Array/Dictionary 的引用身份路线，`keyed` 接受 Object/Dictionary，不回写 receiver 槽；typed key/value 必须已按声明物化，plain 容器和 Object 动态访问保留对应 pack 与 `valid` 检查。测 Object keyed 与 Dictionary keyed，拒绝 keyed Array、Variant carrier 或值语义回写。 |
+| `variant_set_named`, `variant_set_indexed` | 限形共享 | `named` 接受 Object/Dictionary，名称必须是 `StringName` SSA 值；`indexed` 接受 Array/Dictionary 和已确证的 Packed 家族，索引为 `int`，值匹配已知元素或 typed 键值类型。plain 容器可输入可装箱的值。正例 Dictionary named 与共享 Packed/Array indexed；负例 `String` 名称、typed 键值错型、Variant 或 `Vector2` receiver。均保留顺序及运行时失败，不宣称任意 key 或索引必然有效。 |
+| `get_variant_type`, `variant_is_nil`, `object_is_null` | 共享 | 分别检查 `Variant → int`、`Variant → bool`、`Object → bool`；查询不等于编译期已知，保持对象存活/空值区别。 |
+| `get_class_name` | 共享（规范层） | 普通值输入、`String` 结果，按 `doc/gdcc_low_ir.md` 区分静态类型名、Variant 动态类型名和 Object 类名，保留读取效果。当前 LIR codec 可构造，但现有 C 分发未注册；验证 HIR 形状、HIR XML 和 LIR codec，不新增 C 支持、不声称可生成 C。 |
+| `object_cast` | 限形共享 | 先解析 canonical Object 目标，用 `ExplicitCastSupport.classify` 只接受 `IDENTITY`、`OBJECT_UPCAST`、`OBJECT_RUNTIME_CAST`；有/无结果均先检查（`Node → Resource` 两者皆拒）；有结果则严格匹配目标。无结果是已验证 no-op；运行时 cast 失败才返回 canonical null，成功保留实例和所有权类别。正例同型、上下转及 Variant/Nil → Object。 |
+| `builtin_cast` | 限形共享 | 目标是现有 cast 合同接受的 runtime builtin，结果严格匹配目标（含容器参数）；复用 `ExplicitCastSupport.classify` 的 `BUILTIN_RUNTIME_CAST` 合同。保留失败与 Packed 同族显式 cast 的 COW copy，不降级为恒等赋值。 |
+| `is_instance_of` | 限形共享 | `bool` 结果，解析静态目标类型；保留对象 null 和 typed 容器动态元数据测试。不是 `call_global "is_instance_of"`；不把稳定 LIR 本应折叠的 Variant 目标当新的 HIR 优化需求。 |
+| `pack_variant`, `unpack_variant` | 限形共享 | 分别由可装箱的普通类型到 `Variant`，以及由 `Variant` 到可解箱的具体普通类型。保持运行时检查和所有权合同；拒绝 compiler-only 或不支持的载荷；测错误 source/target。 |
+| `goto`, `go_if`, `return` | 共享 | 共用同一个 record/各 opcode。阶段边与函数校验按 §3；`return` 的值是输入而非指令结果。条件归一化已发生在消费前。 |
+| `call_global` | 限形共享 | 使用真实扩展 utility 的 canonical 名称和签名，以及有真实直调路径的合成 `len`、`char`、`ord`、`range`、`is_instance_of`；从现有 `CGenHelper` 路由表提取只读的可直调事实供两层复用，不复制映射或改 LIR 符号路由。HIR 拒绝 `load`（即使查到签名）、`godot_*` 别名和 backend 内部 `gdcc_variant_requires_writeback`。固定实参须全部已物化，不补默认值；支持声明为 vararg 的 `print`、`range` 等，尾部实参须 Variant（`range` 为 1–3 个）。void 不得有结果；合法的非 void 弃置仍执行调用和清理。测试 `len` 的显式装箱、Variant 变参、无结果和上述名称/参数负例。 |
+| `call_method`, `call_static_method` | 限形共享 | 只接受已解析且可核验的非协程目标，固定实参全部显式提供；实例路线包括已知 Object（§3 紧邻守卫）和 metadata 可证无 receiver 槽写回的 exact builtin `isConst`，如 `Vector3.rotated(Vector3, float) → Vector3`；静态使用 canonical owner。依已确认签名校验变参、实参与结果，不做隐式转换或动态 fallback。测 builtin 正例、值 receiver 写回、Variant、缺省参数、错类型和协程拒绝。 |
+| `call_super_method` | 仅 LIR（缺模型） | 需要调用方 lexical class、合法 `self` 及其父类链；模块中的声明 owner、继承边及普通函数签名不证明该调用点的 lexical 语义，不能降级为普通 instance call。 |
+| `call_intrinsic` | 限形共享 | 明确白名单：已证明有正常值合同的 `c_int_to_float` 和三个同维度整数向量转浮点向量 intrinsic，各一实参、各自精确结果且必需。拒绝未知名称及 compiler-only iterator；不把 backend registry 的全部项直接开放给 HIR。 |
+| `await` | 仅 LIR（缺模型） | 非终结指令，但可能挂起；协程状态路径消费一个 owned 引用并清空原槽，需要帧和 move-only 类型合同。单一 SSA 结果不能表示这些效果。 |
+| `load_property`, `store_property` | 限形共享 | 对象路线只准解析出的 **engine 声明 owner**、可验证的 getter/setter 及其签名/bind（例 `Node.name`），配合 §3 紧邻守卫；不是只看 receiver 类型。读取还准入已核实的 builtin 只读 component（例 `Vector2.x → float`），写入不准该值语义路线。GDCC 声明属性依调用方所属类/函数和 accessor 角色区分直读写 backing field 与普通调用，HIR 声明归属不验证 accessor 身份或 backing field 路由，所以**两路均暂不准入**；有可信 caller/route 后再审。测 engine read/write、builtin read，及缺 getter/setter/bind、动态 fallback、GDCC owner 与 builtin write 拒绝。 |
+| `load_static`, `store_static` | 限形共享 | 已确认的 owner/member 和读取/写入类型，保持静态存储身份；可读取已知 `@GlobalScope` singleton，不给 singleton/常量添加写入资格。`store_static` 仅接受可写 GDCC 静态字段，拒绝未知路由。 |
+| `assign` | 仅 LIR（缺模型） | opcode 定义的是写入既有槽，目标身份及首次写/覆盖可能影响释放和销毁，即使标量也不是定义新存储。当前 HIR 没有可写槽；本期不将 `assign` 改名为 SSA copy，也不做标量槽提升。后续如需槽写或纯 SSA copy，要先定义相应独立合同。 |
+| `nop`, `line_number` | 共享 | 无结果，后者行号是正整数元数据；保留顺序和源码定位关系，不引入新的 LIR 行号规则。 |
+| `assert`, `assert_object_live` | 共享 | 无结果且不是显式终结指令。前者接受 `bool` 条件、可选 `String` 消息；后者仅接受 Object liveness guard。保留失败终止和顺序，不按无结果丢弃；不在 HIR 建 C 的清理块。 |
+
+准入交付门禁：共享项逐 opcode 至少一个合法的 HIR 构造用例，限形项的**每个列明子路线**都要有正例，相邻被排除的分支类别要有负例，不能只有 `instanceof` 测试。对象前置条件另测同 ID 紧邻守卫、错误 ID、缺守卫、只在前驱守卫、守卫与使用间含调用，及 builtin/空值查询无需守卫。以 canonical token 校验 57 条一一对应，逐条检查 LIR 的构造/解码及 HIR 资格；LIR-only 的代表编译负例锁住精确边界，并逐项核查标记。若发现与当前语义冲突，停在该项、记录证据和实际阻挡，不放宽校验或用代表集冒充矩阵交付。
+
+## 5. 实施顺序与验收
+
+**依赖导航：** 基线 `S01` → 并行准备 `S02 + S03` → LIR 切换 `S04 → S05` → 生产 HIR `S06 → S07 → S08 → S09` → 逐族准入 `S10 → S11 → S12` → 模块与 XML `S12a → S12b → S12c` → 覆盖与联合验收 `S13 → S14`。`S02`、`S03` 可并行准备，旧操作数的 import 由 S02 统一调整；两者合拢后，先跑 **E1、E2** 通过生产和测试编译，再进入 S04。同一工作树的测试按顺序跑。
+
+以下每行是**可编译检查点**，不是一次补丁；每次补丁最多改 5 个文件。一个依赖闭包可分多次编辑，在该检查点收齐生产和测试调用方后才要求编译与运行验收，不把中间微批当绿点。每阶段未达标即停在本行，记录失败的入口、最小输入、预期与实际，在当前阶段修好并重跑该行门禁；不加临时/长期的旧 API 转发壳、第二套实现、raw type 或 unchecked 跨层转换绕过，不放宽失败断言。`E` 为既有测试组，`N` 为拟新增测试类，其命令见 §5.7。没有产出相应类或子路线前，不运行或声称覆盖它。
+
+### 5.1 固定基线
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S01 基线** / 无 | 对照 `GdInstruction.java`、具体指令、旧 `LirInstruction`、块/函数、codec、frontend、C 及测试。记录 opcode→实现清单、8 种操作数表示、代表性块文本和 DOM 重读结构、固定 LIR/C fixture 的规范化输出与诊断，不备份源码或整个构建产物。 | 跑 **E1–E8**，记录命令、退出状态、失败/跳过及证据；核对 57 个唯一 token（含多行的 `construct_standalone_callable`）及其具体实现。固定 LIR 的标签/顺序、缺结果/provenance 异常边界、可变列表语义，以及 C 初始化、返回和清理。既有失败先区分基准问题，不把它当迁移通过。 |
+
+### 5.2 迁包与 LIR 切换
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S02 机械迁包** / S01 | 把 `lir/insn/` 的 57 条指令和同包族/辅助类型迁到 `gd.script.gdcc.insn`，改齐生产/测试引用和同包合同测试的包声明、路径；旧 `lir.LirInstruction` 语义不改。`ParsedLirInstruction.java` 同时使用 `LirInstruction.*` 和指令包 wildcard；若迁包后沿用两个 wildcard，S03 的顶层 `Operand` 会使 `List<Operand>` 歧义。本步逐项显式导入所需指令，显式导入旧 `LirInstruction.Operand` 或写全限定，保留到 S04。`SimpleLirBlockInsnSerializer.java` 的裸 `Operand` 同样保持显式的旧类型引用；逐处检查 codec 测试，已有 `LirInstruction.VariableOperand` 限定名的引用不属于此类冲突。 | 跑 **E1、E3、E4、E5、E8**；对照 S01 的 opcode 和实现，仅包名改变，canonical 文本、分支顺序和 C 基准不变。合拢门须验证 S03 顶层 `Operand` 已在树中时 codec 无歧义且仍用旧嵌套类型，不造新旧包装层。检查旧点号包名和 `lir/insn` 路径无活跃 Java 引用；文档引用由 S13 区分当前与历史。 |
+| **S03 公共角色准备** / S01 | 在共享包增加阶段、值/结果/边角色、参数化操作数和中立 `Opcode`。一并定型 `HirUse`/`HirDef` 所用的值句柄及 `HirEdge` 所用的块句柄：值句柄和块句柄是不同的名义类型，各携带不透明函数域令牌和域内身份，显示名不参与身份。三个最小载体与供 S06 受控跨包分配的入口在 `gd.script.gdcc.insn`，不以尚未落地的 `hir` 函数、块或 builder 为组件类型。只增加公共类型，不接旧消费者、不建平行指令树；依赖叶子的 sealed 能力接口留到 S04。 | 跑 **E2** 带动生产和测试编译；核对组件签名能独立解析，槽/SSA、值/块句柄和裸边/带实参边各用不同角色，LIR 裸边不含实参；不等待 S06 的 HIR 实现。合拢按导航补跑 **E1、E2**，确认旧 parser、块和 C 没有半切换或名称歧义；此步不算生产 HIR 类型隔离验收。 |
+| **S04 原子切换强类型 LIR** / S02、S03 | 同一检查点切换 `GdInstruction implements Opcode`、公共 `Instruction<P>.opcode()` 和 `LirInstruction<P>` 的 `GdInstruction` 协变返回、两层封闭能力接口及 57 个叶子。§4 中最终可共享的 50 类一次定型泛型组件/构造 API（含仍为类的 `NopInsn`）；7 类固定为 LIR。此时只给 `literal_int`、`goto`、`go_if`、`return` 接通 HIR 能力，其余 46 类待逐族加 marker/permits 和准入，不再次改 LIR 字段/构造。删无仓内调用的 11 个 `getAs*Insn()`。① 投影和去重闭包同步 `LirInstructionOps`、serializer、`LirInsnSerializationException`、`CInsnGen`/`CBodyBuilder`、C 代码预扫描、`backend/c/gen/insn/TemplateInsnGen.java`、`backend/c/gen/CHrxIdentityCatalog.java`、`lir/validation/LifecycleInstructionRestrictionValidator.java`。② 三条 terminator 同步 `LirBasicBlock`、`ParsedLirInstruction`、CFG validator、frontend、`ControlFlowInsnGen`、`CCodegen` 和 `backend/c/gen/CClassMetadataSupport.java` 的合成入口。 | 两个闭包和用例一起编译，立即跑 **E1–E8**，不运行尚未新增的 N 类。查旧根接口/活投影无残留；确认分支标签顺序、构造和调用、属性/静态读写、终结槽、`_return_val`、`__finally__`、序列化异常载荷与去重投影均保持。任一旧门禁失败就在此修复，不能降到 S05 或因仅编译通过继续。 |
+| **S05 LIR 投影与变长兼容** / S04 | 在现有回归已通过的基础上建立 **N1**，为所有已迁移 opcode 固定 `LirInstructionOps` 的定长/变长字段、codec 展平、结果与 provenance，对比逻辑语义等价而非一律用 record `equals`。 | 跑 **E1–E3、E6、N1**。57 条 LIR 构造、解码与投影一一核对；断言容器 literal 非变量在构造时以含 `VariableOperand` 的诊断拒绝，而 `ConstructBuiltin` 和 call 的旧坏参数仍可构造、由对应 C 生成器拒绝；保留 `ConstructBuiltin` 与五条 call 的 LIR 列表别名。复核 `assert` 丢结果、`await`/`builtin_cast` 缺结果异常、`assign`/`pack_variant`/`unpack_variant` 内层 NPE 经公开 parser 包装、浮点旧别名和整数形状转换、`NopInsn` 比较方式、已定位的 `listIterator().set` 仍抛 `UnsupportedOperationException`。canonical 文本及重读结构对照基准，不要求 XML 字节或后端专用标记往返一致。 |
+
+### 5.3 最小生产 HIR CFG
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S06 数据结构和内部构造** / S05 | 在 `hir` 建函数签名、入口、块、块参数和内部 builder；每个 builder 分配函数域身份，并分配、登记 S03 已定义的值/块句柄，验证同域归属；按有序普通指令和独立终结槽收集 draft。建立 **N2** 同包测试，但未完成校验前不对外发布函数。 | **N2** 从内部入口构造只使用四条启动指令的函数草稿，读取顺序、已分配身份和终结槽；同一展示名可对应不同身份，外函数同名值/块不能伪装本函数身份。不存在取走未验证的生产 `HirFunction` 的公用路径。 |
+| **S07 类型图和结构校验** / S06 | 在内部 verifier 先执行 §3.1 的类型图防环、compiler-only/void 和标准 HIR 类型域门禁，再收集定义与类型、校验入口、目标、每条边和终结形态；建立供下一步求支配的已校验前驱。 | **N2** 从草稿和类型验证入口覆盖：异实例 `int`、标准非单例向量/Packed 和嵌套同型通过；非标准向量维度、Packed 宽度/元素组合、canonical 类不符、Signal/Callable 签名或未知对空不符拒绝。覆盖共享子树、类型环、合法 Callable 返回 `void`、非法值 `void`、嵌套 compiler-only（含只返回入口参数的反例）。拒绝重复定义、未知目标、缺 terminator、入口有前驱、不可达环、错条件/返回、实参数量和精确类型不符；诊断指到函数/块/边或实参。 |
+| **S08 支配校验和发布入口** / S07 | 补支配、同块定义顺序和发送方终结点的边 use 校验。提供包外可用的构建和唯一验证发布 API：`finish` 经 §3 的 `validateHirFunction` 成功后才返回结构不可变的 `HirFunction`，失败给出诊断，不暴露 draft 或可绕过验证的公用构造器。未就绪形态继续拒绝。 | 跑 **N2**，从包外夹具只经公开 API 通过菱形、同目标双边和最小回边（`step` 直接 `goto head(%i)`）。从发布对象读回真/假 `[%a,%b]`/`[%b,%a]`；只改假边第 2 项为入口 `float`，断言诊断对应该边和位置。拒绝跨分支不支配引用及入边提前引用头参数，失败不能取得函数；修改 builder/边列表不影响发布结果。此时普通指令只有不读值的 `literal_int`，自用/同块先读后定义的生产负例到 S10，变长快照到 S11。 |
+| **S09 生产阶段隔离** / S08 | 建立 **N4**，编译真实生产 API 的正负例，覆盖两层块列表、追加/列表迭代器、终结槽、边、LIR 投影与 C 消费签名，以及从包外调用发布 API 的可见性。 | 跑 **N4、E2**。用 `ToolProvider`、`--class-path <path> -proc:none --release 25 -Xlint:rawtypes,unchecked -Werror`，按生产/实际依赖类的 `CodeSource` 组路径，夹具不直接导入仅 compileOnly 的注解。先用同 imports/classpath 编译包外构造两层的正例，再定位负例目标行的类型诊断。区分共享 record 实例串层、槽/SSA 混装、HIR 边/指令传给 LIR/C，以及真实 LIR-only `AssignInsn`、`AwaitInsn` 入 HIR 的代表编译拒绝。另查测试 `Opcode` 不能作为 `GdInstruction` 键、未注册 mnemonic 不入 LIR parser；不用缺类、sealed 假节点或生产哨兵取得假通过。 |
+
+### 5.4 按矩阵逐族准入
+
+本组只在 S04 已定型的泛型指令上接通剩余 46 类的 HIR marker/`permits`、准入和测试，三步分别新增 **22 + 12 + 12**，不重写 LIR 字段或构造。已发布入口对未交付或不能证明的形态继续拒绝；阶段通过仅确认本行已交付的子路线，矩阵在 S13 合并核对。
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S10 字面量、运算、类型及守卫** / S09 | 按 §4 完成剩余 literal、unary/binary、type/cast/pack/unpack、`nop`、`line_number`、`assert`、`assert_object_live`，建立 **N3**。此步上线 `binary_op ADD`，不让基本 CFG 依赖此族。`get_class_name` 在此交付规范层 HIR；模块 XML 在 S12b/S12c。 | 跑 **N2、N3、E3、E5、E7**，完成 §3 的 `ADD` 计数回环以及下述同块顺序负例；覆盖静态运算与 Variant evaluator 独立路线、cast 有/无结果、错误类型/arity，以及两个 assert 非终结和原位置。`get_class_name` 用 HIR 结构/类型与 LIR codec 正例，不期待 C 生成；S13 复核既有 C 未注册拒绝。守卫与 typed Object 消费方的相邻性留到 S11/S12。 |
+| **S11 构造、绑定和调用** / S10 | 接通 §4 构造/调用可用子路线和共享只读签名，复用精确 cast/元数据合同，不把 closure、lexical `super` 或协程状态接入。首次发布实际 HIR 变长指令，并在封存前逐项验证 `HirUse`、复制列表。对象路线此时已有守卫和实际使用方。 | 跑 **N3、E3、E6**；逐子路线检验构造/shim、容器、Signal/Callable 签名、utility 与 exact builtin/Object 调用及四个转换 intrinsic；拒绝错签名、错误名称/owner、非准入会变更 receiver 的路线。对已发布的构造/调用改原参数列表，断言不变；拒绝变长 attribute、递归 vararg 和非 SSA 输入。测 typed Object 的紧邻同 ID、错误 ID、缺守卫、仅前驱有守卫，以及守卫与解引用间插入已启用的有副作用调用。 |
+| **S12 索引、属性和静态访问** / S11 | 接通 §4 的可证 `variant_get/set`、property 和 static 路线，验证 receiver/key/name/index 与读写效果；沿用 typed Object 前置条件，不凭类归属补 accessor 角色。 | 跑 **N3、E5–E7**。验证各读写路线的结果及无结果写入，包括 Dictionary named、Object keyed、静态存储、engine property read/write 和 builtin component 只读。拒绝依赖 GDCC accessor 上下文、值语义回写、未准入的动态 receiver 或类型错配；对属性 Object 路线验证紧邻守卫，builtin 路线不误要求守卫。 |
+
+**S10 / N2 同块顺序负例。** 两个函数分别以 `entry(%one: int)` 为入口，返回 `int`，结果和 `ADD` 操作数均同型、所有 ID 最终均已定义、各有合法末尾终结指令。用真实 `binary_op` 经 S08 的公开发布入口提交：
+
+- 自用：`%x = ADD %x %one; return %x`。
+- 先读后定义：`%y = ADD %x %one; %x = literal_int 1; return %y`。
+
+均须因同块定义顺序拒绝，诊断指到实际 `ADD` 的 `%x` use，不能以未知 ID、类型不符、opcode 尚未开放或终结错误代替。
+
+### 5.5 HIR 模块及 XML 读写
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S12a 模块声明与受检发布** / S12 | 建 §3.2 模块/类/成员、统一完成入口、局部 owner/签名/ABI 窄查询与只读外部事实。程序化发布就执行 §3.3 的符号门禁；全模块类型位点复用 S07 的类型域。此时不依赖 XML。建立 **N5**。 | 跑 **N5、N2、N3、E2、E6、E7**。从公开 builder 构造两类、多函数与后置父类/成员，核验下表所有模型正负条件、空模块/抽象声明/具体空操作体及元数据不丢。最后一个体失败不发布且 caller 事实不变；不能以预注册局部类绕过验收。 |
+| **S12b 规范 XML 写出** / S12a | 建 §3.3 生产 writer 和从实际 HIR 字段到 v1 的类型、指令和元数据编码，不经 LIR。建立 **N6**，独立于 reader。 | 跑 **N6、N5**。程序化发布模块与人工规范 golden 对照（类/语义序列、无体声明、模块成员/元数据、SSA 类型单一来源、逐边实参、ID 规范化）。标准非单例向量/Packed 写标准叶名；测嵌套 Callable/Signal、两个单边字典 hint、空 owner、精确浮点/负零/非有限值、合法增补符号和字符串双层转义。缺省与空串不折叠；写前拒绝变更后非法或不可表示的模块/类型，不能用未建 reader 的往返冒充验收。 |
+| **S12c 整模块 XML 读取与往返** / S12b | 建安全 XML reader、直属结构和物理行 parser，按预声明顺序解析整个模块；在构造前验原始行内字段，装出精确的 HIR record 并复用 S12a 发布。建立 **N7**。 | 跑 **N7、N5、N6、E1**。直接读取 §3.4 手写 XML（不由 writer 生成），再用下表同一套逐轴语义做整模块读入正负例。正例核对前类解析后类、同名函数/局部域、逐边顺序、回边、无体声明与嵌套类型；验证 `$0` 值和数字块输入读回后规范写 `vN`/`bN`。跑程序化写→读→写、手写读→写→读。测空模块/无成员类、错根/版本/扩展、DTD 禁止且不查外部资源、坏转义、非法结果/重复 ID、未知目标/use/opcode 和后一个函数失败；失败定位实际点，不发部分模块、不改 caller 事实。旧 E1 不过或新读写有字段丢失就停。 |
+
+**模块查询与格式的同形夹具（N5 / N7）。** 使用早写的 `First`、后写的 `SubLater extends Later` 和 `Later`，caller 只提供外部事实、不预注册文件内类。N5 用程序化整模块，N7 用等价手写 XML；每次只替换一个字段或声明产生负例。仅 XML 原字段的测试在 N7 执行。
+
+| 轴 | 最小正例与相邻拒绝 |
+| --- | --- |
+| 符号与类型 | 默认 helper `_default_m$n`/`_default_s_m$n`，合法增补字符、包含 `&`/`<` 的 annotation key 与自由 value 里的 NUL/反斜线发布后原样保留，N7 再验证 XML 转义往返。将声明或引用/注解 key 改为含 NUL、非法 C0、孤立代理、U+FFFE/U+FFFF 或空白时，程序化发布/读取拒绝，不能等到 writer；N7 也试非法 XML 字符引用、行内解码产生的坏符号。仅在签名处，标准向量/Packed 通过，`Vector5`、Packed int16/float8、Packed 整型向量等拒绝；XML 不支持这类叶名或伪造结构 kind。 |
+| 继承与抽象声明 | 合法的后置 Object 父类、抽象仅声明与具体子类匹配实现通过；`super=Vector2`/enum/未知、同内置/外部重名、内部保留域、继承环拒绝。将实现删去、改为 static/hidden 或只改变用户签名即拒；有体抽象函数、非抽象类的抽象声明、无体具体函数均拒。 |
+| receiver、默认项与 helper | `Later.m(receiver:Later,n:int)` 以同 ID 紧邻守卫和仅一个 `int` 实参调用；`[Later,int]` 多传 receiver 拒绝；静态签名不剥首参。保留 `is_vararg=true` 加固定可选尾缀，拒 receiver 默认或非连续尾缀。链接静态属性的 hidden 零参 init、实例属性的可绑定 getter/setter、实例拥有函数的零参 static 与仅带 receiver 两种 default helper；改单个目标成继承/外类、有默认或变参、错误 hidden/静态性/返回型（包括可上转但不同型）或静态属性加 setget 均拒。 |
+| 对象与 String 类型字段 | `construct_object` 指向后写可构造 `Later`；改抽象/未知类拒。`construct_array` 用元素 hint `Later`，`construct_dictionary` 用 `StringName`/`Later` 两槽；只改为未知叶、错误整容器 hint 或嵌套 typed 即拒。`builtin_cast`、`is_instance_of` 使用 `Array[Later]` 目标（Variant 输入）；未知或不能无歧义还原的目标、错误结果或靠结果补富签名拒；`object_cast` 的 `SubLater`→`Later` 通过，换不相关类型拒。 |
+| 静态、绑定与精确匹配 | 通过 `SubLater` 调用/绑定继承自 `Later` 的静态函数，验证实际 owner 和全签名；错误 kind、非静态或伪造 Callable 参数/native 拒。读写继承的已知 GDCC static（同名非静态不遮断），但只剩非静态或目标不可写时拒写。普通调用允许已证 `SubLater`→`Later` 和合同内容器协变；两个展示名相同而 Callable/Signal 签名不同的容器不靠名字匹配。N7 另测 utility 原 owner `""` 通过、`" "` 和 `"\u0020"` 在 shared record 构造前拒绝。 |
+
+### 5.6 覆盖和联合停止门禁
+
+| 阶段 / 前置 | 实施目标与产出 | 验收标准 |
+| --- | --- | --- |
+| **S13 全量 opcode 账本** / S12c | 对照 S01 和 §4 核对 LIR 总表、HIR 能力、准入合同及 HIR XML 覆盖，检查仍指向旧包的活动文档引用。将缺口定位到对应族修复，不扩大 §4。 | 跑 **N1–N7、E1、E3、E6**；57/57 无遗漏、重复或新增，资格合计 **21 共享 + 1 规范层共享 + 28 限形共享 + 7 仅 LIR**，所有 57 条都有 LIR codec 对应。50/50 HIR opcode 逐条有正例且 XML 编解语义等价；每条列明的限形子路线有能往返的正例与相邻读入负例。7/7 仅 LIR 均在 HIR reader 拒绝，逐项核对 marker 并保留代表性编译拒绝，未注册 mnemonic 也拒。`get_class_name` 可往返 HIR XML，不纳入 C 成功集；`CConstructInsnGenTest.unregisteredOpcodeFailsDispatchInsteadOfSkipping` 保持既有拒绝。 |
+| **S14 联合验收** / S13 | 使用独立旧 LIR fixtures、真实 frontend → LIR → C 入口和生产 HIR 模块 IO 闭合验收。比对 S01 的同一输入，C 每次用独立 `LirModule` 进入 `CCodegen.prepare/generate`，不复用其已原地修改的模块。HIR 不进默认管线。 | 跑 **E1–E8、N1–N7**。LIR 对照 canonical 文本及重读结构；C 对照固定 fixture 的函数体/顺序、槽、`__prepare__` 首写、`__finally__` 清理与 `_return_val`，不比较含 `Instant.now()` 的非确定文本。HIR 对照手写整模块和程序化模块，比较 fresh ID 对应下的完整语义及规范输出稳定性，并核对任一校验失败不发布、两层格式不互读。**E8** 保留不依赖 Zig/Godot 的真实前端冒烟；额外引擎测试如运行则报告实跑/跳过。记录首个不同的模块/owner/字段、token、块、边或 C 片段；任一基准漂移、未覆盖项或边界绕过未解，不交付。 |
+
+### 5.7 定向测试命令与实施约定
+
+在仓库根目录运行。**E1–E8 为 48 个既有选择器**，只验证既有行为；**N1–N7 为 7 个拟新增类**，后三个覆盖生产 HIR 模块及 XML。拟新增类只在相应阶段落地后运行。以下是实施门禁，本计划未执行这些测试。
+
+```sh
+# E1：现有 LIR 文本、DOM 与 provenance
+script/run-gradle-targeted-tests.sh --tests SimpleLirBlockInsnParserTest,SimpleLirBlockInsnSerializerTest,DomLirParserTest,DomLirSerializerTest,LifecycleInstructionProvenanceParserTest
+# E2：现有 LIR 块、控制流、ABI 与生命周期校验
+script/run-gradle-targeted-tests.sh --tests LirBasicBlockTest,ControlFlowIntegrityValidatorTest,LirPublicAbiValidatorTest,LifecycleInstructionRestrictionValidatorTest
+# E3：现有 11 个指令合同类
+script/run-gradle-targeted-tests.sh --tests AssertInsnContractTest,AwaitInsnContractTest,BuiltinCastInsnContractTest,CallSuperMethodInsnContractTest,ConstructCallableInsnContractTest,ConstructContainerLiteralInsnContractTest,ConstructSignalInsnContractTest,ConstructStandaloneCallableInsnContractTest,IsInstanceOfInsnContractTest,LiteralNodePathInsnContractTest,ObjectCastInsnContractTest
+# E4：现有前端 LIR 构造
+script/run-gradle-targeted-tests.sh --tests FrontendLoweringBodyInsnPassTest,FrontendAwaitInsnLoweringTest
+# E5：现有 C 控制流、运算和生命周期
+script/run-gradle-targeted-tests.sh --tests CCodegenTest,CPhaseAControlFlowAndFinallyTest,CAssignInsnGenTest,COperatorInsnGenTest,IndexStoreInsnGenTest,AwaitInsnGenTest,LifecycleProvenancePropagationTest
+# E6：现有 C 构造、调用、字面量与索引读
+script/run-gradle-targeted-tests.sh --tests CConstructInsnGenTest,CContainerLiteralInsnGenTest,CallGlobalInsnGenTest,CallIntrinsicInsnGenTest,CallMethodInsnGenTest,CallStaticMethodInsnGenTest,CNewDataInsnGenTest,IndexLoadInsnGenTest
+# E7：现有 C 类型、属性、静态存储、守卫
+script/run-gradle-targeted-tests.sh --tests BuiltinCastInsnGenTest,ObjectCastInsnGenTest,IsInstanceOfInsnGenTest,CLoadPropertyInsnGenTest,CStorePropertyInsnGenTest,CLoadStaticInsnGenTest,CStoreStaticInsnGenTest,AssertInsnGenTest,AssertObjectLiveInsnGenTest
+# E8：现有真实前端到 C 的冒烟
+script/run-gradle-targeted-tests.sh --tests CCodegenOnreadyTest,FrontendLoweringToCProjectBuilderIntegrationTest.lowerFrontendOnreadyNodeLiteralGeneratesC
+
+# N1：迁移合同（S05 起，S13 补齐资格核对）
+script/run-gradle-targeted-tests.sh --tests SharedInstructionContractTest
+# N2：HIR 函数（S06 起为内部用例，S08 起覆盖公开发布）
+script/run-gradle-targeted-tests.sh --tests HirFunctionValidationTest
+# N3：HIR 指令准入（S10 起逐族加入用例）
+script/run-gradle-targeted-tests.sh --tests HirInstructionAdmissionTest
+# N4：生产阶段类型隔离（S09 起）
+script/run-gradle-targeted-tests.sh --tests SharedInstructionPhaseTypingTest
+# N5：生产 HIR 模块声明、链接、原子发布（S12a 起）
+script/run-gradle-targeted-tests.sh --tests HirModuleValidationTest
+# N6：HIR XML writer 与独立 golden（S12b 起）
+script/run-gradle-targeted-tests.sh --tests HirXmlWriterTest
+# N7：手写 HIR XML、reader 与模块往返（S12c 起）
+script/run-gradle-targeted-tests.sh --tests HirXmlReaderTest
+```
+
+影响面以实际引用为准：首轮旧 FQN 检索约 67 个生产 Java 文件、104 个测试 Java 文件有直接引用，不是文件移动数或修改上限。实施使用 Java 25、JUnit 5，按 `AGENTS.md` 在实现前并行探索文档和调用方；测试可按互不争用的模块并行分工，不并发占用同一构建输出。Linux 使用上述定向 wrapper（含 `--no-daemon --info --console=plain`），不跑全量 clean build，不改 Gradle 或 `module-info.java`（当前无旧包导出）。Java 文件改前 `get_file_problems`、改后 `reformat_file`，IntelliJ 调用都传 `projectPath`。自定义异常按 `doc/module_impl/common_rules.md` 放在 `exception` 并继承 `GdccException`。注释用自洽的 `///`，record 用类型级 `@param`，不引用计划阶段或待办；未落地的方案不写进现有事实源。
+
+## 核对基准
+
+- `doc/gdcc_low_ir.md` §§Overview、Instructions、Control Flow、Coroutine、Instruction Usage Restrictions、Syntax；`doc/gdcc_type_system.md` §§Compiler-only Types、Compatibility & Promotion、Mutating Receiver Writeback；`doc/gdcc_lir_intrinsic.md` §§LIR Surface、Backend Registry；`doc/gdcc_ownership_lifecycle_spec.md` §§3.2–3.5、3.9–3.10。
+- `doc/gdcc_c_backend.md` 的 prepare/finally 约束；`doc/module_impl/backend/construct_container_literal_implementation.md`、`operator_insn_implementation.md`、`implicit_conversion_implementation.md`、`gdscript_language_functions_implementation.md` 的当前合同。现有 frontend CFG 与非 SSA 合流约束见 `doc/module_impl/frontend/frontend_rules.md`。
+- 源码位置均以仓库为基准：`src/main/java/gd/script/gdcc/lir/parser/`、`lir/validation/`、`frontend/lowering/`、`backend/c/gen/CCodegen.java`、`backend/c/gen/CBodyBuilder.java`（省略重复的 Java 根包前缀）。`CompileTaskRunner.java` 位于同一根包的 `api/task/`，本期保持其前端产出到 `CCodegen.prepare` 的直连。
+- XML 与链接对照：`lir/parser/DomLirParser.java`、`DomLirSerializer.java`、`SimpleLirBlockInsnParser.java` 的现有 LIR 表示；`scope/ClassRegistry.java`、`scope/resolver/` 和 `type/` 的实际查询与组件，不以 LIR 文本作为 HIR 类型/声明全量合同。
