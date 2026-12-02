@@ -1,0 +1,449 @@
+package gd.script.gdcc.hir;
+
+import gd.script.gdcc.hir.HirVerificationView.BlockView;
+import gd.script.gdcc.insn.Def;
+import gd.script.gdcc.insn.Edge;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.HirDef;
+import gd.script.gdcc.insn.HirEdge;
+import gd.script.gdcc.insn.HirFunctionDomain;
+import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
+import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
+import gd.script.gdcc.insn.HirInstruction;
+import gd.script.gdcc.insn.HirTerminator;
+import gd.script.gdcc.insn.HirUse;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.Phase.Hir;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.Use;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/// A function whose control-flow structure is edited and frozen in place.
+/// Only a frozen function has passed validation. Referenced type objects must stay unchanged
+/// from validation through consumption. The function is not thread-safe.
+public final class HirFunction {
+    private final HirFunctionDomain domain = HirFunctionDomain.create();
+    private final String name;
+    private HirFunctionSignature signature;
+    private @Nullable BlockId entryBlockId;
+    private final List<Block> blocks = new ArrayList<>();
+    private final List<Block> blocksView = Collections.unmodifiableList(blocks);
+    private final Map<BlockId, Block> blocksById = new HashMap<>();
+    private final Map<BlockId, String> blockNames = new HashMap<>();
+    private final Map<ValueId, String> valueNames = new HashMap<>();
+    private final Map<ValueId, Integer> definitionCounts = new HashMap<>();
+    private final HirVerificationView verificationView = new VerificationView();
+    private State state = State.EDITABLE;
+
+    private HirFunction(@NotNull String name, @NotNull HirFunctionSignature signature) {
+        this.name = Objects.requireNonNull(name, "name");
+        this.signature = Objects.requireNonNull(signature, "signature");
+    }
+
+    /// Creates an empty editable function. The caller must freeze it before consuming it as validated HIR.
+    public static @NotNull HirFunction create(@NotNull String name, @NotNull HirFunctionSignature signature) {
+        return new HirFunction(name, signature);
+    }
+
+    public boolean isFrozen() {
+        return state == State.FROZEN;
+    }
+
+    /// Validates and freezes this function in place. A failed validation leaves its edits intact.
+    /// If already frozen, returns this function without revalidating it.
+    public @NotNull HirFunction freeze() {
+        if (state == State.FROZEN) {
+            return this;
+        }
+        checkEditable();
+        state = State.VALIDATING;
+        try {
+            HirFunctionVerifier.validateHirFunction(verificationView);
+            state = State.FROZEN;
+            return this;
+        } finally {
+            if (state == State.VALIDATING) {
+                state = State.EDITABLE;
+            }
+        }
+    }
+
+    /// Enables editing of this same function. Existing references observe subsequent edits.
+    public void thaw() {
+        if (state == State.FROZEN) {
+            state = State.EDITABLE;
+        } else {
+            checkEditable();
+        }
+    }
+
+    public @NotNull String name() {
+        return name;
+    }
+
+    public @NotNull HirFunctionSignature signature() {
+        return signature;
+    }
+
+    public void setSignature(@NotNull HirFunctionSignature signature) {
+        checkEditable();
+        this.signature = Objects.requireNonNull(signature, "signature");
+    }
+
+    /// Returns the selected entry identity, or null if none is selected.
+    public @Nullable BlockId entryBlockId() {
+        return entryBlockId;
+    }
+
+    /// Returns a read-only live view in placement order, which need not start with the entry block.
+    public @NotNull List<Block> blocks() {
+        return blocksView;
+    }
+
+    /// Returns the display name for a placed block, or null if this function has no such block.
+    public @Nullable String blockName(@NotNull BlockId id) {
+        return blocksById.containsKey(id) ? blockNames.get(id) : null;
+    }
+
+    /// Returns the display name for a defined value, or null if this function has no such value.
+    public @Nullable String valueName(@NotNull ValueId id) {
+        return definitionCounts.containsKey(id) ? valueNames.get(id) : null;
+    }
+
+    public @NotNull ValueId allocateValue(@NotNull String displayName) {
+        checkEditable();
+        Objects.requireNonNull(displayName, "displayName");
+        var id = domain.allocateValue();
+        valueNames.put(id, displayName);
+        return id;
+    }
+
+    public @NotNull BlockId allocateBlock(@NotNull String displayName) {
+        checkEditable();
+        Objects.requireNonNull(displayName, "displayName");
+        var id = domain.allocateBlock();
+        blockNames.put(id, displayName);
+        return id;
+    }
+
+    public void addBlock(@NotNull BlockId id, @NotNull List<HirDef> parameters) {
+        checkEditable();
+        checkBlockRegistration(id, "block placement");
+        if (blocksById.containsKey(id)) {
+            throw new IllegalStateException(blockLocation(id) + " has already been placed");
+        }
+        var ownedParameters = copyParameters(id, parameters);
+        var block = new Block(id, ownedParameters);
+        blocks.add(block);
+        blocksById.put(id, block);
+        for (var parameter : ownedParameters) {
+            addDefinition(parameter);
+        }
+    }
+
+    /// Retires a placed block identity. Incoming edges must be repaired by the caller.
+    public void removeBlock(@NotNull BlockId id) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        blocks.remove(block);
+        blocksById.remove(id);
+        blockNames.remove(id);
+        if (entryBlockId == id) {
+            entryBlockId = null;
+        }
+        for (var parameter : block.parameters) {
+            removeDefinition(parameter);
+        }
+        for (var instruction : block.instructions) {
+            removeDefinition(instruction.result());
+        }
+    }
+
+    /// Moves a placed block to its zero-based index in the resulting order, without changing the entry.
+    public void moveBlock(@NotNull BlockId id, int newIndex) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        Objects.checkIndex(newIndex, blocks.size());
+        var oldIndex = blocks.indexOf(block);
+        if (oldIndex != newIndex) {
+            blocks.add(newIndex, blocks.remove(oldIndex));
+        }
+    }
+
+    public void setEntryBlock(@NotNull BlockId id) {
+        checkEditable();
+        checkBlockRegistration(id, "entry block");
+        entryBlockId = id;
+    }
+
+    public void setBlockParameters(@NotNull BlockId id, @NotNull List<HirDef> parameters) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        var replacement = copyParameters(id, parameters);
+        for (var parameter : block.parameters) {
+            removeDefinition(parameter);
+        }
+        block.parameters.clear();
+        for (var parameter : replacement) {
+            block.parameters.add(parameter);
+            addDefinition(parameter);
+        }
+    }
+
+    public void appendInstruction(@NotNull BlockId id, @NotNull HirInstruction<Hir> instruction) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        insertInstruction(block, block.instructions.size(), instruction);
+    }
+
+    public void insertInstruction(@NotNull BlockId id, int index, @NotNull HirInstruction<Hir> instruction) {
+        checkEditable();
+        insertInstruction(requirePlacedBlock(id), index, instruction);
+    }
+
+    public void replaceInstruction(@NotNull BlockId id, int index, @NotNull HirInstruction<Hir> instruction) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        checkInstruction(block, instruction);
+        var previous = block.instructions.set(index, instruction).result();
+        var replacement = instruction.result();
+        if (previous instanceof HirDef(var previousId, _) && replacement instanceof HirDef(var replacementId, _)
+                && previousId == replacementId) {
+            return;
+        }
+        removeDefinition(previous);
+        addDefinition(replacement);
+    }
+
+    public void removeInstruction(@NotNull BlockId id, int index) {
+        checkEditable();
+        var instruction = requirePlacedBlock(id).instructions.remove(index);
+        removeDefinition(instruction.result());
+    }
+
+    /// Sets or replaces the terminator, including its outgoing edges.
+    public void setTerminator(@NotNull BlockId id, @NotNull HirTerminator<Hir> terminator) {
+        setTerminator(id, terminator, true);
+    }
+
+    public void clearTerminator(@NotNull BlockId id) {
+        checkEditable();
+        requirePlacedBlock(id).terminator = null;
+    }
+
+    void setInitialTerminator(@NotNull BlockId id, @NotNull HirTerminator<Hir> terminator) {
+        setTerminator(id, terminator, false);
+    }
+
+    @NotNull HirVerificationView verificationView() {
+        return verificationView;
+    }
+
+    void checkEditable() {
+        if (state != State.EDITABLE) {
+            throw new IllegalStateException("Function '" + name + "' is not editable");
+        }
+    }
+
+    private void insertInstruction(Block block, int index, HirInstruction<Hir> instruction) {
+        checkInstruction(block, instruction);
+        block.instructions.add(index, instruction);
+        addDefinition(instruction.result());
+    }
+
+    private void checkInstruction(Block block, HirInstruction<Hir> instruction) {
+        switch (Objects.requireNonNull(instruction, "instruction")) {
+            case LiteralIntInsn(var result, _) -> {
+                if (result instanceof HirDef(var id, _) && isUnregisteredValue(id)) {
+                    throw invalidValueRegistration(blockLocation(block.id) + " instruction result");
+                }
+            }
+            case HirTerminator<Hir> _ -> throw new IllegalArgumentException(
+                    blockLocation(block.id) + " requires a separate terminator slot");
+        }
+    }
+
+    private void setTerminator(BlockId id, HirTerminator<Hir> terminator, boolean replace) {
+        checkEditable();
+        var block = requirePlacedBlock(id);
+        var location = blockLocation(id);
+        if (!replace && block.terminator != null) {
+            throw new IllegalStateException(location + " already has a terminator");
+        }
+        switch (Objects.requireNonNull(terminator, "terminator")) {
+            case GotoInsn(var target) -> checkEdge(target, location + " goto edge");
+            case GoIfInsn(var condition, var yes, var no) -> {
+                checkUse(condition, location + " branch condition");
+                checkEdge(yes, location + " true edge");
+                checkEdge(no, location + " false edge");
+            }
+            case ReturnInsn(var returnValue) -> checkUse(returnValue, location + " return value");
+        }
+        block.terminator = terminator;
+    }
+
+    private ArrayList<HirDef> copyParameters(BlockId id, List<HirDef> parameters) {
+        // A caller-provided list can call back into this function while it is being copied.
+        state = State.COPYING_PARAMETERS;
+        try {
+            var copy = new ArrayList<>(parameters);
+            var location = blockLocation(id);
+            for (var index = 0; index < copy.size(); index++) {
+                checkValueRegistration(copy.get(index).id(), location + " parameter " + index);
+            }
+            return copy;
+        } finally {
+            state = State.EDITABLE;
+        }
+    }
+
+    private void addDefinition(@Nullable Def<Hir> definition) {
+        if (definition instanceof HirDef(var id, _)) {
+            definitionCounts.merge(id, 1, Integer::sum);
+        }
+    }
+
+    private void removeDefinition(@Nullable Def<Hir> definition) {
+        if (definition instanceof HirDef(var id, _)) {
+            definitionCounts.computeIfPresent(id, (_, count) -> count == 1 ? null : count - 1);
+        }
+    }
+
+    private void checkUse(@Nullable Use<Hir> use, String position) {
+        if (use instanceof HirUse(var id)) {
+            checkValueRegistration(id, position);
+        }
+    }
+
+    private void checkEdge(@Nullable Edge<Hir> edge, String position) {
+        if (edge instanceof HirEdge(var target, var args)) {
+            checkBlockRegistration(target, position + " target");
+            for (var index = 0; index < args.size(); index++) {
+                checkValueRegistration(args.get(index).id(), position + " argument " + index);
+            }
+        }
+    }
+
+    private void checkBlockRegistration(BlockId id, String position) {
+        if (!domain.owns(id) || !blockNames.containsKey(id)) {
+            throw new IllegalArgumentException("Function '" + name + "': " + position
+                    + " must use a block identity registered in this function");
+        }
+    }
+
+    private void checkValueRegistration(ValueId id, String position) {
+        if (isUnregisteredValue(id)) {
+            throw invalidValueRegistration(position);
+        }
+    }
+
+    private boolean isUnregisteredValue(ValueId id) {
+        return !domain.owns(id) || !valueNames.containsKey(id);
+    }
+
+    private IllegalArgumentException invalidValueRegistration(String position) {
+        return new IllegalArgumentException("Function '" + name + "': " + position
+                + " must use a value identity registered in this function");
+    }
+
+    private @NotNull Block requirePlacedBlock(BlockId id) {
+        checkBlockRegistration(id, "block to edit");
+        var block = blocksById.get(id);
+        if (block == null) {
+            throw new IllegalStateException(blockLocation(id) + " has not been placed");
+        }
+        return block;
+    }
+
+    private @NotNull String blockLocation(BlockId id) {
+        return "block '" + blockNames.get(id) + "'";
+    }
+
+    private enum State {
+        EDITABLE,
+        COPYING_PARAMETERS,
+        VALIDATING,
+        FROZEN
+    }
+
+    private final class VerificationView implements HirVerificationView {
+        private final Map<BlockId, String> registeredBlockNames = Collections.unmodifiableMap(blockNames);
+        private final Map<ValueId, String> registeredValueNames = Collections.unmodifiableMap(valueNames);
+
+        @Override
+        public @NotNull String name() {
+            return name;
+        }
+
+        @Override
+        public @NotNull HirFunctionSignature signature() {
+            return signature;
+        }
+
+        @Override
+        public @Nullable BlockId entryBlockId() {
+            return entryBlockId;
+        }
+
+        @Override
+        public @NotNull List<Block> blocks() {
+            return blocksView;
+        }
+
+        @Override
+        public @NotNull Map<BlockId, String> blockNames() {
+            return registeredBlockNames;
+        }
+
+        @Override
+        public @NotNull Map<ValueId, String> valueNames() {
+            return registeredValueNames;
+        }
+    }
+
+    /// A read-only view of a block. Held views of a placed block observe subsequent edits.
+    public static final class Block implements BlockView {
+        private final BlockId id;
+        private final List<HirDef> parameters;
+        private final List<HirDef> parametersView;
+        private final List<HirInstruction<Hir>> instructions = new ArrayList<>();
+        private final List<HirInstruction<Hir>> instructionsView = Collections.unmodifiableList(instructions);
+        private @Nullable HirTerminator<Hir> terminator;
+
+        private Block(BlockId id, ArrayList<HirDef> parameters) {
+            this.id = id;
+            this.parameters = parameters;
+            parametersView = Collections.unmodifiableList(parameters);
+        }
+
+        @Override
+        public @NotNull BlockId id() {
+            return id;
+        }
+
+        @Override
+        public @NotNull List<HirDef> parameters() {
+            return parametersView;
+        }
+
+        @Override
+        public @NotNull List<HirInstruction<Hir>> instructions() {
+            return instructionsView;
+        }
+
+        /// Returns the current terminator, or null if it has not been set.
+        @Override
+        public @Nullable HirTerminator<Hir> terminator() {
+            return terminator;
+        }
+    }
+}
