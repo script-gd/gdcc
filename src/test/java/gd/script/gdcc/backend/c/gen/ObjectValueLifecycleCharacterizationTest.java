@@ -10,21 +10,22 @@ import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.TryOwnObjectInsn;
+import gd.script.gdcc.insn.TryReleaseObjectInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.TryOwnObjectInsn;
-import gd.script.gdcc.lir.insn.TryReleaseObjectInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdNilType;
@@ -106,7 +107,7 @@ class ObjectValueLifecycleCharacterizationTest {
             func.setReturnType(GdVoidType.VOID);
             func.createAndAddVariable("dst", ENGINE_NODE);
             func.createAndAddVariable("src", GDCC_NODE);
-            addEntry(func, new AssignInsn("dst", "src"));
+            addEntry(func, List.of(AssignInsn.lir("dst", "src")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass, gdccNodeClass));
@@ -165,7 +166,7 @@ class ObjectValueLifecycleCharacterizationTest {
             var func = new LirFunctionDef("construct_node");
             func.setReturnType(GdVoidType.VOID);
             func.createAndAddVariable("node", ENGINE_NODE);
-            addEntry(func, new ConstructObjectInsn("node", "Node"));
+            addEntry(func, List.of(ConstructObjectInsn.lir("node", "Node")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass));
@@ -183,7 +184,7 @@ class ObjectValueLifecycleCharacterizationTest {
             var func = new LirFunctionDef("construct_worker");
             func.setReturnType(GdVoidType.VOID);
             func.createAndAddVariable("worker", GDCC_WORKER);
-            addEntry(func, new ConstructObjectInsn("worker", "GdccWorker"));
+            addEntry(func, List.of(ConstructObjectInsn.lir("worker", "GdccWorker")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass, gdccWorkerClass));
@@ -201,7 +202,7 @@ class ObjectValueLifecycleCharacterizationTest {
             var func = new LirFunctionDef("load_singleton");
             func.setReturnType(GdVoidType.VOID);
             func.createAndAddVariable("out", ENGINE_NODE);
-            addEntry(func, new LoadStaticInsn("out", "@GlobalScope", "GameSingleton"));
+            addEntry(func, List.of(LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, singletonApi(), List.of(workerClass));
@@ -272,7 +273,7 @@ class ObjectValueLifecycleCharacterizationTest {
             func.createAndAddVariable("left", GDCC_WORKER);
             func.createAndAddVariable("right", GDCC_WORKER);
             func.createAndAddVariable("result", GdBoolType.BOOL);
-            addEntry(func, new BinaryOpInsn("result", GodotOperator.EQUAL, "left", "right"));
+            addEntry(func, List.of(BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left", "right")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass, gdccWorker));
@@ -297,7 +298,7 @@ class ObjectValueLifecycleCharacterizationTest {
             func.createAndAddVariable("obj", ENGINE_NODE);
             func.createAndAddVariable("nil", GdNilType.NIL);
             func.createAndAddVariable("result", GdBoolType.BOOL);
-            addEntry(func, new BinaryOpInsn("result", GodotOperator.EQUAL, "obj", "nil"));
+            addEntry(func, List.of(BinaryOpInsn.lir("result", GodotOperator.EQUAL, "obj", "nil")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass));
@@ -314,7 +315,7 @@ class ObjectValueLifecycleCharacterizationTest {
             func.createAndAddVariable("obj", ENGINE_NODE);
             func.createAndAddVariable("nil", GdNilType.NIL);
             func.createAndAddVariable("result", GdBoolType.BOOL);
-            addEntry(func, new BinaryOpInsn("result", GodotOperator.NOT_EQUAL, "obj", "nil"));
+            addEntry(func, List.of(BinaryOpInsn.lir("result", GodotOperator.NOT_EQUAL, "obj", "nil")));
             workerClass.addFunction(func);
 
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass));
@@ -331,7 +332,7 @@ class ObjectValueLifecycleCharacterizationTest {
             func.createAndAddVariable("left", ENGINE_NODE);
             func.createAndAddVariable("right", ENGINE_NODE);
             func.createAndAddVariable("result", GdBoolType.BOOL);
-            addEntry(func, new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"));
+            addEntry(func, List.of(BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right")));
             workerClass.addFunction(func);
 
             var ex = assertThrows(
@@ -418,7 +419,7 @@ class ObjectValueLifecycleCharacterizationTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", dstType);
         func.createAndAddVariable("src", srcType);
-        addEntry(func, new AssignInsn("dst", "src"));
+        addEntry(func, List.of(AssignInsn.lir("dst", "src")));
         workerClass.addFunction(func);
         return generateFuncBody(workerClass, func, api, gdccClasses);
     }
@@ -433,7 +434,7 @@ class ObjectValueLifecycleCharacterizationTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("result", GdVariantType.VARIANT);
         func.createAndAddVariable("value", objectType);
-        addEntry(func, new PackVariantInsn("result", "value"));
+        addEntry(func, List.of(PackVariantInsn.lir("result", "value")));
         workerClass.addFunction(func);
         return generateFuncBody(workerClass, func, api, gdccClasses);
     }
@@ -448,7 +449,7 @@ class ObjectValueLifecycleCharacterizationTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("result", objectType);
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
-        addEntry(func, new UnpackVariantInsn("result", "variant"));
+        addEntry(func, List.of(UnpackVariantInsn.lir("result", "variant")));
         workerClass.addFunction(func);
         return generateFuncBody(workerClass, func, api, gdccClasses);
     }
@@ -460,7 +461,7 @@ class ObjectValueLifecycleCharacterizationTest {
         func.createAndAddVariable("left", ENGINE_NODE);
         func.createAndAddVariable("right", ENGINE_NODE);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        addEntry(func, new BinaryOpInsn("result", operator, "left", "right"));
+        addEntry(func, List.of(BinaryOpInsn.lir("result", operator, "left", "right")));
         workerClass.addFunction(func);
         return generateFuncBody(workerClass, func, api(), List.of(workerClass));
     }
@@ -474,10 +475,10 @@ class ObjectValueLifecycleCharacterizationTest {
         var func = new LirFunctionDef("own_release");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("obj", objectType);
-        addEntry(func,
-                new TryOwnObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT),
-                new TryReleaseObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT)
-        );
+        addEntry(func, List.of(
+                TryOwnObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT),
+                TryReleaseObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT)
+        ));
         workerClass.addFunction(func);
         return generateFuncBody(workerClass, func, api, gdccClasses);
     }
@@ -524,18 +525,18 @@ class ObjectValueLifecycleCharacterizationTest {
         return new LirClassDef(name, "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
     }
 
-    private static void addEntry(LirFunctionDef func, LirInstruction... instructions) {
+    private static void addEntry(LirFunctionDef func, List<LirInstruction<Phase.Lir>> instructions) {
         var entry = new LirBasicBlock("entry");
         for (var instruction : instructions) {
             entry.appendInstruction(instruction);
         }
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
     }
 
     private static void addEntryReturn(LirFunctionDef func) {
-        addEntry(func);
+        addEntry(func, List.of());
     }
 
     @SuppressWarnings("SameParameterValue")

@@ -17,8 +17,8 @@ import gd.script.gdcc.frontend.sema.FrontendMemberResolutionStatus;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendExpressionSemanticSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendSubscriptSemanticSupport;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.PropertyDef;
 import gd.script.gdcc.type.GdArrayType;
@@ -114,7 +114,7 @@ public final class FrontendBodyLoweringSupport {
             case GdVariantType _ -> {
                 var boolSlotId = conditionBoolSlotId(valueId);
                 session.ensureVariable(boolSlotId, GdBoolType.BOOL);
-                block.appendNonTerminatorInstruction(new UnpackVariantInsn(boolSlotId, sourceSlotId));
+                block.appendNonTerminatorInstruction(UnpackVariantInsn.lir(boolSlotId, sourceSlotId));
                 return boolSlotId;
             }
             case GdCompilerType compilerOnlyType -> throw new IllegalStateException(
@@ -128,8 +128,8 @@ public final class FrontendBodyLoweringSupport {
         var boolSlotId = conditionBoolSlotId(valueId);
         session.ensureVariable(variantSlotId, GdVariantType.VARIANT);
         session.ensureVariable(boolSlotId, GdBoolType.BOOL);
-        block.appendNonTerminatorInstruction(new PackVariantInsn(variantSlotId, sourceSlotId));
-        block.appendNonTerminatorInstruction(new UnpackVariantInsn(boolSlotId, variantSlotId));
+        block.appendNonTerminatorInstruction(PackVariantInsn.lir(variantSlotId, sourceSlotId));
+        block.appendNonTerminatorInstruction(UnpackVariantInsn.lir(boolSlotId, variantSlotId));
         return boolSlotId;
     }
 

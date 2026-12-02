@@ -12,6 +12,7 @@ import gd.script.gdcc.backend.c.gen.insn.BackendMethodCallResolver;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
@@ -19,7 +20,6 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.RefCountedStatus;
 import gd.script.gdcc.type.GdArrayType;
@@ -308,7 +308,7 @@ class ObjectFatPtrDeclarationTest {
             makeRef.setReturnType(ENGINE_REFCOUNTED);
             makeRef.createAndAddVariable("result", ENGINE_REFCOUNTED);
             var makeRefEntry = new LirBasicBlock("entry");
-            makeRefEntry.appendInstruction(new ReturnInsn("result"));
+            makeRefEntry.appendInstruction(ReturnInsn.lir("result"));
             makeRef.addBasicBlock(makeRefEntry);
             makeRef.setEntryBlockId("entry");
             workerClass.addFunction(makeRef);
@@ -581,7 +581,7 @@ class ObjectFatPtrDeclarationTest {
 
     private static void addEntryReturn(LirFunctionDef func) {
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
     }

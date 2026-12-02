@@ -3,9 +3,9 @@ package gd.script.gdcc.lir.validation;
 import gd.script.gdcc.exception.InvalidControlFlowGraphException;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.Test;
@@ -22,13 +22,13 @@ public class ControlFlowIntegrityValidatorTest {
         var function = newVoidFunction("branch");
 
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new GoIfInsn("cond", "then", "else"));
+        entry.setTerminator(GoIfInsn.lir("cond", "then", "else"));
         var thenBlock = new LirBasicBlock("then");
-        thenBlock.setTerminator(new GotoInsn("exit"));
+        thenBlock.setTerminator(GotoInsn.lir("exit"));
         var elseBlock = new LirBasicBlock("else");
-        elseBlock.setTerminator(new GotoInsn("exit"));
+        elseBlock.setTerminator(GotoInsn.lir("exit"));
         var exit = new LirBasicBlock("exit");
-        exit.setTerminator(new ReturnInsn(null));
+        exit.setTerminator(ReturnInsn.lir(null));
 
         function.addBasicBlock(entry);
         function.addBasicBlock(thenBlock);
@@ -43,7 +43,7 @@ public class ControlFlowIntegrityValidatorTest {
     public void validateFunction_rejectsMissingEntryBlockIdWhenBlocksExist() {
         var function = newVoidFunction("broken_entry");
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn(null));
+        entry.setTerminator(ReturnInsn.lir(null));
         function.addBasicBlock(entry);
 
         var exception = assertThrows(InvalidControlFlowGraphException.class,
@@ -56,7 +56,7 @@ public class ControlFlowIntegrityValidatorTest {
     public void validateFunction_rejectsMissingSuccessorTarget() {
         var function = newVoidFunction("broken_target");
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new GotoInsn("missing"));
+        entry.setTerminator(GotoInsn.lir("missing"));
         function.addBasicBlock(entry);
         function.setEntryBlockId("entry");
 
@@ -72,9 +72,9 @@ public class ControlFlowIntegrityValidatorTest {
         function.createAndAddVariable("value", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new GotoInsn("__finally__"));
+        entry.setTerminator(GotoInsn.lir("__finally__"));
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.setTerminator(new ReturnInsn("value"));
+        finallyBlock.setTerminator(ReturnInsn.lir("value"));
         function.addBasicBlock(entry);
         function.addBasicBlock(finallyBlock);
         function.setEntryBlockId("entry");
@@ -90,7 +90,7 @@ public class ControlFlowIntegrityValidatorTest {
         var function = newIntFunction("broken_return_slot_use");
 
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn("_return_val"));
+        entry.setTerminator(ReturnInsn.lir("_return_val"));
         function.addBasicBlock(entry);
         function.setEntryBlockId("entry");
 

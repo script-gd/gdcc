@@ -3,17 +3,21 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.insn.ControlFlowInstruction;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirTerminator;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 
-public final class ControlFlowInsnGen implements CInsnGen<ControlFlowInstruction> {
+import static gd.script.gdcc.insn.LirSlot.useId;
+import static gd.script.gdcc.insn.LirEdge.labelOf;
+
+public final class ControlFlowInsnGen implements CInsnGen<LirTerminator<Lir>> {
     private static final String RETURN_SLOT_ID = "_return_val";
 
     @Override
@@ -26,30 +30,34 @@ public final class ControlFlowInsnGen implements CInsnGen<ControlFlowInstruction
         var instruction = bodyBuilder.getCurrentInsn(this);
         var func = bodyBuilder.func();
         switch (instruction) {
-            case GotoInsn gotoInsn -> {
-                if (func.getBasicBlock(gotoInsn.targetBbId()) == null) {
-                    throw bodyBuilder.invalidInsn("Invalid target basic block ID " + gotoInsn.targetBbId());
+            case GotoInsn(var target) -> {
+                var targetId = labelOf(target);
+                if (targetId == null || func.getBasicBlock(targetId) == null) {
+                    throw bodyBuilder.invalidInsn("Invalid target basic block ID " + targetId);
                 }
-                bodyBuilder.jump(gotoInsn.targetBbId());
+                bodyBuilder.jump(targetId);
             }
-            case GoIfInsn goIfInsn -> {
-                if (func.getBasicBlock(goIfInsn.trueBbId()) == null) {
-                    throw bodyBuilder.invalidInsn("Invalid true target basic block ID " + goIfInsn.trueBbId());
+            case GoIfInsn(var condition, var yes, var no) -> {
+                var trueBlockId = labelOf(yes);
+                var falseBlockId = labelOf(no);
+                if (trueBlockId == null || func.getBasicBlock(trueBlockId) == null) {
+                    throw bodyBuilder.invalidInsn("Invalid true target basic block ID " + trueBlockId);
                 }
-                if (func.getBasicBlock(goIfInsn.falseBbId()) == null) {
-                    throw bodyBuilder.invalidInsn("Invalid false target basic block ID " + goIfInsn.falseBbId());
+                if (falseBlockId == null || func.getBasicBlock(falseBlockId) == null) {
+                    throw bodyBuilder.invalidInsn("Invalid false target basic block ID " + falseBlockId);
                 }
-                var variable = func.getVariableById(goIfInsn.conditionVarId());
+                var conditionId = useId(condition);
+                var variable = func.getVariableById(conditionId);
                 if (variable == null) {
-                    throw bodyBuilder.invalidInsn("Condition variable ID " + goIfInsn.conditionVarId() + " does not exist");
+                    throw bodyBuilder.invalidInsn("Condition variable ID " + conditionId + " does not exist");
                 }
                 if (!(variable.type() instanceof GdBoolType)) {
-                    throw bodyBuilder.invalidInsn("Condition variable ID " + goIfInsn.conditionVarId() + " is not of bool type");
+                    throw bodyBuilder.invalidInsn("Condition variable ID " + conditionId + " is not of bool type");
                 }
-                bodyBuilder.jumpIf(bodyBuilder.valueOfVar(variable), goIfInsn.trueBbId(), goIfInsn.falseBbId());
+                bodyBuilder.jumpIf(bodyBuilder.valueOfVar(variable), trueBlockId, falseBlockId);
             }
-            case ReturnInsn returnInsn -> {
-                var returnValueId = returnInsn.returnValueId();
+            case ReturnInsn(var returnValue) -> {
+                var returnValueId = useId(returnValue);
                 if (func.getReturnType() instanceof GdVoidType) {
                     if (returnValueId != null) {
                         throw bodyBuilder.invalidInsn("Cannot return a value from void function");
@@ -75,8 +83,6 @@ public final class ControlFlowInsnGen implements CInsnGen<ControlFlowInstruction
                     bodyBuilder.returnValue(bodyBuilder.valueOfVar(variable));
                 }
             }
-            default -> throw bodyBuilder.invalidInsn(
-                    "Unsupported control flow instruction type: " + instruction.getClass().getSimpleName());
         }
     }
 }

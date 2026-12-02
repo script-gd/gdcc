@@ -8,11 +8,11 @@ import gd.script.gdcc.scope.ScopeTypeMeta;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdFloatVectorType;
@@ -42,13 +42,13 @@ class ScopeMethodResolverTest {
         var baseClass = newClass("Base", "RefCounted");
         var basePing = newFunction("ping");
         basePing.addParameter(new LirParameterDef("self", new GdObjectType("Base"), null, basePing));
-        entry(basePing).appendInstruction(new ReturnInsn(null));
+        entry(basePing).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(basePing);
 
         var subClass = newClass("Sub", "Base");
         var subPing = newFunction("ping");
         subPing.addParameter(new LirParameterDef("self", new GdObjectType("Sub"), null, subPing));
-        entry(subPing).appendInstruction(new ReturnInsn(null));
+        entry(subPing).appendInstruction(ReturnInsn.lir(null));
         subClass.addFunction(subPing);
 
         var registry = newRegistry(emptyApi(), List.of(baseClass, subClass));
@@ -71,7 +71,7 @@ class ScopeMethodResolverTest {
         var consume = newFunction("consume");
         consume.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, consume));
         consume.setReturnType(GdIntType.INT);
-        entry(consume).appendInstruction(new ReturnInsn(null));
+        entry(consume).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(consume);
 
         var registry = newRegistry(emptyApi(), List.of(workerClass));
@@ -96,7 +96,7 @@ class ScopeMethodResolverTest {
         var consume = newFunction("consume");
         consume.addParameter(new LirParameterDef("self", new GdObjectType("Node"), null, consume));
         consume.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, consume));
-        entry(consume).appendInstruction(new ReturnInsn(null));
+        entry(consume).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(consume);
 
         var registry = newRegistry(emptyApi(), List.of(workerClass));
@@ -118,7 +118,7 @@ class ScopeMethodResolverTest {
         var parentClass = newClass("Outer__sub__Shared", "RefCounted");
         var parentPing = newFunction("ping");
         parentPing.addParameter(new LirParameterDef("self", new GdObjectType("Outer__sub__Shared"), null, parentPing));
-        entry(parentPing).appendInstruction(new ReturnInsn(null));
+        entry(parentPing).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentPing);
 
         var childClass = newClass("Outer__sub__Leaf", "Outer__sub__Shared");
@@ -141,7 +141,7 @@ class ScopeMethodResolverTest {
         var parentClass = newClass("RuntimeOuter__sub__Shared", "RefCounted");
         var parentPing = newFunction("ping");
         parentPing.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Shared"), null, parentPing));
-        entry(parentPing).appendInstruction(new ReturnInsn(null));
+        entry(parentPing).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentPing);
 
         var childClass = newClass("RuntimeOuter__sub__Leaf", "RuntimeOuter__sub__Shared");
@@ -171,7 +171,7 @@ class ScopeMethodResolverTest {
         var parentClass = newClass("Outer__sub__Shared", "RefCounted");
         var parentPing = newFunction("ping");
         parentPing.addParameter(new LirParameterDef("self", new GdObjectType("Outer__sub__Shared"), null, parentPing));
-        entry(parentPing).appendInstruction(new ReturnInsn(null));
+        entry(parentPing).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentPing);
 
         var childClass = newClass("Outer__sub__Leaf", "Shared");
@@ -194,7 +194,7 @@ class ScopeMethodResolverTest {
         var parentClass = newClass("RuntimeOuter__sub__Shared", "RefCounted");
         var parentPing = newFunction("ping");
         parentPing.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Shared"), null, parentPing));
-        entry(parentPing).appendInstruction(new ReturnInsn(null));
+        entry(parentPing).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentPing);
 
         var childClass = newClass("RuntimeOuter__sub__Leaf", "Shared");
@@ -245,14 +245,14 @@ class ScopeMethodResolverTest {
         fixed.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fixed));
         fixed.addParameter(new LirParameterDef("text", GdStringType.STRING, null, fixed));
         fixed.addParameter(new LirParameterDef("count", GdIntType.INT, null, fixed));
-        entry(fixed).appendInstruction(new ReturnInsn(null));
+        entry(fixed).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fixed);
 
         var vararg = newFunction("echo");
         vararg.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, vararg));
         vararg.addParameter(new LirParameterDef("text", GdStringType.STRING, null, vararg));
         vararg.setVararg(true);
-        entry(vararg).appendInstruction(new ReturnInsn(null));
+        entry(vararg).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(vararg);
 
         var registry = newRegistry(emptyApi(), List.of(workerClass));
@@ -266,7 +266,7 @@ class ScopeMethodResolverTest {
         var resolved = assertInstanceOf(ScopeMethodResolver.Resolved.class, result);
         assertEquals("Worker", resolved.method().ownerClass().getName());
         assertEquals(2, resolved.method().parameters().size());
-        assertEquals(false, resolved.method().isVararg());
+        assertFalse(resolved.method().isVararg());
     }
 
     @Test
@@ -708,7 +708,7 @@ class ScopeMethodResolverTest {
         var workerClass = newClass("Worker", "RefCounted");
         var init = newFunction("_init");
         init.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, init));
-        entry(init).appendInstruction(new ReturnInsn(null));
+        entry(init).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(init);
 
         var registry = newRegistry(emptyApi(), List.of(workerClass));

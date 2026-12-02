@@ -4,8 +4,8 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CCoroutineFrameContext;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.AwaitInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.AwaitInsn;
 import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdccCoroStateType;
@@ -13,6 +13,9 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 import java.util.List;
+
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
 
 /// C code generator for `AWAIT` (contract: `gdcc_low_ir.md` §Coroutine Instructions,
 /// `frontend_await_implementation.md` §7, ownership spec §3.10).
@@ -40,8 +43,8 @@ public final class AwaitInsnGen implements CInsnGen<AwaitInsn> {
         if (!bodyBuilder.isCoroutineBody()) {
             throw bodyBuilder.invalidInsn("await is only valid inside an is_coroutine function");
         }
-        var operandVar = requireVariable(bodyBuilder, insn.operandId(), "operand");
-        var resultVar = requireVariable(bodyBuilder, insn.resultId(), "result");
+        var operandVar = requireVariable(bodyBuilder, useId(insn.operand()), "operand");
+        var resultVar = requireVariable(bodyBuilder, defId(insn.result()), "result");
         // The result is a frontend-published value type; the coroutine state reference itself
         // is only ever the operand, never the await result.
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, resultVar, "await result");
@@ -128,9 +131,9 @@ public final class AwaitInsnGen implements CInsnGen<AwaitInsn> {
             throw bodyBuilder.invalidInsn("await on a Variant operand always publishes a Variant result, got '"
                     + resultVar.type().getTypeName() + "'");
         }
-        if (insn.resultId().equals(insn.operandId())) {
+        if (defId(insn.result()).equals(useId(insn.operand()))) {
             throw bodyBuilder.invalidInsn("await dynamic result must not alias its operand '"
-                    + insn.operandId() + "': the helper resets the operand slot");
+                    + useId(insn.operand()) + "': the helper resets the operand slot");
         }
         var operandArg = InsnGenSupport.renderArgumentCode(
                 bodyBuilder, bodyBuilder.valueOfVar(operandVar), "await dynamic operand");

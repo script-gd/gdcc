@@ -7,12 +7,13 @@ import gd.script.gdcc.backend.c.gen.intrinsic.foriter.CForVariantIterRawInitIntr
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdIntType;
@@ -256,8 +257,8 @@ class GdccForVariantIterIntrinsicTest {
                     .setCurrentPosition(block, 0, insn);
         }
 
-        private static @NotNull LirInstruction currentInsn(@NotNull String intrinsicName) {
-            return new CallIntrinsicInsn("result", intrinsicName, List.of());
+        private static @NotNull LirInstruction<Phase.Lir> currentInsn(@NotNull String intrinsicName) {
+            return CallIntrinsicInsn.lir("result", intrinsicName, List.of());
         }
 
         @NotNull LirVariable variable(@NotNull String id) {

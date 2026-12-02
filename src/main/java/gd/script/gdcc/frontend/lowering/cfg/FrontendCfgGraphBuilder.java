@@ -120,7 +120,7 @@ import gd.script.gdcc.type.GdExtensionTypeEnum;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import gd.script.gdcc.type.GdVariantType;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.scope.GdScriptEnumConstant;
 import gd.script.gdcc.scope.GdScriptEnumGroup;
 import gd.script.gdcc.scope.PropertyDef;

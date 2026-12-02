@@ -4,10 +4,12 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.backend.c.gen.CVtablePlanner;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.LineNumberInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
 import gd.script.gdcc.scope.FunctionDef;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -25,13 +27,16 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// C code generator for `CALL_METHOD`.
 ///
 /// Current scope:
 /// - GDCC / ENGINE / BUILTIN static dispatch.
 /// - OBJECT_DYNAMIC / VARIANT_DYNAMIC runtime dispatch.
 /// - Argument/result contract validation with default argument completion.
-public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
+public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn<Lir>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(CallMethodInsnGen.class);
 
     @Override
@@ -42,7 +47,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     @Override
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var instruction = bodyBuilder.getCurrentInsn(this);
-        var receiverVar = resolveReceiverVar(bodyBuilder, instruction.objectId());
+        var receiverVar = resolveReceiverVar(bodyBuilder, useId(instruction.object()));
         var argVars = resolveArgumentVariables(bodyBuilder, instruction.methodName(), instruction.args(), "call_method");
 
         var resolved = BackendMethodCallResolver.resolve(bodyBuilder, receiverVar, instruction.methodName(), argVars);
@@ -70,7 +75,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     }
 
     private void emitObjectDynamicCall(@NotNull CBodyBuilder bodyBuilder,
-                                       @NotNull CallMethodInsn instruction,
+                                       @NotNull CallMethodInsn<Lir> instruction,
                                        @NotNull LirVariable receiverVar,
                                        @NotNull List<LirVariable> argVars) {
         var dynamicArgs = materializeDynamicVariantArgs(bodyBuilder, argVars, "object_dynamic");
@@ -89,7 +94,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     }
 
     private void emitVariantDynamicCall(@NotNull CBodyBuilder bodyBuilder,
-                                        @NotNull CallMethodInsn instruction,
+                                        @NotNull CallMethodInsn<Lir> instruction,
                                         @NotNull LirVariable receiverVar,
                                         @NotNull List<LirVariable> argVars) {
         var dynamicArgs = materializeDynamicVariantArgs(bodyBuilder, argVars, "variant_dynamic");
@@ -141,7 +146,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     }
 
     private void emitDynamicCallResult(@NotNull CBodyBuilder bodyBuilder,
-                                       @NotNull CallMethodInsn instruction,
+                                       @NotNull CallMethodInsn<Lir> instruction,
                                        @NotNull String cFunctionName,
                                        @NotNull List<CBodyBuilder.ValueRef> fixedArgs,
                                        @Nullable List<CBodyBuilder.ValueRef> varargs,
@@ -195,7 +200,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     }
 
     private void emitKnownSignatureCall(@NotNull CBodyBuilder bodyBuilder,
-                                        @NotNull CallMethodInsn instruction,
+                                        @NotNull CallMethodInsn<Lir> instruction,
                                         @NotNull LirVariable receiverVar,
                                         @NotNull List<LirVariable> argVars,
                                         @NotNull BackendMethodCallResolver.ResolvedMethodCall resolved) {
@@ -205,7 +210,7 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
         if (resolved.mode() == BackendMethodCallResolver.DispatchMode.GDCC
                 && !resolved.isStatic()
                 && bodyBuilder.helper().isPolymorphicCall(receiverVar.type(), resolved.methodName())) {
-            emitPolymorphicCall(bodyBuilder, instruction.resultId(), receiverVar, argVars, resolved);
+            emitPolymorphicCall(bodyBuilder, defId(instruction.result()), receiverVar, argVars, resolved);
             return;
         }
         if (resolved.coroutine()) {
@@ -216,13 +221,13 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
                         resolved.methodName() + "' is static: static coroutine calls are not supported" +
                         " via call_method (anomalous IR; static calls lower to call_static_method)");
             }
-            emitCoroutineStartCall(bodyBuilder, instruction.resultId(), receiverVar, argVars, resolved, "CALL_METHOD");
+            emitCoroutineStartCall(bodyBuilder, defId(instruction.result()), receiverVar, argVars, resolved, "CALL_METHOD");
             return;
         }
         if (resolved.isStatic()) {
             warnStaticMethodCall(bodyBuilder, receiverVar, resolved);
         }
-        emitResolvedCall(bodyBuilder, instruction.resultId(), receiverVar, argVars, resolved, "CALL_METHOD");
+        emitResolvedCall(bodyBuilder, defId(instruction.result()), receiverVar, argVars, resolved, "CALL_METHOD");
     }
 
     /// Vtable-indirect dispatch for a polymorphic GDCC call. The receiver is
@@ -728,12 +733,12 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
 
     static @NotNull List<LirVariable> resolveArgumentVariables(@NotNull CBodyBuilder bodyBuilder,
                                                                @NotNull String methodName,
-                                                               @NotNull List<LirInstruction.Operand> operands,
+                                                               @NotNull List<Operand<Lir>> operands,
                                                                @NotNull String insnName) {
         var out = new ArrayList<LirVariable>(operands.size());
         for (var i = 0; i < operands.size(); i++) {
             var operand = operands.get(i);
-            if (!(operand instanceof LirInstruction.VariableOperand(var argId))) {
+            if (!(operand instanceof LirSlot(var argId))) {
                 throw bodyBuilder.invalidInsn("Argument #" + (i + 1) + " of method '" + methodName +
                         "' must be a variable operand");
             }
@@ -770,8 +775,8 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn> {
     }
 
     private @Nullable LirVariable resolveDynamicResultVariable(@NotNull CBodyBuilder bodyBuilder,
-                                                               @NotNull CallMethodInsn instruction) {
-        var resultId = instruction.resultId();
+                                                               @NotNull CallMethodInsn<Lir> instruction) {
+        var resultId = defId(instruction.result());
         if (resultId == null) {
             return null;
         }

@@ -7,12 +7,12 @@ import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.TryOwnObjectInsn;
+import gd.script.gdcc.insn.TryReleaseObjectInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.TryOwnObjectInsn;
-import gd.script.gdcc.lir.insn.TryReleaseObjectInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdIntType;
@@ -42,7 +42,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("MyObject"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryOwnObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT));
+        entry.appendInstruction(TryOwnObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -65,7 +65,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("UnknownObject"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryReleaseObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT));
+        entry.appendInstruction(TryReleaseObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -92,7 +92,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("Node"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryOwnObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT));
+        entry.appendInstruction(TryOwnObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -117,7 +117,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("notObj", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryOwnObjectInsn("notObj", LifecycleProvenance.USER_EXPLICIT));
+        entry.appendInstruction(TryOwnObjectInsn.lir("notObj", LifecycleProvenance.USER_EXPLICIT));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -139,7 +139,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryOwnObjectInsn("iter", LifecycleProvenance.USER_EXPLICIT));
+        entry.appendInstruction(TryOwnObjectInsn.lir("iter", LifecycleProvenance.USER_EXPLICIT));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -161,7 +161,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("UnknownObject"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryOwnObjectInsn("obj", LifecycleProvenance.AUTO_GENERATED));
+        entry.appendInstruction(TryOwnObjectInsn.lir("obj", LifecycleProvenance.AUTO_GENERATED));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -183,7 +183,7 @@ public class COwnReleaseObjectInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("UnknownObject"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new TryReleaseObjectInsn("obj", LifecycleProvenance.INTERNAL));
+        entry.appendInstruction(TryReleaseObjectInsn.lir("obj", LifecycleProvenance.INTERNAL));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);

@@ -10,18 +10,19 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.LineNumberInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdFloatType;
@@ -63,13 +64,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("angle", GdFloatType.FLOAT);
         func.createAndAddVariable("ret", GdFloatVectorType.VECTOR3);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "rotated",
                 "vector",
                 List.of(
-                        new LirInstruction.VariableOperand("axis"),
-                        new LirInstruction.VariableOperand("angle")
+                        new LirSlot("axis"),
+                        new LirSlot("angle")
                 )
         ));
         clazz.addFunction(func);
@@ -86,13 +87,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("arg0", GdVariantType.VARIANT);
         func.createAndAddVariable("arg1", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "emit",
                 "sig",
                 List.of(
-                        new LirInstruction.VariableOperand("arg0"),
-                        new LirInstruction.VariableOperand("arg1")
+                        new LirSlot("arg0"),
+                        new LirSlot("arg1")
                 )
         ));
         clazz.addFunction(func);
@@ -110,7 +111,7 @@ class CallMethodInsnGenTest {
         var clazz = newClass("Worker");
         var func = newFunction("emit_empty");
         func.createAndAddVariable("sig", new GdSignalType());
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "emit",
                 "sig",
@@ -130,11 +131,11 @@ class CallMethodInsnGenTest {
         var func = newFunction("emit_bad_tail");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("count", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "emit",
                 "sig",
-                List.of(new LirInstruction.VariableOperand("count"))
+                List.of(new LirSlot("count"))
         ));
         clazz.addFunction(func);
 
@@ -153,7 +154,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_queue_free");
         func.createAndAddVariable("node", new GdObjectType("Node"));
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "queue_free",
                 "node",
@@ -173,7 +174,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("dispose_self");
         func.addParameter(new LirParameterDef("self", new GdObjectType("GDMyNode"), null, func));
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "queue_free",
                 "self",
@@ -204,12 +205,12 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("path", GdStringType.STRING);
         func.createAndAddVariable("resource", new GdObjectType("Resource"));
 
-        entry(func).appendInstruction(new LoadStaticInsn("loader", "@GlobalScope", "ResourceLoader"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LoadStaticInsn.lir("loader", "@GlobalScope", "ResourceLoader"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "resource",
                 "load",
                 "loader",
-                List.of(new LirInstruction.VariableOperand("path"))
+                List.of(new LirSlot("path"))
         ));
         clazz.addFunction(func);
 
@@ -252,12 +253,12 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("loader", new GdObjectType("ResourceLoader"));
         func.createAndAddVariable("path", GdStringType.STRING);
 
-        entry(func).appendInstruction(new LoadStaticInsn("loader", "@GlobalScope", "ResourceLoader"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LoadStaticInsn.lir("loader", "@GlobalScope", "ResourceLoader"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "load",
                 "loader",
-                List.of(new LirInstruction.VariableOperand("path"))
+                List.of(new LirSlot("path"))
         ));
         clazz.addFunction(func);
 
@@ -283,11 +284,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("holder", new GdObjectType("Node"));
         func.createAndAddVariable("child", new GdObjectType("Node"));
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "add_child",
                 "holder",
-                List.of(new LirInstruction.VariableOperand("child"))
+                List.of(new LirSlot("child"))
         ));
         clazz.addFunction(func);
 
@@ -305,13 +306,13 @@ class CallMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var pingFunc = newFunction("ping");
         pingFunc.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, pingFunc));
-        entry(pingFunc).appendInstruction(new gd.script.gdcc.lir.insn.ReturnInsn(null));
+        entry(pingFunc).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(pingFunc);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
@@ -331,19 +332,19 @@ class CallMethodInsnGenTest {
         var baseClass = newClass("BaseWorker");
         var basePing = newFunction("base_ping");
         basePing.addParameter(new LirParameterDef("self", new GdObjectType("BaseWorker"), null, basePing));
-        entry(basePing).appendInstruction(new ReturnInsn(null));
+        entry(basePing).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(basePing);
 
         var childClass = newClass("ChildWorker", "BaseWorker");
         var childOnly = newFunction("child_only");
         childOnly.addParameter(new LirParameterDef("self", new GdObjectType("ChildWorker"), null, childOnly));
-        entry(childOnly).appendInstruction(new ReturnInsn(null));
+        entry(childOnly).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childOnly);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("child", new GdObjectType("ChildWorker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "base_ping",
                 "child",
@@ -366,19 +367,19 @@ class CallMethodInsnGenTest {
         var parentClass = newClass("VtBase");
         var parentFoo = newFunction("foo");
         parentFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtBase"), null, parentFoo));
-        entry(parentFoo).appendInstruction(new ReturnInsn(null));
+        entry(parentFoo).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentFoo);
 
         var childClass = newClass("VtDerived", "VtBase");
         var childFoo = newFunction("foo");
         childFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtDerived"), null, childFoo));
-        entry(childFoo).appendInstruction(new ReturnInsn(null));
+        entry(childFoo).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childFoo);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("parent", new GdObjectType("VtBase"));
-        entry(caller).appendInstruction(new CallMethodInsn(null, "foo", "parent", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir(null, "foo", "parent", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
@@ -397,25 +398,25 @@ class CallMethodInsnGenTest {
         var parentClass = newClass("VtRoot");
         var parentFoo = newFunction("foo");
         parentFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtRoot"), null, parentFoo));
-        entry(parentFoo).appendInstruction(new ReturnInsn(null));
+        entry(parentFoo).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentFoo);
 
         var childClass = newClass("VtMid", "VtRoot");
         var childFoo = newFunction("foo");
         childFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtMid"), null, childFoo));
-        entry(childFoo).appendInstruction(new ReturnInsn(null));
+        entry(childFoo).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childFoo);
 
         var grandchildClass = newClass("VtLeaf", "VtMid");
         var grandchildFoo = newFunction("foo");
         grandchildFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtLeaf"), null, grandchildFoo));
-        entry(grandchildFoo).appendInstruction(new ReturnInsn(null));
+        entry(grandchildFoo).appendInstruction(ReturnInsn.lir(null));
         grandchildClass.addFunction(grandchildFoo);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("child", new GdObjectType("VtMid"));
-        entry(caller).appendInstruction(new CallMethodInsn(null, "foo", "child", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir(null, "foo", "child", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, grandchildClass, childClass, parentClass));
@@ -435,19 +436,19 @@ class CallMethodInsnGenTest {
         var parentClass = newClass("VtOrigin");
         var parentFoo = newFunction("foo");
         parentFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtOrigin"), null, parentFoo));
-        entry(parentFoo).appendInstruction(new ReturnInsn(null));
+        entry(parentFoo).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(parentFoo);
 
         var childClass = newClass("VtFinal", "VtOrigin");
         var childFoo = newFunction("foo");
         childFoo.addParameter(new LirParameterDef("self", new GdObjectType("VtFinal"), null, childFoo));
-        entry(childFoo).appendInstruction(new ReturnInsn(null));
+        entry(childFoo).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childFoo);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("child", new GdObjectType("VtFinal"));
-        entry(caller).appendInstruction(new CallMethodInsn(null, "foo", "child", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir(null, "foo", "child", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
@@ -470,13 +471,13 @@ class CallMethodInsnGenTest {
         var childClass = newClass("VtStaticChild", "VtStaticBase");
         var childMake = newFunction("make");
         childMake.addParameter(new LirParameterDef("self", new GdObjectType("VtStaticChild"), null, childMake));
-        entry(childMake).appendInstruction(new ReturnInsn(null));
+        entry(childMake).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childMake);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("parent", new GdObjectType("VtStaticBase"));
-        entry(caller).appendInstruction(new CallMethodInsn(null, "make", "parent", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir(null, "make", "parent", List.of()));
         hostClass.addFunction(caller);
 
         var outputBuffer = new ByteArrayOutputStream();
@@ -508,21 +509,21 @@ class CallMethodInsnGenTest {
         var who = newFunction("who");
         who.setReturnType(new GdObjectType("ObjRoot"));
         who.addParameter(new LirParameterDef("self", new GdObjectType("ObjRoot"), null, who));
-        entry(who).appendInstruction(new ReturnInsn("self"));
+        entry(who).appendInstruction(ReturnInsn.lir("self"));
         parentClass.addFunction(who);
 
         var childClass = newClass("ObjChild", "ObjRoot");
         var childWho = newFunction("who");
         childWho.setReturnType(new GdObjectType("ObjRoot"));
         childWho.addParameter(new LirParameterDef("self", new GdObjectType("ObjChild"), null, childWho));
-        entry(childWho).appendInstruction(new ReturnInsn("self"));
+        entry(childWho).appendInstruction(ReturnInsn.lir("self"));
         childClass.addFunction(childWho);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("parent", new GdObjectType("ObjRoot"));
         caller.createAndAddVariable("result", new GdObjectType("ObjRoot"));
-        entry(caller).appendInstruction(new CallMethodInsn("result", "who", "parent", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir("result", "who", "parent", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
@@ -542,14 +543,14 @@ class CallMethodInsnGenTest {
         foo.setReturnType(GdIntType.INT);
         foo.addParameter(new LirParameterDef("self", new GdObjectType("DefRoot"), null, foo));
         foo.addParameter(new LirParameterDef("value", GdIntType.INT, "default_value", foo));
-        entry(foo).appendInstruction(new ReturnInsn("value"));
+        entry(foo).appendInstruction(ReturnInsn.lir("value"));
         parentClass.addFunction(foo);
         var defaultValue = newFunction("default_value");
         defaultValue.setReturnType(GdIntType.INT);
         defaultValue.addParameter(new LirParameterDef("self", new GdObjectType("DefRoot"), null, defaultValue));
         defaultValue.createAndAddVariable("result", GdIntType.INT);
-        entry(defaultValue).appendInstruction(new LiteralIntInsn("result", 7));
-        entry(defaultValue).appendInstruction(new ReturnInsn("result"));
+        entry(defaultValue).appendInstruction(LiteralIntInsn.lir("result", 7));
+        entry(defaultValue).appendInstruction(ReturnInsn.lir("result"));
         parentClass.addFunction(defaultValue);
 
         var childClass = newClass("DefChild", "DefRoot");
@@ -557,14 +558,14 @@ class CallMethodInsnGenTest {
         childFoo.setReturnType(GdIntType.INT);
         childFoo.addParameter(new LirParameterDef("self", new GdObjectType("DefChild"), null, childFoo));
         childFoo.addParameter(new LirParameterDef("value", GdIntType.INT, null, childFoo));
-        entry(childFoo).appendInstruction(new ReturnInsn("value"));
+        entry(childFoo).appendInstruction(ReturnInsn.lir("value"));
         childClass.addFunction(childFoo);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("parent", new GdObjectType("DefRoot"));
         caller.createAndAddVariable("result", GdIntType.INT);
-        entry(caller).appendInstruction(new CallMethodInsn("result", "foo", "parent", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir("result", "foo", "parent", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
@@ -586,7 +587,7 @@ class CallMethodInsnGenTest {
         var clazz = newClass("Worker");
         var func = newFunction("call_unknown");
         func.createAndAddVariable("node", new GdObjectType("Node"));
-        entry(func).appendInstruction(new CallMethodInsn(null, "missing_method", "node", List.of()));
+        entry(func).appendInstruction(CallMethodInsn.lir(null, "missing_method", "node", List.of()));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, newApi(List.of(), List.of(nodeClassWithQueueFree())), List.of(clazz));
@@ -600,13 +601,13 @@ class CallMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var pingFunc = newFunction("ping");
         pingFunc.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, pingFunc));
-        entry(pingFunc).appendInstruction(new ReturnInsn(null));
+        entry(pingFunc).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(pingFunc);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "missing_method",
                 "worker",
@@ -626,7 +627,7 @@ class CallMethodInsnGenTest {
         var baseClass = newClass("BaseWorker");
         var basePing = newFunction("ping");
         basePing.addParameter(new LirParameterDef("self", new GdObjectType("BaseWorker"), null, basePing));
-        entry(basePing).appendInstruction(new ReturnInsn(null));
+        entry(basePing).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(basePing);
 
         var childClass = newClass("ChildWorker", "BaseWorker");
@@ -634,7 +635,7 @@ class CallMethodInsnGenTest {
         childOnly.setReturnType(GdIntType.INT);
         childOnly.addParameter(new LirParameterDef("self", new GdObjectType("ChildWorker"), null, childOnly));
         childOnly.addParameter(new LirParameterDef("value", GdIntType.INT, null, childOnly));
-        entry(childOnly).appendInstruction(new ReturnInsn("value"));
+        entry(childOnly).appendInstruction(ReturnInsn.lir("value"));
         childClass.addFunction(childOnly);
 
         var hostClass = newClass("Host");
@@ -642,11 +643,11 @@ class CallMethodInsnGenTest {
         caller.createAndAddVariable("baseRef", new GdObjectType("BaseWorker"));
         caller.createAndAddVariable("value", GdIntType.INT);
         caller.createAndAddVariable("ret", GdIntType.INT);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "child_only_echo",
                 "baseRef",
-                List.of(new LirInstruction.VariableOperand("value"))
+                List.of(new LirSlot("value"))
         ));
         hostClass.addFunction(caller);
 
@@ -663,31 +664,31 @@ class CallMethodInsnGenTest {
         var baseClass = newClass("BaseWorker");
         var basePing = newFunction("ping");
         basePing.addParameter(new LirParameterDef("self", new GdObjectType("BaseWorker"), null, basePing));
-        entry(basePing).appendInstruction(new ReturnInsn(null));
+        entry(basePing).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(basePing);
 
         var childClass = newClass("ChildWorker", "BaseWorker");
         var childOnly = newFunction("child_only_consume_peer");
         childOnly.addParameter(new LirParameterDef("self", new GdObjectType("ChildWorker"), null, childOnly));
         childOnly.addParameter(new LirParameterDef("peer", new GdObjectType("PeerWorker"), null, childOnly));
-        entry(childOnly).appendInstruction(new ReturnInsn(null));
+        entry(childOnly).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childOnly);
 
         var peerClass = newClass("PeerWorker");
         var peerPing = newFunction("ping");
         peerPing.addParameter(new LirParameterDef("self", new GdObjectType("PeerWorker"), null, peerPing));
-        entry(peerPing).appendInstruction(new ReturnInsn(null));
+        entry(peerPing).appendInstruction(ReturnInsn.lir(null));
         peerClass.addFunction(peerPing);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("baseRef", new GdObjectType("BaseWorker"));
         caller.createAndAddVariable("peer", new GdObjectType("PeerWorker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "child_only_consume_peer",
                 "baseRef",
-                List.of(new LirInstruction.VariableOperand("peer"))
+                List.of(new LirSlot("peer"))
         ));
         hostClass.addFunction(caller);
 
@@ -711,7 +712,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_static");
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("ret", new GdObjectType("Node"));
-        entry(func).appendInstruction(new CallMethodInsn("ret", "make", "node", List.of()));
+        entry(func).appendInstruction(CallMethodInsn.lir("ret", "make", "node", List.of()));
         clazz.addFunction(func);
 
         var outputBuffer = new ByteArrayOutputStream();
@@ -741,13 +742,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("label", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("tail", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "spread",
                 "node",
                 List.of(
-                        new LirInstruction.VariableOperand("label"),
-                        new LirInstruction.VariableOperand("tail")
+                        new LirSlot("label"),
+                        new LirSlot("tail")
                 )
         ));
         clazz.addFunction(func);
@@ -767,13 +768,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("prefix", GdIntType.INT);
         func.createAndAddVariable("tail", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "broadcast",
                 "node",
                 List.of(
-                        new LirInstruction.VariableOperand("prefix"),
-                        new LirInstruction.VariableOperand("tail")
+                        new LirSlot("prefix"),
+                        new LirSlot("tail")
                 )
         ));
         clazz.addFunction(func);
@@ -803,19 +804,19 @@ class CallMethodInsnGenTest {
         var baseClass = newClass("Base", "RefCounted");
         var basePing = newFunction("ping");
         basePing.addParameter(new LirParameterDef("self", new GdObjectType("Base"), null, basePing));
-        entry(basePing).appendInstruction(new ReturnInsn(null));
+        entry(basePing).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(basePing);
 
         var subClass = newClass("Sub", "Base");
         var subPing = newFunction("ping");
         subPing.addParameter(new LirParameterDef("self", new GdObjectType("Sub"), null, subPing));
-        entry(subPing).appendInstruction(new ReturnInsn(null));
+        entry(subPing).appendInstruction(ReturnInsn.lir(null));
         subClass.addFunction(subPing);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("target", new GdObjectType("Sub"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "target",
@@ -837,14 +838,14 @@ class CallMethodInsnGenTest {
         fixed.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fixed));
         fixed.addParameter(new LirParameterDef("text", GdStringType.STRING, null, fixed));
         fixed.addParameter(new LirParameterDef("count", GdIntType.INT, null, fixed));
-        entry(fixed).appendInstruction(new ReturnInsn(null));
+        entry(fixed).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fixed);
 
         var vararg = newFunction("echo");
         vararg.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, vararg));
         vararg.addParameter(new LirParameterDef("text", GdStringType.STRING, null, vararg));
         vararg.setVararg(true);
-        entry(vararg).appendInstruction(new ReturnInsn(null));
+        entry(vararg).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(vararg);
 
         var hostClass = newClass("Host");
@@ -852,13 +853,13 @@ class CallMethodInsnGenTest {
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("text", GdStringType.STRING);
         caller.createAndAddVariable("count", GdIntType.INT);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "echo",
                 "worker",
                 List.of(
-                        new LirInstruction.VariableOperand("text"),
-                        new LirInstruction.VariableOperand("count")
+                        new LirSlot("text"),
+                        new LirSlot("count")
                 )
         ));
         hostClass.addFunction(caller);
@@ -874,11 +875,11 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_ambiguous");
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("arg", new GdObjectType("Node"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "mix",
                 "node",
-                List.of(new LirInstruction.VariableOperand("arg"))
+                List.of(new LirSlot("arg"))
         ));
         clazz.addFunction(func);
 
@@ -894,7 +895,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_typed_array_size");
         func.createAndAddVariable("values", new GdArrayType(GdStringType.STRING));
         func.createAndAddVariable("ret", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "size",
                 "values",
@@ -915,13 +916,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("axis", GdFloatVectorType.VECTOR3);
         func.createAndAddVariable("angle", GdStringType.STRING);
         func.createAndAddVariable("ret", GdFloatVectorType.VECTOR3);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "rotated",
                 "vector",
                 List.of(
-                        new LirInstruction.VariableOperand("axis"),
-                        new LirInstruction.VariableOperand("angle")
+                        new LirSlot("axis"),
+                        new LirSlot("angle")
                 )
         ));
         clazz.addFunction(func);
@@ -941,7 +942,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_queue_free_with_result");
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("ret", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn("ret", "queue_free", "node", List.of()));
+        entry(func).appendInstruction(CallMethodInsn.lir("ret", "queue_free", "node", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -958,7 +959,7 @@ class CallMethodInsnGenTest {
         var clazz = newClass("Worker");
         var func = newFunction("call_queue_free_missing_hash");
         func.createAndAddVariable("node", new GdObjectType("Node"));
-        entry(func).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
+        entry(func).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -976,13 +977,13 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_rotated_missing_arg");
         func.createAndAddVariable("vector", GdFloatVectorType.VECTOR3);
         func.createAndAddVariable("ret", GdFloatVectorType.VECTOR3);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "rotated",
                 "vector",
                 List.of(
-                        new LirInstruction.VariableOperand("axis"),
-                        new LirInstruction.VariableOperand("angle")
+                        new LirSlot("axis"),
+                        new LirSlot("angle")
                 )
         ));
         clazz.addFunction(func);
@@ -996,6 +997,28 @@ class CallMethodInsnGenTest {
     }
 
     @Test
+    @DisplayName("CALL_METHOD should reject a non-variable argument in the C generator")
+    void callMethodShouldRejectNonVariableOperand() {
+        var clazz = newClass("Worker");
+        var func = newFunction("bad_rotated");
+        func.createAndAddVariable("vector", GdFloatVectorType.VECTOR3);
+        func.createAndAddVariable("angle", GdFloatType.FLOAT);
+        func.createAndAddVariable("ret", GdFloatVectorType.VECTOR3);
+        entry(func).appendInstruction(CallMethodInsn.lir(
+                "ret", "rotated", "vector",
+                List.of(new AttributeOperand.StringValue<>("not_a_var"), new LirSlot("angle"))
+        ));
+        clazz.addFunction(func);
+
+        var ex = assertThrows(
+                InvalidInsnException.class,
+                () -> generateBody(clazz, func, newApi(List.of(vector3Builtin()), List.of()), List.of(clazz))
+        );
+        assertTrue(ex.getMessage().contains(
+                "Argument #1 of method 'rotated' must be a variable operand"), ex.getMessage());
+    }
+
+    @Test
     @DisplayName("CALL_METHOD should materialize extension literal defaults")
     void callMethodShouldMaterializeExtensionLiteralDefault() {
         var clazz = newClass("Worker");
@@ -1003,11 +1026,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("text", GdStringType.STRING);
         func.createAndAddVariable("from", GdIntType.INT);
         func.createAndAddVariable("ret", GdStringType.STRING);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "substr",
                 "text",
-                List.of(new LirInstruction.VariableOperand("from"))
+                List.of(new LirSlot("from"))
         ));
         clazz.addFunction(func);
 
@@ -1023,11 +1046,11 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_set_process_thread_messages");
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("flags", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "set_process_thread_messages",
                 "node",
-                List.of(new LirInstruction.VariableOperand("flags"))
+                List.of(new LirSlot("flags"))
         ));
         clazz.addFunction(func);
 
@@ -1043,7 +1066,7 @@ class CallMethodInsnGenTest {
         var clazz = newClass("Worker");
         var func = newFunction("call_set_process_thread_messages_default");
         func.createAndAddVariable("node", new GdObjectType("Node"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "set_process_thread_messages",
                 "node",
@@ -1070,13 +1093,13 @@ class CallMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "default_count", ping));
         ping.setReturnType(GdVoidType.VOID);
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
@@ -1102,13 +1125,13 @@ class CallMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "default_count_static", ping));
         ping.setReturnType(GdVoidType.VOID);
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
@@ -1142,18 +1165,18 @@ class CallMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("a", GdIntType.INT, null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_ping$count", ping));
         ping.addParameter(new LirParameterDef("label", GdStringType.STRING, "_default_ping$label", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("a", GdIntType.INT);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
-                List.of(new LirInstruction.VariableOperand("a"))
+                List.of(new LirSlot("a"))
         ));
         hostClass.addFunction(caller);
 
@@ -1182,13 +1205,13 @@ class CallMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
         ping.addParameter(new LirParameterDef("a", GdIntType.INT, null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_ping$count", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
@@ -1217,7 +1240,7 @@ class CallMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
         ping.addParameter(new LirParameterDef("a", GdIntType.INT, null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_ping$count", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
@@ -1226,14 +1249,14 @@ class CallMethodInsnGenTest {
         caller.createAndAddVariable("a", GdIntType.INT);
         caller.createAndAddVariable("b", GdIntType.INT);
         caller.createAndAddVariable("c", GdIntType.INT);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "ping",
                 "worker",
                 List.of(
-                        new LirInstruction.VariableOperand("a"),
-                        new LirInstruction.VariableOperand("b"),
-                        new LirInstruction.VariableOperand("c")
+                        new LirSlot("a"),
+                        new LirSlot("b"),
+                        new LirSlot("c")
                 )
         ));
         hostClass.addFunction(caller);
@@ -1254,13 +1277,13 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("name", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("extra", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "spread",
                 "node",
                 List.of(
-                        new LirInstruction.VariableOperand("name"),
-                        new LirInstruction.VariableOperand("extra")
+                        new LirSlot("name"),
+                        new LirSlot("extra")
                 )
         ));
         clazz.addFunction(func);
@@ -1284,11 +1307,11 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_packed_push_back");
         func.createAndAddVariable("numbers", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("value", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "push_back",
                 "numbers",
-                List.of(new LirInstruction.VariableOperand("value"))
+                List.of(new LirSlot("value"))
         ));
         clazz.addFunction(func);
 
@@ -1309,11 +1332,11 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_packed_append_array");
         func.createAndAddVariable("numbers", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("extra", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "append_array",
                 "numbers",
-                List.of(new LirInstruction.VariableOperand("extra"))
+                List.of(new LirSlot("extra"))
         ));
         clazz.addFunction(func);
 
@@ -1333,7 +1356,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_packed_duplicate");
         func.createAndAddVariable("numbers", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("copy", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "copy",
                 "duplicate",
                 "numbers",
@@ -1359,11 +1382,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("numbers", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("begin", GdIntType.INT);
         func.createAndAddVariable("sliced", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "sliced",
                 "slice",
                 "numbers",
-                List.of(new LirInstruction.VariableOperand("begin"))
+                List.of(new LirSlot("begin"))
         ));
         clazz.addFunction(func);
 
@@ -1385,11 +1408,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("array", new GdArrayType(GdStringType.STRING));
         func.createAndAddVariable("bytes", GdPackedNumericArrayType.PACKED_BYTE_ARRAY);
         func.createAndAddVariable("ret", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "accept_packed",
                 "array",
-                List.of(new LirInstruction.VariableOperand("bytes"))
+                List.of(new LirSlot("bytes"))
         ));
         clazz.addFunction(func);
 
@@ -1408,11 +1431,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("array", new GdArrayType(GdStringType.STRING));
         func.createAndAddVariable("names", new GdArrayType(GdStringNameType.STRING_NAME));
         func.createAndAddVariable("ret", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "accept_names",
                 "array",
-                List.of(new LirInstruction.VariableOperand("names"))
+                List.of(new LirSlot("names"))
         ));
         clazz.addFunction(func);
 
@@ -1427,7 +1450,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_typedarray_packed_return");
         func.createAndAddVariable("array", new GdArrayType(GdStringType.STRING));
         func.createAndAddVariable("ret", GdPackedVectorArrayType.PACKED_VECTOR3_ARRAY);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "fetch_packed_vectors",
                 "array",
@@ -1453,11 +1476,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("Node"));
         func.createAndAddVariable("value", GdIntType.INT);
         func.createAndAddVariable("ret", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "compute",
                 "obj",
-                List.of(new LirInstruction.VariableOperand("value"))
+                List.of(new LirSlot("value"))
         ));
         clazz.addFunction(func);
 
@@ -1477,15 +1500,15 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("recv", GdVariantType.VARIANT);
         func.createAndAddVariable("arg", GdIntType.INT);
         func.createAndAddVariable("ret", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new LineNumberInsn(11));
-        entry(func).appendInstruction(new LineNumberInsn(22));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LineNumberInsn.lir(11));
+        entry(func).appendInstruction(LineNumberInsn.lir(22));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "mystery",
                 "recv",
-                List.of(new LirInstruction.VariableOperand("arg"))
+                List.of(new LirSlot("arg"))
         ));
-        entry(func).appendInstruction(new LineNumberInsn(99));
+        entry(func).appendInstruction(LineNumberInsn.lir(99));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, newApi(List.of(), List.of()), List.of(clazz));
@@ -1507,11 +1530,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("recv", GdVariantType.VARIANT);
         func.createAndAddVariable("arg", GdIntType.INT);
         func.createAndAddVariable("ret", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "mystery",
                 "recv",
-                List.of(new LirInstruction.VariableOperand("arg"))
+                List.of(new LirSlot("arg"))
         ));
         clazz.addFunction(func);
 
@@ -1530,11 +1553,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("recv", GdVariantType.VARIANT);
         func.createAndAddVariable("arg", GdIntType.INT);
         func.createAndAddVariable("ret", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "mystery",
                 "recv",
-                List.of(new LirInstruction.VariableOperand("arg"))
+                List.of(new LirSlot("arg"))
         ));
         clazz.addFunction(func);
 
@@ -1550,7 +1573,7 @@ class CallMethodInsnGenTest {
         var func = newFunction("call_object_dynamic_ref_result");
         func.createAndAddVariable("obj", new GdObjectType("MysteryObject"));
         func.createAndAddRefVariable("ret", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "compute",
                 "obj",
@@ -1574,11 +1597,11 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("MysteryObject"));
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "compute",
                 "obj",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
         clazz.addFunction(func);
 
@@ -1598,7 +1621,7 @@ class CallMethodInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("MysteryObject"));
         func.createAndAddVariable("ret", GdccForRangeIterType.FOR_RANGE_ITER);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ret",
                 "compute",
                 "obj",
@@ -1625,14 +1648,14 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "state",
                 "fire",
                 "worker",
@@ -1658,7 +1681,7 @@ class CallMethodInsnGenTest {
         sumTo.setReturnType(GdIntType.INT);
         sumTo.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, sumTo));
         sumTo.addParameter(new LirParameterDef("count", GdIntType.INT, null, sumTo));
-        entry(sumTo).appendInstruction(new ReturnInsn("count"));
+        entry(sumTo).appendInstruction(ReturnInsn.lir("count"));
         workerClass.addFunction(sumTo);
 
         var hostClass = newClass("Host");
@@ -1666,11 +1689,11 @@ class CallMethodInsnGenTest {
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("count", GdIntType.INT);
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "state",
                 "sum_to",
                 "worker",
-                List.of(new LirInstruction.VariableOperand("count"))
+                List.of(new LirSlot("count"))
         ));
         hostClass.addFunction(caller);
 
@@ -1687,21 +1710,21 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("CoroRoot"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(fire);
 
         var childClass = newClass("CoroDerived", "CoroRoot");
         var childFire = newFunction("fire");
         childFire.setCoroutine(true);
         childFire.addParameter(new LirParameterDef("self", new GdObjectType("CoroDerived"), null, childFire));
-        entry(childFire).appendInstruction(new ReturnInsn(null));
+        entry(childFire).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(childFire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("CoroRoot"));
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn("state", "fire", "worker", List.of()));
+        entry(caller).appendInstruction(CallMethodInsn.lir("state", "fire", "worker", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
@@ -1723,14 +1746,14 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("__coro_state_7", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "__coro_state_7",
                 "fire",
                 "worker",
@@ -1738,7 +1761,7 @@ class CallMethodInsnGenTest {
         ));
         // Fire-and-forget: releasing the last call-site reference detaches the coroutine,
         // which stays alive through its own wait edges (statement-root position).
-        entry(caller).appendInstruction(new DestructInsn("__coro_state_7", LifecycleProvenance.INTERNAL));
+        entry(caller).appendInstruction(DestructInsn.lir("__coro_state_7", LifecycleProvenance.INTERNAL));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, workerClass));
@@ -1759,13 +1782,13 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 null,
                 "fire",
                 "worker",
@@ -1787,14 +1810,14 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("state", GdVariantType.VARIANT);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "state",
                 "fire",
                 "worker",
@@ -1816,14 +1839,14 @@ class CallMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setCoroutine(true);
         fire.setStatic(true);
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "state",
                 "fire",
                 "worker",
@@ -1846,14 +1869,14 @@ class CallMethodInsnGenTest {
         fire.setCoroutine(true);
         fire.setVararg(true);
         fire.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fire));
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("worker", new GdObjectType("Worker"));
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallMethodInsn(
+        entry(caller).appendInstruction(CallMethodInsn.lir(
                 "state",
                 "fire",
                 "worker",

@@ -5,14 +5,14 @@ import gd.script.gdcc.backend.GeneratedFile;
 import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -384,13 +384,13 @@ public class CVtableCodegenTest {
         function.addParameter(new LirParameterDef("child", new GdObjectType("GeB"), null, function));
         function.addParameter(new LirParameterDef("value", GdIntType.INT, null, function));
         function.createAndAddVariable("result", GdIntType.INT);
-        entryOf(function).appendInstruction(new CallMethodInsn(
+        entryOf(function).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "foo",
                 "child",
-                List.of(new LirInstruction.VariableOperand("value"))
+                List.of(new LirSlot("value"))
         ));
-        entryOf(function).setTerminator(new ReturnInsn("result"));
+        entryOf(function).setTerminator(ReturnInsn.lir("result"));
         return function;
     }
 
@@ -406,7 +406,7 @@ public class CVtableCodegenTest {
     /// Void instance method with only the synthetic leading `self` parameter and an empty body.
     private static @NotNull LirFunctionDef newVoidInstanceMethod(@NotNull String owner, @NotNull String name) {
         var function = newInstanceMethodSkeleton(owner, name, GdVoidType.VOID);
-        entryOf(function).setTerminator(new ReturnInsn(null));
+        entryOf(function).setTerminator(ReturnInsn.lir(null));
         return function;
     }
 
@@ -415,14 +415,14 @@ public class CVtableCodegenTest {
     private static @NotNull LirFunctionDef newEchoIntMethod(@NotNull String owner, @NotNull String name) {
         var function = newInstanceMethodSkeleton(owner, name, GdIntType.INT);
         function.addParameter(new LirParameterDef("value", GdIntType.INT, null, function));
-        entryOf(function).setTerminator(new ReturnInsn("value"));
+        entryOf(function).setTerminator(ReturnInsn.lir("value"));
         return function;
     }
 
     private static @NotNull LirFunctionDef newCoroutineInstanceMethod(@NotNull String owner, @NotNull String name) {
         var function = newInstanceMethodSkeleton(owner, name, GdVoidType.VOID);
         function.setCoroutine(true);
-        entryOf(function).setTerminator(new ReturnInsn(null));
+        entryOf(function).setTerminator(ReturnInsn.lir(null));
         return function;
     }
 

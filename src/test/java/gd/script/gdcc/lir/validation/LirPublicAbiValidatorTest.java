@@ -8,7 +8,7 @@ import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.lir.LirSignalDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.type.GdccCoroStateType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdVoidType;
@@ -122,7 +122,7 @@ class LirPublicAbiValidatorTest {
     private static @NotNull LirFunctionDef newFunction(@NotNull String name) {
         var function = new LirFunctionDef(name);
         function.setReturnType(GdVoidType.VOID);
-        function.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        function.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
         function.setEntryBlockId("entry");
         return function;
     }

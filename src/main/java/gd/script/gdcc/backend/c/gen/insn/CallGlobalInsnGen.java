@@ -4,9 +4,11 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CGenHelper;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
@@ -16,12 +18,14 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+
 /// C code generator for `CALL_GLOBAL`.
 ///
 /// Current scope supports class-registry utility functions plus a narrow set of backend-owned
 /// runtime helpers resolved through `CGenHelper`.
 /// Validation is performed in generator and C emission is delegated to CBodyBuilder.
-public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn> {
+public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.CALL_GLOBAL);
@@ -109,7 +113,7 @@ public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn> {
                         " so this indicates an LIR/metadata anomaly");
             }
             if (returnType instanceof GdVoidType) {
-                if (instruction.resultId() != null) {
+                if (defId(instruction.result()) != null) {
                     throw bodyBuilder.invalidInsn("Utility function '" + utility.lookupName() +
                             "' has no return value but resultId is provided");
                 }
@@ -127,7 +131,7 @@ public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn> {
         }
 
         if (returnType == null || returnType instanceof GdVoidType) {
-            if (instruction.resultId() != null) {
+            if (defId(instruction.result()) != null) {
                 throw bodyBuilder.invalidInsn("Utility function '" + utility.lookupName() +
                         "' has no return value but resultId is provided");
             }
@@ -142,10 +146,10 @@ public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn> {
     }
 
     private @NotNull CBodyBuilder.TargetRef resolveResultTarget(@NotNull CBodyBuilder bodyBuilder,
-                                                                @NotNull CallGlobalInsn instruction,
+                                                                @NotNull CallGlobalInsn<Lir> instruction,
                                                                 @NotNull String utilityLookupName,
                                                                 @NotNull GdType returnType) {
-        var resultId = instruction.resultId();
+        var resultId = defId(instruction.result());
         if (resultId == null) {
             return bodyBuilder.discardRef();
         }
@@ -179,12 +183,12 @@ public final class CallGlobalInsnGen implements CInsnGen<CallGlobalInsn> {
 
     private @NotNull List<LirVariable> resolveArgumentVariables(@NotNull CBodyBuilder bodyBuilder,
                                                                 @NotNull CGenHelper.UtilityCallResolution utility,
-                                                                @NotNull List<LirInstruction.Operand> operands) {
+                                                                @NotNull List<Operand<Lir>> operands) {
         var argVars = new ArrayList<LirVariable>(operands.size());
         var func = bodyBuilder.func();
         for (var i = 0; i < operands.size(); i++) {
             var operand = operands.get(i);
-            if (!(operand instanceof LirInstruction.VariableOperand(var argId))) {
+            if (!(operand instanceof LirSlot(var argId))) {
                 throw bodyBuilder.invalidInsn("Argument #" + (i + 1) + " of utility function '" +
                         utility.lookupName() + "' must be a variable operand");
             }

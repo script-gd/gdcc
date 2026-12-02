@@ -5,13 +5,13 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.backend.TemplateLoader;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdVoidType;
@@ -68,7 +68,7 @@ class FuncHeaderCaptureTemplateTest {
         var ordinary = new LirFunctionDef("run", "entry");
         ordinary.setReturnType(GdVoidType.VOID);
         ordinary.addParameter(new LirParameterDef("value", GdIntType.INT, null, ordinary));
-        ordinary.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        ordinary.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var header = renderHeader(ordinary);
 
@@ -109,7 +109,7 @@ class FuncHeaderCaptureTemplateTest {
         for (var name : names) {
             lambda.addCapture(new LirCaptureDef(name, GdIntType.INT, lambda));
         }
-        lambda.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        lambda.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
         return lambda;
     }
 

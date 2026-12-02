@@ -1,11 +1,11 @@
 package gd.script.gdcc.backend.c.gen;
 
 import gd.script.gdcc.backend.CodegenContext;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.util.GdccVersion;
@@ -79,7 +79,7 @@ public final class CClassMetadataSupport {
             // treat the function as an ordinary empty body; the real C body is intrinsic and
             // replaces whatever these blocks would render.
             var entry = new LirBasicBlock("entry");
-            entry.setTerminator(new ReturnInsn(null));
+            entry.setTerminator(ReturnInsn.lir(null));
             func.addBasicBlock(entry);
             func.setEntryBlockId("entry");
             classDef.addFunction(func);
@@ -137,46 +137,29 @@ public final class CClassMetadataSupport {
             @NotNull LirClassDef classDef,
             @NotNull Instant compiledAt
     ) {
-        var gdcc = new StringBuilder();
-        appendJsonIntField(gdcc, "format", METADATA_FORMAT, true);
+        var gdcc = new StringBuilder("\"format\":").append(METADATA_FORMAT);
         var facts = classDef.getSourceFile() != null
                 ? ctx.sourceFileFacts().get(classDef.getSourceFile())
                 : null;
         if (facts != null && facts.displayPath().startsWith("res://")) {
-            appendJsonStringField(gdcc, "source_res_path", facts.displayPath(), false);
+            appendJsonStringField(gdcc, "source_res_path", facts.displayPath());
         }
         if (facts != null && facts.absolutePath() != null) {
-            appendJsonStringField(gdcc, "source_path", facts.absolutePath(), false);
+            appendJsonStringField(gdcc, "source_path", facts.absolutePath());
         }
-        appendJsonStringField(gdcc, "source_name", classDef.getSourceClassName(), false);
-        appendJsonStringField(gdcc, "module", module.getModuleName(), false);
-        appendJsonStringField(gdcc, "compiled_at", compiledAt.toString(), false);
-        appendJsonStringField(gdcc, "version", GdccVersion.current().version(), false);
+        appendJsonStringField(gdcc, "source_name", classDef.getSourceClassName());
+        appendJsonStringField(gdcc, "module", module.getModuleName());
+        appendJsonStringField(gdcc, "compiled_at", compiledAt.toString());
+        appendJsonStringField(gdcc, "version", GdccVersion.current().version());
         return "{\"gdcc\":{" + gdcc + "}}";
-    }
-
-    private static void appendJsonIntField(
-            @NotNull StringBuilder out,
-            @NotNull String key,
-            long value,
-            boolean first
-    ) {
-        if (!first) {
-            out.append(',');
-        }
-        out.append('"').append(key).append("\":").append(value);
     }
 
     private static void appendJsonStringField(
             @NotNull StringBuilder out,
             @NotNull String key,
-            @NotNull String value,
-            boolean first
+            @NotNull String value
     ) {
-        if (!first) {
-            out.append(',');
-        }
-        out.append('"').append(key).append("\":\"").append(escapeJsonStringContent(value)).append('"');
+        out.append(',').append('"').append(key).append("\":\"").append(escapeJsonStringContent(value)).append('"');
     }
 
     /// Minimal JSON string-content escaping: the mandatory quote/backslash escapes plus all

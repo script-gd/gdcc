@@ -3,9 +3,11 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -15,6 +17,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.EnumSet;
 import java.util.List;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+
 /// C generator for `construct_container_literal`.
 ///
 /// Builds a fresh non-ref Array/Dictionary via empty `constructBuiltin`, then fills it by packing each
@@ -22,7 +26,7 @@ import java.util.List;
 /// `godot_Array_push_back` / `godot_Dictionary_set`. Does not re-decide element conversions (frontend
 /// boundary materialization owns that). See
 /// `doc/module_impl/frontend/frontend_container_literal_implementation.md` §8.
-public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContainerLiteralInsn> {
+public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContainerLiteralInsn<Lir>> {
     private static final String ARRAY_PUSH_BACK = "godot_Array_push_back";
     private static final String DICTIONARY_SET = "godot_Dictionary_set";
 
@@ -57,13 +61,13 @@ public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContaine
     /// Empty construct + ordered push_back; each pack temp is destroyed before the next element.
     private void emitArrayLiteral(
             @NotNull CBodyBuilder bodyBuilder,
-            @NotNull ConstructContainerLiteralInsn instruction,
+            @NotNull ConstructContainerLiteralInsn<Lir> instruction,
             @NotNull LirVariable resultVar,
             @NotNull CBodyBuilder.TargetRef target
     ) {
         bodyBuilder.helper().builtinBuilder().constructBuiltin(bodyBuilder, target, List.of());
         var containerValue = bodyBuilder.valueOfVar(resultVar);
-        var operands = instruction.operands();
+        var operands = instruction.elements();
         for (var index = 0; index < operands.size(); index++) {
             var elementVar = resolveOperandVariable(bodyBuilder, operands.get(index), index);
             var elementOperand = InsnGenSupport.materializeVariantOperand(
@@ -82,11 +86,11 @@ public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContaine
     /// Empty construct + even-count pair set; bool false is a runtime write failure with cleanup return.
     private void emitDictionaryLiteral(
             @NotNull CBodyBuilder bodyBuilder,
-            @NotNull ConstructContainerLiteralInsn instruction,
+            @NotNull ConstructContainerLiteralInsn<Lir> instruction,
             @NotNull LirVariable resultVar,
             @NotNull CBodyBuilder.TargetRef target
     ) {
-        var operands = instruction.operands();
+        var operands = instruction.elements();
         if ((operands.size() & 1) != 0) {
             throw bodyBuilder.invalidInsn(
                     "construct_container_literal Dictionary requires even operand count (key/value pairs), got "
@@ -142,9 +146,9 @@ public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContaine
 
     private @NotNull LirVariable resolveResultVariable(
             @NotNull CBodyBuilder bodyBuilder,
-            @NotNull ConstructContainerLiteralInsn instruction
+            @NotNull ConstructContainerLiteralInsn<Lir> instruction
     ) {
-        var resultId = instruction.resultId();
+        var resultId = defId(instruction.result());
         if (resultId == null) {
             throw bodyBuilder.invalidInsn("construct_container_literal missing result variable ID");
         }
@@ -162,10 +166,10 @@ public final class ContainerLiteralInsnGen implements CInsnGen<ConstructContaine
 
     private @NotNull LirVariable resolveOperandVariable(
             @NotNull CBodyBuilder bodyBuilder,
-            @NotNull LirInstruction.Operand operand,
+            @NotNull Operand<Lir> operand,
             int index
     ) {
-        if (!(operand instanceof LirInstruction.VariableOperand(var variableId))) {
+        if (!(operand instanceof LirSlot(var variableId))) {
             // Record construction already rejects non-variable operands; keep fail-closed for hand-built IR.
             throw bodyBuilder.invalidInsn(
                     "construct_container_literal operand[" + index + "] must be a variable operand"

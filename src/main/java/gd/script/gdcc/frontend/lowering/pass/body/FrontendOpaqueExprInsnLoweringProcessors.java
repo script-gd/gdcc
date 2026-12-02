@@ -2,24 +2,24 @@ package gd.script.gdcc.frontend.lowering.pass.body;
 
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNodePathInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.ConstructCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNodePathInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.ConstructCallableInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.util.StringUtil;
 import gd.script.gdcc.frontend.constant.Evaluation;
 import gd.script.gdcc.frontend.constant.GdScriptEvaluatedConstant;
@@ -98,12 +98,12 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 // `super` is the same `self` storage; only the enclosing call's target resolution
                 // differs, so the leaf materializes exactly like an explicit self read.
                 case SUPER ->
-                        block.appendNonTerminatorInstruction(new AssignInsn(resultSlotId, "self"));
+                        block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, "self"));
                 case LOCAL_VAR, PARAMETER, CAPTURE ->
-                        block.appendNonTerminatorInstruction(new AssignInsn(resultSlotId, binding.symbolName()));
+                        block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, binding.symbolName()));
                 case PROPERTY -> {
                     if (session.isStaticPropertyBinding(binding)) {
-                        block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                        block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                                 resultSlotId,
                                 session.currentClassName(),
                                 binding.symbolName()
@@ -111,12 +111,12 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                         return block;
                     }
                     session.requireSelfSlot();
-                    block.appendNonTerminatorInstruction(new LoadPropertyInsn(resultSlotId, binding.symbolName(), "self"));
+                    block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(resultSlotId, binding.symbolName(), "self"));
                 }
                 case SIGNAL -> {
                     session.requireSelfSlot();
                     session.emitAssertObjectLiveIfNeeded(block, "self");
-                    block.appendNonTerminatorInstruction(new ConstructSignalInsn(
+                    block.appendNonTerminatorInstruction(ConstructSignalInsn.lir(
                             resultSlotId,
                             "self",
                             binding.symbolName()
@@ -125,19 +125,19 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 case METHOD -> {
                     session.requireSelfSlot();
                     session.emitAssertObjectLiveIfNeeded(block, "self");
-                    block.appendNonTerminatorInstruction(new ConstructCallableInsn(
+                    block.appendNonTerminatorInstruction(ConstructCallableInsn.lir(
                             resultSlotId,
                             "self",
                             binding.symbolName()
                     ));
                 }
-                case STATIC_METHOD -> block.appendNonTerminatorInstruction(new ConstructStandaloneCallableInsn(
+                case STATIC_METHOD -> block.appendNonTerminatorInstruction(ConstructStandaloneCallableInsn.lir(
                         resultSlotId,
                         StandaloneCallableKind.STATIC_GDCC,
                         session.requireDeclaringStaticOwnerName(session.currentClassName(), binding.symbolName()),
                         binding.symbolName()
                 ));
-                case UTILITY_FUNCTION -> block.appendNonTerminatorInstruction(new ConstructStandaloneCallableInsn(
+                case UTILITY_FUNCTION -> block.appendNonTerminatorInstruction(ConstructStandaloneCallableInsn.lir(
                         resultSlotId,
                         StandaloneCallableKind.UTILITY,
                         "",
@@ -145,7 +145,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 ));
                 case SINGLETON -> {
                     session.checkSingletonBindingType(binding);
-                    block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                    block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                             resultSlotId,
                             "@GlobalScope",
                             binding.symbolName()
@@ -157,22 +157,22 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                     // bare global enum members) become `literal_int`, while the synthesized
                     // GDScript language constants (`PI`/`TAU`/`INF`/`NAN`) become `literal_float`.
                     if (binding.declarationSite() instanceof ExtensionGlobalConstant globalConstant) {
-                        block.appendNonTerminatorInstruction(new LiteralIntInsn(resultSlotId, globalConstant.value()));
+                        block.appendNonTerminatorInstruction(LiteralIntInsn.lir(resultSlotId, globalConstant.value()));
                         return block;
                     }
                     if (binding.declarationSite() instanceof ExtensionEnumValue enumValue) {
-                        block.appendNonTerminatorInstruction(new LiteralIntInsn(resultSlotId, enumValue.value()));
+                        block.appendNonTerminatorInstruction(LiteralIntInsn.lir(resultSlotId, enumValue.value()));
                         return block;
                     }
                     if (binding.declarationSite() instanceof GdScriptLanguageConstant languageConstant) {
-                        block.appendNonTerminatorInstruction(new LiteralFloatInsn(resultSlotId, languageConstant.value()));
+                        block.appendNonTerminatorInstruction(LiteralFloatInsn.lir(resultSlotId, languageConstant.value()));
                         return block;
                     }
                     // Script enum members fold to their frozen int value; a bare named enum group
                     // expands to its `{"NAME": value, ...}` Dictionary literal through the shared
                     // session helper so it matches the MemberLoad group-tail emission exactly.
                     if (binding.declarationSite() instanceof GdScriptEnumConstant enumConstant) {
-                        block.appendNonTerminatorInstruction(new LiteralIntInsn(resultSlotId, enumConstant.value()));
+                        block.appendNonTerminatorInstruction(LiteralIntInsn.lir(resultSlotId, enumConstant.value()));
                         return block;
                     }
                     if (binding.declarationSite() instanceof GdScriptEnumGroup enumGroup) {
@@ -192,8 +192,8 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                     // fact cannot reach lowering — the compile gate has already failed the body.
                     if (binding.declarationSite() instanceof VariableDeclaration variableDeclaration
                             && session.constantFact(variableDeclaration)
-                                    instanceof Evaluation.Resolved resolved) {
-                        session.materializeConstantValue(block, resolved.value(), resultSlotId);
+                                    instanceof Evaluation.Resolved(var value)) {
+                        session.materializeConstantValue(block, value, resultSlotId);
                         return block;
                     }
                     throw session.unsupportedSequenceItem(
@@ -233,42 +233,42 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
             var resultSlotId = session.resultSlotId(item);
             var sourceText = node.sourceText();
             switch (node.kind()) {
-                case "integer" -> block.appendNonTerminatorInstruction(new LiteralIntInsn(
+                case "integer" -> block.appendNonTerminatorInstruction(LiteralIntInsn.lir(
                         resultSlotId,
                         requireGdIntegerLiteral(session, item, sourceText)
                 ));
                 case "number" -> {
                     if (sourceText.contains(".")) {
-                        block.appendNonTerminatorInstruction(new LiteralFloatInsn(
+                        block.appendNonTerminatorInstruction(LiteralFloatInsn.lir(
                                 resultSlotId,
                                 requireGdFloatLiteral(session, item, sourceText)
                         ));
                         return block;
                     }
-                    block.appendNonTerminatorInstruction(new LiteralIntInsn(
+                    block.appendNonTerminatorInstruction(LiteralIntInsn.lir(
                             resultSlotId,
                             requireGdIntegerLiteral(session, item, sourceText)
                     ));
                 }
-                case "float" -> block.appendNonTerminatorInstruction(new LiteralFloatInsn(
+                case "float" -> block.appendNonTerminatorInstruction(LiteralFloatInsn.lir(
                         resultSlotId,
                         requireGdFloatLiteral(session, item, sourceText)
                 ));
-                case "string" -> block.appendNonTerminatorInstruction(new LiteralStringInsn(
+                case "string" -> block.appendNonTerminatorInstruction(LiteralStringInsn.lir(
                         resultSlotId,
                         StringUtil.decodeGdStringLexeme(sourceText)
                 ));
-                case "string_name" -> block.appendNonTerminatorInstruction(new LiteralStringNameInsn(
+                case "string_name" -> block.appendNonTerminatorInstruction(LiteralStringNameInsn.lir(
                         resultSlotId,
                         StringUtil.decodeGdStringLexeme(sourceText)
                 ));
-                case "node_path" -> block.appendNonTerminatorInstruction(new LiteralNodePathInsn(
+                case "node_path" -> block.appendNonTerminatorInstruction(LiteralNodePathInsn.lir(
                         resultSlotId,
                         StringUtil.decodeNodePathLexeme(sourceText)
                 ));
-                case "true" -> block.appendNonTerminatorInstruction(new LiteralBoolInsn(resultSlotId, true));
-                case "false" -> block.appendNonTerminatorInstruction(new LiteralBoolInsn(resultSlotId, false));
-                case "null" -> block.appendNonTerminatorInstruction(new LiteralNilInsn(resultSlotId));
+                case "true" -> block.appendNonTerminatorInstruction(LiteralBoolInsn.lir(resultSlotId, true));
+                case "false" -> block.appendNonTerminatorInstruction(LiteralBoolInsn.lir(resultSlotId, false));
+                case "null" -> block.appendNonTerminatorInstruction(LiteralNilInsn.lir(resultSlotId));
                 default -> throw session.unsupportedSequenceItem(
                         item,
                         "literal kind is not supported by frontend body lowering: " + node.kind()
@@ -297,7 +297,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 @Nullable FrontendBodyLoweringSession.OpaqueExprLoweringContext context
         ) {
             var item = requireContext(context);
-            block.appendNonTerminatorInstruction(new AssignInsn(session.resultSlotId(item), "self"));
+            block.appendNonTerminatorInstruction(AssignInsn.lir(session.resultSlotId(item), "self"));
             return block;
         }
     }
@@ -322,7 +322,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
         ) {
             var item = requireContext(context);
             session.requireOpaqueOperandCount(item, 1);
-            block.appendNonTerminatorInstruction(new UnaryOpInsn(
+            block.appendNonTerminatorInstruction(UnaryOpInsn.lir(
                     session.resultSlotId(item),
                     GodotOperator.fromSourceLexeme(node.operator(), GodotOperator.OperatorArity.UNARY),
                     session.slotIdForValue(item.operandValueIds().getFirst())
@@ -361,20 +361,20 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
             // specialization.
             if ("not in".equals(node.operator())) {
                 var positiveSlotId = session.allocateWritableRouteTemp("not_in_positive", GdBoolType.BOOL);
-                block.appendNonTerminatorInstruction(new BinaryOpInsn(
+                block.appendNonTerminatorInstruction(BinaryOpInsn.lir(
                         positiveSlotId,
                         GodotOperator.IN,
                         session.slotIdForValue(item.operandValueIds().getFirst()),
                         session.slotIdForValue(item.operandValueIds().getLast())
                 ));
-                block.appendNonTerminatorInstruction(new UnaryOpInsn(
+                block.appendNonTerminatorInstruction(UnaryOpInsn.lir(
                         session.resultSlotId(item),
                         GodotOperator.NOT,
                         positiveSlotId
                 ));
                 return block;
             }
-            block.appendNonTerminatorInstruction(new BinaryOpInsn(
+            block.appendNonTerminatorInstruction(BinaryOpInsn.lir(
                     session.resultSlotId(item),
                     GodotOperator.fromSourceLexeme(node.operator(), GodotOperator.OperatorArity.BINARY),
                     session.slotIdForValue(item.operandValueIds().getFirst()),
@@ -415,7 +415,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 );
             }
             var pathSlotId = session.allocateGdScriptLanguageFunctionTemp("preload_path", GdStringType.STRING);
-            block.appendNonTerminatorInstruction(new LiteralStringInsn(
+            block.appendNonTerminatorInstruction(LiteralStringInsn.lir(
                     pathSlotId,
                     StringUtil.decodeGdStringLexeme(pathLiteral.sourceText())
             ));
@@ -423,12 +423,12 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                     "resource_loader",
                     new GdObjectType("ResourceLoader")
             );
-            block.appendNonTerminatorInstruction(new LoadStaticInsn(loaderSlotId, "@GlobalScope", "ResourceLoader"));
-            block.appendNonTerminatorInstruction(new CallMethodInsn(
+            block.appendNonTerminatorInstruction(LoadStaticInsn.lir(loaderSlotId, "@GlobalScope", "ResourceLoader"));
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                     session.resultSlotId(item),
                     "load",
                     loaderSlotId,
-                    List.of(new LirInstruction.VariableOperand(pathSlotId))
+                    List.of(new LirSlot(pathSlotId))
             ));
             return block;
         }
@@ -465,7 +465,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
             // only has it when capture planning synthesized a leading `self` capture).
             session.requireSelfSlot();
             var pathSlotId = session.allocateGdScriptLanguageFunctionTemp("get_node_path", GdNodePathType.NODE_PATH);
-            block.appendNonTerminatorInstruction(new LiteralNodePathInsn(
+            block.appendNonTerminatorInstruction(LiteralNodePathInsn.lir(
                     pathSlotId,
                     StringUtil.decodeGetNodePathLexeme(node.sourceText())
             ));
@@ -473,12 +473,12 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                     "get_node_receiver",
                     new GdObjectType("Node")
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(receiverSlotId, "self"));
-            block.appendNonTerminatorInstruction(new CallMethodInsn(
+            block.appendNonTerminatorInstruction(AssignInsn.lir(receiverSlotId, "self"));
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                     session.resultSlotId(item),
                     "get_node",
                     receiverSlotId,
-                    List.of(new LirInstruction.VariableOperand(pathSlotId))
+                    List.of(new LirSlot(pathSlotId))
             ));
             return block;
         }

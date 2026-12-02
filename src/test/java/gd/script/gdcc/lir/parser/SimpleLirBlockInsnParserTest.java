@@ -2,9 +2,8 @@ package gd.script.gdcc.lir.parser;
 
 import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.exception.LirInsnParsingException;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.*;
-import gd.script.gdcc.lir.insn.*;
+import gd.script.gdcc.insn.*;
+import gd.script.gdcc.insn.Phase.Lir;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -16,21 +15,22 @@ import static org.junit.jupiter.api.Assertions.*;
 public class SimpleLirBlockInsnParserTest {
 
     // --- helpers ---
-    private static List<LirInstruction> parse(String input) {
+    private static List<LirInstruction<Lir>> parse(String input) {
         var parser = new SimpleLirBlockInsnParser();
         return parser.parse(new StringReader(input));
     }
 
     private static void assertCallIntrinsic(
-            LirInstruction insn,
+            LirInstruction<Lir> insn,
             String resultId,
             String intrinsicName,
             String argumentId
     ) {
-        var callInsn = assertInstanceOf(CallIntrinsicInsn.class, insn);
-        var arg = assertInstanceOf(LirInstruction.VariableOperand.class, callInsn.args().getFirst());
+        assertInstanceOf(CallIntrinsicInsn.class, insn);
+        var callInsn = (CallIntrinsicInsn<Lir>) insn;
+        var arg = assertInstanceOf(LirSlot.class, callInsn.args().getFirst());
         assertAll(
-                () -> assertEquals(resultId, callInsn.resultId()),
+                () -> assertEquals(resultId, LirSlot.defId(callInsn.result())),
                 () -> assertEquals(intrinsicName, callInsn.intrinsicName()),
                 () -> assertEquals(1, callInsn.args().size()),
                 () -> assertEquals(argumentId, arg.id())
@@ -62,30 +62,30 @@ public class SimpleLirBlockInsnParserTest {
         assertEquals(5, insns.size());
 
         assertInstanceOf(LiteralStringInsn.class, insns.getFirst());
-        var s0 = (LiteralStringInsn) insns.getFirst();
-        assertEquals("0", s0.resultId());
+        var s0 = (LiteralStringInsn<Lir>) insns.getFirst();
+        assertEquals("0", LirSlot.defId(s0.result()));
         assertEquals("Camera init", s0.value());
 
         assertInstanceOf(CallGlobalInsn.class, insns.get(1));
-        var c1 = (CallGlobalInsn) insns.get(1);
-        assertNull(c1.resultId());
+        var c1 = (CallGlobalInsn<Lir>) insns.get(1);
+        assertNull(LirSlot.defId(c1.result()));
         assertEquals("print", c1.functionName());
         assertEquals(1, c1.args().size());
-        assertInstanceOf(LirInstruction.VariableOperand.class, c1.args().getFirst());
+        assertInstanceOf(LirSlot.class, c1.args().getFirst());
 
         assertInstanceOf(GotoInsn.class, insns.get(2));
-        var g = (GotoInsn) insns.get(2);
-        assertEquals("entry", g.targetBbId());
+        var g = (GotoInsn<Lir>) insns.get(2);
+        assertEquals("entry", LirEdge.labelOf(g.target()));
 
         assertInstanceOf(GoIfInsn.class, insns.get(3));
-        var gi = (GoIfInsn) insns.get(3);
-        assertEquals("2", gi.conditionVarId());
-        assertEquals("true_bb", gi.trueBbId());
-        assertEquals("false_bb", gi.falseBbId());
+        var gi = (GoIfInsn<Lir>) insns.get(3);
+        assertEquals("2", LirSlot.useId(gi.condition()));
+        assertEquals("true_bb", LirEdge.labelOf(gi.yes()));
+        assertEquals("false_bb", LirEdge.labelOf(gi.no()));
 
         assertInstanceOf(ReturnInsn.class, insns.get(4));
-        var r = (ReturnInsn) insns.get(4);
-        assertEquals("3", r.returnValueId());
+        var r = (ReturnInsn<Lir>) insns.get(4);
+        assertEquals("3", LirSlot.useId(r.returnValue()));
     }
 
     @Test
@@ -99,9 +99,12 @@ public class SimpleLirBlockInsnParserTest {
         var insns = parse(input);
         assertEquals(3, insns.size());
 
-        var stringInsn = assertInstanceOf(LiteralStringInsn.class, insns.get(0));
-        var stringNameInsn = assertInstanceOf(LiteralStringNameInsn.class, insns.get(1));
-        var escapedStringInsn = assertInstanceOf(LiteralStringInsn.class, insns.get(2));
+        assertInstanceOf(LiteralStringInsn.class, insns.get(0));
+        var stringInsn = (LiteralStringInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralStringNameInsn.class, insns.get(1));
+        var stringNameInsn = (LiteralStringNameInsn<Lir>) insns.get(1);
+        assertInstanceOf(LiteralStringInsn.class, insns.get(2));
+        var escapedStringInsn = (LiteralStringInsn<Lir>) insns.get(2);
 
         assertAll(
                 () -> assertEquals("line\nbreak", stringInsn.value()),
@@ -120,10 +123,14 @@ public class SimpleLirBlockInsnParserTest {
                 """;
 
         var insns = parse(input);
-        var s0 = assertInstanceOf(LiteralStringInsn.class, insns.get(0));
-        var s1 = assertInstanceOf(LiteralStringInsn.class, insns.get(1));
-        var s2 = assertInstanceOf(LiteralStringInsn.class, insns.get(2));
-        var s3 = assertInstanceOf(LiteralStringInsn.class, insns.get(3));
+        assertInstanceOf(LiteralStringInsn.class, insns.get(0));
+        var s0 = (LiteralStringInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralStringInsn.class, insns.get(1));
+        var s1 = (LiteralStringInsn<Lir>) insns.get(1);
+        assertInstanceOf(LiteralStringInsn.class, insns.get(2));
+        var s2 = (LiteralStringInsn<Lir>) insns.get(2);
+        assertInstanceOf(LiteralStringInsn.class, insns.get(3));
+        var s3 = (LiteralStringInsn<Lir>) insns.get(3);
 
         assertAll(
                 // A serialized real NUL decodes back to the character, keeping the tail intact.
@@ -178,42 +185,48 @@ public class SimpleLirBlockInsnParserTest {
     @Test
     public void parse_assertObjectLiveUsesVariableOperand() {
         var insns = parse("assert_object_live $obj;");
-        var insn = assertInstanceOf(AssertObjectLiveInsn.class, insns.getFirst());
+        assertInstanceOf(AssertObjectLiveInsn.class, insns.getFirst());
+        var insn = (AssertObjectLiveInsn<Lir>) insns.getFirst();
 
         assertAll(
-                () -> assertNull(insn.resultId()),
-                () -> assertEquals("obj", insn.objectId())
+                () -> assertNull(LirSlot.defId(insn.result())),
+                () -> assertEquals("obj", LirSlot.useId(insn.object()))
         );
     }
 
     @Test
     public void parse_assertUsesConditionOnly() {
-        var insn = assertInstanceOf(AssertInsn.class, parse("assert $cond;").getFirst());
+        var insnParsed = parse("assert $cond;").getFirst();
+        assertInstanceOf(AssertInsn.class, insnParsed);
+        var insn = (AssertInsn<Lir>) insnParsed;
         assertAll(
-                () -> assertNull(insn.resultId()),
-                () -> assertEquals("cond", insn.conditionId()),
-                () -> assertNull(insn.messageId())
+                () -> assertNull(LirSlot.defId(insn.result())),
+                () -> assertEquals("cond", LirSlot.useId(insn.condition())),
+                () -> assertNull(LirSlot.useId(insn.message()))
         );
     }
 
     @Test
     public void parse_assertUsesConditionAndMessage() {
-        var insn = assertInstanceOf(AssertInsn.class, parse("assert $cond $msg;").getFirst());
+        var insnParsed = parse("assert $cond $msg;").getFirst();
+        assertInstanceOf(AssertInsn.class, insnParsed);
+        var insn = (AssertInsn<Lir>) insnParsed;
         assertAll(
-                () -> assertNull(insn.resultId()),
-                () -> assertEquals("cond", insn.conditionId()),
-                () -> assertEquals("msg", insn.messageId())
+                () -> assertNull(LirSlot.defId(insn.result())),
+                () -> assertEquals("cond", LirSlot.useId(insn.condition())),
+                () -> assertEquals("msg", LirSlot.useId(insn.message()))
         );
     }
 
     @Test
     public void parse_objectIsNullUsesResultAndVariableOperand() {
         var insns = parse("$result = object_is_null $obj;");
-        var insn = assertInstanceOf(ObjectIsNullInsn.class, insns.getFirst());
+        assertInstanceOf(ObjectIsNullInsn.class, insns.getFirst());
+        var insn = (ObjectIsNullInsn<Lir>) insns.getFirst();
 
         assertAll(
-                () -> assertEquals("result", insn.resultId()),
-                () -> assertEquals("obj", insn.objectId())
+                () -> assertEquals("result", LirSlot.defId(insn.result())),
+                () -> assertEquals("obj", LirSlot.useId(insn.object()))
         );
     }
 
@@ -253,7 +266,8 @@ public class SimpleLirBlockInsnParserTest {
     @Test
     public void parse_literalIntShouldPreserveGodotInt64Width() {
         var insns = parse("$wide = literal_int 4294967296;");
-        var literal = assertInstanceOf(LiteralIntInsn.class, insns.getFirst());
+        assertInstanceOf(LiteralIntInsn.class, insns.getFirst());
+        var literal = (LiteralIntInsn<Lir>) insns.getFirst();
 
         assertEquals(4_294_967_296L, literal.value());
     }
@@ -267,15 +281,17 @@ public class SimpleLirBlockInsnParserTest {
         var insns = parse(input);
         assertEquals(2, insns.size());
 
-        var getInsn = assertInstanceOf(VariantGetIndexedInsn.class, insns.getFirst());
-        assertEquals("result", getInsn.resultId());
-        assertEquals("arr", getInsn.variantId());
-        assertEquals("idx", getInsn.indexId());
+        assertInstanceOf(VariantGetIndexedInsn.class, insns.getFirst());
+        var getInsn = (VariantGetIndexedInsn<Lir>) insns.getFirst();
+        assertEquals("result", LirSlot.defId(getInsn.result()));
+        assertEquals("arr", LirSlot.useId(getInsn.variant()));
+        assertEquals("idx", LirSlot.useId(getInsn.index()));
 
-        var setInsn = assertInstanceOf(VariantSetIndexedInsn.class, insns.getLast());
-        assertEquals("arr", setInsn.variantId());
-        assertEquals("idx", setInsn.indexId());
-        assertEquals("value", setInsn.valueId());
+        assertInstanceOf(VariantSetIndexedInsn.class, insns.getLast());
+        var setInsn = (VariantSetIndexedInsn<Lir>) insns.getLast();
+        assertEquals("arr", LirSlot.useId(setInsn.variant()));
+        assertEquals("idx", LirSlot.useId(setInsn.index()));
+        assertEquals("value", LirSlot.useId(setInsn.value()));
     }
 
     @Test
@@ -287,15 +303,17 @@ public class SimpleLirBlockInsnParserTest {
         var insns = parse(input);
         assertEquals(2, insns.size());
 
-        var getInsn = assertInstanceOf(VariantGetNamedInsn.class, insns.getFirst());
-        assertEquals("result", getInsn.resultId());
-        assertEquals("obj", getInsn.namedVariantId());
-        assertEquals("name", getInsn.nameId());
+        assertInstanceOf(VariantGetNamedInsn.class, insns.getFirst());
+        var getInsn = (VariantGetNamedInsn<Lir>) insns.getFirst();
+        assertEquals("result", LirSlot.defId(getInsn.result()));
+        assertEquals("obj", LirSlot.useId(getInsn.namedVariant()));
+        assertEquals("name", LirSlot.useId(getInsn.name()));
 
-        var setInsn = assertInstanceOf(VariantSetNamedInsn.class, insns.getLast());
-        assertEquals("obj", setInsn.namedVariantId());
-        assertEquals("name", setInsn.nameId());
-        assertEquals("value", setInsn.valueId());
+        assertInstanceOf(VariantSetNamedInsn.class, insns.getLast());
+        var setInsn = (VariantSetNamedInsn<Lir>) insns.getLast();
+        assertEquals("obj", LirSlot.useId(setInsn.namedVariant()));
+        assertEquals("name", LirSlot.useId(setInsn.name()));
+        assertEquals("value", LirSlot.useId(setInsn.value()));
     }
 
     @Test
@@ -303,10 +321,11 @@ public class SimpleLirBlockInsnParserTest {
         var insns = parse("$f = call_intrinsic \"c_int_to_float\" $i;");
         assertEquals(1, insns.size());
 
-        var callInsn = assertInstanceOf(CallIntrinsicInsn.class, insns.getFirst());
-        var arg = assertInstanceOf(LirInstruction.VariableOperand.class, callInsn.args().getFirst());
+        assertInstanceOf(CallIntrinsicInsn.class, insns.getFirst());
+        var callInsn = (CallIntrinsicInsn<Lir>) insns.getFirst();
+        var arg = assertInstanceOf(LirSlot.class, callInsn.args().getFirst());
         assertAll(
-                () -> assertEquals("f", callInsn.resultId()),
+                () -> assertEquals("f", LirSlot.defId(callInsn.result())),
                 () -> assertEquals("c_int_to_float", callInsn.intrinsicName()),
                 () -> assertEquals(1, callInsn.args().size()),
                 () -> assertEquals("i", arg.id())
@@ -361,8 +380,9 @@ public class SimpleLirBlockInsnParserTest {
 
         assertEquals(input, out.toString());
         assertEquals(4, reparsed.size());
-        var init = assertInstanceOf(CallIntrinsicInsn.class, reparsed.getFirst());
-        assertEquals("iter", init.resultId());
+        assertInstanceOf(CallIntrinsicInsn.class, reparsed.getFirst());
+        var init = (CallIntrinsicInsn<Lir>) reparsed.getFirst();
+        assertEquals("iter", LirSlot.defId(init.result()));
         assertEquals("gdcc.for_range_iter.init", init.intrinsicName());
         assertEquals(3, init.args().size());
         assertCallIntrinsic(reparsed.get(1), "cond", "gdcc.for_range_iter.should_continue", "iter");
@@ -379,12 +399,13 @@ public class SimpleLirBlockInsnParserTest {
 
         serializer.serialize(parsed, out);
         var reparsed = parse(out.toString());
-        var loadStatic = assertInstanceOf(LoadStaticInsn.class, reparsed.getFirst());
+        assertInstanceOf(LoadStaticInsn.class, reparsed.getFirst());
+        var loadStatic = (LoadStaticInsn<Lir>) reparsed.getFirst();
 
         assertAll(
                 () -> assertEquals(input, out.toString()),
                 () -> assertEquals(1, reparsed.size()),
-                () -> assertEquals("engine", loadStatic.resultId()),
+                () -> assertEquals("engine", LirSlot.defId(loadStatic.result())),
                 () -> assertEquals("@GlobalScope", loadStatic.className()),
                 () -> assertEquals("Engine", loadStatic.staticName())
         );
@@ -419,8 +440,8 @@ public class SimpleLirBlockInsnParserTest {
         assertEquals(1, insns.size());
 
         var assignInsn = assertInstanceOf(AssignInsn.class, insns.getFirst());
-        assertEquals("a", assignInsn.resultId());
-        assertEquals("b", assignInsn.sourceId());
+        assertEquals("a", LirSlot.defId(assignInsn.result()));
+        assertEquals("b", LirSlot.useId(assignInsn.source()));
     }
 
     @SuppressWarnings("TrailingWhitespacesInTextBlock")
@@ -436,7 +457,7 @@ public class SimpleLirBlockInsnParserTest {
         var insns = parse(input);
         assertEquals(3, insns.size());
         assertInstanceOf(LiteralStringInsn.class, insns.getFirst());
-        var s = (LiteralStringInsn) insns.getFirst();
+        var s = (LiteralStringInsn<Lir>) insns.getFirst();
         assertEquals("WithTab", s.value());
         assertInstanceOf(CallGlobalInsn.class, insns.get(1));
         assertInstanceOf(GotoInsn.class, insns.get(2));
@@ -517,8 +538,10 @@ public class SimpleLirBlockInsnParserTest {
                 $0 = literal_float 0.30000000000000004;
                 $1 = literal_float 1e-320;
                 """);
-        var precise = assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
-        var subnormal = assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
+        var precise = (LiteralFloatInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        var subnormal = (LiteralFloatInsn<Lir>) insns.get(1);
         assertAll(
                 () -> assertEquals(0.30000000000000004, precise.value()),
                 () -> assertEquals(1e-320, subnormal.value())
@@ -532,9 +555,12 @@ public class SimpleLirBlockInsnParserTest {
                 $1 = literal_float Infinity;
                 $2 = literal_float -Infinity;
                 """);
-        var nan = assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
-        var infinity = assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
-        var negativeInfinity = assertInstanceOf(LiteralFloatInsn.class, insns.get(2));
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
+        var nan = (LiteralFloatInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        var infinity = (LiteralFloatInsn<Lir>) insns.get(1);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(2));
+        var negativeInfinity = (LiteralFloatInsn<Lir>) insns.get(2);
         assertAll(
                 () -> assertTrue(Double.isNaN(nan.value())),
                 () -> assertEquals(Double.POSITIVE_INFINITY, infinity.value()),
@@ -549,9 +575,12 @@ public class SimpleLirBlockInsnParserTest {
                 $1 = literal_float NAN;
                 $2 = literal_float -INF;
                 """);
-        var infinity = assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
-        var nan = assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
-        var negativeInfinity = assertInstanceOf(LiteralFloatInsn.class, insns.get(2));
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
+        var infinity = (LiteralFloatInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        var nan = (LiteralFloatInsn<Lir>) insns.get(1);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(2));
+        var negativeInfinity = (LiteralFloatInsn<Lir>) insns.get(2);
         assertAll(
                 () -> assertEquals(Double.POSITIVE_INFINITY, infinity.value()),
                 () -> assertTrue(Double.isNaN(nan.value())),
@@ -565,8 +594,10 @@ public class SimpleLirBlockInsnParserTest {
                 $0 = literal_float -0.0;
                 $1 = literal_float 0.0;
                 """);
-        var negativeZero = assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
-        var positiveZero = assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(0));
+        var negativeZero = (LiteralFloatInsn<Lir>) insns.get(0);
+        assertInstanceOf(LiteralFloatInsn.class, insns.get(1));
+        var positiveZero = (LiteralFloatInsn<Lir>) insns.get(1);
         assertAll(
                 () -> assertEquals(Double.doubleToRawLongBits(-0.0),
                         Double.doubleToRawLongBits(negativeZero.value())),
@@ -588,8 +619,10 @@ public class SimpleLirBlockInsnParserTest {
         var serializer = new SimpleLirBlockInsnSerializer();
         for (var value : values) {
             var out = new StringWriter();
-            serializer.serialize(List.of(new LiteralFloatInsn("x", value)), out);
-            var reparsed = assertInstanceOf(LiteralFloatInsn.class, parse(out.toString()).getFirst());
+            serializer.serialize(List.of(LiteralFloatInsn.lir("x", value)), out);
+            var reparsedParsed = parse(out.toString()).getFirst();
+            assertInstanceOf(LiteralFloatInsn.class, reparsedParsed);
+            var reparsed = (LiteralFloatInsn<Lir>) reparsedParsed;
             assertEquals(
                     Double.doubleToRawLongBits(value),
                     Double.doubleToRawLongBits(reparsed.value()),

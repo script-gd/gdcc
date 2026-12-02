@@ -21,12 +21,15 @@ import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 
 import java.util.ArrayDeque;
 import java.lang.reflect.Method;
@@ -37,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -260,9 +264,9 @@ class FrontendLoweringPassManagerTest {
                 "_field_init_frames"
         );
         var initFunction = propertyContext.targetFunction();
-        var receiverLoad = requireOnlyInstruction(initFunction, LoadStaticInsn.class);
-        var methodCall = requireOnlyInstruction(initFunction, CallMethodInsn.class);
-        var returnInsn = requireOnlyInstruction(initFunction, ReturnInsn.class);
+        var receiverLoad = requireOnlyInstruction(initFunction, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
+        var methodCall = requireOnlyInstruction(initFunction, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var returnInsn = requireOnlyInstruction(initFunction, ReturnInsn.class, typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors()),
@@ -272,8 +276,8 @@ class FrontendLoweringPassManagerTest {
                 () -> assertEquals("@GlobalScope", receiverLoad.className()),
                 () -> assertEquals("Engine", receiverLoad.staticName()),
                 () -> assertEquals("get_frames_drawn", methodCall.methodName()),
-                () -> assertEquals(receiverLoad.resultId(), methodCall.objectId()),
-                () -> assertEquals(methodCall.resultId(), returnInsn.returnValueId()),
+                () -> assertEquals(LirInstructionOps.resultId(receiverLoad), LirSlot.useId(methodCall.object())),
+                () -> assertEquals(LirInstructionOps.resultId(methodCall), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertEquals(0, countInstructions(initFunction, CallGlobalInsn.class))
         );
     }
@@ -316,10 +320,10 @@ class FrontendLoweringPassManagerTest {
                 "_field_init_icon"
         );
         var initFunction = propertyContext.targetFunction();
-        var pathLiteral = requireOnlyInstruction(initFunction, LiteralStringInsn.class);
-        var receiverLoad = requireOnlyInstruction(initFunction, LoadStaticInsn.class);
-        var methodCall = requireOnlyInstruction(initFunction, CallMethodInsn.class);
-        var returnInsn = requireOnlyInstruction(initFunction, ReturnInsn.class);
+        var pathLiteral = requireOnlyInstruction(initFunction, LiteralStringInsn.class, typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
+        var receiverLoad = requireOnlyInstruction(initFunction, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
+        var methodCall = requireOnlyInstruction(initFunction, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var returnInsn = requireOnlyInstruction(initFunction, ReturnInsn.class, typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors()),
@@ -327,14 +331,14 @@ class FrontendLoweringPassManagerTest {
                 () -> assertEquals("@GlobalScope", receiverLoad.className()),
                 () -> assertEquals("ResourceLoader", receiverLoad.staticName()),
                 () -> assertEquals("load", methodCall.methodName()),
-                () -> assertEquals(receiverLoad.resultId(), methodCall.objectId()),
+                () -> assertEquals(LirInstructionOps.resultId(receiverLoad), LirSlot.useId(methodCall.object())),
                 () -> assertEquals(
-                        List.of(pathLiteral.resultId()),
+                        List.of(LirInstructionOps.resultId(pathLiteral)),
                         methodCall.args().stream()
-                                .map(operand -> assertInstanceOf(LirInstruction.VariableOperand.class, operand).id())
+                                .map(operand -> assertInstanceOf(LirSlot.class, operand).id())
                                 .toList()
                 ),
-                () -> assertEquals(methodCall.resultId(), returnInsn.returnValueId()),
+                () -> assertEquals(LirInstructionOps.resultId(methodCall), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertEquals(0, countInstructions(initFunction, CallGlobalInsn.class))
         );
     }
@@ -633,27 +637,27 @@ class FrontendLoweringPassManagerTest {
 
     private static int countInstructions(
             @NotNull LirFunctionDef function,
-            @NotNull Class<? extends LirInstruction> instructionType
+            @NotNull Class<?> instructionType
     ) {
         return (int) allInstructions(function).stream()
                 .filter(instructionType::isInstance)
                 .count();
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnlyInstruction(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnlyInstruction(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> instructionType
+            @NotNull Class<?> instructionType, Function<LirInstruction<Lir>, T> narrow
     ) {
         var matches = allInstructions(function).stream()
                 .filter(instructionType::isInstance)
-                .map(instructionType::cast)
+                .map(narrow)
                 .toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + instructionType.getSimpleName());
         return matches.getFirst();
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }

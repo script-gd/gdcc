@@ -5,14 +5,14 @@ import gd.script.gdcc.backend.GeneratedFile;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringType;
@@ -118,13 +118,15 @@ class CPortabilitySurfaceTest {
                 continue;
             }
             var source = new String(generated.contentWriter(), StandardCharsets.UTF_8);
-            var scan = scanC(source, Path.of(generated.filePath()));
-            assertCodePortable(scan.codeText(), Path.of(generated.filePath()));
+            var path = Path.of(generated.filePath());
+            var scan = scanC(source, path);
+            assertCodePortable(scan.codeText(), path);
         }
     }
 
     @Test
     void scannerShouldIgnoreCommentsAndStringsButFlagCodeTokens() {
+        var path = Path.of("synthetic.c");
         var scan = scanC("""
                 // u8"comment" nullptr __int128
                 /* u8"block" nullptr __int128 jmpq */
@@ -133,8 +135,8 @@ class CPortabilitySurfaceTest {
                 continuation stays content";
                 const char *decode_u8 = "decode_u8";
                 int code_u8_style = 0;
-                """, Path.of("synthetic.c"));
-        assertCodePortable(scan.codeText(), Path.of("synthetic.c"));
+                """, path);
+        assertCodePortable(scan.codeText(), path);
 
         var violating = scanC("""
                 void *p = nullptr;
@@ -164,7 +166,7 @@ class CPortabilitySurfaceTest {
         // Two backslashes + CRLF + a blank LF line: phase 2 splices only the `\`+CRLF pair; the
         // remaining LF still terminates the line comment, so the token on the last line is code.
         // A two-pass replace would wrongly splice again and swallow the token into the comment.
-        var source = "// comment " + "\\\\" + "\r\n\n__int128 x;\n";
+        var source = "// comment \\\\\r\n\n__int128 x;\n";
         var scan = scanC(source, Path.of("synthetic_mixed_splice.c"));
         assertTrue(INT128_TOKEN.matcher(scan.codeText()).find());
     }
@@ -204,8 +206,8 @@ class CPortabilitySurfaceTest {
         greetFunc.addParameter(new LirParameterDef("self", new GdObjectType("GDSurfaceProbe"), null, greetFunc));
         greetFunc.createAndAddVariable("0", GdStringType.STRING);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralStringInsn("0", "café 中文"));
-        entry.appendInstruction(new ReturnInsn("0"));
+        entry.appendInstruction(LiteralStringInsn.lir("0", "café 中文"));
+        entry.appendInstruction(ReturnInsn.lir("0"));
         greetFunc.addBasicBlock(entry);
         probeClass.addFunction(greetFunc);
 

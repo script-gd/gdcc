@@ -9,15 +9,16 @@ import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdColorType;
 import gd.script.gdcc.type.GdFloatType;
@@ -51,18 +52,18 @@ class CallStaticMethodInsnGenTest {
         build.setStatic(true);
         build.setReturnType(GdIntType.INT);
         build.addParameter(new LirParameterDef("count", GdIntType.INT, null, build));
-        entry(build).appendInstruction(new ReturnInsn("count"));
+        entry(build).appendInstruction(ReturnInsn.lir("count"));
         workerClass.addFunction(build);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("count", GdIntType.INT);
         caller.createAndAddVariable("result", GdIntType.INT);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "result",
                 "Worker",
                 "build",
-                List.of(new LirInstruction.VariableOperand("count"))
+                List.of(new LirSlot("count"))
         ));
         hostClass.addFunction(caller);
 
@@ -76,12 +77,12 @@ class CallStaticMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var reset = newFunction("reset");
         reset.setStatic(true);
-        entry(reset).appendInstruction(new ReturnInsn(null));
+        entry(reset).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(reset);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "reset", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "reset", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, workerClass));
@@ -94,13 +95,13 @@ class CallStaticMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var reset = newFunction("reset");
         reset.setStatic(true);
-        entry(reset).appendInstruction(new ReturnInsn(null));
+        entry(reset).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(reset);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("result", GdVariantType.VARIANT);
-        entry(caller).appendInstruction(new CallStaticMethodInsn("result", "Worker", "reset", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir("result", "Worker", "reset", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -119,18 +120,18 @@ class CallStaticMethodInsnGenTest {
         sumTo.setCoroutine(true);
         sumTo.setReturnType(GdIntType.INT);
         sumTo.addParameter(new LirParameterDef("count", GdIntType.INT, null, sumTo));
-        entry(sumTo).appendInstruction(new ReturnInsn("count"));
+        entry(sumTo).appendInstruction(ReturnInsn.lir("count"));
         workerClass.addFunction(sumTo);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("count", GdIntType.INT);
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "state",
                 "Worker",
                 "sum_to",
-                List.of(new LirInstruction.VariableOperand("count"))
+                List.of(new LirSlot("count"))
         ));
         hostClass.addFunction(caller);
 
@@ -149,19 +150,19 @@ class CallStaticMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setStatic(true);
         fire.setCoroutine(true);
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("__coro_state_7", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "__coro_state_7",
                 "Worker",
                 "fire",
                 List.of()
         ));
-        entry(caller).appendInstruction(new DestructInsn("__coro_state_7", LifecycleProvenance.INTERNAL));
+        entry(caller).appendInstruction(DestructInsn.lir("__coro_state_7", LifecycleProvenance.INTERNAL));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, workerClass));
@@ -181,12 +182,12 @@ class CallStaticMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setStatic(true);
         fire.setCoroutine(true);
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "fire", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "fire", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -203,13 +204,13 @@ class CallStaticMethodInsnGenTest {
         var fire = newFunction("fire");
         fire.setStatic(true);
         fire.setCoroutine(true);
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("state", GdVariantType.VARIANT);
-        entry(caller).appendInstruction(new CallStaticMethodInsn("state", "Worker", "fire", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir("state", "Worker", "fire", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -227,13 +228,13 @@ class CallStaticMethodInsnGenTest {
         fire.setStatic(true);
         fire.setCoroutine(true);
         fire.setVararg(true);
-        entry(fire).appendInstruction(new ReturnInsn(null));
+        entry(fire).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(fire);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallStaticMethodInsn("state", "Worker", "fire", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir("state", "Worker", "fire", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -250,7 +251,7 @@ class CallStaticMethodInsnGenTest {
         var baseCoro = newFunction("base_coro");
         baseCoro.setStatic(true);
         baseCoro.setCoroutine(true);
-        entry(baseCoro).appendInstruction(new ReturnInsn(null));
+        entry(baseCoro).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(baseCoro);
 
         var childClass = newClass("ChildWorker", "BaseWorker");
@@ -258,7 +259,7 @@ class CallStaticMethodInsnGenTest {
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "state",
                 "ChildWorker",
                 "base_coro",
@@ -279,11 +280,11 @@ class CallStaticMethodInsnGenTest {
         var caller = newFunction("run");
         caller.createAndAddVariable("text", GdStringType.STRING);
         caller.createAndAddVariable("result", GdVariantType.VARIANT);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "result",
                 "JSON",
                 "parse_string",
-                List.of(new LirInstruction.VariableOperand("text"))
+                List.of(new LirSlot("text"))
         ));
         hostClass.addFunction(caller);
 
@@ -291,6 +292,24 @@ class CallStaticMethodInsnGenTest {
         // Engine helper names lowercase the owner (`gdcc_engine_call_<static_><owner>_...`).
         assertTrue(body.contains("gdcc_engine_call_static_json_parse_string"), body);
         assertTrue(body.contains("$result = gdcc_engine_call_static_json_parse_string"), body);
+    }
+
+    @Test
+    @DisplayName("CALL_STATIC_METHOD should reject a non-variable argument in the C generator")
+    void callStaticMethodShouldRejectNonVariableOperand() {
+        var host = newClass("Host");
+        var caller = newFunction("bad_json");
+        caller.createAndAddVariable("result", GdVariantType.VARIANT);
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
+                "result", "JSON", "parse_string",
+                List.of(new AttributeOperand.StringValue<>("not_a_var"))
+        ));
+        host.addFunction(caller);
+
+        var ex = assertThrows(InvalidInsnException.class,
+                () -> generateBody(host, caller, newApi(List.of(), List.of(jsonClassWithParseString())), List.of(host)));
+        assertTrue(ex.getMessage().contains(
+                "Argument #1 of method 'parse_string' must be a variable operand"), ex.getMessage());
     }
 
     @Test
@@ -303,15 +322,15 @@ class CallStaticMethodInsnGenTest {
         caller.createAndAddVariable("v", GdFloatType.FLOAT);
         caller.createAndAddVariable("alpha", GdFloatType.FLOAT);
         caller.createAndAddVariable("result", GdColorType.COLOR);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 "result",
                 "Color",
                 "from_hsv",
                 List.of(
-                        new LirInstruction.VariableOperand("h"),
-                        new LirInstruction.VariableOperand("s"),
-                        new LirInstruction.VariableOperand("v"),
-                        new LirInstruction.VariableOperand("alpha")
+                        new LirSlot("h"),
+                        new LirSlot("s"),
+                        new LirSlot("v"),
+                        new LirSlot("alpha")
                 )
         ));
         hostClass.addFunction(caller);
@@ -333,12 +352,12 @@ class CallStaticMethodInsnGenTest {
         var ping = newFunction("ping");
         ping.setStatic(true);
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "default_count_static", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "ping", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "ping", List.of()));
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, workerClass));
@@ -367,17 +386,17 @@ class CallStaticMethodInsnGenTest {
         ping.addParameter(new LirParameterDef("a", GdIntType.INT, null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_s_ping$count", ping));
         ping.addParameter(new LirParameterDef("label", GdStringType.STRING, "_default_s_ping$label", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
         caller.createAndAddVariable("a", GdIntType.INT);
-        entry(caller).appendInstruction(new CallStaticMethodInsn(
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(
                 null,
                 "Worker",
                 "ping",
-                List.of(new LirInstruction.VariableOperand("a"))
+                List.of(new LirSlot("a"))
         ));
         hostClass.addFunction(caller);
 
@@ -405,12 +424,12 @@ class CallStaticMethodInsnGenTest {
         var ping = newFunction("ping");
         ping.setStatic(true);
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "default_count", ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "ping", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "ping", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -426,7 +445,7 @@ class CallStaticMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "missing", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "missing", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -441,7 +460,7 @@ class CallStaticMethodInsnGenTest {
     void unknownOwnerTypeShouldFailFast() {
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Missing", "build", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Missing", "build", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(
@@ -457,12 +476,12 @@ class CallStaticMethodInsnGenTest {
         var workerClass = newClass("Worker");
         var ping = newFunction("ping");
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var hostClass = newClass("Host");
         var caller = newFunction("run");
-        entry(caller).appendInstruction(new CallStaticMethodInsn(null, "Worker", "ping", List.of()));
+        entry(caller).appendInstruction(CallStaticMethodInsn.lir(null, "Worker", "ping", List.of()));
         hostClass.addFunction(caller);
 
         var ex = assertThrows(

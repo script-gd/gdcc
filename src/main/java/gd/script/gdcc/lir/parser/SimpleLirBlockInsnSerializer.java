@@ -1,36 +1,49 @@
 package gd.script.gdcc.lir.parser;
 
+
 import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.exception.LirInsnSerializationException;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.LirInstruction.*;
-import gd.script.gdcc.lir.insn.LifecycleInstruction;
+import gd.script.gdcc.insn.AttributeOperand.BooleanValue;
+import gd.script.gdcc.insn.AttributeOperand.FloatValue;
+import gd.script.gdcc.insn.AttributeOperand.IntValue;
+import gd.script.gdcc.insn.AttributeOperand.OperatorValue;
+import gd.script.gdcc.insn.AttributeOperand.StringValue;
+import gd.script.gdcc.insn.LifecycleInstruction;
+import gd.script.gdcc.insn.LirEdge;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.VarargOperand;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.util.StringUtil;
-import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.io.Writer;
 import java.util.List;
 
+import org.jetbrains.annotations.NotNull;
+
 /// Simple text-based serializer for LIR basic-block instruction lists.
 public final class SimpleLirBlockInsnSerializer implements LirBlockInsnSerializer {
     @Override
-    public void serialize(@NotNull List<LirInstruction> insnList, @NotNull Writer writer) throws IOException {
+    public void serialize(@NotNull List<LirInstruction<Lir>> insnList, @NotNull Writer writer) throws IOException {
         for (int i = 0; i < insnList.size(); i++) {
             var insn = insnList.get(i);
             try {
                 var sb = new StringBuilder();
 
                 // optional result
-                if (insn.resultId() != null) {
-                    sb.append('$').append(insn.resultId()).append(" = ");
+                var resultId = LirInstructionOps.resultId(insn);
+                if (resultId != null) {
+                    sb.append('$').append(resultId).append(" = ");
                 }
 
                 // opcode (textual form from enum)
                 sb.append(insn.opcode().opcode());
 
                 // operands
-                for (var op : insn.operands()) {
+                for (var op : LirInstructionOps.operands(insn)) {
                     sb.append(' ');
                     appendOperand(sb, op);
                 }
@@ -47,32 +60,31 @@ public final class SimpleLirBlockInsnSerializer implements LirBlockInsnSerialize
         }
     }
 
-    private static void appendOperand(StringBuilder sb, Operand op) {
+    private static void appendOperand(StringBuilder sb, Operand<Lir> op) {
         switch (op) {
-            case VariableOperand v -> sb.append('$').append(v.id());
-            case BasicBlockOperand b -> sb.append(b.bbId());
-            case StringOperand s -> sb.append('"').append(StringUtil.escapeLirStringLiteral(s.value())).append('"');
-            case IntOperand it -> sb.append(it.value());
+            case LirSlot(var id) -> sb.append('$').append(id);
+            case LirEdge(var label) -> sb.append(label);
+            case StringValue(var value) -> sb.append('"').append(StringUtil.escapeLirStringLiteral(value)).append('"');
+            case IntValue(var value) -> sb.append(value);
             // Canonical float output is Java `Double.toString`: `NaN`, `Infinity`,
             // `-Infinity`, `-0.0`, and float-shaped integers like `1.0` — the parser
             // round-trips all of these as FLOAT tokens.
-            case FloatOperand ft -> sb.append(Double.toString(ft.value()));
-            case BooleanOperand bo -> sb.append(bo.value());
-            case GdOperatorOperand opn -> sb.append('"').append(opn.operator().name()).append('"');
-            case VarargOperand va -> {
+            case FloatValue(var value) -> sb.append(value);
+            case BooleanValue(var value) -> sb.append(value);
+            case OperatorValue(var operator) -> sb.append('"').append(operator.name()).append('"');
+            case VarargOperand(var values) -> {
                 var first = true;
-                for (var inner : va.values()) {
+                for (var inner : values) {
                     if (!first) sb.append(' ');
                     appendOperand(sb, inner);
                     first = false;
                 }
             }
-            default -> throw new IllegalArgumentException("Unsupported operand kind: " + op.getClass());
         }
     }
 
-    private static void appendLifecycleProvenance(@NotNull StringBuilder sb, @NotNull LirInstruction insn) {
-        if (!(insn instanceof LifecycleInstruction lifecycleInstruction)) {
+    private static void appendLifecycleProvenance(@NotNull StringBuilder sb, @NotNull LirInstruction<Lir> insn) {
+        if (!(insn instanceof LifecycleInstruction<Lir> lifecycleInstruction)) {
             return;
         }
         var provenance = lifecycleInstruction.getProvenance();

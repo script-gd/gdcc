@@ -8,12 +8,14 @@ import gd.script.gdcc.frontend.lowering.FrontendLoweringPassManager;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdVoidType;
@@ -139,13 +141,12 @@ public class FrontendArrayVoidReturnCallRegressionTest {
         var functionName = function.getName();
         var constructBuiltins = allInstructions(function).stream()
                 .filter(ConstructBuiltinInsn.class::isInstance)
-                .map(ConstructBuiltinInsn.class::cast)
                 .toList();
 
         assertEquals(1, constructBuiltins.size(), () -> "Expected exactly one construct_builtin in " + functionName);
 
         var constructBuiltin = constructBuiltins.getFirst();
-        var resultId = constructBuiltin.resultId();
+        var resultId = LirInstructionOps.resultId(constructBuiltin);
         assertNotNull(resultId, () -> "construct_builtin result id is missing in " + functionName);
         var resultVar = function.getVariableById(resultId);
         assertNotNull(resultVar, () -> "construct_builtin result variable is missing in " + functionName);
@@ -159,19 +160,19 @@ public class FrontendArrayVoidReturnCallRegressionTest {
     private static void assertPushBackCallsDiscardResultSlots(@NotNull LirFunctionDef function) {
         var pushBackCalls = allInstructions(function).stream()
                 .filter(CallMethodInsn.class::isInstance)
-                .map(CallMethodInsn.class::cast)
+                .map(insn -> (CallMethodInsn<Phase.Lir>) insn)
                 .filter(insn -> insn.methodName().equals("push_back"))
                 .toList();
 
         assertEquals(1, pushBackCalls.size());
         for (var callInsn : pushBackCalls) {
-            assertNull(callInsn.resultId(), () -> "push_back should discard its void result in " + function.getName());
+            assertNull(LirInstructionOps.resultId(callInsn), () -> "push_back should discard its void result in " + function.getName());
         }
     }
 
     private static void assertNoEmittedVoidResultSlots(@NotNull LirFunctionDef function) {
         var voidResultIds = allInstructions(function).stream()
-                .map(LirInstruction::resultId)
+                .map(LirInstructionOps::resultId)
                 .filter(java.util.Objects::nonNull)
                 .filter(resultId -> {
                     var variable = function.getVariableById(resultId);
@@ -254,8 +255,8 @@ public class FrontendArrayVoidReturnCallRegressionTest {
                 .orElseThrow(() -> new AssertionError("Missing function compute in " + lirClass.getName()));
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Phase.Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Phase.Lir>>();
         for (var basicBlock : function) {
             instructions.addAll(basicBlock.getInstructions());
         }

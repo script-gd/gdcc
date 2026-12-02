@@ -7,16 +7,19 @@ import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.exception.InvalidControlFlowGraphException;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.NopInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.NopInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -24,6 +27,8 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -43,11 +48,11 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.setReturnType(GdVoidType.VOID);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new ReturnInsn(null));
+        finallyBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(finallyBlock);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -69,11 +74,11 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         func.addBasicBlock(entry);
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new ReturnInsn("_return_val"));
+        finallyBlock.appendInstruction(ReturnInsn.lir("_return_val"));
         func.addBasicBlock(finallyBlock);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -94,11 +99,11 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.setReturnType(GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new GotoInsn("__finally__"));
+        entry.appendInstruction(GotoInsn.lir("__finally__"));
         func.addBasicBlock(entry);
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new ReturnInsn("_return_val"));
+        finallyBlock.appendInstruction(ReturnInsn.lir("_return_val"));
         func.addBasicBlock(finallyBlock);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -119,11 +124,11 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new GotoInsn("__finally__"));
+        entry.appendInstruction(GotoInsn.lir("__finally__"));
         func.addBasicBlock(entry);
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new ReturnInsn("result"));
+        finallyBlock.appendInstruction(ReturnInsn.lir("result"));
         func.addBasicBlock(finallyBlock);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -143,12 +148,12 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("obj", new GdObjectType("RefCounted"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("obj"));
+        entry.appendInstruction(ReturnInsn.lir("obj"));
         func.addBasicBlock(entry);
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new DestructInsn("obj", LifecycleProvenance.AUTO_GENERATED));
-        finallyBlock.appendInstruction(new ReturnInsn("_return_val"));
+        finallyBlock.appendInstruction(DestructInsn.lir("obj", LifecycleProvenance.AUTO_GENERATED));
+        finallyBlock.appendInstruction(ReturnInsn.lir("_return_val"));
         func.addBasicBlock(finallyBlock);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -177,7 +182,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("v", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("v"));
+        entry.appendInstruction(ReturnInsn.lir("v"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -199,7 +204,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddRefVariable("refStr", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("i"));
+        entry.appendInstruction(ReturnInsn.lir("i"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -214,11 +219,12 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertEquals(2, instructions.size());
 
         var destructInsn = assertInstanceOf(DestructInsn.class, instructions.getFirst());
-        assertEquals("str", destructInsn.variableId());
+        assertEquals("str", LirSlot.useId(destructInsn.variable()));
         assertEquals(LifecycleProvenance.AUTO_GENERATED, destructInsn.getProvenance());
 
-        var returnInsn = assertInstanceOf(ReturnInsn.class, instructions.getLast());
-        assertEquals("_return_val", returnInsn.returnValueId());
+        var terminator = instructions.getLast();
+        assertInstanceOf(ReturnInsn.class, terminator);
+        assertEquals("_return_val", LirSlot.useId(((ReturnInsn<Phase.Lir>) terminator).returnValue()));
     }
 
     @Test
@@ -234,7 +240,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("plain", new GdObjectType("PlainWorker"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -248,7 +254,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         var destructIds = finallyBlock.getInstructions().stream()
                 .filter(DestructInsn.class::isInstance)
                 .map(DestructInsn.class::cast)
-                .map(DestructInsn::variableId)
+                .map(insn -> LirSlot.useId(insn.variable()))
                 .toList();
         assertTrue(destructIds.contains("label"), "Destroyable value-semantic locals should still be auto-destructed.");
         assertTrue(destructIds.contains("counted"), "RefCounted object locals should still be auto-released.");
@@ -269,7 +275,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("managedLocal", managedType);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("param"));
+        entry.appendInstruction(ReturnInsn.lir("param"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -283,11 +289,13 @@ public class CPhaseAControlFlowAndFinallyTest {
         var destructIds = finallyBlock.getInstructions().stream()
                 .filter(DestructInsn.class::isInstance)
                 .map(DestructInsn.class::cast)
-                .map(DestructInsn::variableId)
+                .map(insn -> LirSlot.useId(insn.variable()))
                 .toList();
         assertTrue(destructIds.contains("managedLocal"), "RefCounted object locals should stay in managed auto-cleanup set.");
         assertFalse(destructIds.contains("_return_val"), "The hidden return-publish slot must never be auto-cleaned as a local variable.");
-        assertEquals("_return_val", assertInstanceOf(ReturnInsn.class, finallyBlock.getInstructions().getLast()).returnValueId());
+        var terminator = finallyBlock.getInstructions().getLast();
+        assertInstanceOf(ReturnInsn.class, terminator);
+        assertEquals("_return_val", LirSlot.useId(((ReturnInsn<Phase.Lir>) terminator).returnValue()));
 
         var body = codegen.generateFuncBody(clazz, func);
         assertTrue(body.contains(
@@ -306,11 +314,11 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("str", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
 
         var existingFinally = new LirBasicBlock("__finally__");
-        existingFinally.appendInstruction(new NopInsn());
+        existingFinally.appendInstruction(NopInsn.lir());
         func.addBasicBlock(existingFinally);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -326,11 +334,12 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertInstanceOf(NopInsn.class, finallyBlock.getInstructions().getFirst());
 
         var destructInsn = assertInstanceOf(DestructInsn.class, finallyBlock.getInstruction(1));
-        assertEquals("str", destructInsn.variableId());
+        assertEquals("str", LirSlot.useId(destructInsn.variable()));
         assertEquals(LifecycleProvenance.AUTO_GENERATED, destructInsn.getProvenance());
 
-        var returnInsn = assertInstanceOf(ReturnInsn.class, finallyBlock.getInstructions().getLast());
-        assertNull(returnInsn.returnValueId());
+        var terminator = finallyBlock.getInstructions().getLast();
+        assertInstanceOf(ReturnInsn.class, terminator);
+        assertNull(LirSlot.useId(((ReturnInsn<Phase.Lir>) terminator).returnValue()));
     }
 
     @Test
@@ -343,7 +352,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddRefVariable("refStr", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -356,12 +365,10 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertNotNull(prepareBlock);
         var hasPlainStrInit = prepareBlock.getInstructions().stream()
                 .filter(LiteralStringInsn.class::isInstance)
-                .map(LiteralStringInsn.class::cast)
-                .anyMatch(insn -> "plainStr".equals(insn.resultId()));
+                .anyMatch(insn -> "plainStr".equals(LirInstructionOps.resultId(insn)));
         var hasRefStrInit = prepareBlock.getInstructions().stream()
                 .filter(LiteralStringInsn.class::isInstance)
-                .map(LiteralStringInsn.class::cast)
-                .anyMatch(insn -> "refStr".equals(insn.resultId()));
+                .anyMatch(insn -> "refStr".equals(LirInstructionOps.resultId(insn)));
         assertTrue(hasPlainStrInit);
         assertFalse(hasRefStrInit);
     }
@@ -376,7 +383,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("voidTmp", GdVoidType.VOID);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -389,33 +396,34 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertNotNull(prepareBlock);
         var hasPlainStrInit = prepareBlock.getInstructions().stream()
                 .filter(LiteralStringInsn.class::isInstance)
-                .map(LiteralStringInsn.class::cast)
-                .anyMatch(insn -> "plainStr".equals(insn.resultId()));
+                .anyMatch(insn -> "plainStr".equals(LirInstructionOps.resultId(insn)));
         var hasVoidInit = prepareBlock.getInstructions().stream()
-                .anyMatch(insn -> "voidTmp".equals(insn.resultId()));
+                .anyMatch(insn -> "voidTmp".equals(LirInstructionOps.resultId(insn)));
         assertTrue(hasPlainStrInit);
         assertFalse(hasVoidInit);
         assertEquals(2, prepareBlock.getInstructionCount());
         assertInstanceOf(GotoInsn.class, prepareBlock.getInstructions().getLast());
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"entry", "__prepare__"})
     @DisplayName("existing duplicated __prepare__ instructions should not be appended again and must warn")
-    void duplicatePrepareInstructionsShouldWarnAndNotAppend() {
+    void duplicatePrepareInstructionsShouldWarnAndNotAppend(String entryBlockId) {
         var clazz = new LirClassDef("TestClass", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
         var func = new LirFunctionDef("void_func");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("plainStr", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
 
         var existingPrepare = new LirBasicBlock("__prepare__");
-        existingPrepare.appendInstruction(new LiteralStringInsn("plainStr", ""));
-        existingPrepare.appendInstruction(new GotoInsn("entry"));
+        existingPrepare.appendInstruction(LiteralStringInsn.lir("plainStr", ""));
+        var gotoEntry = GotoInsn.lir("entry");
+        existingPrepare.setTerminator(gotoEntry);
         func.addBasicBlock(existingPrepare);
-        func.setEntryBlockId("entry");
+        func.setEntryBlockId(entryBlockId);
         clazz.addFunction(func);
 
         var module = new LirModule("test_module", List.of(clazz));
@@ -432,9 +440,37 @@ public class CPhaseAControlFlowAndFinallyTest {
         }
 
         var prepareBlock = func.getBasicBlock("__prepare__");
-        assertNotNull(prepareBlock);
-        assertEquals(2, prepareBlock.getInstructionCount());
+        assertSame(existingPrepare, prepareBlock);
+        assertEquals(2, existingPrepare.getInstructionCount());
+        assertSame(gotoEntry, existingPrepare.getTerminator());
         assertTrue(outputBuffer.toString(StandardCharsets.UTF_8).contains("already contains instruction"));
+    }
+
+    @ParameterizedTest(name = "wrapNullLabel={0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("existing __prepare__ goto without a target should fail CFG validation without replacement")
+    void prepareGotoWithoutTargetShouldFailCfgValidation(boolean wrapNullLabel) {
+        var clazz = new LirClassDef("TestClass", "RefCounted");
+        var func = new LirFunctionDef("void_func");
+        func.setReturnType(GdVoidType.VOID);
+
+        var gotoWithoutTarget = wrapNullLabel ? GotoInsn.lir(null) : new GotoInsn<Phase.Lir>(null);
+        var prepare = new LirBasicBlock("__prepare__");
+        prepare.setTerminator(gotoWithoutTarget);
+        func.addBasicBlock(prepare);
+
+        var entry = new LirBasicBlock("entry");
+        entry.setTerminator(ReturnInsn.lir(null));
+        func.addBasicBlock(entry);
+        func.setEntryBlockId("__prepare__");
+        clazz.addFunction(func);
+
+        var codegen = newCodegen(new LirModule("test_module", List.of(clazz)), List.of(clazz));
+        var ex = assertThrows(InvalidControlFlowGraphException.class, codegen::generate);
+
+        assertEquals("Basic block '__prepare__': goto successor has no target label", ex.getMessage());
+        assertSame(prepare, func.getBasicBlock("__prepare__"));
+        assertSame(gotoWithoutTarget, prepare.getTerminator());
     }
 
     @Test
@@ -446,12 +482,12 @@ public class CPhaseAControlFlowAndFinallyTest {
         func.createAndAddVariable("str", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
 
         var existingFinally = new LirBasicBlock("__finally__");
-        existingFinally.appendInstruction(new DestructInsn("str"));
-        existingFinally.appendInstruction(new ReturnInsn(null));
+        existingFinally.appendInstruction(DestructInsn.lir("str"));
+        existingFinally.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(existingFinally);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -473,8 +509,9 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertNotNull(finallyBlock);
         assertEquals(2, finallyBlock.getInstructionCount());
         assertInstanceOf(DestructInsn.class, finallyBlock.getInstructions().getFirst());
-        var returnInsn = assertInstanceOf(ReturnInsn.class, finallyBlock.getInstructions().getLast());
-        assertNull(returnInsn.returnValueId());
+        var terminator = finallyBlock.getInstructions().getLast();
+        assertInstanceOf(ReturnInsn.class, terminator);
+        assertNull(LirSlot.useId(((ReturnInsn<Phase.Lir>) terminator).returnValue()));
         assertTrue(outputBuffer.toString(StandardCharsets.UTF_8).contains("already contains instruction"));
     }
 

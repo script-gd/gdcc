@@ -3,8 +3,9 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.resolver.ScopeTypeTextSupport;
 import gd.script.gdcc.type.GdArrayType;
@@ -21,6 +22,9 @@ import org.jetbrains.annotations.NotNull;
 import java.util.EnumSet;
 import java.util.Objects;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// Backend codegen for the unified `is_instance_of` LIR surface (GDScript `is` / `is not`).
 ///
 /// Contract:
@@ -31,7 +35,7 @@ import java.util.Objects;
 /// - unused result (`resultId == null`) is a no-op after type_name validation
 /// - null / freed objects are false for non-Variant targets (never reuse unpack null→true)
 /// - parameterized containers compare typed metadata via dedicated helpers, not bare ARRAY enum
-public final class IsInstanceOfInsnGen implements CInsnGen<IsInstanceOfInsn> {
+public final class IsInstanceOfInsnGen implements CInsnGen<IsInstanceOfInsn<Lir>> {
     private final OperatorResolver resolver = new OperatorResolver();
 
     @Override
@@ -48,12 +52,12 @@ public final class IsInstanceOfInsnGen implements CInsnGen<IsInstanceOfInsn> {
         }
 
         // Pure predicate with no side effects: unused result is a validated no-op.
-        if (insn.resultId() == null) {
+        if (defId(insn.result()) == null) {
             return;
         }
 
-        var valueVariable = requireVariable(bodyBuilder, insn.valueId(), "value");
-        var resultVariable = requireVariable(bodyBuilder, insn.resultId(), "result");
+        var valueVariable = requireVariable(bodyBuilder, useId(insn.value()), "value");
+        var resultVariable = requireVariable(bodyBuilder, defId(insn.result()), "result");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, valueVariable, "is_instance_of value");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, resultVariable, "is_instance_of result");
         if (!(resultVariable.type() instanceof GdBoolType)) {

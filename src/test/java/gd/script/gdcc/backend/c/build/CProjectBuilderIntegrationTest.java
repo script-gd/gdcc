@@ -5,20 +5,21 @@ import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.lir.*;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StoreStaticInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.*;
 import org.junit.jupiter.api.Assumptions;
@@ -36,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CProjectBuilderIntegrationTest {
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigUnavailable() {
+        return ZigUtil.findZig() == null;
     }
 
     /// Static var C backend smoke: a module with static properties (plain, initialized, and
@@ -45,8 +46,8 @@ public class CProjectBuilderIntegrationTest {
     /// accepts. Godot runtime validation of the two-phase init semantics lives in the
     /// `member/static_var_*` test-suite cases.
     @Test
-    public void compileStaticVarModuleWithRealZig() throws IOException, InterruptedException {
-        if (!hasZig()) {
+    public void compileStaticVarModuleWithRealZig() throws IOException {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -75,8 +76,8 @@ public class CProjectBuilderIntegrationTest {
             initFunc.setReturnType(GdIntType.INT);
             var tmpVar = initFunc.createAndAddTmpVariable(GdIntType.INT);
             var entry = new LirBasicBlock("entry");
-            entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), 41));
-            entry.appendInstruction(new ReturnInsn(tmpVar.id()));
+            entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), 41));
+            entry.appendInstruction(ReturnInsn.lir(tmpVar.id()));
             initFunc.addBasicBlock(entry);
             workerClass.addFunction(initFunc);
         }
@@ -90,13 +91,13 @@ public class CProjectBuilderIntegrationTest {
             Objects.requireNonNull(v0);
             Objects.requireNonNull(v1);
             var entry = new LirBasicBlock("entry");
-            entry.appendInstruction(new LoadStaticInsn(v0.id(), "GDStaticWorker", "count"));
-            entry.appendInstruction(new LiteralIntInsn(v1.id(), 1));
+            entry.appendInstruction(LoadStaticInsn.lir(v0.id(), "GDStaticWorker", "count"));
+            entry.appendInstruction(LiteralIntInsn.lir(v1.id(), 1));
             var v2 = bumpFunc.createAndAddVariable("2", GdIntType.INT);
             Objects.requireNonNull(v2);
-            entry.appendInstruction(new BinaryOpInsn(v2.id(), GodotOperator.ADD, v0.id(), v1.id()));
-            entry.appendInstruction(new StoreStaticInsn("GDStaticWorker", "count", v2.id()));
-            entry.appendInstruction(new ReturnInsn(v2.id()));
+            entry.appendInstruction(BinaryOpInsn.lir(v2.id(), GodotOperator.ADD, v0.id(), v1.id()));
+            entry.appendInstruction(StoreStaticInsn.lir("GDStaticWorker", "count", v2.id()));
+            entry.appendInstruction(ReturnInsn.lir(v2.id()));
             bumpFunc.addBasicBlock(entry);
             workerClass.addFunction(bumpFunc);
         }
@@ -112,8 +113,8 @@ public class CProjectBuilderIntegrationTest {
 
     /// Real C compilation of derived-first onready chains with a pass-through middle class.
     @Test
-    public void compileDerivedFirstOnreadyChainModuleWithRealZig() throws IOException, InterruptedException {
-        if (!hasZig()) {
+    public void compileDerivedFirstOnreadyChainModuleWithRealZig() throws IOException {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -149,8 +150,8 @@ public class CProjectBuilderIntegrationTest {
     /// vtable-introducing chain with pass-through/override classes, and slotless
     /// classes — the generated lookup tables and helpers must build under real zig.
     @Test
-    public void compileOnreadyLookupModuleWithRealZig() throws IOException, InterruptedException {
-        if (!hasZig()) {
+    public void compileOnreadyLookupModuleWithRealZig() throws IOException {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -209,8 +210,8 @@ public class CProjectBuilderIntegrationTest {
     /// the constants are enum members (member names are a per-struct namespace), not
     /// textual macros — a `#define` here would rewrite the member declarations.
     @Test
-    public void compilePlainModuleWithOnreadyFlagNamedProperties() throws IOException, InterruptedException {
-        if (!hasZig()) {
+    public void compilePlainModuleWithOnreadyFlagNamedProperties() throws IOException {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -251,7 +252,7 @@ public class CProjectBuilderIntegrationTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType(ownerClassName), null, func));
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn(null));
+        entry.setTerminator(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         return func;
     }
@@ -264,8 +265,8 @@ public class CProjectBuilderIntegrationTest {
         initFunc.addParameter(new LirParameterDef("self", new GdObjectType(owner.getName()), null, initFunc));
         var tmpVar = initFunc.createAndAddTmpVariable(GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), value));
-        entry.appendInstruction(new ReturnInsn(tmpVar.id()));
+        entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), value));
+        entry.appendInstruction(ReturnInsn.lir(tmpVar.id()));
         initFunc.addBasicBlock(entry);
         owner.addFunction(initFunc);
         owner.addProperty(new LirPropertyDef(
@@ -274,7 +275,7 @@ public class CProjectBuilderIntegrationTest {
 
     @Test
     public void compileWithRealZigAndRunInGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -310,9 +311,9 @@ public class CProjectBuilderIntegrationTest {
             Objects.requireNonNull(v0);
             Objects.requireNonNull(v1);
             var bb1 = new LirBasicBlock("bb1");
-            bb1.appendInstruction(new LiteralStringInsn(v0.id(), "Camera ready."));
-            bb1.appendInstruction(new PackVariantInsn(v1.id(), v0.id()));
-            bb1.appendInstruction(new CallGlobalInsn("print", List.of(new LirInstruction.VariableOperand(v1.id()))));
+            bb1.appendInstruction(LiteralStringInsn.lir(v0.id(), "Camera ready."));
+            bb1.appendInstruction(PackVariantInsn.lir(v1.id(), v0.id()));
+            bb1.appendInstruction(CallGlobalInsn.lir("print", List.of(new LirSlot(v1.id()))));
             readyFunc.addBasicBlock(bb1);
             rotatingCameraClass.addFunction(readyFunc);
         }
@@ -327,18 +328,18 @@ public class CProjectBuilderIntegrationTest {
             Objects.requireNonNull(v1);
 
             var bb1 = new LirBasicBlock("bb1");
-            bb1.appendInstruction(new GoIfInsn("to_radians", "bb2", "bb3"));
+            bb1.appendInstruction(GoIfInsn.lir("to_radians", "bb2", "bb3"));
             getPitchFunc.addBasicBlock(bb1);
 
             var bb2 = new LirBasicBlock("bb2");
-            bb2.appendInstruction(new LoadPropertyInsn(v0.id(), "pitch_degree", "self"));
-            bb2.appendInstruction(new CallGlobalInsn(v1.id(), "deg_to_rad", List.of(new LirInstruction.VariableOperand(v0.id()))));
-            bb2.appendInstruction(new ReturnInsn(v1.id()));
+            bb2.appendInstruction(LoadPropertyInsn.lir(v0.id(), "pitch_degree", "self"));
+            bb2.appendInstruction(CallGlobalInsn.lir(v1.id(), "deg_to_rad", List.of(new LirSlot(v0.id()))));
+            bb2.appendInstruction(ReturnInsn.lir(v1.id()));
             getPitchFunc.addBasicBlock(bb2);
 
             var bb3 = new LirBasicBlock("bb3");
-            bb3.appendInstruction(new LoadPropertyInsn(v0.id(), "pitch_degree", "self"));
-            bb3.appendInstruction(new ReturnInsn(v0.id()));
+            bb3.appendInstruction(LoadPropertyInsn.lir(v0.id(), "pitch_degree", "self"));
+            bb3.appendInstruction(ReturnInsn.lir(v0.id()));
             getPitchFunc.addBasicBlock(bb3);
 
             rotatingCameraClass.addFunction(getPitchFunc);
@@ -411,7 +412,7 @@ public class CProjectBuilderIntegrationTest {
 
     @Test
     public void rangeIteratorZeroStepShouldTerminateInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -436,21 +437,21 @@ public class CProjectBuilderIntegrationTest {
         checkFunction.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
         checkFunction.createAndAddVariable("result", GdBoolType.BOOL);
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new CallIntrinsicInsn(
+        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "iter",
                 "gdcc.for_range_iter.init",
                 List.of(
-                        new LirInstruction.VariableOperand("start"),
-                        new LirInstruction.VariableOperand("end"),
-                        new LirInstruction.VariableOperand("step")
+                        new LirSlot("start"),
+                        new LirSlot("end"),
+                        new LirSlot("step")
                 )
         ));
-        entryBlock.appendInstruction(new CallIntrinsicInsn(
+        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "result",
                 "gdcc.for_range_iter.should_continue",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
-        entryBlock.appendInstruction(new ReturnInsn("result"));
+        entryBlock.appendInstruction(ReturnInsn.lir("result"));
         checkFunction.addBasicBlock(entryBlock);
         probeClass.addFunction(checkFunction);
 
@@ -495,7 +496,7 @@ public class CProjectBuilderIntegrationTest {
 
     @Test
     public void rangeIteratorBoundaryDirectionShouldProduceZeroIterationsInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -520,21 +521,21 @@ public class CProjectBuilderIntegrationTest {
         checkFunction.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
         checkFunction.createAndAddVariable("result", GdBoolType.BOOL);
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new CallIntrinsicInsn(
+        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "iter",
                 "gdcc.for_range_iter.init",
                 List.of(
-                        new LirInstruction.VariableOperand("start"),
-                        new LirInstruction.VariableOperand("end"),
-                        new LirInstruction.VariableOperand("step")
+                        new LirSlot("start"),
+                        new LirSlot("end"),
+                        new LirSlot("step")
                 )
         ));
-        entryBlock.appendInstruction(new CallIntrinsicInsn(
+        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "result",
                 "gdcc.for_range_iter.should_continue",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
-        entryBlock.appendInstruction(new ReturnInsn("result"));
+        entryBlock.appendInstruction(ReturnInsn.lir("result"));
         checkFunction.addBasicBlock(entryBlock);
         probeClass.addFunction(checkFunction);
 
@@ -589,7 +590,7 @@ public class CProjectBuilderIntegrationTest {
 
     @Test
     public void rangeIteratorFullLoopShouldAccumulatePerIterationValuesInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -619,43 +620,43 @@ public class CProjectBuilderIntegrationTest {
         sumFunction.createAndAddVariable("value", GdIntType.INT);
 
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new CallIntrinsicInsn(
+        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "iter",
                 "gdcc.for_range_iter.init",
                 List.of(
-                        new LirInstruction.VariableOperand("start"),
-                        new LirInstruction.VariableOperand("end"),
-                        new LirInstruction.VariableOperand("step")
+                        new LirSlot("start"),
+                        new LirSlot("end"),
+                        new LirSlot("step")
                 )
         ));
-        entryBlock.appendInstruction(new LiteralIntInsn("acc", 0));
-        entryBlock.appendInstruction(new GotoInsn("loop_cond"));
+        entryBlock.appendInstruction(LiteralIntInsn.lir("acc", 0));
+        entryBlock.appendInstruction(GotoInsn.lir("loop_cond"));
 
         var condBlock = new LirBasicBlock("loop_cond");
-        condBlock.appendInstruction(new CallIntrinsicInsn(
+        condBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "cond",
                 "gdcc.for_range_iter.should_continue",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
-        condBlock.appendInstruction(new GoIfInsn("cond", "loop_body", "loop_exit"));
+        condBlock.appendInstruction(GoIfInsn.lir("cond", "loop_body", "loop_exit"));
 
         var bodyBlock = new LirBasicBlock("loop_body");
-        bodyBlock.appendInstruction(new CallIntrinsicInsn(
+        bodyBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "value",
                 "gdcc.for_range_iter.get",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
-        bodyBlock.appendInstruction(new BinaryOpInsn("acc", GodotOperator.ADD, "acc", "value"));
-        bodyBlock.appendInstruction(new CallIntrinsicInsn(
+        bodyBlock.appendInstruction(BinaryOpInsn.lir("acc", GodotOperator.ADD, "acc", "value"));
+        bodyBlock.appendInstruction(CallIntrinsicInsn.lir(
                 "next_iter",
                 "gdcc.for_range_iter.next",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
-        bodyBlock.appendInstruction(new AssignInsn("iter", "next_iter"));
-        bodyBlock.appendInstruction(new GotoInsn("loop_cond"));
+        bodyBlock.appendInstruction(AssignInsn.lir("iter", "next_iter"));
+        bodyBlock.appendInstruction(GotoInsn.lir("loop_cond"));
 
         var exitBlock = new LirBasicBlock("loop_exit");
-        exitBlock.appendInstruction(new ReturnInsn("acc"));
+        exitBlock.appendInstruction(ReturnInsn.lir("acc"));
 
         sumFunction.addBasicBlock(entryBlock);
         sumFunction.addBasicBlock(condBlock);

@@ -3,8 +3,9 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.ObjectCastInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.ObjectCastInsn;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
@@ -16,6 +17,9 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// Backend codegen for LIR `object_cast` (GDScript `as` to an Object target).
 ///
 /// Contract (see `frontend_cast_expression_implementation.md` §5.2 / §5.3):
@@ -26,7 +30,7 @@ import java.util.EnumSet;
 /// - ownership-neutral helper; result slot write reuses unified object assignment
 /// - must not use `godot_object_cast_to`, `gdcc_check_variant_type_object`, or plain
 ///   `_fat_ptr_from_variant` as the class check
-public final class ObjectCastInsnGen implements CInsnGen<ObjectCastInsn> {
+public final class ObjectCastInsnGen implements CInsnGen<ObjectCastInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.OBJECT_CAST);
@@ -40,7 +44,7 @@ public final class ObjectCastInsnGen implements CInsnGen<ObjectCastInsn> {
             throw bodyBuilder.invalidInsn("object_cast class_name must not be empty");
         }
 
-        var valueVariable = requireVariable(bodyBuilder, insn.valueId(), "value");
+        var valueVariable = requireVariable(bodyBuilder, useId(insn.value()), "value");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, valueVariable, "object_cast value");
 
         var registry = bodyBuilder.classRegistry();
@@ -54,14 +58,14 @@ public final class ObjectCastInsnGen implements CInsnGen<ObjectCastInsn> {
             );
         }
 
-        if (insn.resultId() == null) {
+        if (defId(insn.result()) == null) {
             // Optional result: validate target/source only; no runtime cast.
             requireSupportedSource(bodyBuilder, valueVariable.type());
             validateDecision(bodyBuilder, valueVariable.type(), objectTarget);
             return;
         }
 
-        var resultVariable = requireVariable(bodyBuilder, insn.resultId(), "result");
+        var resultVariable = requireVariable(bodyBuilder, defId(insn.result()), "result");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, resultVariable, "object_cast result");
         if (!(resultVariable.type() instanceof GdObjectType resultObjectType)) {
             throw bodyBuilder.invalidInsn(

@@ -6,12 +6,12 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -45,7 +45,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("a", GdIntType.INT);
         func.createAndAddVariable("b", GdIntType.INT);
-        addEntryAssignAndReturn(func, new AssignInsn("a", "b"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("a", "b"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -63,7 +63,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("a", GdStringType.STRING);
         func.createAndAddVariable("b", GdStringType.STRING);
-        addEntryAssignAndReturn(func, new AssignInsn("a", "b"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("a", "b"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -84,7 +84,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", GdccForRangeIterType.FOR_RANGE_ITER);
         func.createAndAddVariable("src", GdccForRangeIterType.FOR_RANGE_ITER);
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -105,7 +105,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", GdccCoroStateType.CORO_STATE);
         func.createAndAddVariable("src", GdccCoroStateType.CORO_STATE);
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -122,7 +122,7 @@ public class CAssignInsnGenTest {
         var func = new LirFunctionDef("assign_self_string");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("a", GdStringType.STRING);
-        addEntryAssignAndReturn(func, new AssignInsn("a", "a"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("a", "a"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -142,7 +142,7 @@ public class CAssignInsnGenTest {
         var func = new LirFunctionDef("assign_self_variant");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("payload", GdVariantType.VARIANT);
-        addEntryAssignAndReturn(func, new AssignInsn("payload", "payload"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("payload", "payload"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -163,7 +163,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdObjectType("RefCounted"));
         func.createAndAddVariable("src", new GdObjectType("RefCounted"));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var refCountedClass = new ExtensionGdClass(
@@ -207,7 +207,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("a", GdIntType.INT);
         func.createAndAddVariable("b", GdStringType.STRING);
-        addEntryAssignAndReturn(func, new AssignInsn("a", "b"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("a", "b"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -225,7 +225,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddRefVariable("a", GdIntType.INT);
         func.createAndAddVariable("b", GdIntType.INT);
-        addEntryAssignAndReturn(func, new AssignInsn("a", "b"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("a", "b"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -245,7 +245,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdObjectType("Node"));
         func.createAndAddVariable("src", new GdObjectType("MyGdccNode"));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var nodeClass = new ExtensionGdClass(
@@ -271,7 +271,7 @@ public class CAssignInsnGenTest {
         func.createAndAddVariable("dst", new GdObjectType("UnknownType"));
         func.createAndAddVariable("src", new GdObjectType("UnknownType"));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new AssignInsn("dst", "src"));
+        entry.appendInstruction(AssignInsn.lir("dst", "src"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         var classDef = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
@@ -289,7 +289,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdArrayType(GdVariantType.VARIANT));
         func.createAndAddVariable("src", new GdArrayType(GdIntType.INT));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -309,7 +309,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdArrayType(new GdObjectType("Node")));
         func.createAndAddVariable("src", new GdArrayType(new GdObjectType("Node3D")));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var nodeClass = new ExtensionGdClass(
@@ -341,7 +341,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdArrayType(GdFloatType.FLOAT));
         func.createAndAddVariable("src", new GdArrayType(GdIntType.INT));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -359,7 +359,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT));
         func.createAndAddVariable("src", new GdDictionaryType(GdStringNameType.STRING_NAME, GdIntType.INT));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -379,7 +379,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdDictionaryType(GdStringNameType.STRING_NAME, new GdObjectType("Node")));
         func.createAndAddVariable("src", new GdDictionaryType(GdStringNameType.STRING_NAME, new GdObjectType("Node3D")));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var nodeClass = new ExtensionGdClass(
@@ -411,7 +411,7 @@ public class CAssignInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("dst", new GdDictionaryType(GdStringType.STRING, GdFloatType.FLOAT));
         func.createAndAddVariable("src", new GdDictionaryType(GdIntType.INT, GdIntType.INT));
-        addEntryAssignAndReturn(func, new AssignInsn("dst", "src"));
+        addEntryAssignAndReturn(func, AssignInsn.lir("dst", "src"));
         workerClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(workerClass));
@@ -424,7 +424,7 @@ public class CAssignInsnGenTest {
     private void addEntryAssignAndReturn(LirFunctionDef func, AssignInsn assignInsn) {
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(assignInsn);
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
     }

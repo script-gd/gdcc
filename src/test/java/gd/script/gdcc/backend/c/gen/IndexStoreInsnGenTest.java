@@ -6,14 +6,15 @@ import gd.script.gdcc.backend.c.gen.insn.IndexStoreInsnGen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -44,7 +45,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set with Variant self/key/value should avoid operand pack")
     void variantSetVariantKeyVariantValue() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -62,7 +63,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should pack non-Variant key operand")
     void variantSetNonVariantKeyPack() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -78,7 +79,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should pack ref int key operand")
     void variantSetRefIntKeyPack() {
         var body = generateBody(
-                new VariantSetInsn("self", "key_ref", "value"),
+                VariantSetInsn.lir("self", "key_ref", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key_ref", GdIntType.INT, true),
@@ -94,7 +95,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should pack non-Variant value operand")
     void variantSetNonVariantValuePack() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -112,7 +113,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("self", "key", "value"),
+                        VariantSetInsn.lir("self", "key", "value"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -129,7 +130,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should pack ref String value operand")
     void variantSetRefStringValuePack() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value_ref"),
+                VariantSetInsn.lir("self", "key", "value_ref"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -145,7 +146,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should allow Array self with pack and without writeback")
     void variantSetArraySelfPackSucceeds() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -162,7 +163,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should allow ref Array self without writeback")
     void variantSetRefArraySelfPackSucceedsWithoutWriteback() {
         var body = generateBody(
-                new VariantSetInsn("self_ref", "key", "value"),
+                VariantSetInsn.lir("self_ref", "key", "value"),
                 List.of(
                         new VariableSpec("self_ref", new GdArrayType(GdVariantType.VARIANT), true),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -178,7 +179,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should allow ref Dictionary self without writeback")
     void variantSetRefDictionarySelfPackSucceedsWithoutWriteback() {
         var body = generateBody(
-                new VariantSetInsn("self_ref", "key", "value"),
+                VariantSetInsn.lir("self_ref", "key", "value"),
                 List.of(
                         new VariableSpec("self_ref", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT), true),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -194,7 +195,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should emit writeback for value-semantic self")
     void variantSetValueSemanticSelfEmitsWriteback() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdFloatVectorType.VECTOR3, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -213,7 +214,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("self_ref", "key", "value"),
+                        VariantSetInsn.lir("self_ref", "key", "value"),
                         List.of(
                                 new VariableSpec("self_ref", GdStringType.STRING, true),
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -232,7 +233,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("self", "key", "value"),
+                        VariantSetInsn.lir("self", "key", "value"),
                         List.of(
                                 new VariableSpec("self", GdIntType.INT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -251,7 +252,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("missing_self", "key", "value"),
+                        VariantSetInsn.lir("missing_self", "key", "value"),
                         List.of(
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
                                 new VariableSpec("value", GdVariantType.VARIANT, false)
@@ -269,7 +270,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("self", "missing_key", "value"),
+                        VariantSetInsn.lir("self", "missing_key", "value"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("value", GdVariantType.VARIANT, false)
@@ -287,7 +288,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetInsn("self", "key", "missing_value"),
+                        VariantSetInsn.lir("self", "key", "missing_value"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false)
@@ -303,7 +304,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_keyed should emit godot_variant_set_keyed call")
     void variantSetKeyedBasic() {
         var body = generateBody(
-                new VariantSetKeyedInsn("self", "key", "value"),
+                VariantSetKeyedInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -318,7 +319,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_keyed should allow ref Dictionary self without writeback")
     void variantSetKeyedRefDictionarySelfPackSucceedsWithoutWriteback() {
         var body = generateBody(
-                new VariantSetKeyedInsn("self_ref", "key", "value"),
+                VariantSetKeyedInsn.lir("self_ref", "key", "value"),
                 List.of(
                         new VariableSpec("self_ref", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT), true),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -334,7 +335,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_named should emit StringName variable call")
     void variantSetNamedBasic() {
         var body = generateBody(
-                new VariantSetNamedInsn("self", "name", "value"),
+                VariantSetNamedInsn.lir("self", "name", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -350,7 +351,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_named should emit r_valid check and runtime error branch")
     void variantSetNamedEmitsValidCheck() {
         var body = generateBody(
-                new VariantSetNamedInsn("self", "name", "value"),
+                VariantSetNamedInsn.lir("self", "name", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -369,7 +370,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_named should pack non-Variant value operand")
     void variantSetNamedNonVariantValue() {
         var body = generateBody(
-                new VariantSetNamedInsn("self", "name", "value"),
+                VariantSetNamedInsn.lir("self", "name", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -385,7 +386,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_named invalid branch should destroy value then self temp")
     void variantSetNamedInvalidBranchDestroyOrder() {
         var body = generateBody(
-                new VariantSetNamedInsn("self", "name", "value"),
+                VariantSetNamedInsn.lir("self", "name", "value"),
                 List.of(
                         new VariableSpec("self", GdStringType.STRING, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -406,7 +407,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_named should write back value-semantic self after valid named set")
     void variantSetNamedValueSemanticSelfWritesBack() {
         var body = generateBody(
-                new VariantSetNamedInsn("self", "name", "value"),
+                VariantSetNamedInsn.lir("self", "name", "value"),
                 List.of(
                         new VariableSpec("self", GdStringType.STRING, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -429,7 +430,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetNamedInsn("self", "name", "value"),
+                        VariantSetNamedInsn.lir("self", "name", "value"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("name", GdVariantType.VARIANT, false),
@@ -448,7 +449,7 @@ class IndexStoreInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantSetNamedInsn("self", "name", "value"),
+                        VariantSetNamedInsn.lir("self", "name", "value"),
                         List.of(
                                 new VariableSpec("self", GdIntType.INT, false),
                                 new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -465,7 +466,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should emit indexed call and oob check")
     void variantSetIndexedBasic() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -481,7 +482,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should accept ref int index")
     void variantSetIndexedRefIntIndex() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx_ref", "value"),
+                VariantSetIndexedInsn.lir("self", "idx_ref", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx_ref", GdIntType.INT, true),
@@ -496,7 +497,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should pack non-Variant value operand")
     void variantSetIndexedNonVariantValue() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -512,7 +513,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should allow Array self with pack and without writeback")
     void variantSetIndexedArraySelfPackSucceeds() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -528,7 +529,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should allow ref Array self with pack and without writeback")
     void variantSetIndexedRefArraySelfPackSucceeds() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self_ref", "idx", "value"),
+                VariantSetIndexedInsn.lir("self_ref", "idx", "value"),
                 List.of(
                         new VariableSpec("self_ref", new GdArrayType(GdVariantType.VARIANT), true),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -544,7 +545,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should allow Dictionary self with pack and without writeback")
     void variantSetIndexedDictionarySelfPackSucceeds() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT), false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -562,7 +563,7 @@ class IndexStoreInsnGenTest {
         // Variant-backed packed storage: the setter mutates the shared array in place through
         // the storage Variant, so no self temp, no pack and no unpack-writeback may be emitted.
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -582,7 +583,7 @@ class IndexStoreInsnGenTest {
         // The value-semantic ref-self ban is lifted: a ref packed parameter is a
         // borrowed Variant pointer whose shared array mutates in place, visible to the caller.
         var body = generateBody(
-                new VariantSetIndexedInsn("self_ref", "idx", "value"),
+                VariantSetIndexedInsn.lir("self_ref", "idx", "value"),
                 List.of(
                         new VariableSpec("self_ref", GdPackedNumericArrayType.PACKED_INT32_ARRAY, true),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -598,7 +599,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should emit r_valid check and runtime error branch")
     void variantSetEmitsValidCheck() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -615,7 +616,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed should emit r_oob check and runtime error branch")
     void variantSetIndexedEmitsOobCheck() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -631,7 +632,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set invalid branch should destroy temps in reverse init order")
     void variantSetInvalidBranchDestroyOrder() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -653,7 +654,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set_indexed oob branch should destroy value then self temp")
     void variantSetIndexedOobDestroyOrder() {
         var body = generateBody(
-                new VariantSetIndexedInsn("self", "idx", "value"),
+                VariantSetIndexedInsn.lir("self", "idx", "value"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -674,7 +675,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should destroy temporary packed key and value variants")
     void variantSetDestroysTempPackVars() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -690,7 +691,7 @@ class IndexStoreInsnGenTest {
     @DisplayName("variant_set should destroy self temp in value-semantic writeback path")
     void variantSetValueSemanticWritebackPathDestroysSelfTemp() {
         var body = generateBody(
-                new VariantSetInsn("self", "key", "value"),
+                VariantSetInsn.lir("self", "key", "value"),
                 List.of(
                         new VariableSpec("self", GdFloatVectorType.VECTOR3, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -702,12 +703,12 @@ class IndexStoreInsnGenTest {
         assertTrue(body.contains("godot_Variant_destroy(&__gdcc_tmp_idx_self_variant_"), body);
     }
 
-    private @NotNull String generateBody(@NotNull LirInstruction instruction,
+    private @NotNull String generateBody(@NotNull LirInstruction<Phase.Lir> instruction,
                                          @NotNull List<VariableSpec> variableSpecs) {
         return generateBody(instruction, variableSpecs, GdVoidType.VOID);
     }
 
-    private @NotNull String generateBody(@NotNull LirInstruction instruction,
+    private @NotNull String generateBody(@NotNull LirInstruction<Phase.Lir> instruction,
                                          @NotNull List<VariableSpec> variableSpecs,
                                          @NotNull GdType returnType) {
         var workerClass = newTestClass();

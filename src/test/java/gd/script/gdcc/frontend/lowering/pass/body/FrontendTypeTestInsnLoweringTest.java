@@ -14,11 +14,14 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.GetVariantTypeInsn;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.GetVariantTypeInsn;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,7 +52,7 @@ class FrontendTypeTestInsnLoweringTest {
                         """
         );
 
-        var insn = requireOnly(lowered.function(), IsInstanceOfInsn.class);
+        var insn = requireOnly(lowered.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("Node", insn.typeName()),
                 () -> assertEquals(0, count(lowered.function(), UnaryOpInsn.class)),
@@ -69,12 +73,12 @@ class FrontendTypeTestInsnLoweringTest {
                         """
         );
 
-        var isInstanceOf = requireOnly(lowered.function(), IsInstanceOfInsn.class);
-        var notInsn = requireOnly(lowered.function(), UnaryOpInsn.class);
+        var isInstanceOf = requireOnly(lowered.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
+        var notInsn = requireOnly(lowered.function(), UnaryOpInsn.class, typedInstruction -> (UnaryOpInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("int", isInstanceOf.typeName()),
                 () -> assertEquals(GodotOperator.NOT, notInsn.op()),
-                () -> assertEquals(isInstanceOf.resultId(), notInsn.operandId()),
+                () -> assertEquals(LirInstructionOps.resultId(isInstanceOf), LirSlot.useId(notInsn.operand())),
                 () -> assertEquals(0, count(lowered.function(), GetVariantTypeInsn.class))
         );
     }
@@ -90,7 +94,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is int
                         """
         );
-        var sameBool = requireOnly(same.function(), LiteralBoolInsn.class);
+        var sameBool = requireOnly(same.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction);
         assertTrue(sameBool.value());
         assertEquals(0, count(same.function(), IsInstanceOfInsn.class));
 
@@ -103,7 +107,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is float
                         """
         );
-        var mismatchBool = requireOnly(mismatch.function(), LiteralBoolInsn.class);
+        var mismatchBool = requireOnly(mismatch.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction);
         assertFalse(mismatchBool.value());
         assertEquals(0, count(mismatch.function(), IsInstanceOfInsn.class));
 
@@ -116,7 +120,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not float
                         """
         );
-        var isNotBool = requireOnly(isNotMismatch.function(), LiteralBoolInsn.class);
+        var isNotBool = requireOnly(isNotMismatch.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction);
         assertTrue(isNotBool.value());
         assertEquals(0, count(isNotMismatch.function(), IsInstanceOfInsn.class));
     }
@@ -132,7 +136,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Node
                         """
         );
-        assertFalse(requireOnly(intIsNode.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(intIsNode.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(intIsNode.function(), IsInstanceOfInsn.class));
 
         var nodeIsInt = lowerProbe(
@@ -144,7 +148,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is int
                         """
         );
-        assertFalse(requireOnly(nodeIsInt.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(nodeIsInt.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(nodeIsInt.function(), IsInstanceOfInsn.class));
 
         var node2dIsNode = lowerProbe(
@@ -156,7 +160,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Node
                         """
         );
-        var upcastInsn = requireOnly(node2dIsNode.function(), IsInstanceOfInsn.class);
+        var upcastInsn = requireOnly(node2dIsNode.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertEquals("Node", upcastInsn.typeName());
         assertEquals(0, count(node2dIsNode.function(), LiteralBoolInsn.class));
     }
@@ -172,7 +176,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Node2D
                         """
         );
-        var parentInsn = requireOnly(parentToChild.function(), IsInstanceOfInsn.class);
+        var parentInsn = requireOnly(parentToChild.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertEquals("Node2D", parentInsn.typeName());
         assertEquals(0, count(parentToChild.function(), LiteralBoolInsn.class));
 
@@ -185,7 +189,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is int
                         """
         );
-        var variantInsn = requireOnly(variantOperand.function(), IsInstanceOfInsn.class);
+        var variantInsn = requireOnly(variantOperand.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertEquals("int", variantInsn.typeName());
         assertEquals(0, count(variantOperand.function(), LiteralBoolInsn.class));
     }
@@ -201,7 +205,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is FutureEnemy
                         """
         );
-        var insn = requireOnly(unresolved.function(), IsInstanceOfInsn.class);
+        var insn = requireOnly(unresolved.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertEquals("FutureEnemy", insn.typeName());
         assertEquals(0, count(unresolved.function(), LiteralBoolInsn.class));
 
@@ -215,7 +219,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is FutureEnemy
                         """
         );
-        var runtimeInsn = requireOnly(intOperandUnresolved.function(), IsInstanceOfInsn.class);
+        var runtimeInsn = requireOnly(intOperandUnresolved.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertEquals("FutureEnemy", runtimeInsn.typeName());
         assertEquals(0, count(intOperandUnresolved.function(), LiteralBoolInsn.class));
     }
@@ -231,7 +235,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array[int]
                         """
         );
-        assertEquals("Array[int]", requireOnly(typedArray.function(), IsInstanceOfInsn.class).typeName());
+        assertEquals("Array[int]", requireOnly(typedArray.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName());
 
         var bareArray = lowerProbe(
                 """
@@ -242,7 +246,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array
                         """
         );
-        assertEquals("Array", requireOnly(bareArray.function(), IsInstanceOfInsn.class).typeName());
+        assertEquals("Array", requireOnly(bareArray.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName());
 
         var typedDict = lowerProbe(
                 """
@@ -255,7 +259,7 @@ class FrontendTypeTestInsnLoweringTest {
         );
         assertEquals(
                 "Dictionary[String, int]",
-                requireOnly(typedDict.function(), IsInstanceOfInsn.class).typeName()
+                requireOnly(typedDict.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName()
         );
     }
 
@@ -270,7 +274,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array[int]
                         """
         );
-        assertTrue(requireOnly(exactTyped.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(exactTyped.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(exactTyped.function(), IsInstanceOfInsn.class));
 
         // Typed container is bare Array → true (variant family).
@@ -284,7 +288,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array
                         """
         );
-        assertTrue(requireOnly(typedIsBare.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(typedIsBare.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(typedIsBare.function(), IsInstanceOfInsn.class));
 
         var bareIsTyped = lowerProbe(
@@ -296,7 +300,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array[int]
                         """
         );
-        assertEquals("Array[int]", requireOnly(bareIsTyped.function(), IsInstanceOfInsn.class).typeName());
+        assertEquals("Array[int]", requireOnly(bareIsTyped.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName());
         assertEquals(0, count(bareIsTyped.function(), LiteralBoolInsn.class));
 
         var typedDictIsBare = lowerProbe(
@@ -308,7 +312,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Dictionary
                         """
         );
-        assertTrue(requireOnly(typedDictIsBare.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(typedDictIsBare.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(typedDictIsBare.function(), IsInstanceOfInsn.class));
 
         var bareDictIsTyped = lowerProbe(
@@ -322,7 +326,7 @@ class FrontendTypeTestInsnLoweringTest {
         );
         assertEquals(
                 "Dictionary[String, int]",
-                requireOnly(bareDictIsTyped.function(), IsInstanceOfInsn.class).typeName()
+                requireOnly(bareDictIsTyped.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName()
         );
         assertEquals(0, count(bareDictIsTyped.function(), LiteralBoolInsn.class));
     }
@@ -338,7 +342,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is PackedInt32Array
                         """
         );
-        assertTrue(requireOnly(same.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(same.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(same.function(), IsInstanceOfInsn.class));
 
         var mismatch = lowerProbe(
@@ -350,7 +354,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is PackedFloat32Array
                         """
         );
-        assertFalse(requireOnly(mismatch.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(mismatch.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(mismatch.function(), IsInstanceOfInsn.class));
 
         var packedIsBareArray = lowerProbe(
@@ -362,7 +366,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is Array
                         """
         );
-        assertFalse(requireOnly(packedIsBareArray.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(packedIsBareArray.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(packedIsBareArray.function(), IsInstanceOfInsn.class));
 
         var isNotMismatch = lowerProbe(
@@ -374,7 +378,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not PackedInt64Array
                         """
         );
-        assertTrue(requireOnly(isNotMismatch.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(isNotMismatch.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(isNotMismatch.function(), IsInstanceOfInsn.class));
         assertEquals(0, count(isNotMismatch.function(), UnaryOpInsn.class));
     }
@@ -391,7 +395,7 @@ class FrontendTypeTestInsnLoweringTest {
                         """
         );
 
-        var insn = requireOnly(lowered.function(), IsInstanceOfInsn.class);
+        var insn = requireOnly(lowered.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("PackedInt32Array", insn.typeName()),
                 () -> assertEquals(0, count(lowered.function(), UnaryOpInsn.class)),
@@ -519,7 +523,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return null is Node
                         """
         );
-        assertFalse(requireOnly(nullIsNode.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(nullIsNode.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(nullIsNode.function(), IsInstanceOfInsn.class));
 
         var nullIsNotInt = lowerProbe(
@@ -531,7 +535,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return null is not int
                         """
         );
-        assertTrue(requireOnly(nullIsNotInt.function(), LiteralBoolInsn.class).value());
+        assertTrue(requireOnly(nullIsNotInt.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
         assertEquals(0, count(nullIsNotInt.function(), IsInstanceOfInsn.class));
     }
 
@@ -546,7 +550,7 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not int
                         """
         );
-        assertFalse(requireOnly(notExact.function(), LiteralBoolInsn.class).value());
+        assertFalse(requireOnly(notExact.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value());
 
         var notUpcast = lowerProbe(
                 """
@@ -557,12 +561,12 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not Node
                         """
         );
-        var upcastIsInstanceOf = requireOnly(notUpcast.function(), IsInstanceOfInsn.class);
-        var upcastNot = requireOnly(notUpcast.function(), UnaryOpInsn.class);
+        var upcastIsInstanceOf = requireOnly(notUpcast.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
+        var upcastNot = requireOnly(notUpcast.function(), UnaryOpInsn.class, typedInstruction -> (UnaryOpInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("Node", upcastIsInstanceOf.typeName()),
                 () -> assertEquals(GodotOperator.NOT, upcastNot.op()),
-                () -> assertEquals(upcastIsInstanceOf.resultId(), upcastNot.operandId())
+                () -> assertEquals(LirInstructionOps.resultId(upcastIsInstanceOf), LirSlot.useId(upcastNot.operand()))
         );
 
         var notParentToChild = lowerProbe(
@@ -574,12 +578,12 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not Node2D
                         """
         );
-        var parentIsInstanceOf = requireOnly(notParentToChild.function(), IsInstanceOfInsn.class);
-        var parentNot = requireOnly(notParentToChild.function(), UnaryOpInsn.class);
+        var parentIsInstanceOf = requireOnly(notParentToChild.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
+        var parentNot = requireOnly(notParentToChild.function(), UnaryOpInsn.class, typedInstruction -> (UnaryOpInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("Node2D", parentIsInstanceOf.typeName()),
                 () -> assertEquals(GodotOperator.NOT, parentNot.op()),
-                () -> assertEquals(parentIsInstanceOf.resultId(), parentNot.operandId())
+                () -> assertEquals(LirInstructionOps.resultId(parentIsInstanceOf), LirSlot.useId(parentNot.operand()))
         );
 
         var notUnresolved = lowerProbe(
@@ -591,12 +595,12 @@ class FrontendTypeTestInsnLoweringTest {
                             return value is not FutureEnemy
                         """
         );
-        var unresolvedIsInstanceOf = requireOnly(notUnresolved.function(), IsInstanceOfInsn.class);
-        var unresolvedNot = requireOnly(notUnresolved.function(), UnaryOpInsn.class);
+        var unresolvedIsInstanceOf = requireOnly(notUnresolved.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction);
+        var unresolvedNot = requireOnly(notUnresolved.function(), UnaryOpInsn.class, typedInstruction -> (UnaryOpInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("FutureEnemy", unresolvedIsInstanceOf.typeName()),
                 () -> assertEquals(GodotOperator.NOT, unresolvedNot.op()),
-                () -> assertEquals(unresolvedIsInstanceOf.resultId(), unresolvedNot.operandId())
+                () -> assertEquals(LirInstructionOps.resultId(unresolvedIsInstanceOf), LirSlot.useId(unresolvedNot.operand()))
         );
     }
 
@@ -626,7 +630,7 @@ class FrontendTypeTestInsnLoweringTest {
             }
         }
         assertEquals(1, typeTestItems.size());
-        assertEquals("String", requireOnly(lowered.function(), IsInstanceOfInsn.class).typeName());
+        assertEquals("String", requireOnly(lowered.function(), IsInstanceOfInsn.class, typedInstruction -> (IsInstanceOfInsn<Lir>) typedInstruction).typeName());
     }
 
     @Test
@@ -658,14 +662,14 @@ class FrontendTypeTestInsnLoweringTest {
 
     private static void assertFoldsVariantTargetTrue(@NotNull String source) throws Exception {
         var lowered = lowerProbe(source);
-        assertTrue(requireOnly(lowered.function(), LiteralBoolInsn.class).value(), source);
+        assertTrue(requireOnly(lowered.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value(), source);
         assertEquals(0, count(lowered.function(), IsInstanceOfInsn.class), source);
         assertEquals(0, count(lowered.function(), UnaryOpInsn.class), source);
     }
 
     private static void assertFoldsVariantTargetIsNotFalse(@NotNull String source) throws Exception {
         var lowered = lowerProbe(source);
-        assertFalse(requireOnly(lowered.function(), LiteralBoolInsn.class).value(), source);
+        assertFalse(requireOnly(lowered.function(), LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction).value(), source);
         assertEquals(0, count(lowered.function(), IsInstanceOfInsn.class), source);
         assertEquals(0, count(lowered.function(), UnaryOpInsn.class), source);
     }
@@ -702,22 +706,22 @@ class FrontendTypeTestInsnLoweringTest {
         return new LoweredProbe(functionContext, functionContext.targetFunction());
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnly(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnly(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> type
+            @NotNull Class<?> type, Function<LirInstruction<Lir>, T> narrow
     ) {
-        var matches = allInstructions(function).stream().filter(type::isInstance).map(type::cast).toList();
+        var matches = allInstructions(function).stream().filter(type::isInstance).map(narrow).toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + type.getSimpleName()
                 + " in " + allInstructions(function));
         return matches.getFirst();
     }
 
-    private static int count(@NotNull LirFunctionDef function, @NotNull Class<? extends LirInstruction> type) {
+    private static int count(@NotNull LirFunctionDef function, @NotNull Class<?> type) {
         return (int) allInstructions(function).stream().filter(type::isInstance).count();
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }

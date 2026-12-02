@@ -8,18 +8,18 @@ import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdIntType;
@@ -52,7 +52,7 @@ final class ConstructLambdaInsnGenTest {
         addCapturelessLambda(clazz);
         var func = newFunction("make");
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn("cb", "_lambda_0", List.of()));
+        entry(func).appendInstruction(ConstructLambdaInsn.lir("cb", "_lambda_0", List.of()));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -77,10 +77,10 @@ final class ConstructLambdaInsnGenTest {
         var func = newFunction("make");
         func.createAndAddVariable("seed", GdIntType.INT);
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn(
+        entry(func).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("seed"))
+                List.of(new LirSlot("seed"))
         ));
         clazz.addFunction(func);
 
@@ -100,10 +100,10 @@ final class ConstructLambdaInsnGenTest {
         var func = newFunction("make");
         func.addParameter(new LirParameterDef("self", new GdObjectType(clazz.getName()), null, func));
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn(
+        entry(func).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("self"))
+                List.of(new LirSlot("self"))
         ));
         clazz.addFunction(func);
 
@@ -116,11 +116,11 @@ final class ConstructLambdaInsnGenTest {
 
     @Test
     @DisplayName("unknown lambda name fail-fasts before generating a callable")
-    void unknownLambdaNameFailsFast() throws Exception {
+    void unknownLambdaNameFailsFast() {
         var clazz = newTestClass();
         var func = newFunction("make");
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn("cb", "_lambda_missing", List.of()));
+        entry(func).appendInstruction(ConstructLambdaInsn.lir("cb", "_lambda_missing", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -129,12 +129,12 @@ final class ConstructLambdaInsnGenTest {
 
     @Test
     @DisplayName("capture count mismatch fail-fasts")
-    void captureCountMismatchFailsFast() throws Exception {
+    void captureCountMismatchFailsFast() {
         var clazz = newTestClass();
         addIntCaptureLambda(clazz);
         var func = newFunction("make");
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn("cb", "_lambda_0", List.of()));
+        entry(func).appendInstruction(ConstructLambdaInsn.lir("cb", "_lambda_0", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -143,16 +143,16 @@ final class ConstructLambdaInsnGenTest {
 
     @Test
     @DisplayName("capture name order mismatch fail-fasts")
-    void captureNameOrderMismatchFailsFast() throws Exception {
+    void captureNameOrderMismatchFailsFast() {
         var clazz = newTestClass();
         addIntCaptureLambda(clazz);
         var func = newFunction("make");
         func.createAndAddVariable("offset", GdIntType.INT);
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn(
+        entry(func).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("offset"))
+                List.of(new LirSlot("offset"))
         ));
         clazz.addFunction(func);
 
@@ -173,21 +173,21 @@ final class ConstructLambdaInsnGenTest {
         lambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, lambda));
         lambda.createAndAddVariable("result", GdStringType.STRING);
         var lambdaEntry = new LirBasicBlock("entry");
-        lambdaEntry.appendInstruction(new LiteralStringInsn("result", "ok"));
-        lambdaEntry.appendInstruction(new ReturnInsn("result"));
+        lambdaEntry.appendInstruction(LiteralStringInsn.lir("result", "ok"));
+        lambdaEntry.appendInstruction(ReturnInsn.lir("result"));
         lambda.addBasicBlock(lambdaEntry);
         clazz.addFunction(lambda);
 
         var maker = newFunction("make");
         maker.createAndAddVariable("label", GdStringType.STRING);
         maker.createAndAddVariable("cb", new GdCallableType());
-        entry(maker).appendInstruction(new LiteralStringInsn("label", "seed"));
-        entry(maker).appendInstruction(new ConstructLambdaInsn(
+        entry(maker).appendInstruction(LiteralStringInsn.lir("label", "seed"));
+        entry(maker).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("label"))
         ));
-        entry(maker).appendInstruction(new ReturnInsn(null));
+        entry(maker).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(maker);
 
         var files = generateFiles(clazz);
@@ -222,7 +222,7 @@ final class ConstructLambdaInsnGenTest {
         lambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, lambda));
         lambda.addCapture(new LirCaptureDef("seed", GdIntType.INT, lambda));
         var lambdaEntry = new LirBasicBlock("entry");
-        lambdaEntry.appendInstruction(new ReturnInsn("label"));
+        lambdaEntry.appendInstruction(ReturnInsn.lir("label"));
         lambda.addBasicBlock(lambdaEntry);
         clazz.addFunction(lambda);
 
@@ -230,14 +230,14 @@ final class ConstructLambdaInsnGenTest {
         maker.createAndAddVariable("label", GdStringType.STRING);
         maker.createAndAddVariable("seed", GdIntType.INT);
         maker.createAndAddVariable("cb", new GdCallableType());
-        entry(maker).appendInstruction(new LiteralStringInsn("label", "seed"));
-        entry(maker).appendInstruction(new LiteralIntInsn("seed", 7));
-        entry(maker).appendInstruction(new ConstructLambdaInsn(
+        entry(maker).appendInstruction(LiteralStringInsn.lir("label", "seed"));
+        entry(maker).appendInstruction(LiteralIntInsn.lir("seed", 7));
+        entry(maker).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("label"), new LirInstruction.VariableOperand("seed"))
+                List.of(new LirSlot("label"), new LirSlot("seed"))
         ));
-        entry(maker).appendInstruction(new ReturnInsn(null));
+        entry(maker).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(maker);
 
         var files = generateFiles(clazz);
@@ -290,8 +290,8 @@ final class ConstructLambdaInsnGenTest {
         lambda.setReturnType(GdIntType.INT);
         lambda.createAndAddVariable("result", GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn("result", 7));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(LiteralIntInsn.lir("result", 7));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         lambda.addBasicBlock(entry);
         clazz.addFunction(lambda);
     }
@@ -305,7 +305,7 @@ final class ConstructLambdaInsnGenTest {
         lambda.setReturnType(GdIntType.INT);
         lambda.addCapture(new LirCaptureDef("seed", GdIntType.INT, lambda));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("seed"));
+        entry.appendInstruction(ReturnInsn.lir("seed"));
         lambda.addBasicBlock(entry);
         clazz.addFunction(lambda);
     }
@@ -319,7 +319,7 @@ final class ConstructLambdaInsnGenTest {
         lambda.setReturnType(GdVoidType.VOID);
         lambda.addCapture(new LirCaptureDef("self", new GdObjectType(clazz.getName()), lambda));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         lambda.addBasicBlock(entry);
         clazz.addFunction(lambda);
     }

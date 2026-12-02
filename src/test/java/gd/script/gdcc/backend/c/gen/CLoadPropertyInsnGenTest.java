@@ -9,14 +9,14 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -57,8 +58,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "self"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "self"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -71,13 +72,20 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var body = codegen.generateFuncBody(gdccClass, func);
-        assertTrue(body.contains("godot_String __gdcc_tmp_string_0 = godot_new_String_with_String(&(gdcc_MyClass_fat_ptr_live_ptr($self)->value));"), body);
-        assertTrue(body.contains("godot_String_destroy(&$tmp);"), body);
-        assertTrue(body.contains("$tmp = __gdcc_tmp_string_0;"), body);
-        assertFalse(body.contains("__gdcc_tmp_string_0 = $self->value;"), body);
-        assertFalse(body.contains("&($self->value)"), body);
-        assertFalse(body.contains("godot_String_destroy(&__gdcc_tmp_string_0);"), body);
-        assertFalse(body.contains("MyClass__field_getter_value("));
+        var compact = body.replaceAll("\\s+", "");
+        var copy = Pattern.compile("godot_String([A-Za-z_][A-Za-z0-9_]*)="
+                + "godot_new_String_with_String\\(&\\(gdcc_MyClass_fat_ptr_live_ptr\\(\\$self\\)->value\\)\\);")
+                .matcher(compact);
+        assertTrue(copy.find(), body);
+        var carrier = copy.group(1);
+        var destroyOld = compact.indexOf("godot_String_destroy(&$tmp);");
+        var assignCarrier = compact.indexOf("$tmp=" + carrier + ";");
+        assertTrue(destroyOld >= 0 && assignCarrier >= 0, body);
+        assertTrue(copy.end() <= destroyOld && destroyOld < assignCarrier, body);
+        assertFalse(compact.contains(carrier + "=$self->value;"), body);
+        assertFalse(compact.contains("&($self->value)"), body);
+        assertFalse(compact.contains("godot_String_destroy(&" + carrier + ");"), body);
+        assertFalse(compact.contains("MyClass__field_getter_value("), body);
     }
 
     @Test
@@ -93,8 +101,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "payload", "self"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "payload", "self"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -128,8 +136,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -163,8 +171,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "node"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "node"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -198,8 +206,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "window_title", "window"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "window_title", "window"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -239,8 +247,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdBoolType.BOOL);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "unresizable", "window"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "unresizable", "window"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -274,8 +282,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "node"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "node"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -303,8 +311,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdccForRangeIterType.FOR_RANGE_ITER);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -339,8 +347,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "node"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "node"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -366,8 +374,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -399,8 +407,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", new GdObjectType("Node"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "child", "obj"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "child", "obj"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -426,8 +434,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", new GdObjectType("TargetClass"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "target", "obj"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "target", "obj"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -453,8 +461,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", new GdArrayType(GdStringNameType.STRING_NAME));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "items", "obj"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "items", "obj"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -489,8 +497,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdFloatType.FLOAT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "x", "vec"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "x", "vec"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -518,8 +526,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddRefVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -544,8 +552,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "missing_obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "missing_obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -570,8 +578,8 @@ public class CLoadPropertyInsnGenTest {
         func.addParameter(new LirParameterDef("obj", new GdObjectType("UnknownType"), null, func));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("missing_tmp", "name", "obj"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("missing_tmp", "name", "obj"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -597,8 +605,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -628,8 +636,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -665,8 +673,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdFloatType.FLOAT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "x", "vec"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "x", "vec"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -694,8 +702,8 @@ public class CLoadPropertyInsnGenTest {
         vectorFunc.addParameter(new LirParameterDef("vector", GdFloatVectorType.VECTOR3, null, vectorFunc));
         vectorFunc.createAndAddVariable("axis", GdFloatType.FLOAT);
         var vectorEntry = new LirBasicBlock("entry");
-        vectorEntry.appendInstruction(new LoadPropertyInsn("axis", "x", "vector"));
-        vectorEntry.appendInstruction(new ReturnInsn("axis"));
+        vectorEntry.appendInstruction(LoadPropertyInsn.lir("axis", "x", "vector"));
+        vectorEntry.appendInstruction(ReturnInsn.lir("axis"));
         vectorFunc.addBasicBlock(vectorEntry);
         vectorFunc.setEntryBlockId("entry");
         gdccClass.addFunction(vectorFunc);
@@ -705,8 +713,8 @@ public class CLoadPropertyInsnGenTest {
         colorFunc.addParameter(new LirParameterDef("color", GdColorType.COLOR, null, colorFunc));
         colorFunc.createAndAddVariable("channel", GdFloatType.FLOAT);
         var colorEntry = new LirBasicBlock("entry");
-        colorEntry.appendInstruction(new LoadPropertyInsn("channel", "r", "color"));
-        colorEntry.appendInstruction(new ReturnInsn("channel"));
+        colorEntry.appendInstruction(LoadPropertyInsn.lir("channel", "r", "color"));
+        colorEntry.appendInstruction(ReturnInsn.lir("channel"));
         colorFunc.addBasicBlock(colorEntry);
         colorFunc.setEntryBlockId("entry");
         gdccClass.addFunction(colorFunc);
@@ -741,8 +749,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("axis", GdFloatType.FLOAT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("axis", "missing_axis", "vector"));
-        entry.appendInstruction(new ReturnInsn("axis"));
+        entry.appendInstruction(LoadPropertyInsn.lir("axis", "missing_axis", "vector"));
+        entry.appendInstruction(ReturnInsn.lir("axis"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -777,8 +785,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdFloatType.FLOAT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "x", "vec"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "x", "vec"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -806,8 +814,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         gdccClass.addFunction(func);
@@ -837,8 +845,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "child"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "child"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -875,8 +883,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "grand"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "grand"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -914,8 +922,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "grand"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "grand"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -954,8 +962,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -1006,8 +1014,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "control"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "control"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -1043,8 +1051,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "name", "grand"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "name", "grand"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -1073,8 +1081,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "missing_prop", "child"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "missing_prop", "child"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);
@@ -1107,8 +1115,8 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdFloatType.FLOAT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "value", "obj"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         hostClass.addFunction(func);

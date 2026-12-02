@@ -3,10 +3,10 @@ package gd.script.gdcc.frontend.lowering.pass.body;
 import gd.script.gdcc.frontend.lowering.FrontendBodyLoweringSupport;
 import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
@@ -49,7 +49,7 @@ final class FrontendCfgNodeInsnLoweringProcessors {
             for (var item : node.items()) {
                 currentBlock = session.lowerSequenceItem(currentBlock, item);
             }
-            currentBlock.setTerminator(new GotoInsn(node.nextId()));
+            currentBlock.setTerminator(GotoInsn.lir(node.nextId()));
             return currentBlock;
         }
     }
@@ -79,7 +79,7 @@ final class FrontendCfgNodeInsnLoweringProcessors {
                     node.conditionValueId(),
                     session.requireValueType(node.conditionValueId())
             );
-            block.setTerminator(new GoIfInsn(boolSlotId, node.trueTargetId(), node.falseTargetId()));
+            block.setTerminator(GoIfInsn.lir(boolSlotId, node.trueTargetId(), node.falseTargetId()));
             return block;
         }
     }
@@ -121,7 +121,7 @@ final class FrontendCfgNodeInsnLoweringProcessors {
                     session.targetFunction().getReturnType(),
                     "return_value"
             );
-            block.setTerminator(new ReturnInsn(materializedReturnSlotId));
+            block.setTerminator(ReturnInsn.lir(materializedReturnSlotId));
             return block;
         }
 
@@ -137,13 +137,13 @@ final class FrontendCfgNodeInsnLoweringProcessors {
         ) {
             var returnType = session.targetFunction().getReturnType();
             if (returnType instanceof GdVoidType) {
-                block.setTerminator(new ReturnInsn(null));
+                block.setTerminator(ReturnInsn.lir(null));
                 return;
             }
             if (returnType instanceof GdVariantType) {
                 var nilSlotId = session.allocateReturnNilTemp();
-                block.appendNonTerminatorInstruction(new LiteralNilInsn(nilSlotId));
-                block.setTerminator(new ReturnInsn(nilSlotId));
+                block.appendNonTerminatorInstruction(LiteralNilInsn.lir(nilSlotId));
+                block.setTerminator(ReturnInsn.lir(nilSlotId));
                 return;
             }
             throw new IllegalStateException(

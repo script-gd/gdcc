@@ -3,10 +3,13 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
+
+import static gd.script.gdcc.insn.LirSlot.defId;
 
 /// C code generator for `CALL_STATIC_METHOD` (`frontend_await_implementation.md`).
 ///
@@ -16,7 +19,7 @@ import java.util.EnumSet;
 /// routes. The fixed-argument/default-completion/vararg/result plumbing is shared with
 /// `CallMethodInsnGen` with a null receiver; coroutine callees target the same start thunk ABI
 /// minus the receiver parameter.
-public final class CallStaticMethodInsnGen implements CInsnGen<CallStaticMethodInsn> {
+public final class CallStaticMethodInsnGen implements CInsnGen<CallStaticMethodInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.CALL_STATIC_METHOD);
@@ -39,10 +42,10 @@ public final class CallStaticMethodInsnGen implements CInsnGen<CallStaticMethodI
         );
         if (resolved.coroutine()) {
             CallMethodInsnGen.emitCoroutineStartCall(
-                    bodyBuilder, instruction.resultId(), null, argVars, resolved, "CALL_STATIC_METHOD");
+                    bodyBuilder, defId(instruction.result()), null, argVars, resolved, "CALL_STATIC_METHOD");
             return;
         }
         CallMethodInsnGen.emitResolvedCall(
-                bodyBuilder, instruction.resultId(), null, argVars, resolved, "CALL_STATIC_METHOD");
+                bodyBuilder, defId(instruction.result()), null, argVars, resolved, "CALL_STATIC_METHOD");
     }
 }

@@ -10,12 +10,13 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.gdextension.ExtensionUtilityFunction;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.LirSlot;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -48,10 +49,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -66,10 +67,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_utility_with_default");
         func.createAndAddVariable("required", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default",
-                List.of(new LirInstruction.VariableOperand("required"))
+                List.of(new LirSlot("required"))
         ));
         clazz.addFunction(func);
 
@@ -85,7 +86,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_utility_with_default_string");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default_string",
                 List.of()
@@ -104,7 +105,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_utility_with_default_typed_array");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default_typed_array",
                 List.of()
@@ -124,7 +125,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_utility_with_default_typed_dictionary");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default_typed_dictionary",
                 List.of()
@@ -144,7 +145,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_utility_with_default_missing_required");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default",
                 List.of()
@@ -163,10 +164,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_print_one");
         func.createAndAddVariable("v1", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
-                List.of(new LirInstruction.VariableOperand("v1"))
+                List.of(new LirSlot("v1"))
         ));
         clazz.addFunction(func);
 
@@ -183,13 +184,13 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("v2", GdVariantType.VARIANT);
         func.createAndAddVariable("v3", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
                 List.of(
-                        new LirInstruction.VariableOperand("v1"),
-                        new LirInstruction.VariableOperand("v2"),
-                        new LirInstruction.VariableOperand("v3")
+                        new LirSlot("v1"),
+                        new LirSlot("v2"),
+                        new LirSlot("v3")
                 )
         ));
         clazz.addFunction(func);
@@ -206,10 +207,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_prefixed_print");
         func.createAndAddVariable("v1", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "godot_print",
-                List.of(new LirInstruction.VariableOperand("v1"))
+                List.of(new LirSlot("v1"))
         ));
         clazz.addFunction(func);
 
@@ -225,10 +226,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "godot_deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -244,10 +245,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("carrier", GdVariantType.VARIANT);
         func.createAndAddVariable("should_writeback", GdBoolType.BOOL);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "should_writeback",
                 "gdcc_variant_requires_writeback",
-                List.of(new LirInstruction.VariableOperand("carrier"))
+                List.of(new LirSlot("carrier"))
         ));
         clazz.addFunction(func);
 
@@ -262,7 +263,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_missing");
 
-        entry(func).appendInstruction(new CallGlobalInsn(null, "missing_utility", List.of()));
+        entry(func).appendInstruction(CallGlobalInsn.lir(null, "missing_utility", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
@@ -277,10 +278,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_compiler_only_init_global");
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 GdccForRangeIterType.C_INIT_HELPER_NAME,
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
         clazz.addFunction(func);
 
@@ -298,10 +299,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("iter"))
+                List.of(new LirSlot("iter"))
         ));
         clazz.addFunction(func);
 
@@ -318,10 +319,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("v1", GdVariantType.VARIANT);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "print",
-                List.of(new LirInstruction.VariableOperand("v1"))
+                List.of(new LirSlot("v1"))
         ));
         clazz.addFunction(func);
 
@@ -337,10 +338,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_deg_to_rad_without_result");
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -355,7 +356,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_make_string_without_result");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "make_string",
                 List.of()
@@ -375,10 +376,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
         func.createAndAddRefVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -395,10 +396,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
         func.createAndAddVariable("ret", GdStringType.STRING);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -413,10 +414,10 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_print_missing_arg_var");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
-                List.of(new LirInstruction.VariableOperand("missing"))
+                List.of(new LirSlot("missing"))
         ));
         clazz.addFunction(func);
 
@@ -431,10 +432,10 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_print_non_var_operand");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
-                List.of(new LirInstruction.StringOperand("not_a_var"))
+                List.of(new AttributeOperand.StringValue<>("not_a_var"))
         ));
         clazz.addFunction(func);
 
@@ -452,12 +453,12 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("extra", GdFloatType.FLOAT);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
                 List.of(
-                        new LirInstruction.VariableOperand("deg"),
-                        new LirInstruction.VariableOperand("extra")
+                        new LirSlot("deg"),
+                        new LirSlot("extra")
                 )
         ));
         clazz.addFunction(func);
@@ -473,7 +474,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_print_too_few");
 
-        entry(func).appendInstruction(new CallGlobalInsn(null, "print", List.of()));
+        entry(func).appendInstruction(CallGlobalInsn.lir(null, "print", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
@@ -489,10 +490,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("deg", GdStringType.STRING);
         func.createAndAddVariable("ret", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -509,12 +510,12 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("v1", GdVariantType.VARIANT);
         func.createAndAddVariable("s1", GdStringType.STRING);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
                 List.of(
-                        new LirInstruction.VariableOperand("v1"),
-                        new LirInstruction.VariableOperand("s1")
+                        new LirSlot("v1"),
+                        new LirSlot("s1")
                 )
         ));
         clazz.addFunction(func);
@@ -531,10 +532,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_deg_to_rad_missing_result_var");
         func.createAndAddVariable("deg", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ret",
                 "deg_to_rad",
-                List.of(new LirInstruction.VariableOperand("deg"))
+                List.of(new LirSlot("deg"))
         ));
         clazz.addFunction(func);
 
@@ -555,30 +556,30 @@ class CallGlobalInsnGenTest {
         var lenFunc = newFunction("call_len");
         lenFunc.createAndAddVariable("v", GdVariantType.VARIANT);
         lenFunc.createAndAddVariable("n", GdIntType.INT);
-        entry(lenFunc).appendInstruction(new CallGlobalInsn(
+        entry(lenFunc).appendInstruction(CallGlobalInsn.lir(
                 "n",
                 "len",
-                List.of(new LirInstruction.VariableOperand("v"))
+                List.of(new LirSlot("v"))
         ));
         clazz.addFunction(lenFunc);
 
         var charFunc = newFunction("call_char");
         charFunc.createAndAddVariable("code", GdIntType.INT);
         charFunc.createAndAddVariable("s", GdStringType.STRING);
-        entry(charFunc).appendInstruction(new CallGlobalInsn(
+        entry(charFunc).appendInstruction(CallGlobalInsn.lir(
                 "s",
                 "char",
-                List.of(new LirInstruction.VariableOperand("code"))
+                List.of(new LirSlot("code"))
         ));
         clazz.addFunction(charFunc);
 
         var ordFunc = newFunction("call_ord");
         ordFunc.createAndAddVariable("text", GdStringType.STRING);
         ordFunc.createAndAddVariable("o", GdIntType.INT);
-        entry(ordFunc).appendInstruction(new CallGlobalInsn(
+        entry(ordFunc).appendInstruction(CallGlobalInsn.lir(
                 "o",
                 "ord",
-                List.of(new LirInstruction.VariableOperand("text"))
+                List.of(new LirSlot("text"))
         ));
         clazz.addFunction(ordFunc);
 
@@ -603,10 +604,10 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("v", GdVariantType.VARIANT);
         func.createAndAddVariable("n", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "n",
                 "godot_len",
-                List.of(new LirInstruction.VariableOperand("v"))
+                List.of(new LirSlot("v"))
         ));
         clazz.addFunction(func);
 
@@ -622,10 +623,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_len_without_result");
         func.createAndAddVariable("v", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "len",
-                List.of(new LirInstruction.VariableOperand("v"))
+                List.of(new LirSlot("v"))
         ));
         clazz.addFunction(func);
 
@@ -645,10 +646,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_load");
         func.createAndAddVariable("v", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "load",
-                List.of(new LirInstruction.VariableOperand("v"))
+                List.of(new LirSlot("v"))
         ));
         clazz.addFunction(func);
 
@@ -686,13 +687,13 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("c", GdVariantType.VARIANT);
         func.createAndAddVariable("r", new GdArrayType(GdVariantType.VARIANT));
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "r",
                 "range",
                 List.of(
-                        new LirInstruction.VariableOperand("a"),
-                        new LirInstruction.VariableOperand("b"),
-                        new LirInstruction.VariableOperand("c")
+                        new LirSlot("a"),
+                        new LirSlot("b"),
+                        new LirSlot("c")
                 )
         ));
         clazz.addFunction(func);
@@ -711,10 +712,10 @@ class CallGlobalInsnGenTest {
         var func = newFunction("call_range_discard");
         func.createAndAddVariable("a", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "range",
-                List.of(new LirInstruction.VariableOperand("a"))
+                List.of(new LirSlot("a"))
         ));
         clazz.addFunction(func);
 
@@ -735,12 +736,12 @@ class CallGlobalInsnGenTest {
         func.createAndAddVariable("t", GdVariantType.VARIANT);
         func.createAndAddVariable("ok", GdBoolType.BOOL);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "ok",
                 "is_instance_of",
                 List.of(
-                        new LirInstruction.VariableOperand("v"),
-                        new LirInstruction.VariableOperand("t")
+                        new LirSlot("v"),
+                        new LirSlot("t")
                 )
         ));
         clazz.addFunction(func);
@@ -916,7 +917,7 @@ class CallGlobalInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("call_utility_with_metadata_typedarray_default");
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "utility_with_default_typedarray_metadata",
                 List.of()

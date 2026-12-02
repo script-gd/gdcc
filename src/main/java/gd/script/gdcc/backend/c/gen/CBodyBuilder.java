@@ -4,6 +4,8 @@ import gd.script.gdcc.backend.c.gen.binding.ModuleLocalGodotBinding;
 import gd.script.gdcc.backend.c.gen.binding.usage.GodotBindingUsageBuffer;
 import gd.script.gdcc.backend.c.gen.insn.BackendMethodCallResolver;
 import gd.script.gdcc.exception.InvalidInsnException;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.*;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.RefCountedStatus;
@@ -40,7 +42,7 @@ public final class CBodyBuilder {
 
     private @Nullable LirBasicBlock currentBlock;
     private int currentInsnIndex = -1;
-    private @Nullable LirInstruction currentInsn;
+    private @Nullable LirInstruction<Lir> currentInsn;
 
     private int tempVarCounter = 0;
 
@@ -114,7 +116,7 @@ public final class CBodyBuilder {
 
     public @NotNull CBodyBuilder setCurrentPosition(@NotNull LirBasicBlock block,
                                                     int insnIndex,
-                                                    @NotNull LirInstruction instruction) {
+                                                    @NotNull LirInstruction<Lir> instruction) {
         this.currentBlock = Objects.requireNonNull(block);
         this.currentInsnIndex = insnIndex;
         this.currentInsn = Objects.requireNonNull(instruction);
@@ -122,7 +124,7 @@ public final class CBodyBuilder {
     }
 
     @SuppressWarnings("unchecked")
-    public <Insn extends LirInstruction> @NotNull Insn getCurrentInsn(@NotNull CInsnGen<Insn> gen) {
+    public <Insn extends LirInstruction<Lir>> @NotNull Insn getCurrentInsn(@NotNull CInsnGen<Insn> gen) {
         Objects.requireNonNull(gen);
         var insn = currentInsn;
         if (insn == null || currentBlock == null) {
@@ -399,7 +401,7 @@ public final class CBodyBuilder {
     /// Creates a value reference for a C `const char*` UTF-8 string literal whose bytes are
     /// pre-encoded once, so callers pairing it with an explicit `*_and_len` byte count derive
     /// both operands from the same array. Rendering uses byte-level octal escapes
-    /// ([StringUtil#escapeCUtf8BytesLiteral]), which carry embedded NUL safely — unlike
+    /// ([gd.script.gdcc.util.StringUtil#escapeCUtf8Bytes]), which carry embedded NUL safely — unlike
     /// [valueOfCStringLiteral], whose `\\uXXXX` spellings are not valid low-code-point C.
     public @NotNull CUtf8BytesLiteralValue valueOfCUtf8BytesLiteral(@NotNull String value) {
         return new CUtf8BytesLiteralValue(value.getBytes(StandardCharsets.UTF_8));
@@ -437,6 +439,7 @@ public final class CBodyBuilder {
         var targetCode = target.generateCode();
         var targetType = target.type();
         var canDestroyOldValue = canDestroyOldValue(target);
+        List<TempVar> tempsToDestroy;
 
         if (targetType instanceof GdObjectType objType) {
             // Object writes only need representation conversion; alias-sensitive borrow handling is specific
@@ -453,17 +456,16 @@ public final class CBodyBuilder {
                     value.type() instanceof GdObjectType objectType ? objectType : null,
                     value.ownership()
             );
-            markTargetInitialized(target);
-            emitTempDestroys(rhsResult.temps());
-            return this;
+            tempsToDestroy = rhsResult.temps();
         } else {
             var rhsPlan = prepareAssignedNonObjectRhs(target, value);
             emitTempDecls(rhsPlan.tempsToDeclare());
             emitNonObjectSlotWrite(targetCode, targetType, canDestroyOldValue, rhsPlan.code());
-            markTargetInitialized(target);
-            emitTempDestroys(rhsPlan.tempsToDestroy());
-            return this;
+            tempsToDestroy = rhsPlan.tempsToDestroy();
         }
+        markTargetInitialized(target);
+        emitTempDestroys(tempsToDestroy);
+        return this;
     }
 
     /// Assigns a raw expression into a target variable.

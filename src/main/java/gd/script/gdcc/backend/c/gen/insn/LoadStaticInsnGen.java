@@ -6,8 +6,9 @@ import gd.script.gdcc.backend.c.gen.binding.ModuleLocalGodotBinding;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirClassDef;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
@@ -16,7 +17,9 @@ import org.jetbrains.annotations.NotNull;
 import java.util.EnumSet;
 import java.util.regex.Pattern;
 
-public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn> {
+import static gd.script.gdcc.insn.LirSlot.defId;
+
+public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
     public static final @NotNull String GLOBAL_SCOPE_RECEIVER = "@GlobalScope";
     private static final @NotNull Pattern INTEGER_LITERAL_PATTERN = Pattern.compile("[+-]?\\d+");
 
@@ -28,7 +31,7 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn> {
     @Override
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var insn = bodyBuilder.getCurrentInsn(this);
-        var resultId = insn.resultId();
+        var resultId = defId(insn.result());
         if (resultId == null || resultId.isBlank()) {
             throw bodyBuilder.invalidInsn("Load static instruction missing result variable ID");
         }

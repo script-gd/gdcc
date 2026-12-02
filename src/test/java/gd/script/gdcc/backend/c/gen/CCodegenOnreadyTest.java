@@ -6,25 +6,26 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.backend.c.gen.binding.usage.GodotBindingUsageSession;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.ConstructArrayInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructDictionaryInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.lir.parser.DomLirParser;
 import gd.script.gdcc.lir.parser.DomLirSerializer;
 import gd.script.gdcc.scope.ClassRegistry;
@@ -101,8 +102,8 @@ class CCodegenOnreadyTest {
         func.addParameter(new LirParameterDef("self", new GdObjectType(ownerClassName), null, func));
         var tmpVar = func.createAndAddTmpVariable(GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), value));
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), value));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
@@ -364,7 +365,7 @@ class CCodegenOnreadyTest {
             String ownerClassName,
             String name,
             GdType returnType,
-            Function<String, LirInstruction> insnFactory
+            Function<String, LirInstruction<Phase.Lir>> insnFactory
     ) {
         var func = new LirFunctionDef(name);
         func.setHidden(true);
@@ -373,7 +374,7 @@ class CCodegenOnreadyTest {
         var tmpVar = func.createAndAddTmpVariable(returnType);
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(insnFactory.apply(tmpVar.id()));
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
@@ -385,7 +386,7 @@ class CCodegenOnreadyTest {
         return newHiddenIntInit(ownerClassName, "_onready_field_default_onready_source", 1);
     }
 
-    private static LirInstruction firstInstructionOfEntry(LirFunctionDef func) {
+    private static LirInstruction<Phase.Lir> firstInstructionOfEntry(LirFunctionDef func) {
         return func.getBasicBlock("entry").getInstructions().getFirst();
     }
 
@@ -525,9 +526,9 @@ class CCodegenOnreadyTest {
 
     private record OnreadyDefaultCase(
             GdType propertyType,
-            Function<String, LirInstruction> sourceInsn,
-            Class<? extends LirInstruction> expectedInsnType,
-            Consumer<LirInstruction> metadataCheck
+            Function<String, LirInstruction<Phase.Lir>> sourceInsn,
+            Class<?> expectedInsnType,
+            Consumer<LirInstruction<Phase.Lir>> metadataCheck
     ) {
     }
 
@@ -537,42 +538,42 @@ class CCodegenOnreadyTest {
     private static List<OnreadyDefaultCase> onreadyDefaultCases() {
         return List.of(
                 new OnreadyDefaultCase(GdIntType.INT,
-                        id -> new LiteralIntInsn(id, 9), LiteralIntInsn.class,
-                        insn -> assertEquals(0L, ((LiteralIntInsn) insn).value())),
+                        id -> LiteralIntInsn.lir(id, 9), LiteralIntInsn.class,
+                        insn -> assertEquals(0L, ((LiteralIntInsn<Phase.Lir>) insn).value())),
                 new OnreadyDefaultCase(GdBoolType.BOOL,
-                        id -> new LiteralBoolInsn(id, true), LiteralBoolInsn.class,
-                        insn -> assertFalse(((LiteralBoolInsn) insn).value())),
+                        id -> LiteralBoolInsn.lir(id, true), LiteralBoolInsn.class,
+                        insn -> assertFalse(((LiteralBoolInsn<Phase.Lir>) insn).value())),
                 new OnreadyDefaultCase(GdFloatType.FLOAT,
-                        id -> new LiteralFloatInsn(id, 2.5), LiteralFloatInsn.class,
-                        insn -> assertEquals(0.0, ((LiteralFloatInsn) insn).value())),
+                        id -> LiteralFloatInsn.lir(id, 2.5), LiteralFloatInsn.class,
+                        insn -> assertEquals(0.0, ((LiteralFloatInsn<Phase.Lir>) insn).value())),
                 new OnreadyDefaultCase(GdStringType.STRING,
-                        id -> new LiteralStringInsn(id, "x"), LiteralStringInsn.class,
-                        insn -> assertEquals("", ((LiteralStringInsn) insn).value())),
+                        id -> LiteralStringInsn.lir(id, "x"), LiteralStringInsn.class,
+                        insn -> assertEquals("", ((LiteralStringInsn<Phase.Lir>) insn).value())),
                 new OnreadyDefaultCase(GdStringNameType.STRING_NAME,
-                        id -> new LiteralStringNameInsn(id, "x"), LiteralStringNameInsn.class,
-                        insn -> assertEquals("", ((LiteralStringNameInsn) insn).value())),
+                        id -> LiteralStringNameInsn.lir(id, "x"), LiteralStringNameInsn.class,
+                        insn -> assertEquals("", ((LiteralStringNameInsn<Phase.Lir>) insn).value())),
                 new OnreadyDefaultCase(GdVariantType.VARIANT,
-                        LiteralNilInsn::new, LiteralNilInsn.class, _ -> {
+                        LiteralNilInsn::lir, LiteralNilInsn.class, _ -> {
                 }),
                 new OnreadyDefaultCase(new GdObjectType("RefCounted"),
-                        LiteralNullInsn::new, LiteralNullInsn.class, _ -> {
+                        LiteralNullInsn::lir, LiteralNullInsn.class, _ -> {
                 }),
                 new OnreadyDefaultCase(new GdArrayType(GdIntType.INT),
-                        id -> new ConstructArrayInsn(id, "int"), ConstructArrayInsn.class,
-                        insn -> assertEquals("int", ((ConstructArrayInsn) insn).className())),
+                        id -> ConstructArrayInsn.lir(id, "int"), ConstructArrayInsn.class,
+                        insn -> assertEquals("int", ((ConstructArrayInsn<Phase.Lir>) insn).className())),
                 new OnreadyDefaultCase(new GdDictionaryType(GdStringType.STRING, GdIntType.INT),
-                        id -> new ConstructDictionaryInsn(id, "String", "int"), ConstructDictionaryInsn.class,
+                        id -> ConstructDictionaryInsn.lir(id, "String", "int"), ConstructDictionaryInsn.class,
                         insn -> {
-                            var dict = (ConstructDictionaryInsn) insn;
+                            var dict = (ConstructDictionaryInsn<Phase.Lir>) insn;
                             assertEquals("String", dict.keyClassName());
                             assertEquals("int", dict.valueClassName());
                         }),
                 new OnreadyDefaultCase(GdPackedNumericArrayType.PACKED_INT32_ARRAY,
-                        id -> new ConstructArrayInsn(id, null), ConstructArrayInsn.class,
-                        insn -> assertNull(((ConstructArrayInsn) insn).className())),
+                        id -> ConstructArrayInsn.lir(id, null), ConstructArrayInsn.class,
+                        insn -> assertNull(((ConstructArrayInsn<Phase.Lir>) insn).className())),
                 new OnreadyDefaultCase(GdColorType.COLOR,
-                        id -> new ConstructBuiltinInsn(id, List.of()), ConstructBuiltinInsn.class,
-                        insn -> assertTrue(((ConstructBuiltinInsn) insn).args().isEmpty()))
+                        id -> ConstructBuiltinInsn.lir(id, List.of()), ConstructBuiltinInsn.class,
+                        insn -> assertTrue(((ConstructBuiltinInsn<Phase.Lir>) insn).args().isEmpty()))
         );
     }
 
@@ -595,8 +596,8 @@ class CCodegenOnreadyTest {
         for (var i = 0; i < cases.size(); i++) {
             var c = cases.get(i);
             for (var helperName : List.of("_onready_field_default_p" + i, "_field_init_plain" + i)) {
-                var insn = assertInstanceOf(c.expectedInsnType(),
-                        firstInstructionOfEntry(functionNamed(host, helperName)), helperName);
+                var insn = firstInstructionOfEntry(functionNamed(host, helperName));
+                assertInstanceOf(c.expectedInsnType(), insn, helperName);
                 c.metadataCheck().accept(insn);
             }
         }
@@ -607,7 +608,7 @@ class CCodegenOnreadyTest {
             LirClassDef host,
             String name,
             GdType type,
-            Function<String, LirInstruction> sourceInsn
+            Function<String, LirInstruction<Phase.Lir>> sourceInsn
     ) {
         host.addFunction(newSourceInit(host.getName(), "_field_init_" + name, type, sourceInsn));
         host.addProperty(new LirPropertyDef(name, type, false, "_field_init_" + name, null, null, Map.of("onready", "")));
@@ -617,13 +618,13 @@ class CCodegenOnreadyTest {
     @DisplayName("ready apply should destroy-then-move for destroyable value types while default apply first-writes")
     void readyApplyShouldDestroyThenMoveForDestroyableValueTypes() throws IOException {
         var host = new LirClassDef("OnreadyVals", "Node");
-        addOnreadyProperty(host, "s", GdStringType.STRING, id -> new LiteralStringInsn(id, "init"));
-        addOnreadyProperty(host, "arr", new GdArrayType(GdIntType.INT), id -> new ConstructArrayInsn(id, "int"));
+        addOnreadyProperty(host, "s", GdStringType.STRING, id -> LiteralStringInsn.lir(id, "init"));
+        addOnreadyProperty(host, "arr", new GdArrayType(GdIntType.INT), id -> ConstructArrayInsn.lir(id, "int"));
         addOnreadyProperty(host, "dict", new GdDictionaryType(GdStringType.STRING, GdIntType.INT),
-                id -> new ConstructDictionaryInsn(id, "String", "int"));
-        addOnreadyProperty(host, "v", GdVariantType.VARIANT, LiteralNilInsn::new);
+                id -> ConstructDictionaryInsn.lir(id, "String", "int"));
+        addOnreadyProperty(host, "v", GdVariantType.VARIANT, LiteralNilInsn::lir);
         addOnreadyProperty(host, "pk", GdPackedNumericArrayType.PACKED_INT32_ARRAY,
-                id -> new ConstructArrayInsn(id, null));
+                id -> ConstructArrayInsn.lir(id, null));
         var cCode = generatedEntryC(newPreparedCodegen(
                 new LirModule("onready_vals_module", List.of(host))).generate());
 
@@ -656,9 +657,9 @@ class CCodegenOnreadyTest {
     @DisplayName("ready apply should capture-assign-release object fields per refcount status")
     void readyApplyShouldCaptureAssignReleaseObjectFieldsPerRefcountStatus() throws IOException {
         var host = new LirClassDef("OnreadyObjs", "Node");
-        addOnreadyProperty(host, "rc", new GdObjectType("RefCounted"), LiteralNullInsn::new);
-        addOnreadyProperty(host, "obj", new GdObjectType("Object"), LiteralNullInsn::new);
-        addOnreadyProperty(host, "node", new GdObjectType("Node"), LiteralNullInsn::new);
+        addOnreadyProperty(host, "rc", new GdObjectType("RefCounted"), LiteralNullInsn::lir);
+        addOnreadyProperty(host, "obj", new GdObjectType("Object"), LiteralNullInsn::lir);
+        addOnreadyProperty(host, "node", new GdObjectType("Node"), LiteralNullInsn::lir);
         var cCode = generatedEntryC(newPreparedCodegen(
                 new LirModule("onready_objs_module", List.of(host))).generate());
 
@@ -733,7 +734,7 @@ class CCodegenOnreadyTest {
         setter.addParameter(new LirParameterDef("self", new GdObjectType("OnreadySetter"), null, setter));
         setter.addParameter(new LirParameterDef("value", GdIntType.INT, null, setter));
         var setterEntry = new LirBasicBlock("entry");
-        setterEntry.setTerminator(new ReturnInsn(null));
+        setterEntry.setTerminator(ReturnInsn.lir(null));
         setter.addBasicBlock(setterEntry);
         setter.setEntryBlockId("entry");
         host.addFunction(setter);
@@ -983,7 +984,7 @@ class CCodegenOnreadyTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType(ownerClassName), null, func));
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn(null));
+        entry.setTerminator(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
@@ -1537,8 +1538,8 @@ class CCodegenOnreadyTest {
         func.addParameter(new LirParameterDef(selfName, selfType, null, func));
         var tmpVar = func.createAndAddTmpVariable(GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), 1));
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), 1));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
@@ -1548,7 +1549,7 @@ class CCodegenOnreadyTest {
     /// every variant must fail generation before control-flow grafting, never repaired.
     /// The third argument asserts case-specific post-failure invariants.
     private static Stream<Arguments> malformedOnreadyDefaultOccupants() {
-        var noPostCheck = (Consumer<LirClassDef>) host -> {
+        var noPostCheck = (Consumer<LirClassDef>) _ -> {
         };
         Consumer<LirClassDef> nonHidden = host -> {
             var occupant = newValidDefaultOccupant("OnreadyHost");
@@ -1578,8 +1579,8 @@ class CCodegenOnreadyTest {
             occupant.setReturnType(GdIntType.INT);
             var tmpVar = occupant.createAndAddTmpVariable(GdIntType.INT);
             var entry = new LirBasicBlock("entry");
-            entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), 1));
-            entry.setTerminator(new ReturnInsn(tmpVar.id()));
+            entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), 1));
+            entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
             occupant.addBasicBlock(entry);
             occupant.setEntryBlockId("entry");
             host.addFunction(occupant);
@@ -1664,7 +1665,7 @@ class CCodegenOnreadyTest {
 
     @Test
     @DisplayName("generated apply symbols should conflict with same-named user functions")
-    void generatedApplySymbolsShouldConflictWithSameNamedUserFunctions() throws IOException {
+    void generatedApplySymbolsShouldConflictWithSameNamedUserFunctions() {
         var clashingDefault = newOnreadyHostClass();
         clashingDefault.addFunction(newHiddenIntInit("OnreadyHost", "class_apply_property_default_onready_source", 1));
         var defaultModule = new LirModule("onready_symbol_clash_default", List.of(clashingDefault));
@@ -1765,8 +1766,8 @@ class CCodegenOnreadyTest {
         init.setReturnType(GdIntType.INT);
         var tmpVar = init.createAndAddTmpVariable(GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn(tmpVar.id(), 1));
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.appendInstruction(LiteralIntInsn.lir(tmpVar.id(), 1));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         init.addBasicBlock(entry);
         init.setEntryBlockId("entry");
         host.addFunction(init);
@@ -1849,7 +1850,7 @@ class CCodegenOnreadyTest {
 
     @Test
     @DisplayName("a property initFunc referencing the reserved onready default name should fail generation")
-    void generateShouldRejectInitFuncAliasingReservedDefaultName() throws IOException {
+    void generateShouldRejectInitFuncAliasingReservedDefaultName() {
         // Self-alias: the eligible property's own initFunc spells the reserved slot name and
         // a valid hidden helper by that name exists — the alias scan must still reject it.
         var selfAlias = newOnreadyHostClass();

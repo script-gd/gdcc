@@ -9,15 +9,16 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdColorType;
@@ -55,7 +56,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "self", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -82,7 +83,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("payload", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("payload", "self", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -115,7 +116,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", new GdObjectType("Node"), null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("target", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("target", "self", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -162,9 +163,9 @@ public class CStorePropertyInsnGenTest {
         setter.createAndAddVariable("rhs", new GdObjectType("RefCounted"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("rhs", "obj", "self"));
-        entry.appendInstruction(new StorePropertyInsn("obj", "self", "rhs"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadPropertyInsn.lir("rhs", "obj", "self"));
+        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "rhs"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         setter.addBasicBlock(entry);
         setter.setEntryBlockId("entry");
         gdccClass.addFunction(setter);
@@ -212,7 +213,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -235,7 +236,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdccForRangeIterType.FOR_RANGE_ITER, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -265,7 +266,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "node", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "node", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -295,7 +296,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("window", new GdObjectType("Window"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("window_title", "window", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("window_title", "window", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -331,7 +332,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("window", new GdObjectType("Window"), null, func));
         func.addParameter(new LirParameterDef("value", GdBoolType.BOOL, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("unresizable", "window", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("unresizable", "window", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -361,7 +362,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "node", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "node", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -383,7 +384,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("UnknownType"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -403,7 +404,7 @@ public class CStorePropertyInsnGenTest {
         var func = new LirFunctionDef("store_missing_object");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("value", GdStringType.STRING);
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "missing_obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "missing_obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -423,7 +424,7 @@ public class CStorePropertyInsnGenTest {
         var func = new LirFunctionDef("store_missing_value");
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("UnknownType"), null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "obj", "missing_value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "obj", "missing_value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -444,7 +445,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("obj", GdNilType.NIL);
         func.createAndAddVariable("value", GdStringType.STRING);
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -474,7 +475,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "node", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "node", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -497,7 +498,7 @@ public class CStorePropertyInsnGenTest {
         func.addParameter(
                 new LirParameterDef("value", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT), null, func)
         );
-        addEntryStoreAndReturn(func, new StorePropertyInsn("meta", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("meta", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -521,7 +522,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("vec", GdFloatVectorType.VECTOR2);
         func.createAndAddVariable("value", GdFloatType.FLOAT);
-        addEntryStoreAndReturn(func, new StorePropertyInsn("x", "vec", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("x", "vec", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -545,7 +546,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddRefVariable("vec", GdFloatVectorType.VECTOR2);
         func.createAndAddVariable("value", GdFloatType.FLOAT);
-        addEntryStoreAndReturn(func, new StorePropertyInsn("x", "vec", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("x", "vec", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -570,14 +571,14 @@ public class CStorePropertyInsnGenTest {
         vectorFunc.setReturnType(GdVoidType.VOID);
         vectorFunc.addParameter(new LirParameterDef("vector", GdFloatVectorType.VECTOR3, null, vectorFunc));
         vectorFunc.addParameter(new LirParameterDef("value", GdFloatType.FLOAT, null, vectorFunc));
-        addEntryStoreAndReturn(vectorFunc, new StorePropertyInsn("x", "vector", "value"));
+        addEntryStoreAndReturn(vectorFunc, StorePropertyInsn.lir("x", "vector", "value"));
         gdccClass.addFunction(vectorFunc);
 
         var colorFunc = new LirFunctionDef("set_alpha");
         colorFunc.setReturnType(GdVoidType.VOID);
         colorFunc.addParameter(new LirParameterDef("color", GdColorType.COLOR, null, colorFunc));
         colorFunc.addParameter(new LirParameterDef("alpha", GdFloatType.FLOAT, null, colorFunc));
-        addEntryStoreAndReturn(colorFunc, new StorePropertyInsn("a", "color", "alpha"));
+        addEntryStoreAndReturn(colorFunc, StorePropertyInsn.lir("a", "color", "alpha"));
         gdccClass.addFunction(colorFunc);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -605,7 +606,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("vector", GdFloatVectorType.VECTOR3, null, func));
         func.addParameter(new LirParameterDef("value", GdFloatType.FLOAT, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("missing_axis", "vector", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("missing_axis", "vector", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -630,7 +631,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("vec", GdFloatVectorType.VECTOR2);
         func.createAndAddVariable("value", GdFloatType.FLOAT);
-        addEntryStoreAndReturn(func, new StorePropertyInsn("y", "vec", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("y", "vec", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -668,7 +669,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", new GdObjectType("Node"), null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("target", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("target", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -694,7 +695,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "obj", "value"));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -719,7 +720,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("child", new GdObjectType("ChildClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "child", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "child", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, childClass, parentClass));
@@ -751,7 +752,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("grand", new GdObjectType("GrandChildClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "grand", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "grand", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, grandChildClass, childClass, parentClass));
@@ -785,7 +786,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("grand", new GdObjectType("GrandChildClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "grand", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "grand", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, grandChildClass, childClass, parentClass));
@@ -820,7 +821,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "obj", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, userClass));
@@ -867,7 +868,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("control", new GdObjectType("Control"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "control", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "control", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass));
@@ -899,7 +900,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("grand", new GdObjectType("GrandChildClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("name", "grand", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("name", "grand", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, childClass, grandChildClass));
@@ -924,7 +925,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("child", new GdObjectType("ChildClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("missing_prop", "child", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("missing_prop", "child", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, childClass, parentClass));
@@ -953,7 +954,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdFloatType.FLOAT, null, func));
-        addEntryStoreAndReturn(func, new StorePropertyInsn("value", "obj", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "obj", "value"));
         hostClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(hostClass, gdccClass));
@@ -981,7 +982,7 @@ public class CStorePropertyInsnGenTest {
         childSetter.setReturnType(GdVoidType.VOID);
         childSetter.addParameter(new LirParameterDef("self", new GdObjectType("ChildClass"), null, childSetter));
         childSetter.addParameter(new LirParameterDef("value", GdStringType.STRING, null, childSetter));
-        addEntryStoreAndReturn(childSetter, new StorePropertyInsn("value", "self", "value"));
+        addEntryStoreAndReturn(childSetter, StorePropertyInsn.lir("value", "self", "value"));
         childClass.addFunction(childSetter);
 
         var module = new LirModule("test_module", List.of(childClass, parentClass));
@@ -1002,10 +1003,10 @@ public class CStorePropertyInsnGenTest {
         assertFalse(body.contains("&($self->_super)"), body);
     }
 
-    private void addEntryStoreAndReturn(LirFunctionDef func, StorePropertyInsn storeInsn) {
+    private void addEntryStoreAndReturn(LirFunctionDef func, StorePropertyInsn<Phase.Lir> storeInsn) {
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(storeInsn);
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
     }

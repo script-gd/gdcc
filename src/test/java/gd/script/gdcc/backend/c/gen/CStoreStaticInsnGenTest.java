@@ -6,13 +6,14 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StoreStaticInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -27,6 +28,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,8 +44,8 @@ class CStoreStaticInsnGenTest {
         func.createAndAddVariable("value", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new StoreStaticInsn("Node", "NOTIFICATION_ENTER_TREE", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(StoreStaticInsn.lir("Node", "NOTIFICATION_ENTER_TREE", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -72,13 +74,13 @@ class CStoreStaticInsnGenTest {
         return codegen.generateFuncBody(clazz, func);
     }
 
-    private LirFunctionDef setupStoreStaticFunction(GdType valueType, StoreStaticInsn instruction) {
+    private LirFunctionDef setupStoreStaticFunction(GdType valueType, StoreStaticInsn<Phase.Lir> instruction) {
         var func = new LirFunctionDef("store_static_test");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("value", valueType);
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(instruction);
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
@@ -90,7 +92,7 @@ class CStoreStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(GdIntType.INT, new StoreStaticInsn("Worker", "count", "value")));
+        clazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Worker", "count", "value")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -104,7 +106,7 @@ class CStoreStaticInsnGenTest {
         var baseClazz = new LirClassDef("Base", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         var subClazz = new LirClassDef("Sub", "Base", false, false, Map.of(), List.of(), List.of(), List.of());
-        subClazz.addFunction(setupStoreStaticFunction(GdIntType.INT, new StoreStaticInsn("Sub", "count", "value")));
+        subClazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Sub", "count", "value")));
         var module = new LirModule("test_module", List.of(baseClazz, subClazz));
         var codegen = new CCodegen();
         codegen.prepare(newContext(api), module);
@@ -112,7 +114,7 @@ class CStoreStaticInsnGenTest {
         var body = codegen.generateFuncBody(subClazz, subClazz.getFunctions().getFirst());
 
         assertTrue(body.contains("gdcc_static_Base_count = $value;"), body);
-        assertTrue(!body.contains("gdcc_static_Sub_count"), body);
+        assertFalse(body.contains("gdcc_static_Sub_count"), body);
     }
 
     @Test
@@ -121,7 +123,7 @@ class CStoreStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("title", GdStringType.STRING, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(GdStringType.STRING, new StoreStaticInsn("Worker", "title", "value")));
+        clazz.addFunction(setupStoreStaticFunction(GdStringType.STRING, StoreStaticInsn.lir("Worker", "title", "value")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -139,7 +141,7 @@ class CStoreStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("peer", new GdObjectType("Worker"), true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Worker"), new StoreStaticInsn("Worker", "peer", "value")));
+        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Worker"), StoreStaticInsn.lir("Worker", "peer", "value")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -157,7 +159,7 @@ class CStoreStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("target", new GdObjectType("Object"), true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Object"), new StoreStaticInsn("Worker", "target", "value")));
+        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Object"), StoreStaticInsn.lir("Worker", "target", "value")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -172,15 +174,15 @@ class CStoreStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("node", new GdObjectType("Node"), true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Node"), new StoreStaticInsn("Worker", "node", "value")));
+        clazz.addFunction(setupStoreStaticFunction(new GdObjectType("Node"), StoreStaticInsn.lir("Worker", "node", "value")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
         // Non-RefCounted objects are user-managed: neither the BORROWED rhs retain nor the
         // old-value release may emit any lifecycle call (Godot-aligned no-op).
         assertTrue(body.contains("gdcc_static_Worker_node = $value;"), body);
-        assertTrue(!body.contains("own_object"), body);
-        assertTrue(!body.contains("release_object"), body);
+        assertFalse(body.contains("own_object"), body);
+        assertFalse(body.contains("release_object"), body);
     }
 
     @Test
@@ -189,7 +191,7 @@ class CStoreStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(GdIntType.INT, new StoreStaticInsn("Worker", "missing", "value")));
+        clazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Worker", "missing", "value")));
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> generateBody(api, clazz, clazz.getFunctions().getFirst()));
@@ -202,7 +204,7 @@ class CStoreStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupStoreStaticFunction(GdStringType.STRING, new StoreStaticInsn("Worker", "count", "value")));
+        clazz.addFunction(setupStoreStaticFunction(GdStringType.STRING, StoreStaticInsn.lir("Worker", "count", "value")));
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> generateBody(api, clazz, clazz.getFunctions().getFirst()));

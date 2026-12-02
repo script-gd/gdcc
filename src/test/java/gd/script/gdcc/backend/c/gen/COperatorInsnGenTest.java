@@ -8,13 +8,14 @@ import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdccForRangeIterType;
@@ -49,7 +50,7 @@ class COperatorInsnGenTest {
     void primitiveCompareUsesDirectExpressionWhenMetadataMatches() {
         var body = generateBody(
                 primitiveCompareApi(),
-                new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -67,7 +68,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdIntType.INT, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -85,7 +86,7 @@ class COperatorInsnGenTest {
     void objectEqualUsesNormalizedRawComparison() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
                 List.of(
                         new VariableSpec("left_obj", GdObjectType.OBJECT, false),
                         new VariableSpec("right_obj", GdObjectType.OBJECT, false),
@@ -109,7 +110,7 @@ class COperatorInsnGenTest {
     void objectNotEqualUsesNormalizedRawComparison() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.NOT_EQUAL, "left_obj", "right_obj"),
+                BinaryOpInsn.lir("result", GodotOperator.NOT_EQUAL, "left_obj", "right_obj"),
                 List.of(
                         new VariableSpec("left_obj", GdObjectType.OBJECT, false),
                         new VariableSpec("right_obj", GdObjectType.OBJECT, false),
@@ -134,7 +135,7 @@ class COperatorInsnGenTest {
         var myObject = new LirClassDef("MyObject", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
                 List.of(
                         new VariableSpec("left_obj", new GdObjectType("MyObject"), false),
                         new VariableSpec("right_obj", new GdObjectType("MyObject"), false),
@@ -162,7 +163,7 @@ class COperatorInsnGenTest {
         var myObject = new LirClassDef("MyObject", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_gdcc", "right_engine"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_gdcc", "right_engine"),
                 List.of(
                         new VariableSpec("left_gdcc", new GdObjectType("MyObject"), false),
                         new VariableSpec("right_engine", GdObjectType.OBJECT, false),
@@ -186,7 +187,7 @@ class COperatorInsnGenTest {
     void engineNodeEqualUsesNormalizedRawComparison() {
         var body = generateBody(
                 engineObjectApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_node", "right_node"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_node", "right_node"),
                 List.of(
                         new VariableSpec("left_node", new GdObjectType("Node"), false),
                         new VariableSpec("right_node", new GdObjectType("Node"), false),
@@ -212,7 +213,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.GREATER, "left_obj", "right_obj"),
+                        BinaryOpInsn.lir("result", GodotOperator.GREATER, "left_obj", "right_obj"),
                         List.of(
                                 new VariableSpec("left_obj", GdObjectType.OBJECT, false),
                                 new VariableSpec("right_obj", GdObjectType.OBJECT, false),
@@ -230,7 +231,7 @@ class COperatorInsnGenTest {
     void nilEqualNilEmitsTrue() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_nil", "right_nil"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_nil", "right_nil"),
                 List.of(
                         new VariableSpec("left_nil", GdNilType.NIL, false),
                         new VariableSpec("right_nil", GdNilType.NIL, false),
@@ -246,7 +247,7 @@ class COperatorInsnGenTest {
     void nilNotEqualNilEmitsFalseSemantics() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.NOT_EQUAL, "left_nil", "right_nil"),
+                BinaryOpInsn.lir("result", GodotOperator.NOT_EQUAL, "left_nil", "right_nil"),
                 List.of(
                         new VariableSpec("left_nil", GdNilType.NIL, false),
                         new VariableSpec("right_nil", GdNilType.NIL, false),
@@ -262,7 +263,7 @@ class COperatorInsnGenTest {
     void nilEqualObjectUsesNullCompare() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_nil", "obj"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_nil", "obj"),
                 List.of(
                         new VariableSpec("left_nil", GdNilType.NIL, false),
                         new VariableSpec("obj", new GdObjectType("Node"), false),
@@ -278,7 +279,7 @@ class COperatorInsnGenTest {
     void objectEqualNilUsesNullCompare() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "obj", "right_nil"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "obj", "right_nil"),
                 List.of(
                         new VariableSpec("obj", new GdObjectType("Node"), false),
                         new VariableSpec("right_nil", GdNilType.NIL, false),
@@ -294,7 +295,7 @@ class COperatorInsnGenTest {
     void objectNotEqualNilNegatesNullCompare() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.NOT_EQUAL, "obj", "right_nil"),
+                BinaryOpInsn.lir("result", GodotOperator.NOT_EQUAL, "obj", "right_nil"),
                 List.of(
                         new VariableSpec("obj", new GdObjectType("Node"), false),
                         new VariableSpec("right_nil", GdNilType.NIL, false),
@@ -310,7 +311,7 @@ class COperatorInsnGenTest {
     void nilEqualNonObjectEmitsFalse() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left_nil", "value"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_nil", "value"),
                 List.of(
                         new VariableSpec("left_nil", GdNilType.NIL, false),
                         new VariableSpec("value", GdIntType.INT, false),
@@ -328,7 +329,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
+                        BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left_obj", "right_obj"),
                         List.of(
                                 new VariableSpec("left_obj", GdObjectType.OBJECT, false),
                                 new VariableSpec("right_obj", GdObjectType.OBJECT, false),
@@ -348,7 +349,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         primitiveCompareApi(),
-                        new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdIntType.INT, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -366,7 +367,7 @@ class COperatorInsnGenTest {
     void unaryMetadataWithEmptyRightTypeEmitsEvaluatorCall() {
         var body = generateBody(
                 evaluatorIntApi(),
-                new UnaryOpInsn("result", GodotOperator.NEGATE, "operand"),
+                UnaryOpInsn.lir("result", GodotOperator.NEGATE, "operand"),
                 List.of(
                         new VariableSpec("operand", GdIntType.INT, false),
                         new VariableSpec("result", GdIntType.INT, false)
@@ -381,7 +382,7 @@ class COperatorInsnGenTest {
     void binaryNonCompareBuiltinEmitsEvaluatorCall() {
         var body = generateBody(
                 evaluatorIntApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -399,7 +400,7 @@ class COperatorInsnGenTest {
         // Variant internal pointer.
         var body = generateBody(
                 packedInApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
@@ -419,7 +420,7 @@ class COperatorInsnGenTest {
         // `==` is content equality evaluated by the engine on the shared arrays.
         var body = generateBody(
                 packedCompareApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
                         new VariableSpec("right", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
@@ -441,7 +442,7 @@ class COperatorInsnGenTest {
         // returns a native struct that the call site wraps via whitelist (c) `wrap_temp`.
         var body = generateBody(
                 packedAddApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
                         new VariableSpec("right", GdPackedNumericArrayType.PACKED_INT32_ARRAY, false),
@@ -464,7 +465,7 @@ class COperatorInsnGenTest {
     void binaryMetadataLookupSkipsMalformedEntries() {
         var body = generateBody(
                 malformedEvaluatorIntApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -482,7 +483,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         evaluatorIntApi(),
-                        new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdIntType.INT, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -502,7 +503,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         dualFallbackApi(),
-                        new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdStringType.STRING, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -522,7 +523,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         nonSwappableFallbackCandidateApi(),
-                        new BinaryOpInsn("result", GodotOperator.SUBTRACT, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.SUBTRACT, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdStringType.STRING, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -542,7 +543,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         inFallbackCandidateApi(),
-                        new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdStringType.STRING, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -562,7 +563,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdStringType.STRING, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -580,7 +581,7 @@ class COperatorInsnGenTest {
     void variantOperandForcesVariantEvaluatePath() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -609,7 +610,7 @@ class COperatorInsnGenTest {
     void variantEvaluatePathUnpacksToBuiltinResultWithRuntimeTypeCheck() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -631,7 +632,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdVariantType.VARIANT, false),
                                 new VariableSpec("right", GdVariantType.VARIANT, false),
@@ -649,7 +650,7 @@ class COperatorInsnGenTest {
     void variantEvaluatePathSupportsEngineObjectSubtypeCheck() {
         var body = generateBody(
                 engineObjectApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdVariantType.VARIANT, false),
@@ -679,7 +680,7 @@ class COperatorInsnGenTest {
         );
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdVariantType.VARIANT, false),
@@ -701,7 +702,7 @@ class COperatorInsnGenTest {
     void variantOperandStillUsesVariantEvaluateWhenMetadataExists() {
         var body = generateBody(
                 evaluatorIntApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -718,7 +719,7 @@ class COperatorInsnGenTest {
     void variantEqualNilUsesDedicatedNilVariantCtor() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left", "right_nil"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left", "right_nil"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right_nil", GdNilType.NIL, false),
@@ -736,7 +737,7 @@ class COperatorInsnGenTest {
     void variantEvaluateFailureReturnsFunctionDefaultValue() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdVariantType.VARIANT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -756,7 +757,7 @@ class COperatorInsnGenTest {
     void powerFloatIntUsesPowFastPath() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.POWER, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.POWER, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdFloatType.FLOAT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -772,7 +773,7 @@ class COperatorInsnGenTest {
     void powerIntIntUsesPowIntFastPath() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.POWER, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.POWER, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -790,7 +791,7 @@ class COperatorInsnGenTest {
     void moduleFloatFloatUsesFmodFastPath() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.MODULE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.MODULE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdFloatType.FLOAT, false),
                         new VariableSpec("right", GdFloatType.FLOAT, false),
@@ -808,7 +809,7 @@ class COperatorInsnGenTest {
     void addIntIntFastPathEmitsNoopGuardWithoutOverflowCheck() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -830,7 +831,7 @@ class COperatorInsnGenTest {
     void divideIntIntFastPathEmitsZeroDivisorGuard() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.DIVIDE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.DIVIDE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -852,7 +853,7 @@ class COperatorInsnGenTest {
     void moduleIntIntFastPathEmitsZeroDivisorGuard() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.MODULE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.MODULE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -874,7 +875,7 @@ class COperatorInsnGenTest {
     void shiftLeftFastPathEmitsInvalidShiftGuard() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.SHIFT_LEFT, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.SHIFT_LEFT, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -896,7 +897,7 @@ class COperatorInsnGenTest {
     void shiftRightFastPathEmitsInvalidShiftGuard() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.SHIFT_RIGHT, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.SHIFT_RIGHT, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -920,7 +921,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         emptyApi(),
-                        new BinaryOpInsn("result", GodotOperator.POWER, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.POWER, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdIntType.INT, false),
                                 new VariableSpec("right", GdIntType.INT, false),
@@ -938,7 +939,7 @@ class COperatorInsnGenTest {
     void xorIntIntUsesLogicalXorSemantics() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.XOR, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.XOR, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", GdIntType.INT, false),
@@ -956,7 +957,7 @@ class COperatorInsnGenTest {
     void divideFloatFloatFastPathEmitsZeroDivisorGuard() {
         var body = generateBody(
                 primitiveFastPathApi(),
-                new BinaryOpInsn("result", GodotOperator.DIVIDE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.DIVIDE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdFloatType.FLOAT, false),
                         new VariableSpec("right", GdFloatType.FLOAT, false),
@@ -978,7 +979,7 @@ class COperatorInsnGenTest {
     void inIntArrayBypassesPrimitiveFastPathAndUsesEvaluator() {
         var body = generateBody(
                 inIntArrayApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", new GdArrayType(GdVariantType.VARIANT), false),
@@ -997,7 +998,7 @@ class COperatorInsnGenTest {
     void inIntTypedArrayMatchesPlainArrayMetadata() {
         var body = generateBody(
                 typedContainerOperatorApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdIntType.INT, false),
                         new VariableSpec("right", new GdArrayType(GdIntType.INT), false),
@@ -1014,7 +1015,7 @@ class COperatorInsnGenTest {
     void inStringTypedDictionaryMatchesPlainDictionaryMetadata() {
         var body = generateBody(
                 typedContainerOperatorApi(),
-                new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdStringType.STRING, false),
                         new VariableSpec("right", new GdDictionaryType(GdStringType.STRING, GdIntType.INT), false),
@@ -1031,7 +1032,7 @@ class COperatorInsnGenTest {
     void typedArrayEqualityResolvesPlainArrayOwnerMetadata() {
         var body = generateBody(
                 typedContainerOperatorApi(),
-                new BinaryOpInsn("result", GodotOperator.EQUAL, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.EQUAL, "left", "right"),
                 List.of(
                         new VariableSpec("left", new GdArrayType(GdIntType.INT), false),
                         new VariableSpec("right", new GdArrayType(GdIntType.INT), false),
@@ -1053,7 +1054,7 @@ class COperatorInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         typedContainerOperatorApi(),
-                        new BinaryOpInsn("result", GodotOperator.IN, "left", "right"),
+                        BinaryOpInsn.lir("result", GodotOperator.IN, "left", "right"),
                         List.of(
                                 new VariableSpec("left", GdIntType.INT, false),
                                 new VariableSpec("right", new GdDictionaryType(GdStringType.STRING, GdIntType.INT), false),
@@ -1071,7 +1072,7 @@ class COperatorInsnGenTest {
     void moduleStringArrayUsesBuiltinEvaluator() {
         var body = generateBody(
                 stringFormatApi(),
-                new BinaryOpInsn("result", GodotOperator.MODULE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.MODULE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdStringType.STRING, false),
                         new VariableSpec("right", new GdArrayType(GdVariantType.VARIANT), false),
@@ -1088,7 +1089,7 @@ class COperatorInsnGenTest {
     void moduleStringTypedArrayKeepsSanitizedHelperName() {
         var body = generateBody(
                 stringFormatApi(),
-                new BinaryOpInsn("result", GodotOperator.MODULE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.MODULE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdStringType.STRING, false),
                         new VariableSpec("right", new GdArrayType(GdIntType.INT), false),
@@ -1108,7 +1109,7 @@ class COperatorInsnGenTest {
     void moduleStringVariantUsesVariantEvaluateWithUnpackTypeCheck() {
         var body = generateBody(
                 emptyApi(),
-                new BinaryOpInsn("result", GodotOperator.MODULE, "left", "right"),
+                BinaryOpInsn.lir("result", GodotOperator.MODULE, "left", "right"),
                 List.of(
                         new VariableSpec("left", GdStringType.STRING, false),
                         new VariableSpec("right", GdVariantType.VARIANT, false),
@@ -1124,13 +1125,13 @@ class COperatorInsnGenTest {
     }
 
     private @NotNull String generateBody(@NotNull ExtensionAPI api,
-                                         @NotNull LirInstruction instruction,
+                                         @NotNull LirInstruction<Phase.Lir> instruction,
                                          @NotNull List<VariableSpec> variableSpecs) {
         return generateBody(api, instruction, variableSpecs, GdVoidType.VOID, List.of());
     }
 
     private @NotNull String generateBody(@NotNull ExtensionAPI api,
-                                         @NotNull LirInstruction instruction,
+                                         @NotNull LirInstruction<Phase.Lir> instruction,
                                          @NotNull List<VariableSpec> variableSpecs,
                                          @NotNull GdType returnType,
                                          @NotNull List<LirClassDef> extraGdccClasses) {

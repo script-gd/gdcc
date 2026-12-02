@@ -15,11 +15,14 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BuiltinCastInsn;
-import gd.script.gdcc.lir.insn.ObjectCastInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BuiltinCastInsn;
+import gd.script.gdcc.insn.ObjectCastInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.type.GdArrayType;
@@ -36,6 +39,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -63,9 +67,9 @@ class FrontendCastInsnLoweringTest {
         );
 
         var castResultSlot = requireCastResultSlot(lowered);
-        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class);
+        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class, AssignInsn.class::cast);
         assertAll(
-                () -> assertEquals(castResultSlot, assign.resultId()),
+                () -> assertEquals(castResultSlot, LirInstructionOps.resultId(assign)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, PackVariantInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, ObjectCastInsn.class)),
@@ -86,9 +90,9 @@ class FrontendCastInsnLoweringTest {
         );
 
         var castResultSlot = requireCastResultSlot(lowered);
-        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class);
+        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class, AssignInsn.class::cast);
         assertAll(
-                () -> assertEquals(castResultSlot, assign.resultId()),
+                () -> assertEquals(castResultSlot, LirInstructionOps.resultId(assign)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, PackVariantInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class)),
                 () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lowered.function(), castResultSlot))
@@ -108,10 +112,10 @@ class FrontendCastInsnLoweringTest {
         );
 
         var wiring = requireCastWiring(lowered);
-        var pack = requireInsnWriting(lowered.function(), wiring.resultSlotId(), PackVariantInsn.class);
+        var pack = requireInsnWriting(lowered.function(), wiring.resultSlotId(), PackVariantInsn.class, typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertEquals(wiring.resultSlotId(), pack.resultId()),
-                () -> assertEquals(wiring.operandSlotId(), pack.valueId()),
+                () -> assertEquals(wiring.resultSlotId(), LirInstructionOps.resultId(pack)),
+                () -> assertEquals(wiring.operandSlotId(), LirSlot.useId(pack.value())),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), AssignInsn.class)),
                 () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lowered.function(), wiring.resultSlotId()))
@@ -131,11 +135,11 @@ class FrontendCastInsnLoweringTest {
         );
 
         var wiring = requireCastWiring(lowered);
-        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class);
+        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("float", cast.targetTypeName()),
-                () -> assertEquals(wiring.resultSlotId(), cast.resultId()),
-                () -> assertEquals(wiring.operandSlotId(), cast.valueId()),
+                () -> assertEquals(wiring.resultSlotId(), LirInstructionOps.resultId(cast)),
+                () -> assertEquals(wiring.operandSlotId(), LirSlot.useId(cast.value())),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), PackVariantInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), ObjectCastInsn.class)),
                 () -> assertEquals(1, count(lowered.function(), BuiltinCastInsn.class)),
@@ -156,10 +160,10 @@ class FrontendCastInsnLoweringTest {
         );
 
         var wiring = requireCastWiring(lowered);
-        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class);
+        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("int", cast.targetTypeName()),
-                () -> assertEquals(wiring.operandSlotId(), cast.valueId()),
+                () -> assertEquals(wiring.operandSlotId(), LirSlot.useId(cast.value())),
                 () -> assertEquals(1, count(lowered.function(), BuiltinCastInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), PackVariantInsn.class)),
                 () -> assertEquals(GdIntType.INT, requireVariableType(lowered.function(), wiring.resultSlotId()))
@@ -178,7 +182,7 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var genericSlot = requireCastResultSlot(genericSource);
-        var genericCast = requireInsnWriting(genericSource.function(), genericSlot, BuiltinCastInsn.class);
+        var genericCast = requireInsnWriting(genericSource.function(), genericSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertEquals("Array[int]", genericCast.targetTypeName());
         var genericResultType = requireVariableType(genericSource.function(), genericSlot);
         assertInstanceOf(GdArrayType.class, genericResultType);
@@ -194,7 +198,7 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var differentSlot = requireCastResultSlot(differentParam);
-        var differentCast = requireInsnWriting(differentParam.function(), differentSlot, BuiltinCastInsn.class);
+        var differentCast = requireInsnWriting(differentParam.function(), differentSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertEquals("Array[int]", differentCast.targetTypeName());
 
         var variantSource = lowerProbe(
@@ -207,7 +211,7 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var variantSlot = requireCastResultSlot(variantSource);
-        var variantCast = requireInsnWriting(variantSource.function(), variantSlot, BuiltinCastInsn.class);
+        var variantCast = requireInsnWriting(variantSource.function(), variantSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertEquals("Array[int]", variantCast.targetTypeName());
         assertEquals(0, countWriting(variantSource.function(), variantSlot, PackVariantInsn.class));
     }
@@ -225,9 +229,9 @@ class FrontendCastInsnLoweringTest {
         );
 
         var castResultSlot = requireCastResultSlot(lowered);
-        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class);
+        var assign = requireInsnWriting(lowered.function(), castResultSlot, AssignInsn.class, AssignInsn.class::cast);
         assertAll(
-                () -> assertEquals(castResultSlot, assign.resultId()),
+                () -> assertEquals(castResultSlot, LirInstructionOps.resultId(assign)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), castResultSlot, PackVariantInsn.class)),
                 () -> assertInstanceOf(GdArrayType.class, requireVariableType(lowered.function(), castResultSlot))
@@ -246,9 +250,9 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var exactSlot = requireCastResultSlot(exact);
-        var exactAssign = requireInsnWriting(exact.function(), exactSlot, AssignInsn.class);
+        var exactAssign = requireInsnWriting(exact.function(), exactSlot, AssignInsn.class, AssignInsn.class::cast);
         assertAll(
-                () -> assertEquals(exactSlot, exactAssign.resultId()),
+                () -> assertEquals(exactSlot, LirInstructionOps.resultId(exactAssign)),
                 () -> assertEquals(0, countWriting(exact.function(), exactSlot, ObjectCastInsn.class)),
                 () -> assertEquals(0, countWriting(exact.function(), exactSlot, BuiltinCastInsn.class)),
                 () -> assertEquals(new GdObjectType("Node"), requireVariableType(exact.function(), exactSlot))
@@ -264,9 +268,9 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var upcastSlot = requireCastResultSlot(upcast);
-        var upcastAssign = requireInsnWriting(upcast.function(), upcastSlot, AssignInsn.class);
+        var upcastAssign = requireInsnWriting(upcast.function(), upcastSlot, AssignInsn.class, AssignInsn.class::cast);
         assertAll(
-                () -> assertEquals(upcastSlot, upcastAssign.resultId()),
+                () -> assertEquals(upcastSlot, LirInstructionOps.resultId(upcastAssign)),
                 () -> assertEquals(0, countWriting(upcast.function(), upcastSlot, ObjectCastInsn.class)),
                 () -> assertEquals(new GdObjectType("Node"), requireVariableType(upcast.function(), upcastSlot))
         );
@@ -287,12 +291,12 @@ class FrontendCastInsnLoweringTest {
         var downcastInsn = requireInsnWriting(
                 downcast.function(),
                 downcastWiring.resultSlotId(),
-                ObjectCastInsn.class
+                ObjectCastInsn.class, typedInstruction -> (ObjectCastInsn<Lir>) typedInstruction
         );
         assertAll(
                 () -> assertEquals("Node2D", downcastInsn.className()),
-                () -> assertEquals(downcastWiring.resultSlotId(), downcastInsn.resultId()),
-                () -> assertEquals(downcastWiring.operandSlotId(), downcastInsn.valueId()),
+                () -> assertEquals(downcastWiring.resultSlotId(), LirInstructionOps.resultId(downcastInsn)),
+                () -> assertEquals(downcastWiring.operandSlotId(), LirSlot.useId(downcastInsn.value())),
                 () -> assertEquals(0, countWriting(downcast.function(), downcastWiring.resultSlotId(), AssignInsn.class)),
                 () -> assertEquals(1, count(downcast.function(), ObjectCastInsn.class)),
                 () -> assertEquals(
@@ -311,7 +315,7 @@ class FrontendCastInsnLoweringTest {
                         """
         );
         var nilSlot = requireCastResultSlot(nilCast);
-        var nilInsn = requireInsnWriting(nilCast.function(), nilSlot, ObjectCastInsn.class);
+        var nilInsn = requireInsnWriting(nilCast.function(), nilSlot, ObjectCastInsn.class, typedInstruction -> (ObjectCastInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("Node", nilInsn.className()),
                 () -> assertEquals(1, count(nilCast.function(), ObjectCastInsn.class)),
@@ -334,10 +338,10 @@ class FrontendCastInsnLoweringTest {
         );
 
         var wiring = requireCastWiring(lowered);
-        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), ObjectCastInsn.class);
+        var cast = requireInsnWriting(lowered.function(), wiring.resultSlotId(), ObjectCastInsn.class, typedInstruction -> (ObjectCastInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("Node", cast.className()),
-                () -> assertEquals(wiring.operandSlotId(), cast.valueId()),
+                () -> assertEquals(wiring.operandSlotId(), LirSlot.useId(cast.value())),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), BuiltinCastInsn.class)),
                 () -> assertEquals(0, countWriting(lowered.function(), wiring.resultSlotId(), PackVariantInsn.class)),
                 () -> assertEquals(new GdObjectType("Node"), requireVariableType(lowered.function(), wiring.resultSlotId()))
@@ -360,9 +364,9 @@ class FrontendCastInsnLoweringTest {
         assertEquals(1, castItems.size());
         var item = castItems.getFirst();
         var castResultSlot = FrontendBodyLoweringSupport.cfgTempSlotId(item.resultValueId());
-        var cast = requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class);
+        var cast = requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertEquals(castResultSlot, cast.resultId()),
+                () -> assertEquals(castResultSlot, LirInstructionOps.resultId(cast)),
                 () -> assertEquals(GdFloatType.FLOAT, requireVariableType(lowered.function(), castResultSlot)),
                 () -> assertNotEquals(item.operandValueId(), item.resultValueId()),
                 () -> assertEquals(1, item.operandValueIds().size())
@@ -385,7 +389,7 @@ class FrontendCastInsnLoweringTest {
         var castResultSlot = FrontendBodyLoweringSupport.cfgTempSlotId(castItems.getFirst().resultValueId());
         assertEquals(
                 "int",
-                requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class).targetTypeName()
+                requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction).targetTypeName()
         );
     }
 
@@ -405,7 +409,7 @@ class FrontendCastInsnLoweringTest {
         assertEquals(2, castItems.size());
         var casts = allInstructions(lowered.function()).stream()
                 .filter(BuiltinCastInsn.class::isInstance)
-                .map(BuiltinCastInsn.class::cast)
+                .map(typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(2, casts.size());
         assertEquals("int", casts.getFirst().targetTypeName());
@@ -413,9 +417,9 @@ class FrontendCastInsnLoweringTest {
         // Left-associated: outer cast consumes inner cast result; first cast consumes its operand temp.
         assertEquals(
                 FrontendBodyLoweringSupport.cfgTempSlotId(castItems.getFirst().operandValueId()),
-                casts.getFirst().valueId()
+                LirSlot.useId(casts.getFirst().value())
         );
-        assertEquals(casts.getFirst().resultId(), casts.getLast().valueId());
+        assertEquals(LirInstructionOps.resultId(casts.getFirst()), LirSlot.useId(casts.getLast().value()));
     }
 
     @Test
@@ -431,11 +435,11 @@ class FrontendCastInsnLoweringTest {
         );
 
         var castResultSlot = requireCastResultSlot(lowered);
-        var objectCast = requireInsnWriting(lowered.function(), castResultSlot, ObjectCastInsn.class);
+        var objectCast = requireInsnWriting(lowered.function(), castResultSlot, ObjectCastInsn.class, typedInstruction -> (ObjectCastInsn<Lir>) typedInstruction);
         assertEquals("Node2D", objectCast.className());
         var consumerUsesCastResult = allInstructions(lowered.function()).stream()
-                .filter(insn -> !(insn instanceof ObjectCastInsn))
-                .anyMatch(insn -> instructionUsesSlot(insn, objectCast.resultId()));
+                .filter(insn -> !(insn instanceof ObjectCastInsn<Lir>))
+                .anyMatch(insn -> instructionUsesSlot(insn, LirInstructionOps.resultId(objectCast)));
         assertTrue(
                 consumerUsesCastResult,
                 () -> "Expected member path to consume cast result, insns=" + allInstructions(lowered.function())
@@ -556,15 +560,15 @@ class FrontendCastInsnLoweringTest {
     private record CastWiring(@NotNull String resultSlotId, @NotNull String operandSlotId) {
     }
 
-    private static <T extends LirInstruction> @NotNull T requireInsnWriting(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireInsnWriting(
             @NotNull LirFunctionDef function,
             @NotNull String resultSlotId,
-            @NotNull Class<T> type
+            @NotNull Class<?> type, Function<LirInstruction<Lir>, T> narrow
     ) {
         var matches = allInstructions(function).stream()
                 .filter(type::isInstance)
-                .map(type::cast)
-                .filter(insn -> resultSlotId.equals(insn.resultId()))
+                .map(narrow)
+                .filter(insn -> resultSlotId.equals(LirInstructionOps.resultId(insn)))
                 .toList();
         assertEquals(
                 1,
@@ -578,20 +582,20 @@ class FrontendCastInsnLoweringTest {
     private static int countWriting(
             @NotNull LirFunctionDef function,
             @NotNull String resultSlotId,
-            @NotNull Class<? extends LirInstruction> type
+            @NotNull Class<?> type
     ) {
         return (int) allInstructions(function).stream()
                 .filter(type::isInstance)
-                .filter(insn -> resultSlotId.equals(insn.resultId()))
+                .filter(insn -> resultSlotId.equals(LirInstructionOps.resultId(insn)))
                 .count();
     }
 
-    private static boolean instructionUsesSlot(@NotNull LirInstruction insn, @NotNull String slotId) {
-        if (slotId.equals(insn.resultId())) {
+    private static boolean instructionUsesSlot(@NotNull LirInstruction<Lir> insn, @NotNull String slotId) {
+        if (slotId.equals(LirInstructionOps.resultId(insn))) {
             return true;
         }
-        return insn.operands().stream().anyMatch(operand ->
-                operand instanceof LirInstruction.VariableOperand(var id) && slotId.equals(id)
+        return LirInstructionOps.operands(insn).stream().anyMatch(operand ->
+                operand instanceof LirSlot(var id) && slotId.equals(id)
         );
     }
 
@@ -642,12 +646,12 @@ class FrontendCastInsnLoweringTest {
         return new LoweredProbe(functionContext, functionContext.targetFunction());
     }
 
-    private static int count(@NotNull LirFunctionDef function, @NotNull Class<? extends LirInstruction> type) {
+    private static int count(@NotNull LirFunctionDef function, @NotNull Class<?> type) {
         return (int) allInstructions(function).stream().filter(type::isInstance).count();
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }

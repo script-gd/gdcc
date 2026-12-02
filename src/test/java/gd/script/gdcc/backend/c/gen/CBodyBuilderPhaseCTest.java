@@ -11,13 +11,13 @@ import gd.script.gdcc.gdextension.ExtensionGlobalConstant;
 import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.gdextension.ExtensionUtilityFunction;
+import gd.script.gdcc.insn.NopInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.NopInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.*;
 import gd.script.gdcc.type.*;
@@ -433,7 +433,7 @@ public class CBodyBuilderPhaseCTest {
         void testPrepareBlockNonObjectAssignSkipsDestroy() {
             var prepareBlock = new LirBasicBlock("__prepare__");
             builder.beginBasicBlock("__prepare__");
-            builder.setCurrentPosition(prepareBlock, 0, new NopInsn());
+            builder.setCurrentPosition(prepareBlock, 0, NopInsn.lir());
             var target = new LirVariable("s", GdStringType.STRING, lirFunctionDef);
             var source = new LirVariable("src", GdStringType.STRING, lirFunctionDef);
 
@@ -453,7 +453,7 @@ public class CBodyBuilderPhaseCTest {
         void testPrepareBlockCompilerOnlyAssignSkipsDestroyAndCopyHelper() {
             var prepareBlock = new LirBasicBlock("__prepare__");
             builder.beginBasicBlock("__prepare__");
-            builder.setCurrentPosition(prepareBlock, 0, new NopInsn());
+            builder.setCurrentPosition(prepareBlock, 0, NopInsn.lir());
             var target = new LirVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER, lirFunctionDef);
             var source = new LirVariable("src", GdccForRangeIterType.FOR_RANGE_ITER, lirFunctionDef);
 
@@ -605,7 +605,7 @@ public class CBodyBuilderPhaseCTest {
         /// Helper to set up __finally__ block context for return tests.
         private void setFinallyBlockContext(CBodyBuilder bodyBuilder) {
             var finallyBlock = new LirBasicBlock("__finally__");
-            bodyBuilder.setCurrentPosition(finallyBlock, 0, new ReturnInsn(null));
+            bodyBuilder.setCurrentPosition(finallyBlock, 0, ReturnInsn.lir(null));
         }
 
         private CBodyBuilder createBuilderWithReturnType(GdType returnType) {

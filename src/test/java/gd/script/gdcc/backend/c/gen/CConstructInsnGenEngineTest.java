@@ -9,22 +9,22 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructArrayInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructDictionaryInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -56,7 +56,7 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("construct insns should generate runnable typed container and builtin constructors in real engine")
     void constructInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -123,7 +123,7 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("construct_array packed insns should generate runnable Packed*Array constructors across all supported packed types")
     void constructPackedArrayInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -198,7 +198,7 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("construct_object should support engine and gdcc object lifecycles across refcounted and non-refcounted routes")
     void constructObjectInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -327,7 +327,7 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("default property init path should generate and run Packed*Array field init functions in real engine")
     void defaultPackedPropertyInitShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -399,8 +399,8 @@ class CConstructInsnGenEngineTest {
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newConstructEngineClass() {
@@ -473,13 +473,13 @@ class CConstructInsnGenEngineTest {
         func.createAndAddVariable("t", GdTransform2DType.TRANSFORM2D);
 
         var block = entry(func);
-        block.appendInstruction(new LiteralFloatInsn("xx", 1.0));
-        block.appendInstruction(new LiteralFloatInsn("xy", 0.0));
-        block.appendInstruction(new LiteralFloatInsn("yx", 0.0));
-        block.appendInstruction(new LiteralFloatInsn("yy", 1.0));
-        block.appendInstruction(new LiteralFloatInsn("tx", 2.0));
-        block.appendInstruction(new LiteralFloatInsn("ty", 3.0));
-        block.appendInstruction(new ConstructBuiltinInsn(
+        block.appendInstruction(LiteralFloatInsn.lir("xx", 1.0));
+        block.appendInstruction(LiteralFloatInsn.lir("xy", 0.0));
+        block.appendInstruction(LiteralFloatInsn.lir("yx", 0.0));
+        block.appendInstruction(LiteralFloatInsn.lir("yy", 1.0));
+        block.appendInstruction(LiteralFloatInsn.lir("tx", 2.0));
+        block.appendInstruction(LiteralFloatInsn.lir("ty", 3.0));
+        block.appendInstruction(ConstructBuiltinInsn.lir(
                 "t",
                 List.of(
                         varRef("xx"),
@@ -490,14 +490,14 @@ class CConstructInsnGenEngineTest {
                         varRef("ty")
                 )
         ));
-        block.appendInstruction(new ReturnInsn("t"));
+        block.appendInstruction(ReturnInsn.lir("t"));
         return func;
     }
 
     private static LirFunctionDef newPrepareTransformFunction(GdObjectType selfType) {
         var func = newMethod("make_transform2d_prepare", GdTransform2DType.TRANSFORM2D, selfType);
         func.createAndAddVariable("t", GdTransform2DType.TRANSFORM2D);
-        entry(func).appendInstruction(new ReturnInsn("t"));
+        entry(func).appendInstruction(ReturnInsn.lir("t"));
         return func;
     }
 
@@ -505,8 +505,8 @@ class CConstructInsnGenEngineTest {
         var arrayType = new GdArrayType(GdVariantType.VARIANT);
         var func = newMethod("make_generic_array_explicit", arrayType, selfType);
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", null));
-        entry(func).appendInstruction(new ReturnInsn("arr"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", null));
+        entry(func).appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -514,7 +514,7 @@ class CConstructInsnGenEngineTest {
         var arrayType = new GdArrayType(GdVariantType.VARIANT);
         var func = newMethod("make_generic_array_prepare", arrayType, selfType);
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ReturnInsn("arr"));
+        entry(func).appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -522,8 +522,8 @@ class CConstructInsnGenEngineTest {
         var dictionaryType = new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT);
         var func = newMethod("make_generic_dictionary_explicit", dictionaryType, selfType);
         func.createAndAddVariable("dict", dictionaryType);
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", null, null));
-        entry(func).appendInstruction(new ReturnInsn("dict"));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", null, null));
+        entry(func).appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -531,7 +531,7 @@ class CConstructInsnGenEngineTest {
         var dictionaryType = new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT);
         var func = newMethod("make_generic_dictionary_prepare", dictionaryType, selfType);
         func.createAndAddVariable("dict", dictionaryType);
-        entry(func).appendInstruction(new ReturnInsn("dict"));
+        entry(func).appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -539,8 +539,8 @@ class CConstructInsnGenEngineTest {
         var arrayType = new GdArrayType(new GdObjectType("Node"));
         var func = newMethodWithMarker("make_typed_array_explicit", arrayType, selfType);
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", "Node"));
-        entry(func).appendInstruction(new ReturnInsn("arr"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", "Node"));
+        entry(func).appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -548,7 +548,7 @@ class CConstructInsnGenEngineTest {
         var arrayType = new GdArrayType(new GdObjectType("Node"));
         var func = newMethodWithMarker("make_typed_array_prepare", arrayType, selfType);
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ReturnInsn("arr"));
+        entry(func).appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -556,8 +556,8 @@ class CConstructInsnGenEngineTest {
         var dictionaryType = new GdDictionaryType(GdStringNameType.STRING_NAME, new GdObjectType("Node"));
         var func = newMethodWithMarker("make_typed_dictionary_explicit", dictionaryType, selfType);
         func.createAndAddVariable("dict", dictionaryType);
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", "StringName", "Node"));
-        entry(func).appendInstruction(new ReturnInsn("dict"));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", "StringName", "Node"));
+        entry(func).appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -565,7 +565,7 @@ class CConstructInsnGenEngineTest {
         var dictionaryType = new GdDictionaryType(GdStringNameType.STRING_NAME, new GdObjectType("Node"));
         var func = newMethodWithMarker("make_typed_dictionary_prepare", dictionaryType, selfType);
         func.createAndAddVariable("dict", dictionaryType);
-        entry(func).appendInstruction(new ReturnInsn("dict"));
+        entry(func).appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -573,9 +573,9 @@ class CConstructInsnGenEngineTest {
         var func = newMethod("make_engine_node_class_name", GdStringType.STRING, selfType);
         func.createAndAddVariable("node", new GdObjectType("Node"));
         func.createAndAddVariable("class_name", GdStringType.STRING);
-        entry(func).appendInstruction(new ConstructObjectInsn("node", "Node"));
-        entry(func).appendInstruction(new CallMethodInsn("class_name", "get_class", "node", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("class_name"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("node", "Node"));
+        entry(func).appendInstruction(CallMethodInsn.lir("class_name", "get_class", "node", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("class_name"));
         return func;
     }
 
@@ -584,9 +584,9 @@ class CConstructInsnGenEngineTest {
         var func = newMethod("measure_engine_ref_counted_reference_count", GdIntType.INT, selfType);
         func.createAndAddVariable("ref_counted", refCountedType);
         func.createAndAddVariable("count", GdIntType.INT);
-        entry(func).appendInstruction(new ConstructObjectInsn("ref_counted", "RefCounted"));
-        entry(func).appendInstruction(new CallMethodInsn("count", "get_reference_count", "ref_counted", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("count"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("ref_counted", "RefCounted"));
+        entry(func).appendInstruction(CallMethodInsn.lir("count", "get_reference_count", "ref_counted", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("count"));
         return func;
     }
 
@@ -595,9 +595,9 @@ class CConstructInsnGenEngineTest {
         var func = newMethod("make_gdcc_plain_object_label", GdStringType.STRING, selfType);
         func.createAndAddVariable("plain_object", plainObjectType);
         func.createAndAddVariable("label", GdStringType.STRING);
-        entry(func).appendInstruction(new ConstructObjectInsn("plain_object", "GDConstructRuntimePlainObject"));
-        entry(func).appendInstruction(new CallMethodInsn("label", "label", "plain_object", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("label"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("plain_object", "GDConstructRuntimePlainObject"));
+        entry(func).appendInstruction(CallMethodInsn.lir("label", "label", "plain_object", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("label"));
         return func;
     }
 
@@ -606,9 +606,9 @@ class CConstructInsnGenEngineTest {
         var func = newMethod("make_gdcc_counted_worker_ping", GdIntType.INT, selfType);
         func.createAndAddVariable("worker", workerType);
         func.createAndAddVariable("ping", GdIntType.INT);
-        entry(func).appendInstruction(new ConstructObjectInsn("worker", "GDConstructRuntimeCountedWorker"));
-        entry(func).appendInstruction(new CallMethodInsn("ping", "ping", "worker", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("ping"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("worker", "GDConstructRuntimeCountedWorker"));
+        entry(func).appendInstruction(CallMethodInsn.lir("ping", "ping", "worker", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("ping"));
         return func;
     }
 
@@ -617,40 +617,40 @@ class CConstructInsnGenEngineTest {
         var func = newMethod("measure_gdcc_counted_worker_reference_count", GdIntType.INT, selfType);
         func.createAndAddVariable("worker", workerType);
         func.createAndAddVariable("count", GdIntType.INT);
-        entry(func).appendInstruction(new ConstructObjectInsn("worker", "GDConstructRuntimeCountedWorker"));
-        entry(func).appendInstruction(new CallMethodInsn("count", "get_reference_count", "worker", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("count"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("worker", "GDConstructRuntimeCountedWorker"));
+        entry(func).appendInstruction(CallMethodInsn.lir("count", "get_reference_count", "worker", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("count"));
         return func;
     }
 
     private static LirFunctionDef newPlainObjectLabelFunction(GdObjectType selfType) {
         var func = newMethod("label", GdStringType.STRING, selfType);
         func.createAndAddVariable("label", GdStringType.STRING);
-        entry(func).appendInstruction(new LiteralStringInsn("label", "plain-worker"));
-        entry(func).appendInstruction(new ReturnInsn("label"));
+        entry(func).appendInstruction(LiteralStringInsn.lir("label", "plain-worker"));
+        entry(func).appendInstruction(ReturnInsn.lir("label"));
         return func;
     }
 
     private static LirFunctionDef newWorkerPingFunction(GdObjectType selfType) {
         var func = newMethod("ping", GdIntType.INT, selfType);
         func.createAndAddVariable("result", GdIntType.INT);
-        entry(func).appendInstruction(new LiteralIntInsn("result", 7));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(LiteralIntInsn.lir("result", 7));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
     private static LirFunctionDef newExplicitPackedArrayFunction(String methodName, GdType packedType, GdObjectType selfType) {
         var func = newMethod(methodName, packedType, selfType);
         func.createAndAddVariable("packed", packedType);
-        entry(func).appendInstruction(new ConstructArrayInsn("packed", null));
-        entry(func).appendInstruction(new ReturnInsn("packed"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("packed", null));
+        entry(func).appendInstruction(ReturnInsn.lir("packed"));
         return func;
     }
 
     private static LirFunctionDef newPreparePackedArrayFunction(String methodName, GdType packedType, GdObjectType selfType) {
         var func = newMethod(methodName, packedType, selfType);
         func.createAndAddVariable("packed", packedType);
-        entry(func).appendInstruction(new ReturnInsn("packed"));
+        entry(func).appendInstruction(ReturnInsn.lir("packed"));
         return func;
     }
 
@@ -759,8 +759,8 @@ class CConstructInsnGenEngineTest {
         return functionDef.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varRef(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varRef(String id) {
+        return new LirSlot(id);
     }
 
     private static String resolveCreateInstanceBody(String cCode, String className) {

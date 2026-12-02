@@ -3,12 +3,15 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.CallSuperMethodInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.CallSuperMethodInsn;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 import java.util.List;
+
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
 
 /// C code generator for `CALL_SUPER_METHOD`.
 ///
@@ -27,7 +30,7 @@ public final class CallSuperMethodInsnGen implements CInsnGen<CallSuperMethodIns
     @Override
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var instruction = bodyBuilder.getCurrentInsn(this);
-        var receiverVar = resolveSuperReceiverVar(bodyBuilder, instruction.objectId());
+        var receiverVar = resolveSuperReceiverVar(bodyBuilder, useId(instruction.object()));
         var argVars = CallMethodInsnGen.resolveArgumentVariables(
                 bodyBuilder,
                 instruction.methodName(),
@@ -58,11 +61,11 @@ public final class CallSuperMethodInsnGen implements CInsnGen<CallSuperMethodIns
                         " via call_super_method (anomalous IR; static calls lower to call_static_method)");
             }
             CallMethodInsnGen.emitCoroutineStartCall(
-                    bodyBuilder, instruction.resultId(), receiverVar, argVars, resolved, "CALL_SUPER_METHOD");
+                    bodyBuilder, defId(instruction.result()), receiverVar, argVars, resolved, "CALL_SUPER_METHOD");
             return;
         }
         CallMethodInsnGen.emitResolvedCall(
-                bodyBuilder, instruction.resultId(), receiverVar, argVars, resolved, "CALL_SUPER_METHOD");
+                bodyBuilder, defId(instruction.result()), receiverVar, argVars, resolved, "CALL_SUPER_METHOD");
     }
 
     /// Existence and compiler-only checks only; the lexical-self type contract itself is enforced

@@ -1,28 +1,29 @@
 package gd.script.gdcc.frontend.lowering;
 
-import dev.superice.gdparser.frontend.ast.Node;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringAnalysisPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringBodyInsnPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringBuildCfgPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringClassSkeletonPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringFunctionPreparationPass;
-import gd.script.gdcc.frontend.lowering.pass.body.FrontendBodyLoweringSession;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,12 +62,12 @@ class FrontendConstLoweringTest {
 
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
-        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         var returnInsn = requireOnlyReturnInsn(getContext.targetFunction());
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(42L, literalInsn.value()),
-                () -> assertEquals(literalInsn.resultId(), returnInsn.returnValueId()),
+                () -> assertEquals(LirInstructionOps.resultId(literalInsn), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertTrue(
                         allInstructions(getContext.targetFunction()).stream()
                                 .noneMatch(LoadStaticInsn.class::isInstance),
@@ -103,15 +105,15 @@ class FrontendConstLoweringTest {
 
         var floatInsn = requireOnlyInstruction(
                 requireContext(prepared, "RuntimeBodyInsnConstScalars", "get_f").targetFunction(),
-                LiteralFloatInsn.class
+                LiteralFloatInsn.class, typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction
         );
         var boolInsn = requireOnlyInstruction(
                 requireContext(prepared, "RuntimeBodyInsnConstScalars", "get_b").targetFunction(),
-                LiteralBoolInsn.class
+                LiteralBoolInsn.class, typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction
         );
         var stringInsn = requireOnlyInstruction(
                 requireContext(prepared, "RuntimeBodyInsnConstScalars", "get_s").targetFunction(),
-                LiteralStringInsn.class
+                LiteralStringInsn.class, typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction
         );
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
@@ -145,16 +147,16 @@ class FrontendConstLoweringTest {
         var function = getContext.targetFunction();
         var floatLiterals = allInstructions(function).stream()
                 .filter(LiteralFloatInsn.class::isInstance)
-                .map(LiteralFloatInsn.class::cast)
+                .map(typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction)
                 .toList();
-        var construct = requireOnlyInstruction(function, ConstructBuiltinInsn.class);
+        var construct = requireOnlyInstruction(function, ConstructBuiltinInsn.class, typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
         var returnInsn = requireOnlyReturnInsn(function);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(List.of(1.0, 2.0),
                         floatLiterals.stream().map(LiteralFloatInsn::value).toList()),
                 () -> assertEquals(2, construct.args().size()),
-                () -> assertEquals(construct.resultId(), returnInsn.returnValueId()),
+                () -> assertEquals(LirInstructionOps.resultId(construct), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertTrue(
                         allInstructions(function).stream()
                                 .noneMatch(LoadStaticInsn.class::isInstance),
@@ -185,7 +187,7 @@ class FrontendConstLoweringTest {
 
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
-        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(7L, literalInsn.value()),
@@ -231,7 +233,7 @@ class FrontendConstLoweringTest {
 
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
-        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(getContext.targetFunction(), LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(9L, literalInsn.value())
@@ -259,7 +261,7 @@ class FrontendConstLoweringTest {
 
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
-        var literalInsn = requireOnlyInstruction(limitContext.targetFunction(), LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(limitContext.targetFunction(), LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(64L, literalInsn.value())
@@ -290,16 +292,16 @@ class FrontendConstLoweringTest {
         var function = getContext.targetFunction();
         var intLiterals = allInstructions(function).stream()
                 .filter(LiteralIntInsn.class::isInstance)
-                .map(LiteralIntInsn.class::cast)
+                .map(typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction)
                 .toList();
-        var binaryOp = requireOnlyInstruction(function, BinaryOpInsn.class);
+        var binaryOp = requireOnlyInstruction(function, BinaryOpInsn.class, typedInstruction -> (BinaryOpInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(List.of(42L, 1L),
                         intLiterals.stream().map(LiteralIntInsn::value).toList()),
                 // 42 materializes for C, then the runtime add consumes both operand slots.
-                () -> assertEquals(intLiterals.get(0).resultId(), binaryOp.leftId()),
-                () -> assertEquals(intLiterals.get(1).resultId(), binaryOp.rightId())
+                () -> assertEquals(LirInstructionOps.resultId(intLiterals.getFirst()), LirSlot.useId(binaryOp.left())),
+                () -> assertEquals(LirInstructionOps.resultId(intLiterals.get(1)), LirSlot.useId(binaryOp.right()))
         );
     }
 
@@ -323,9 +325,7 @@ class FrontendConstLoweringTest {
                 Map.of("BodyInsnConstPoison", "RuntimeBodyInsnConstPoison")
         );
 
-        var errors = prepared.diagnostics().snapshot().asList().stream()
-                .filter(diagnostic -> diagnostic.message() != null)
-                .toList();
+        var errors = prepared.diagnostics().snapshot().asList();
         assertAll(
                 // One declaration diagnostic (eval failure) + one use-site diagnostic (poison).
                 () -> assertEquals(2, errors.size()),
@@ -359,9 +359,7 @@ class FrontendConstLoweringTest {
                 Map.of("BodyInsnConstQualifiedPoison", "RuntimeBodyInsnConstQualifiedPoison")
         );
 
-        var errors = prepared.diagnostics().snapshot().asList().stream()
-                .filter(diagnostic -> diagnostic.message() != null)
-                .toList();
+        var errors = prepared.diagnostics().snapshot().asList();
         assertAll(
                 () -> assertEquals(2, errors.size()),
                 () -> assertTrue(errors.getFirst().message().contains("no supported constant value"),
@@ -406,9 +404,7 @@ class FrontendConstLoweringTest {
                 )
         );
 
-        var errors = prepared.diagnostics().snapshot().asList().stream()
-                .filter(diagnostic -> diagnostic.message() != null)
-                .toList();
+        var errors = prepared.diagnostics().snapshot().asList();
         assertAll(
                 () -> assertEquals(2, errors.size()),
                 () -> assertTrue(errors.getFirst().message().contains("no supported constant value"),
@@ -453,9 +449,7 @@ class FrontendConstLoweringTest {
                 )
         );
 
-        var errors = prepared.diagnostics().snapshot().asList().stream()
-                .filter(diagnostic -> diagnostic.message() != null)
-                .toList();
+        var errors = prepared.diagnostics().snapshot().asList();
         assertAll(
                 // The failed call fans out into the usual call+expression diagnostic pair —
                 // the same fan-out every failed static call produces.
@@ -488,9 +482,7 @@ class FrontendConstLoweringTest {
                 Map.of("BodyInsnConstRuntimeRef", "RuntimeBodyInsnConstRuntimeRef")
         );
 
-        var errors = prepared.diagnostics().snapshot().asList().stream()
-                .filter(diagnostic -> diagnostic.message() != null)
-                .toList();
+        var errors = prepared.diagnostics().snapshot().asList();
         assertAll(
                 () -> assertEquals(1, errors.size(),
                         () -> errors.stream()
@@ -529,12 +521,12 @@ class FrontendConstLoweringTest {
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
         var function = getContext.targetFunction();
-        var literalInsn = requireOnlyInstruction(function, LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(function, LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         var returnInsn = requireOnlyReturnInsn(function);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(7L, literalInsn.value()),
-                () -> assertEquals(literalInsn.resultId(), returnInsn.returnValueId()),
+                () -> assertEquals(LirInstructionOps.resultId(literalInsn), LirSlot.useId(returnInsn.returnValue())),
                 // A `var` declaration emits an AssignInsn into its source-local slot; the const
                 // declaration must emit nothing — its only trace is the use-site literal.
                 () -> assertTrue(
@@ -570,7 +562,7 @@ class FrontendConstLoweringTest {
         var function = getContext.targetFunction();
         var intLiterals = allInstructions(function).stream()
                 .filter(LiteralIntInsn.class::isInstance)
-                .map(LiteralIntInsn.class::cast)
+                .map(typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction)
                 .toList();
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
@@ -604,13 +596,13 @@ class FrontendConstLoweringTest {
 
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
-        var literalInsn = requireOnlyInstruction(lambdaContext.targetFunction(), LiteralIntInsn.class);
+        var literalInsn = requireOnlyInstruction(lambdaContext.targetFunction(), LiteralIntInsn.class, typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(9L, literalInsn.value()),
                 () -> assertTrue(
                         allInstructions(lambdaContext.targetFunction()).stream()
-                                .noneMatch(instruction -> instruction instanceof LoadStaticInsn),
+                                .noneMatch(instruction -> instruction instanceof LoadStaticInsn<Lir>),
                         "outer local const must not become a runtime load inside the lambda")
         );
     }
@@ -640,7 +632,7 @@ class FrontendConstLoweringTest {
                 .filter(context -> context.kind() == FunctionLoweringContext.Kind.PARAMETER_DEFAULT_INIT)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Missing parameter-default lowering context"));
-        var literalInsn = requireOnlyInstruction(defaultContext.targetFunction(), LiteralStringInsn.class);
+        var literalInsn = requireOnlyInstruction(defaultContext.targetFunction(), LiteralStringInsn.class, typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals("hi", literalInsn.value()),
@@ -758,8 +750,8 @@ class FrontendConstLoweringTest {
                 ));
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (LirBasicBlock block : function) {
             instructions.addAll(block.getNonTerminatorInstructions());
             if (block.getTerminator() != null) {
@@ -769,22 +761,22 @@ class FrontendConstLoweringTest {
         return instructions;
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnlyInstruction(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnlyInstruction(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> instructionType
+            @NotNull Class<?> instructionType, Function<LirInstruction<Lir>, T> narrow
     ) {
         var matches = allInstructions(function).stream()
                 .filter(instructionType::isInstance)
-                .map(instructionType::cast)
+                .map(narrow)
                 .toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + instructionType.getSimpleName());
         return matches.getFirst();
     }
 
-    private static @NotNull ReturnInsn requireOnlyReturnInsn(@NotNull LirFunctionDef function) {
-        var matches = new ArrayList<ReturnInsn>();
+    private static @NotNull ReturnInsn<Lir> requireOnlyReturnInsn(@NotNull LirFunctionDef function) {
+        var matches = new ArrayList<ReturnInsn<Lir>>();
         for (LirBasicBlock block : function) {
-            if (block.getTerminator() instanceof ReturnInsn returnInsn) {
+            if (block.getTerminator() instanceof ReturnInsn<Lir> returnInsn) {
                 matches.add(returnInsn);
             }
         }

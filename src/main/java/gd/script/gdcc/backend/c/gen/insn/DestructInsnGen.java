@@ -4,8 +4,8 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.LifecycleProvenance;
+import gd.script.gdcc.insn.DestructInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.DestructInsn;
 import gd.script.gdcc.scope.RefCountedStatus;
 import gd.script.gdcc.type.GdContainerType;
 import gd.script.gdcc.type.GdCompilerType;
@@ -19,6 +19,8 @@ import org.jetbrains.annotations.NotNull;
 import java.util.EnumSet;
 import java.util.List;
 
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 public final class DestructInsnGen implements CInsnGen<DestructInsn> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
@@ -29,16 +31,12 @@ public final class DestructInsnGen implements CInsnGen<DestructInsn> {
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var insn = bodyBuilder.getCurrentInsn(this);
         assertLifecycleProvenance(bodyBuilder, insn);
-        var variable = resolveVariable(bodyBuilder, insn.variableId());
+        var variable = resolveVariable(bodyBuilder, useId(insn.variable()));
         switch (variable.type()) {
             case GdVoidType _ ->
                     throw bodyBuilder.invalidInsn("Cannot destruct variable of type " + variable.type().getTypeName());
             case GdObjectType objectType -> generateObjectDestruct(bodyBuilder, insn, objectType, variable);
-            case GdCompilerType _ -> {
-                var destroyFunc = bodyBuilder.helper().renderDestroyFunctionName(variable.type());
-                bodyBuilder.callVoid(destroyFunc, List.of(bodyBuilder.valueOfVar(variable)));
-            }
-            case GdVariantType _, GdStringLikeType _, GdMetaType _, GdContainerType _ -> {
+            case GdCompilerType _, GdVariantType _, GdStringLikeType _, GdMetaType _, GdContainerType _ -> {
                 var destroyFunc = bodyBuilder.helper().renderDestroyFunctionName(variable.type());
                 bodyBuilder.callVoid(destroyFunc, List.of(bodyBuilder.valueOfVar(variable)));
             }

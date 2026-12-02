@@ -1,9 +1,13 @@
 package gd.script.gdcc.lir;
 
-import gd.script.gdcc.lir.insn.ControlFlowInstruction;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.exception.InvalidControlFlowGraphException;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirEdge;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirTerminator;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.parser.SimpleLirBlockInsnSerializer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -18,8 +22,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.RandomAccess;
 
-public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> instructions) {
-    public LirBasicBlock(@NotNull String id, List<LirInstruction> instructions) {
+/// A labeled LIR instruction sequence with at most one terminator, always at the end.
+///
+/// @param id the block label
+/// @param instructions the mutable instruction sequence, including the terminator if present
+public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction<Lir>> instructions) {
+    public LirBasicBlock(@NotNull String id, List<LirInstruction<Lir>> instructions) {
         this.id = Objects.requireNonNull(id);
         this.instructions = wrapInstructions(id, Objects.requireNonNull(instructions));
     }
@@ -32,7 +40,7 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
     ///
     /// This method is strict: once a terminator is present, no later instruction may be
     /// appended through the sequential path.
-    public void appendInstruction(@NotNull LirInstruction instruction) {
+    public void appendInstruction(@NotNull LirInstruction<Lir> instruction) {
         instructionList().appendInstruction(Objects.requireNonNull(instruction));
     }
 
@@ -40,15 +48,15 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
     ///
     /// If the block already has a terminator, the new instruction is inserted immediately
     /// before that terminator so the block stays structurally valid.
-    public void appendNonTerminatorInstruction(@NotNull LirInstruction instruction) {
+    public void appendNonTerminatorInstruction(@NotNull LirInstruction<Lir> instruction) {
         instructionList().appendNonTerminatorInstruction(Objects.requireNonNull(instruction));
     }
 
-    public @NotNull @UnmodifiableView List<LirInstruction> getNonTerminatorInstructions() {
+    public @NotNull @UnmodifiableView List<LirInstruction<Lir>> getNonTerminatorInstructions() {
         return instructionList().getNonTerminatorInstructions();
     }
 
-    public @NotNull @UnmodifiableView List<LirInstruction> getInstructions() {
+    public @NotNull @UnmodifiableView List<LirInstruction<Lir>> getInstructions() {
         return Collections.unmodifiableList(instructionList());
     }
 
@@ -56,11 +64,11 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         return instructionList().size();
     }
 
-    public @NotNull LirInstruction getInstruction(int index) {
+    public @NotNull LirInstruction<Lir> getInstruction(int index) {
         return instructionList().get(index);
     }
 
-    public @Nullable ControlFlowInstruction getTerminator() {
+    public @Nullable LirTerminator<Lir> getTerminator() {
         return instructionList().getTerminator();
     }
 
@@ -68,7 +76,7 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         return getTerminator() != null;
     }
 
-    public void setTerminator(@NotNull ControlFlowInstruction terminator) {
+    public void setTerminator(@NotNull LirTerminator<Lir> terminator) {
         instructionList().setTerminator(Objects.requireNonNull(terminator));
     }
 
@@ -80,12 +88,22 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         var terminator = getTerminator();
         return switch (terminator) {
             case null -> List.of();
-            case ReturnInsn _ -> List.of();
-            case GotoInsn(var targetBbId) -> List.of(targetBbId);
-            case GoIfInsn(_, var trueBbId, var falseBbId) -> List.of(trueBbId, falseBbId);
-            default ->
-                    throw new IllegalStateException("Unsupported control-flow terminator: " + terminator.getClass().getName());
+            case ReturnInsn<Lir> _ -> List.of();
+            case GotoInsn(var target) -> List.of(requireSuccessorLabel(LirEdge.labelOf(target), "goto"));
+            case GoIfInsn(_, var yes, var no) -> {
+                var yesId = LirEdge.labelOf(yes);
+                var noId = LirEdge.labelOf(no);
+                yield List.of(requireSuccessorLabel(yesId, "go_if true"), requireSuccessorLabel(noId, "go_if false"));
+            }
         };
+    }
+
+    private @NotNull String requireSuccessorLabel(@Nullable String label, String successor) {
+        if (label == null) {
+            throw new InvalidControlFlowGraphException(
+                    "Basic block '" + id + "': " + successor + " successor has no target label");
+        }
+        return label;
     }
 
     @Override
@@ -104,30 +122,30 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         return (InstructionList) instructions;
     }
 
-    private static @NotNull List<LirInstruction> wrapInstructions(@NotNull String id,
-                                                                  @NotNull List<LirInstruction> instructions) {
+    private static @NotNull List<LirInstruction<Lir>> wrapInstructions(@NotNull String id,
+                                                                  @NotNull List<LirInstruction<Lir>> instructions) {
         if (instructions instanceof InstructionList instructionList) {
             return instructionList;
         }
         return new InstructionList(id, instructions);
     }
 
-    private static final class InstructionList extends AbstractList<LirInstruction> implements RandomAccess {
+    private static final class InstructionList extends AbstractList<LirInstruction<Lir>> implements RandomAccess {
         private final String blockId;
-        private final ArrayList<LirInstruction> nonTerminatorInstructions = new ArrayList<>();
-        private final List<LirInstruction> nonTerminatorView = Collections.unmodifiableList(nonTerminatorInstructions);
-        private @Nullable ControlFlowInstruction terminator;
+        private final ArrayList<LirInstruction<Lir>> nonTerminatorInstructions = new ArrayList<>();
+        private final List<LirInstruction<Lir>> nonTerminatorView = Collections.unmodifiableList(nonTerminatorInstructions);
+        private @Nullable LirTerminator<Lir> terminator;
 
-        private InstructionList(@NotNull String blockId, @NotNull List<LirInstruction> instructions) {
+        private InstructionList(@NotNull String blockId, @NotNull List<LirInstruction<Lir>> instructions) {
             this.blockId = blockId;
             for (var instruction : instructions) {
                 appendInstruction(instruction);
             }
         }
 
-        private void appendInstruction(@NotNull LirInstruction instruction) {
-            if (instruction instanceof ControlFlowInstruction controlFlowInstruction) {
-                setTerminator(controlFlowInstruction);
+        private void appendInstruction(@NotNull LirInstruction<Lir> instruction) {
+            if (instruction instanceof LirTerminator<Lir> flowTerminator) {
+                setTerminator(flowTerminator);
                 return;
             }
             if (terminator != null) {
@@ -137,23 +155,23 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
             modCount++;
         }
 
-        private void appendNonTerminatorInstruction(@NotNull LirInstruction instruction) {
-            if (instruction instanceof ControlFlowInstruction) {
+        private void appendNonTerminatorInstruction(@NotNull LirInstruction<Lir> instruction) {
+            if (instruction instanceof LirTerminator<Lir>) {
                 throw new IllegalArgumentException("Use setTerminator() for control-flow instructions in block '" + blockId + "'");
             }
             nonTerminatorInstructions.add(instruction);
             modCount++;
         }
 
-        private @NotNull @UnmodifiableView List<LirInstruction> getNonTerminatorInstructions() {
+        private @NotNull @UnmodifiableView List<LirInstruction<Lir>> getNonTerminatorInstructions() {
             return nonTerminatorView;
         }
 
-        private @Nullable ControlFlowInstruction getTerminator() {
+        private @Nullable LirTerminator<Lir> getTerminator() {
             return terminator;
         }
 
-        private void setTerminator(@NotNull ControlFlowInstruction terminator) {
+        private void setTerminator(@NotNull LirTerminator<Lir> terminator) {
             if (this.terminator != null) {
                 throw new IllegalStateException("Block '" + blockId + "' already has a terminator");
             }
@@ -170,7 +188,7 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         }
 
         @Override
-        public LirInstruction get(int index) {
+        public LirInstruction<Lir> get(int index) {
             if (index < nonTerminatorInstructions.size()) {
                 return nonTerminatorInstructions.get(index);
             }
@@ -186,18 +204,18 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         }
 
         @Override
-        public void add(int index, @NotNull LirInstruction element) {
+        public void add(int index, @NotNull LirInstruction<Lir> element) {
             if (index < 0 || index > size()) {
                 throw new IndexOutOfBoundsException(index);
             }
-            if (element instanceof ControlFlowInstruction controlFlowInstruction) {
+            if (element instanceof LirTerminator<Lir> flowTerminator) {
                 if (terminator != null) {
                     throw new IllegalStateException("Block '" + blockId + "' already has a terminator");
                 }
                 if (index != size()) {
                     throw new IllegalArgumentException("Control-flow instructions must be appended at the end of block '" + blockId + "'");
                 }
-                terminator = controlFlowInstruction;
+                terminator = flowTerminator;
                 modCount++;
                 return;
             }
@@ -209,7 +227,7 @@ public record LirBasicBlock(@NotNull String id, @NotNull List<LirInstruction> in
         }
 
         @Override
-        public LirInstruction remove(int index) {
+        public LirInstruction<Lir> remove(int index) {
             if (index < nonTerminatorInstructions.size()) {
                 modCount++;
                 return nonTerminatorInstructions.remove(index);

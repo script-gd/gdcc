@@ -4,10 +4,11 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.GodotOperator;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.LirInstruction;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
@@ -22,11 +23,14 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// C code generator for `UNARY_OP` and `BINARY_OP`.
 ///
 /// It validates instruction wiring, routes generation through `OperatorResolver`,
 /// emits the selected operator path, and fails fast for unresolved paths.
-public final class OperatorInsnGen implements CInsnGen<LirInstruction> {
+public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
     private final @NotNull OperatorResolver resolver = new OperatorResolver();
 
     @Override
@@ -38,17 +42,17 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction> {
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var instruction = bodyBuilder.getCurrentInsn(this);
         switch (instruction) {
-            case UnaryOpInsn unaryOpInsn -> emitUnary(bodyBuilder, unaryOpInsn);
-            case BinaryOpInsn binaryOpInsn -> emitBinary(bodyBuilder, binaryOpInsn);
+            case UnaryOpInsn<Lir> unaryOpInsn -> emitUnary(bodyBuilder, unaryOpInsn);
+            case BinaryOpInsn<Lir> binaryOpInsn -> emitBinary(bodyBuilder, binaryOpInsn);
             default -> throw bodyBuilder.invalidInsn(
                     "Unsupported operator instruction type: " + instruction.getClass().getSimpleName());
         }
     }
 
     private void emitUnary(@NotNull CBodyBuilder bodyBuilder,
-                           @NotNull UnaryOpInsn instruction) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, instruction.resultId());
-        var operandVar = resolveOperandVariable(bodyBuilder, instruction.operandId(), "operand");
+                           @NotNull UnaryOpInsn<Lir> instruction) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(instruction.result()));
+        var operandVar = resolveOperandVariable(bodyBuilder, useId(instruction.operand()), "operand");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, operandVar, "operator operand");
 
         var decision = resolver.resolveUnaryPath(bodyBuilder, instruction.op(), operandVar.type());
@@ -79,10 +83,10 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction> {
     }
 
     private void emitBinary(@NotNull CBodyBuilder bodyBuilder,
-                            @NotNull BinaryOpInsn instruction) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, instruction.resultId());
-        var leftVar = resolveOperandVariable(bodyBuilder, instruction.leftId(), "left");
-        var rightVar = resolveOperandVariable(bodyBuilder, instruction.rightId(), "right");
+                            @NotNull BinaryOpInsn<Lir> instruction) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(instruction.result()));
+        var leftVar = resolveOperandVariable(bodyBuilder, useId(instruction.left()), "left");
+        var rightVar = resolveOperandVariable(bodyBuilder, useId(instruction.right()), "right");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, leftVar, "operator left operand");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, rightVar, "operator right operand");
 

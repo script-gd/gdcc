@@ -2,7 +2,8 @@ package gd.script.gdcc.lir.parser;
 
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.exception.LirInsnParsingException;
-import gd.script.gdcc.lir.insn.AwaitInsn;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.LirSlot;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdccCoroStateType;
@@ -687,8 +688,8 @@ public class DomLirParserTest {
                 fn.getBasicBlock("entry").getNonTerminatorInstructions().getFirst());
 
         assertAll(
-                () -> assertEquals("0", awaitInsn.resultId()),
-                () -> assertEquals("target", awaitInsn.operandId())
+                () -> assertEquals("0", LirSlot.defId(awaitInsn.result())),
+                () -> assertEquals("target", LirSlot.useId(awaitInsn.operand()))
         );
     }
 
@@ -730,8 +731,8 @@ public class DomLirParserTest {
                 () -> assertTrue(fn.isCoroutine()),
                 () -> assertEquals(1, fn.getCaptureCount()),
                 () -> assertEquals("seed", fn.getCaptureList().getFirst().getName()),
-                () -> assertEquals("0", awaitInsn.resultId()),
-                () -> assertEquals("target", awaitInsn.operandId())
+                () -> assertEquals("0", LirSlot.defId(awaitInsn.result())),
+                () -> assertEquals("target", LirSlot.useId(awaitInsn.operand()))
         );
     }
 

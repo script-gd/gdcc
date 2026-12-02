@@ -9,23 +9,23 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -160,11 +160,11 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new LiteralIntInsn("idx", 1));
-        entry.appendInstruction(new LiteralIntInsn("value", 77));
-        entry.appendInstruction(new VariantSetIndexedInsn("arr", "idx", "value"));
-        entry.appendInstruction(new VariantGetIndexedInsn("result", "arr", "idx"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(LiteralIntInsn.lir("idx", 1));
+        entry.appendInstruction(LiteralIntInsn.lir("value", 77));
+        entry.appendInstruction(VariantSetIndexedInsn.lir("arr", "idx", "value"));
+        entry.appendInstruction(VariantGetIndexedInsn.lir("result", "arr", "idx"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -176,11 +176,11 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new LiteralIntInsn("key", 123));
-        entry.appendInstruction(new LiteralIntInsn("value", 456));
-        entry.appendInstruction(new VariantSetKeyedInsn("dict", "key", "value"));
-        entry.appendInstruction(new VariantGetKeyedInsn("result", "dict", "key"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(LiteralIntInsn.lir("key", 123));
+        entry.appendInstruction(LiteralIntInsn.lir("value", 456));
+        entry.appendInstruction(VariantSetKeyedInsn.lir("dict", "key", "value"));
+        entry.appendInstruction(VariantGetKeyedInsn.lir("result", "dict", "key"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -192,9 +192,9 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new VariantSetIndexedInsn("arr", "idx", "value"));
-        entry.appendInstruction(new VariantGetIndexedInsn("result", "arr", "idx"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(VariantSetIndexedInsn.lir("arr", "idx", "value"));
+        entry.appendInstruction(VariantGetIndexedInsn.lir("result", "arr", "idx"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -206,9 +206,9 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new VariantSetInsn("dict", "key", "value"));
-        entry.appendInstruction(new VariantGetInsn("result", "dict", "key"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(VariantSetInsn.lir("dict", "key", "value"));
+        entry.appendInstruction(VariantGetInsn.lir("result", "dict", "key"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -220,9 +220,9 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new VariantSetNamedInsn("dict", "name", "value"));
-        entry.appendInstruction(new VariantGetNamedInsn("result", "dict", "name"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(VariantSetNamedInsn.lir("dict", "name", "value"));
+        entry.appendInstruction(VariantGetNamedInsn.lir("result", "dict", "name"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -234,9 +234,9 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdStringType.STRING);
 
         var entry = entry(func);
-        entry.appendInstruction(new VariantSetKeyedInsn("dict", "key", "value"));
-        entry.appendInstruction(new VariantGetKeyedInsn("result", "dict", "key"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(VariantSetKeyedInsn.lir("dict", "key", "value"));
+        entry.appendInstruction(VariantGetKeyedInsn.lir("result", "dict", "key"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -250,13 +250,13 @@ class IndexStoreInsnGenEngineTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = entry(func);
-        entry.appendInstruction(new LiteralIntInsn("idx", 0));
-        entry.appendInstruction(new LiteralIntInsn("value", 66));
-        entry.appendInstruction(new PackVariantInsn("packed_variant", "packed"));
-        entry.appendInstruction(new UnpackVariantInsn("packed_local", "packed_variant"));
-        entry.appendInstruction(new VariantSetIndexedInsn("packed_local", "idx", "value"));
-        entry.appendInstruction(new VariantGetIndexedInsn("result", "packed_local", "idx"));
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(LiteralIntInsn.lir("idx", 0));
+        entry.appendInstruction(LiteralIntInsn.lir("value", 66));
+        entry.appendInstruction(PackVariantInsn.lir("packed_variant", "packed"));
+        entry.appendInstruction(UnpackVariantInsn.lir("packed_local", "packed_variant"));
+        entry.appendInstruction(VariantSetIndexedInsn.lir("packed_local", "idx", "value"));
+        entry.appendInstruction(VariantGetIndexedInsn.lir("result", "packed_local", "idx"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 

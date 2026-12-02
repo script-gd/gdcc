@@ -32,24 +32,26 @@ import gd.script.gdcc.frontend.sema.analyzer.support.FrontendVariantBoundaryComp
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssertObjectLiveInsn;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.BuiltinCastInsn;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNodePathInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.ObjectCastInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.AssertObjectLiveInsn;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.BuiltinCastInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNodePathInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.ObjectCastInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.FunctionDef;
 import gd.script.gdcc.scope.GdScriptEnumGroup;
@@ -962,7 +964,7 @@ public final class FrontendBodyLoweringSession {
         }
         if (requireFunctionVariableType(receiverSlotId) instanceof GdObjectType objectType
                 && classRegistry.getRefCountedStatus(objectType) != RefCountedStatus.YES) {
-            block.appendNonTerminatorInstruction(new AssertObjectLiveInsn(receiverSlotId));
+            block.appendNonTerminatorInstruction(AssertObjectLiveInsn.lir(receiverSlotId));
         }
     }
 
@@ -1124,7 +1126,7 @@ public final class FrontendBodyLoweringSession {
             return sourceSlotId;
         }
         var variantSlotId = allocateMatchHelperTemp(purpose, GdVariantType.VARIANT);
-        block.appendNonTerminatorInstruction(new PackVariantInsn(variantSlotId, sourceSlotId));
+        block.appendNonTerminatorInstruction(PackVariantInsn.lir(variantSlotId, sourceSlotId));
         return variantSlotId;
     }
 
@@ -1235,19 +1237,19 @@ public final class FrontendBodyLoweringSession {
             case ALLOW_WITH_PACK -> {
                 var packedSlotId = nextBoundaryMaterializationSlotId(use, "pack");
                 ensureVariable(packedSlotId, GdVariantType.VARIANT);
-                block.appendNonTerminatorInstruction(new PackVariantInsn(packedSlotId, sourceSlot));
+                block.appendNonTerminatorInstruction(PackVariantInsn.lir(packedSlotId, sourceSlot));
                 yield packedSlotId;
             }
             case ALLOW_WITH_UNPACK -> {
                 var unpackedSlotId = nextBoundaryMaterializationSlotId(use, "unpack");
                 ensureVariable(unpackedSlotId, target);
-                block.appendNonTerminatorInstruction(new UnpackVariantInsn(unpackedSlotId, sourceSlot));
+                block.appendNonTerminatorInstruction(UnpackVariantInsn.lir(unpackedSlotId, sourceSlot));
                 yield unpackedSlotId;
             }
             case ALLOW_WITH_LITERAL_NULL -> {
                 var nullSlotId = nextBoundaryMaterializationSlotId(use, "null_object");
                 ensureVariable(nullSlotId, target);
-                block.appendNonTerminatorInstruction(new LiteralNullInsn(nullSlotId));
+                block.appendNonTerminatorInstruction(LiteralNullInsn.lir(nullSlotId));
                 yield nullSlotId;
             }
             case ALLOW_WITH_INTRINSIC_CAST -> materializeIntrinsicCast(block, sourceSlot, source, target, use);
@@ -1279,9 +1281,9 @@ public final class FrontendBodyLoweringSession {
     ) {
         var constructedSlotId = nextBoundaryMaterializationSlotId(boundaryUse, "builtin_constructor");
         ensureVariable(constructedSlotId, targetType);
-        block.appendNonTerminatorInstruction(new ConstructBuiltinInsn(
+        block.appendNonTerminatorInstruction(ConstructBuiltinInsn.lir(
                 constructedSlotId,
-                List.of(new LirInstruction.VariableOperand(sourceSlotId))
+                List.of(new LirSlot(sourceSlotId))
         ));
         return constructedSlotId;
     }
@@ -1310,10 +1312,10 @@ public final class FrontendBodyLoweringSession {
         var intrinsicName = requireIntrinsicCastName(sourceType, targetType, boundaryUse);
         var castedSlotId = nextBoundaryMaterializationSlotId(boundaryUse, "intrinsic_cast");
         ensureVariable(castedSlotId, targetType);
-        block.appendNonTerminatorInstruction(new CallIntrinsicInsn(
+        block.appendNonTerminatorInstruction(CallIntrinsicInsn.lir(
                 castedSlotId,
                 intrinsicName,
-                List.of(new LirInstruction.VariableOperand(sourceSlotId))
+                List.of(new LirSlot(sourceSlotId))
         ));
         return castedSlotId;
     }
@@ -1410,7 +1412,7 @@ public final class FrontendBodyLoweringSession {
     /// using callable signature metadata until they publish the same boundary plan shape. `DYNAMIC`
     /// calls intentionally bypass any exact signature lookup and forward their already-evaluated
     /// operand slots unchanged.
-    @NotNull List<LirInstruction.Operand> materializeCallArguments(
+    @NotNull List<Operand<Lir>> materializeCallArguments(
             @NotNull LirBasicBlock block,
             @NotNull CallItem item,
             @NotNull FrontendResolvedCall resolvedCall
@@ -1424,7 +1426,7 @@ public final class FrontendBodyLoweringSession {
         if (resolvedCall.status() == FrontendCallResolutionStatus.DYNAMIC) {
             return argumentValueIds.stream()
                     .map(this::slotIdForValue)
-                    .<LirInstruction.Operand>map(LirInstruction.VariableOperand::new)
+                    .<Operand<Lir>>map(LirSlot::new)
                     .toList();
         }
         var boundaryPlan = requireCallArgumentBoundaryPlan(item, resolvedCall);
@@ -1438,7 +1440,7 @@ public final class FrontendBodyLoweringSession {
             );
         }
 
-        var operands = new ArrayList<LirInstruction.Operand>(argumentValueIds.size());
+        var operands = new ArrayList<Operand<Lir>>(argumentValueIds.size());
         var fixedPrefixCount = Math.min(argumentValueIds.size(), boundaryPlan.fixedParameterTypes().size());
         for (var index = 0; index < fixedPrefixCount; index++) {
             var argumentValueId = argumentValueIds.get(index);
@@ -1449,7 +1451,7 @@ public final class FrontendBodyLoweringSession {
                     boundaryPlan.fixedParameterTypes().get(index),
                     "call_fixed_" + index
             );
-            operands.add(new LirInstruction.VariableOperand(materializedSlotId));
+            operands.add(new LirSlot(materializedSlotId));
         }
         for (var index = fixedPrefixCount; index < argumentValueIds.size(); index++) {
             var argumentValueId = argumentValueIds.get(index);
@@ -1460,7 +1462,7 @@ public final class FrontendBodyLoweringSession {
                     GdVariantType.VARIANT,
                     "call_vararg_" + index
             );
-            operands.add(new LirInstruction.VariableOperand(materializedSlotId));
+            operands.add(new LirSlot(materializedSlotId));
         }
         return List.copyOf(operands);
     }
@@ -1484,7 +1486,7 @@ public final class FrontendBodyLoweringSession {
         }
         var upcastSlotId = nextBoundaryMaterializationSlotId(boundaryUse, "upcast");
         ensureVariable(upcastSlotId, targetType);
-        block.appendNonTerminatorInstruction(new AssignInsn(upcastSlotId, sourceSlotId));
+        block.appendNonTerminatorInstruction(AssignInsn.lir(upcastSlotId, sourceSlotId));
         return upcastSlotId;
     }
 
@@ -1604,7 +1606,7 @@ public final class FrontendBodyLoweringSession {
     @NotNull String materializeForLoopIntConstant(@NotNull LirBasicBlock block, long value) {
         var slotId = "cfg_for_range_const_" + forLoopConstantCounter++;
         ensureVariable(slotId, GdIntType.INT);
-        block.appendNonTerminatorInstruction(new LiteralIntInsn(slotId, value));
+        block.appendNonTerminatorInstruction(LiteralIntInsn.lir(slotId, value));
         return slotId;
     }
 
@@ -1659,16 +1661,16 @@ public final class FrontendBodyLoweringSession {
                             + (resultVariable == null ? "<missing slot>" : resultVariable.type().getTypeName())
             );
         }
-        var operands = new ArrayList<LirInstruction.Operand>(enumGroup.members().size() * 2);
+        var operands = new ArrayList<Operand<Lir>>(enumGroup.members().size() * 2);
         for (var member : enumGroup.members()) {
             var keySlotId = allocateEnumGroupLiteralTemp("key", GdStringType.STRING);
-            block.appendNonTerminatorInstruction(new LiteralStringInsn(keySlotId, member.memberName()));
-            operands.add(new LirInstruction.VariableOperand(keySlotId));
+            block.appendNonTerminatorInstruction(LiteralStringInsn.lir(keySlotId, member.memberName()));
+            operands.add(new LirSlot(keySlotId));
             var valueSlotId = allocateEnumGroupLiteralTemp("value", GdIntType.INT);
-            block.appendNonTerminatorInstruction(new LiteralIntInsn(valueSlotId, member.value()));
-            operands.add(new LirInstruction.VariableOperand(valueSlotId));
+            block.appendNonTerminatorInstruction(LiteralIntInsn.lir(valueSlotId, member.value()));
+            operands.add(new LirSlot(valueSlotId));
         }
-        block.appendNonTerminatorInstruction(new ConstructContainerLiteralInsn(resultSlotId, List.copyOf(operands)));
+        block.appendNonTerminatorInstruction(ConstructContainerLiteralInsn.lir(resultSlotId, List.copyOf(operands)));
     }
 
     /// Allocates one body-local temp owned by constant-payload materialization.
@@ -1730,18 +1732,18 @@ public final class FrontendBodyLoweringSession {
         }
         switch (constant) {
             case GdConstantValue.BoolValue boolValue ->
-                    block.appendNonTerminatorInstruction(new LiteralBoolInsn(targetSlotId, boolValue.value()));
+                    block.appendNonTerminatorInstruction(LiteralBoolInsn.lir(targetSlotId, boolValue.value()));
             case GdConstantValue.IntValue intValue ->
-                    block.appendNonTerminatorInstruction(new LiteralIntInsn(targetSlotId, intValue.value()));
+                    block.appendNonTerminatorInstruction(LiteralIntInsn.lir(targetSlotId, intValue.value()));
             case GdConstantValue.FloatValue floatValue ->
-                    block.appendNonTerminatorInstruction(new LiteralFloatInsn(targetSlotId, floatValue.value()));
+                    block.appendNonTerminatorInstruction(LiteralFloatInsn.lir(targetSlotId, floatValue.value()));
             case GdConstantValue.StringValue stringValue ->
-                    block.appendNonTerminatorInstruction(new LiteralStringInsn(targetSlotId, stringValue.value()));
-            case GdConstantValue.NullValue _ -> block.appendNonTerminatorInstruction(new LiteralNilInsn(targetSlotId));
+                    block.appendNonTerminatorInstruction(LiteralStringInsn.lir(targetSlotId, stringValue.value()));
+            case GdConstantValue.NullValue _ -> block.appendNonTerminatorInstruction(LiteralNilInsn.lir(targetSlotId));
             case GdConstantValue.StringNameValue stringNameValue ->
-                    block.appendNonTerminatorInstruction(new LiteralStringNameInsn(targetSlotId, stringNameValue.value()));
+                    block.appendNonTerminatorInstruction(LiteralStringNameInsn.lir(targetSlotId, stringNameValue.value()));
             case GdConstantValue.NodePathValue nodePathValue ->
-                    block.appendNonTerminatorInstruction(new LiteralNodePathInsn(targetSlotId, nodePathValue.value()));
+                    block.appendNonTerminatorInstruction(LiteralNodePathInsn.lir(targetSlotId, nodePathValue.value()));
             case GdConstantValue.BuiltinValue builtinValue ->
                     materializeBuiltinConstantValue(block, builtinValue, targetSlotId);
         }
@@ -1755,11 +1757,11 @@ public final class FrontendBodyLoweringSession {
             @NotNull GdConstantValue.BuiltinValue value,
             @NotNull String resultSlotId
     ) {
-        var operands = new ArrayList<LirInstruction.Operand>();
+        var operands = new ArrayList<Operand<Lir>>();
         for (var part : constantPartsOf(value.type())) {
             if (part.subType() == null) {
                 var leafSlotId = materializeConstantLeaf(block, value.components().get(part.leafStart()));
-                operands.add(new LirInstruction.VariableOperand(leafSlotId));
+                operands.add(new LirSlot(leafSlotId));
             } else {
                 var partSlotId = allocateConstLiteralTemp("part", part.subType());
                 var partValue = new GdConstantValue.BuiltinValue(
@@ -1767,10 +1769,10 @@ public final class FrontendBodyLoweringSession {
                         value.components().subList(part.leafStart(), part.leafStart() + part.leafCount())
                 );
                 materializeBuiltinConstantValue(block, partValue, partSlotId);
-                operands.add(new LirInstruction.VariableOperand(partSlotId));
+                operands.add(new LirSlot(partSlotId));
             }
         }
-        block.appendNonTerminatorInstruction(new ConstructBuiltinInsn(resultSlotId, List.copyOf(operands)));
+        block.appendNonTerminatorInstruction(ConstructBuiltinInsn.lir(resultSlotId, List.copyOf(operands)));
     }
 
     /// Emits one scalar leaf literal into a fresh `cfg_const_leaf_*` temp. The leaf already
@@ -1783,12 +1785,12 @@ public final class FrontendBodyLoweringSession {
         return switch (leaf) {
             case GdConstantValue.IntValue intValue -> {
                 var leafSlotId = allocateConstLiteralTemp("leaf", GdIntType.INT);
-                block.appendNonTerminatorInstruction(new LiteralIntInsn(leafSlotId, intValue.value()));
+                block.appendNonTerminatorInstruction(LiteralIntInsn.lir(leafSlotId, intValue.value()));
                 yield leafSlotId;
             }
             case GdConstantValue.FloatValue floatValue -> {
                 var leafSlotId = allocateConstLiteralTemp("leaf", GdFloatType.FLOAT);
-                block.appendNonTerminatorInstruction(new LiteralFloatInsn(leafSlotId, floatValue.value()));
+                block.appendNonTerminatorInstruction(LiteralFloatInsn.lir(leafSlotId, floatValue.value()));
                 yield leafSlotId;
             }
             default -> throw new IllegalStateException(
@@ -1908,13 +1910,13 @@ public final class FrontendBodyLoweringSession {
         var decision = ExplicitCastSupport.classify(classRegistry, sourceType, targetType);
         switch (decision) {
             case IDENTITY, OBJECT_UPCAST -> block.appendNonTerminatorInstruction(
-                    new AssignInsn(resultSlotId, sourceSlotId)
+                    AssignInsn.lir(resultSlotId, sourceSlotId)
             );
             case PACK_TO_VARIANT -> block.appendNonTerminatorInstruction(
-                    new PackVariantInsn(resultSlotId, sourceSlotId)
+                    PackVariantInsn.lir(resultSlotId, sourceSlotId)
             );
             case BUILTIN_RUNTIME_CAST -> block.appendNonTerminatorInstruction(
-                    new BuiltinCastInsn(resultSlotId, targetType.getTypeName(), sourceSlotId)
+                    BuiltinCastInsn.lir(resultSlotId, targetType.getTypeName(), sourceSlotId)
             );
             case OBJECT_RUNTIME_CAST -> {
                 // Nil/Variant/downcast: keep one ObjectCastInsn so failure always uses the shared
@@ -1926,7 +1928,7 @@ public final class FrontendBodyLoweringSession {
                                     + targetType.getTypeName()
                     );
                 }
-                block.appendNonTerminatorInstruction(new ObjectCastInsn(
+                block.appendNonTerminatorInstruction(ObjectCastInsn.lir(
                         resultSlotId,
                         requireClassName(targetType),
                         sourceSlotId

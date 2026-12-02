@@ -6,10 +6,10 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
+import gd.script.gdcc.insn.CallGlobalInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.type.GdArrayType;
@@ -137,7 +137,7 @@ class UtilityDefaultLiteralMaterializationTest {
 
         var helper = new CGenHelper(context, List.of(clazz));
         var bodyBuilder = new CBodyBuilder(helper, clazz, func);
-        bodyBuilder.setCurrentPosition(entry, 0, new CallGlobalInsn(null, "print", List.of()));
+        bodyBuilder.setCurrentPosition(entry, 0, CallGlobalInsn.lir(null, "print", List.of()));
         return bodyBuilder;
     }
 

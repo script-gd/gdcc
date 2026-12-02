@@ -11,13 +11,14 @@ import gd.script.gdcc.backend.c.gen.fatptr.ObjectFatPtrUpcastSpec;
 import gd.script.gdcc.backend.c.gen.insn.BackendMethodCallResolver;
 import gd.script.gdcc.backend.c.gen.insn.OperatorResolver;
 import gd.script.gdcc.exception.InvalidInsnException;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
 import gd.script.gdcc.scope.*;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.type.*;
@@ -27,6 +28,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
+import static gd.script.gdcc.insn.LirSlot.useId;
 import static gd.script.gdcc.util.StringUtil.escapeStringLiteral;
 
 public final class CGenHelper {
@@ -241,10 +243,10 @@ public final class CGenHelper {
                     var instruction = instructions.get(i);
                     bodyBuilder.setCurrentPosition(block, i, instruction);
                     switch (instruction) {
-                        case UnaryOpInsn unaryOpInsn -> collectUnaryEvaluatorHelperSpec(
+                        case UnaryOpInsn<Lir> unaryOpInsn -> collectUnaryEvaluatorHelperSpec(
                                 specsByName, bodyBuilder, func, unaryOpInsn
                         );
-                        case BinaryOpInsn binaryOpInsn -> collectBinaryEvaluatorHelperSpec(
+                        case BinaryOpInsn<Lir> binaryOpInsn -> collectBinaryEvaluatorHelperSpec(
                                 specsByName, bodyBuilder, func, binaryOpInsn
                         );
                         default -> {
@@ -258,8 +260,8 @@ public final class CGenHelper {
     private void collectUnaryEvaluatorHelperSpec(@NotNull Map<String, OperatorEvaluatorHelperSpec> specsByName,
                                                  @NotNull CBodyBuilder bodyBuilder,
                                                  @NotNull LirFunctionDef func,
-                                                 @NotNull UnaryOpInsn instruction) {
-        var operandVar = resolveOperatorOperandVariable(func, instruction.operandId(), "operand");
+                                                 @NotNull UnaryOpInsn<Lir> instruction) {
+        var operandVar = resolveOperatorOperandVariable(func, useId(instruction.operand()), "operand");
         var decision = operatorResolver.resolveUnaryPath(bodyBuilder, instruction.op(), operandVar.type());
         if (decision.path() != OperatorResolver.OperatorPath.BUILTIN_EVALUATOR ||
                 decision.semanticResultType() == null) {
@@ -284,9 +286,9 @@ public final class CGenHelper {
     private void collectBinaryEvaluatorHelperSpec(@NotNull Map<String, OperatorEvaluatorHelperSpec> specsByName,
                                                   @NotNull CBodyBuilder bodyBuilder,
                                                   @NotNull LirFunctionDef func,
-                                                  @NotNull BinaryOpInsn instruction) {
-        var leftVar = resolveOperatorOperandVariable(func, instruction.leftId(), "left");
-        var rightVar = resolveOperatorOperandVariable(func, instruction.rightId(), "right");
+                                                  @NotNull BinaryOpInsn<Lir> instruction) {
+        var leftVar = resolveOperatorOperandVariable(func, useId(instruction.left()), "left");
+        var rightVar = resolveOperatorOperandVariable(func, useId(instruction.right()), "right");
         var decision = operatorResolver.resolveBinaryPath(bodyBuilder, instruction.op(), leftVar.type(), rightVar.type());
         if (decision.path() != OperatorResolver.OperatorPath.BUILTIN_EVALUATOR ||
                 decision.semanticResultType() == null) {

@@ -2,14 +2,14 @@ package gd.script.gdcc.frontend.lowering.pass.body;
 
 import gd.script.gdcc.frontend.lowering.FrontendSubscriptAccessSupport;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.type.GdType;
 import org.jetbrains.annotations.NotNull;
 
@@ -42,22 +42,22 @@ public final class FrontendSubscriptInsnSupport {
             @NotNull FrontendSubscriptAccessSupport.AccessKind accessKind
     ) {
         switch (accessKind) {
-            case GENERIC -> block.appendNonTerminatorInstruction(new VariantGetInsn(
+            case GENERIC -> block.appendNonTerminatorInstruction(VariantGetInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     keySlotId
             ));
-            case KEYED -> block.appendNonTerminatorInstruction(new VariantGetKeyedInsn(
+            case KEYED -> block.appendNonTerminatorInstruction(VariantGetKeyedInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     keySlotId
             ));
-            case NAMED -> block.appendNonTerminatorInstruction(new VariantGetNamedInsn(
+            case NAMED -> block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     keySlotId
             ));
-            case INDEXED -> block.appendNonTerminatorInstruction(new VariantGetIndexedInsn(
+            case INDEXED -> block.appendNonTerminatorInstruction(VariantGetIndexedInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     keySlotId
@@ -90,22 +90,22 @@ public final class FrontendSubscriptInsnSupport {
             @NotNull FrontendSubscriptAccessSupport.AccessKind accessKind
     ) {
         switch (accessKind) {
-            case GENERIC -> block.appendNonTerminatorInstruction(new VariantSetInsn(
+            case GENERIC -> block.appendNonTerminatorInstruction(VariantSetInsn.lir(
                     receiverSlotId,
                     keySlotId,
                     rhsSlotId
             ));
-            case KEYED -> block.appendNonTerminatorInstruction(new VariantSetKeyedInsn(
+            case KEYED -> block.appendNonTerminatorInstruction(VariantSetKeyedInsn.lir(
                     receiverSlotId,
                     keySlotId,
                     rhsSlotId
             ));
-            case NAMED -> block.appendNonTerminatorInstruction(new VariantSetNamedInsn(
+            case NAMED -> block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
                     receiverSlotId,
                     keySlotId,
                     rhsSlotId
             ));
-            case INDEXED -> block.appendNonTerminatorInstruction(new VariantSetIndexedInsn(
+            case INDEXED -> block.appendNonTerminatorInstruction(VariantSetIndexedInsn.lir(
                     receiverSlotId,
                     keySlotId,
                     rhsSlotId

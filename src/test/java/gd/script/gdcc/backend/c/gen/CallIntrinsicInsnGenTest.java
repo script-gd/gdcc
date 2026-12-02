@@ -9,12 +9,14 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdFloatVectorType;
@@ -42,10 +44,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should dispatch c_int_to_float through CCodegen registry")
     void callIntrinsicShouldDispatchIntToFloatThroughCodegenRegistry() {
         var body = generateBody(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(
                         new VariableSpec("i", GdIntType.INT, false),
@@ -60,10 +62,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should dispatch vector widening through CCodegen registry")
     void callIntrinsicShouldDispatchVectorWideningThroughCodegenRegistry() {
         var body = generateBody(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "v",
                         CVectorIToVectorIntrinsic.VECTOR3I_TO_VECTOR3_NAME,
-                        List.of(new LirInstruction.VariableOperand("vi"))
+                        List.of(new LirSlot("vi"))
                 ),
                 List.of(
                         new VariableSpec("vi", GdIntVectorType.VECTOR3I, false),
@@ -79,13 +81,13 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should dispatch range iterator closed-loop helpers")
     void callIntrinsicShouldDispatchRangeIteratorClosedLoopHelpers() {
         var initBody = generateBody(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "iter",
                         CForRangeIterIntrinsic.INIT_NAME,
                         List.of(
-                                new LirInstruction.VariableOperand("start"),
-                                new LirInstruction.VariableOperand("end"),
-                                new LirInstruction.VariableOperand("step")
+                                new LirSlot("start"),
+                                new LirSlot("end"),
+                                new LirSlot("step")
                         )
                 ),
                 List.of(
@@ -98,10 +100,10 @@ class CallIntrinsicInsnGenTest {
         assertTrue(initBody.contains("$iter = gdcc_for_range_iter_from_bounds($start, $end, $step);"), initBody);
 
         var body = generateBody(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "cond",
                         CForRangeIterIntrinsic.SHOULD_CONTINUE_NAME,
-                        List.of(new LirInstruction.VariableOperand("iter"))
+                        List.of(new LirSlot("iter"))
                 ),
                 List.of(
                         new VariableSpec("iter", GdccForRangeIterType.FOR_RANGE_ITER, false),
@@ -115,10 +117,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should reject unknown intrinsic names")
     void callIntrinsicShouldRejectUnknownIntrinsicNames() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         "unknown",
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(
                         new VariableSpec("i", GdIntType.INT, false),
@@ -133,10 +135,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should reject non-variable operands")
     void callIntrinsicShouldRejectNonVariableOperands() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.StringOperand("not_a_var"))
+                        List.of(new AttributeOperand.StringValue<>("not_a_var"))
                 ),
                 List.of(
                         new VariableSpec("i", GdIntType.INT, false),
@@ -152,10 +154,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should reject non-variable operands for vector intrinsics")
     void callIntrinsicShouldRejectNonVariableOperandsForVectorIntrinsics() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "v",
                         CVectorIToVectorIntrinsic.VECTOR3I_TO_VECTOR3_NAME,
-                        List.of(new LirInstruction.StringOperand("not_a_var"))
+                        List.of(new AttributeOperand.StringValue<>("not_a_var"))
                 ),
                 List.of(
                         new VariableSpec("vi", GdIntVectorType.VECTOR3I, false),
@@ -171,10 +173,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should reject missing argument variables")
     void callIntrinsicShouldRejectMissingArgumentVariables() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("missing"))
+                        List.of(new LirSlot("missing"))
                 ),
                 List.of(new VariableSpec("f", GdFloatType.FLOAT, false))
         );
@@ -187,10 +189,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should reject missing result variables")
     void callIntrinsicShouldRejectMissingResultVariables() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "missing",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(new VariableSpec("i", GdIntType.INT, false))
         );
@@ -202,10 +204,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should let intrinsic reject absent result")
     void callIntrinsicShouldLetIntrinsicRejectAbsentResult() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         null,
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(new VariableSpec("i", GdIntType.INT, false))
         );
@@ -218,10 +220,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should let intrinsic reject ref result")
     void callIntrinsicShouldLetIntrinsicRejectRefResult() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(
                         new VariableSpec("i", GdIntType.INT, false),
@@ -237,10 +239,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should let intrinsic reject non-float result")
     void callIntrinsicShouldLetIntrinsicRejectNonFloatResult() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("i"))
+                        List.of(new LirSlot("i"))
                 ),
                 List.of(
                         new VariableSpec("i", GdIntType.INT, false),
@@ -256,18 +258,18 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should let intrinsic reject wrong argument count")
     void callIntrinsicShouldLetIntrinsicRejectWrongArgumentCount() {
         var noArg = assertInvalidInsn(
-                new CallIntrinsicInsn("f", CIntToFloatIntrinsic.NAME, List.of()),
+                CallIntrinsicInsn.lir("f", CIntToFloatIntrinsic.NAME, List.of()),
                 List.of(new VariableSpec("f", GdFloatType.FLOAT, false))
         );
         assertMessageContains(noArg, "exactly one argument");
 
         var twoArgs = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
                         List.of(
-                                new LirInstruction.VariableOperand("i"),
-                                new LirInstruction.VariableOperand("j")
+                                new LirSlot("i"),
+                                new LirSlot("j")
                         )
                 ),
                 List.of(
@@ -283,10 +285,10 @@ class CallIntrinsicInsnGenTest {
     @DisplayName("CALL_INTRINSIC should let intrinsic reject non-int source")
     void callIntrinsicShouldLetIntrinsicRejectNonIntSource() {
         var ex = assertInvalidInsn(
-                new CallIntrinsicInsn(
+                CallIntrinsicInsn.lir(
                         "f",
                         CIntToFloatIntrinsic.NAME,
-                        List.of(new LirInstruction.VariableOperand("b"))
+                        List.of(new LirSlot("b"))
                 ),
                 List.of(
                         new VariableSpec("b", GdBoolType.BOOL, false),
@@ -298,7 +300,7 @@ class CallIntrinsicInsnGenTest {
         assertMessageContains(ex, CIntToFloatIntrinsic.NAME);
     }
 
-    private static @NotNull InvalidInsnException assertInvalidInsn(@NotNull CallIntrinsicInsn insn,
+    private static @NotNull InvalidInsnException assertInvalidInsn(@NotNull CallIntrinsicInsn<Phase.Lir> insn,
                                                                    @NotNull List<VariableSpec> variables) {
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(insn, variables));
         assertInstanceOf(InvalidInsnException.class, ex);
@@ -310,7 +312,7 @@ class CallIntrinsicInsnGenTest {
         assertTrue(ex.getMessage().contains(expected), ex.getMessage());
     }
 
-    private static @NotNull String generateBody(@NotNull CallIntrinsicInsn insn,
+    private static @NotNull String generateBody(@NotNull CallIntrinsicInsn<Phase.Lir> insn,
                                                 @NotNull List<VariableSpec> variables) {
         var clazz = new LirClassDef("Worker", "RefCounted", false, false,
                 Map.of(), List.of(), List.of(), List.of());

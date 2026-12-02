@@ -8,18 +8,18 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidControlFlowGraphException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdIntType;
@@ -458,7 +458,7 @@ class CCoroutineStateClassCodegenTest {
         var func = newFunction("plain", GdIntType.INT);
         func.addParameter(new LirParameterDef("self", new GdObjectType("PlainWorker"), null, func));
         func.addParameter(new LirParameterDef("x", GdIntType.INT, null, func));
-        entry(func).setTerminator(new ReturnInsn("x"));
+        entry(func).setTerminator(ReturnInsn.lir("x"));
         workerClass.addFunction(func);
 
         var files = generate(workerClass);
@@ -484,7 +484,7 @@ class CCoroutineStateClassCodegenTest {
         lambda.setStatic(true);
         lambda.setCoroutine(true);
         lambda.addCapture(new LirCaptureDef("seed", GdIntType.INT, lambda));
-        entry(lambda).setTerminator(new ReturnInsn("seed"));
+        entry(lambda).setTerminator(ReturnInsn.lir("seed"));
         workerClass.addFunction(lambda);
 
         var files = generate(workerClass);
@@ -523,7 +523,7 @@ class CCoroutineStateClassCodegenTest {
         lambda.addCapture(new LirCaptureDef("self", new GdObjectType("Worker"), lambda));
         lambda.addCapture(new LirCaptureDef("seed", GdIntType.INT, lambda));
         lambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, lambda));
-        entry(lambda).setTerminator(new ReturnInsn("seed"));
+        entry(lambda).setTerminator(ReturnInsn.lir("seed"));
         workerClass.addFunction(lambda);
 
         var files = generate(workerClass);
@@ -681,8 +681,8 @@ class CCoroutineStateClassCodegenTest {
         touchLabel.addParameter(new LirParameterDef("label", GdStringType.STRING, null, touchLabel));
         touchLabel.createAndAddVariable("k", GdVariantType.VARIANT);
         touchLabel.createAndAddVariable("v", GdVariantType.VARIANT);
-        entry(touchLabel).appendInstruction(new VariantSetInsn("label", "k", "v"));
-        entry(touchLabel).setTerminator(new ReturnInsn(null));
+        entry(touchLabel).appendInstruction(VariantSetInsn.lir("label", "k", "v"));
+        entry(touchLabel).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(touchLabel);
 
         // Method-lambda contract: captures start with self; every capture source and the
@@ -696,7 +696,7 @@ class CCoroutineStateClassCodegenTest {
         lambda.addCapture(new LirCaptureDef("self", new GdObjectType("Worker"), lambda));
         lambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, lambda));
         var lambdaEntry = new LirBasicBlock("entry");
-        lambdaEntry.appendInstruction(new ReturnInsn(null));
+        lambdaEntry.appendInstruction(ReturnInsn.lir(null));
         lambda.addBasicBlock(lambdaEntry);
         workerClass.addFunction(lambda);
 
@@ -704,12 +704,12 @@ class CCoroutineStateClassCodegenTest {
         schedule.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, schedule));
         schedule.addParameter(new LirParameterDef("label", GdStringType.STRING, null, schedule));
         schedule.createAndAddVariable("cb", new GdCallableType());
-        entry(schedule).appendInstruction(new ConstructLambdaInsn(
+        entry(schedule).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("self"), new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("self"), new LirSlot("label"))
         ));
-        entry(schedule).setTerminator(new ReturnInsn(null));
+        entry(schedule).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(schedule);
 
         var files = generate(workerClass);
@@ -747,36 +747,36 @@ class CCoroutineStateClassCodegenTest {
         sumTo.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, sumTo));
         sumTo.addParameter(new LirParameterDef("count", GdIntType.INT, null, sumTo));
         sumTo.addParameter(new LirParameterDef("label", GdStringType.STRING, null, sumTo));
-        entry(sumTo).setTerminator(new ReturnInsn("count"));
+        entry(sumTo).setTerminator(ReturnInsn.lir("count"));
         workerClass.addFunction(sumTo);
 
         var waitDone = newCoroutine("wait_done", GdVoidType.VOID);
         waitDone.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, waitDone));
-        entry(waitDone).setTerminator(new ReturnInsn(null));
+        entry(waitDone).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(waitDone);
 
         var fetch = newCoroutine("fetch", GdVariantType.VARIANT);
         fetch.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, fetch));
         fetch.createAndAddVariable("v", GdVariantType.VARIANT);
-        entry(fetch).setTerminator(new ReturnInsn("v"));
+        entry(fetch).setTerminator(ReturnInsn.lir("v"));
         workerClass.addFunction(fetch);
 
         var displayName = newCoroutine("display_name", GdStringType.STRING);
         displayName.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, displayName));
         displayName.addParameter(new LirParameterDef("label", GdStringType.STRING, null, displayName));
-        entry(displayName).setTerminator(new ReturnInsn("label"));
+        entry(displayName).setTerminator(ReturnInsn.lir("label"));
         workerClass.addFunction(displayName);
 
         var spawnPeer = newCoroutine("spawn_peer", new GdObjectType("Worker"));
         spawnPeer.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, spawnPeer));
         spawnPeer.addParameter(new LirParameterDef("peer", new GdObjectType("Worker"), null, spawnPeer));
-        entry(spawnPeer).setTerminator(new ReturnInsn("peer"));
+        entry(spawnPeer).setTerminator(ReturnInsn.lir("peer"));
         workerClass.addFunction(spawnPeer);
 
         var syncWork = newFunction("sync_work", GdIntType.INT);
         syncWork.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, syncWork));
         syncWork.addParameter(new LirParameterDef("x", GdIntType.INT, null, syncWork));
-        entry(syncWork).setTerminator(new ReturnInsn("x"));
+        entry(syncWork).setTerminator(ReturnInsn.lir("x"));
         workerClass.addFunction(syncWork);
 
         return workerClass;
@@ -793,7 +793,7 @@ class CCoroutineStateClassCodegenTest {
     private static @NotNull LirFunctionDef voidCoroutine(@NotNull LirClassDef owner, @NotNull String name) {
         var func = newCoroutine(name, GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType(owner.getName()), null, func));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).setTerminator(ReturnInsn.lir(null));
         return func;
     }
 
@@ -802,7 +802,7 @@ class CCoroutineStateClassCodegenTest {
     private static @NotNull LirFunctionDef syncMethod(@NotNull LirClassDef owner, @NotNull String name) {
         var func = newFunction(name, GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType(owner.getName()), null, func));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).setTerminator(ReturnInsn.lir(null));
         return func;
     }
 

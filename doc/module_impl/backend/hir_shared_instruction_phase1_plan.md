@@ -1,6 +1,18 @@
 # 共享指令、HIR CFG 与模块 XML：第一阶段实施计划
 
-状态：计划，尚未实施。本文不变更现有 LIR、类型系统或 C 后端规范。
+状态：实施进度见下节。本文不变更现有 LIR、类型系统或 C 后端规范。
+
+## 实施状态
+
+本节只记录实测和审阅进度，验收门禁见 §5。本轮按 S02 → S03 → S04 → S05 顺序执行，不并行 S02 与 S03。S06–S14（含 S12a–S12c）未实施。
+
+| 阶段 | 日期 | 状态与证据 |
+| --- | --- | --- |
+| S01 基线 | 2026-12-01 | 已验收，两位独立审阅者复核通过，无未关闭的中高风险或阻塞项。干净 `8bf9ebbb` 的 E1–E8 为 1381 通过；修正只读视图误用后的独立补测重跑为 3 通过；初审修订的单次定向验证为 4 通过。三轮采信结果均 0 失败、0 错误、0 跳过，分开统计。未改生产代码。[LIR 兼容基线](#lir-兼容基线)。 |
+| S02 机械迁包 | 2026-12-01 | 已验收，两位独立审阅者通过，未要求修订。迁移 68 个生产文件、11 个同包合同测试文件，调整 143 个调用方；79 个搬迁文件除 `package` 声明外不变，旧 Java 引用为 0，57 个 opcode 与旧 `LirInstruction` 根接口不变。冻结树一次实跑 30 个定向选择器，E1/E3/E4/E5/E8 分别 103/209/261/237/80，共 890 通过；另计 3 个独立行为对照全部通过，均 0 失败、0 跳过。E3 的 11 个套件均在新包。S03 顶层 `Operand` 的 E1/E2 合拢门禁留待下一阶段。 |
+| S03 公共角色准备 | 2026-12-01 | 已验收，两位独立审阅者复核通过，无未关闭的中高风险或阻塞项。交付公共阶段、操作数角色、函数域及值/块身份和中立 `Opcode`，仅新增 14 个生产文件和 1 个公开 API 合同测试文件，未切换旧消费者。初验旧 1110 个 Java 文件与 S02 逐字一致；最终复验树的 4 个旧指令文件仅有 Javadoc 排版或注解换行，Java 语句未变，其余 1106 个原样。四处排版来源未确认，保留且不计交付。两种树分别实跑 E2 19 项加新合同 5 项、合拢 E1 103 项加 E2 19 项；各自去重后 127 项通过，均 0 失败、0 跳过，不跨轮合计。未发布 HIR CFG 或运行 N4。 |
+| S04 原子切换强类型 LIR | 2026-12-01 | 已验收，两位独立审阅者复核通过，无未关闭的中高风险或阻塞项。五根、57 叶、10 族及 LIR 投影、前端和 C 均已切换；4 条启用 HIR、46 条定型未准入、7 条固定 LIR。复审修订区分可选槽的缺席 ID 与真实字符串 `"null"`，只移除确实不可达的检查，实测 C 诊断优先级。JDK 25 全重编通过，冻结的 687 个生产源 `-Xlint:rawtypes,unchecked` 零诊断，真实产物的 1 正例、13 个目标负例符合预期。修订后 E1–E8 分别 105/19/212/261/237/284/191/80，共 1389 项；另计 A 10、B 267、Pack 15，合计 1681 次执行，0 失败、0 错误、0 跳过；不与初审前的 1663 次累加。验收时 Java 改动未提交；未跑全套、Zig/Godot 或 N4。 |
+| S05 LIR 投影与变长兼容 | 2026-12-01 | 已验收，两位独立审阅者复核通过，无未关闭的中高风险、阻塞项或架构待决。仅改 4 个测试文件；N1 对 57 个 canonical mnemonic 各验证构造、真实 codec 与投影一次，共 69 项（57+3+9）。五条 call 样例各执行一次，均可检出错序；method 保留重复，global 的结果与函数名不同。三个新增非变量参数负例通过真实 C 生成入口验证。最终 E1/E2/E3/E6/N1/Super 分别 105/19/212/286/69/2，共 693 次执行全部通过，0 失败、0 错误、0 跳过，不与初审前同数累加。687 个生产源与 S04 相同，默认前端 → LIR → C 不变。S06–S14（含生产 HIR CFG/XML）不在本轮；未跑全套或 Zig/Godot。 |
 
 ## 1. 目标与边界
 
@@ -35,7 +47,7 @@ HirEdge(targetBlockId, List<HirUse> args) : Edge<Hir>
 - 标记接口表达**语义资格**，同一个 `P` 表达该实例的阶段。`LiteralIntInsn<Hir>` 虽实现 `LirInstruction<Hir>`，也不能传给 LIR 消费者。块构造列表、普通指令读写入口（包括可变列表、`listIterator().add/set`）和终结槽均保持精确类型：LIR 用 `LirInstruction<Lir>` / `LirTerminator<Lir>`，HIR 用对应的 `<Hir>`。LIR parser 只构造 `<Lir>`，serializer、LIR 校验器、frontend LIR 生产方和 C 指令消费方不接收 `Instruction<?>`。用模式匹配解构，不允许 raw type、先转 `Object` 再恢复阶段、或新增 unchecked 跨层转换；不得扩大 C 现有 opcode 分发的 unchecked 范围。`Phase`、`Use`、`Def`、`Edge`、`Operand` 及指令/终结能力接口封闭，直接分支在公共包；将来新增 HIR 指令时显式维护 `permits`。独立 Java 25 探针已验证同参数双标记无需包装对象；尚未验证全仓迁移。
 - `Use<P>` 表示读入值身份并实现 `Operand<P>`，`Def<P>` 表示结果位置；LIR 可让一个槽实现两种角色，HIR 引用只含身份，类型只在定义上声明。receiver、索引、写入值、捕获和会消费的槽由具体指令区分。属性保留原有具体类型，作为变长列表元素时用带 `P` 的属性项。`ConstructBuiltin`、`ConstructContainerLiteral`、`ConstructLambda` 和五种 `Call` 的 record 组件统一用 **`List<Operand<P>>`**，递归 vararg 元素同样带 `P`。保留各构造器既有的早检、复制或允许共享列表的行为：填充容器仍复制并立即拒绝非 `Use` 元素；`ConstructLambda` 仍按原规则复制；其他原本后端才拒绝的 LIR 非变量参数仍可构造，不转移异常时点。HIR 发布前，逐项拒绝可准入的指令变长列表内的任何非 `HirUse`（包含 `VarargOperand` 和 literal），不把它们展开或跳过；发布时对需要冻结的列表用同一 record 重建，不改变 LIR 的列表别名行为。调用者已有 `List<HirUse>` 时经不同名的工厂或显式列表转换传入，不能新增与 canonical `List<Operand<P>>` 擦除冲突的重载。
 - **旧 LIR API 迁移。** 公共 `result()` 返回可空的 `Def<P>`；旧字符串 `resultId()`、展平 `operands()`、`checkEquals(...)` 迁入精确接受 `LirInstruction<Lir>` 的 `LirInstructionOps`。投影提取槽 ID、裸标签、属性和原有次序，serializer 仍单独追加 provenance；C 在精确 LIR 指令上解构后取槽 ID。不把 HIR 边展平。未使用的 `ControlFlowInstruction`、`NewDataInstruction` 的 `getAs*Insn()` 强转方法删除。`ControlFlowInstruction<P>` 继承 `LirTerminator<P>`；`LirBasicBlock` 终结读写、`ControlFlowIntegrityValidator`、`CCodegen` 和 `ControlFlowInsnGen` 同步使用 `LirTerminator<Lir>`，解构后的目标由 `LirEdge.label()` 取得。`exception/LirInsnSerializationException.java` 继续持有失败指令，类型收窄为 `LirInstruction<Lir>`。字符串适配仅走显式 `LirSlot`/`LirEdge` 或固定返回 `<Lir>` 的工厂（如 `LiteralIntInsn.lir(String, long)`）；不新增泛型字符串构造器、不创建第二套 HIR record 或指令 wrapper。
-- 公共 `Instruction<P>.opcode()` 返回中立 `Opcode`（稳定身份及助记符）。现有 `GdInstruction` 实现它，保留 LIR `ReturnKind`、操作数模式、次序和文本；`LirInstruction<P>` 协变返回 `GdInstruction`。`Opcode` 允许将来新增非 LIR 的身份，实际 HIR-only 指令仍须列入生产 sealed 层次，不加入 LIR enum。本期没有生产 HIR-only opcode。HIR 按具体能力及准入表判定，不以有同名 token 为准。LIR parser 从 `GdInstruction` 取表，`ParsedLirInstruction` 维持穷举分派；serializer 只接 `LirInstruction<Lir>`；C 注册表仍用 `GdInstruction` 和 `<Lir>` 消费者。不能靠包名、opcode 字符串或 marker 的通配符 `instanceof` 公用分派。
+- 公共 `Instruction<P>.opcode()` 返回中立 `Opcode`，其规范文本名由 `Opcode.opcodeName()` 提供。现有 `GdInstruction` 实现它，保留 LIR `ReturnKind`、操作数模式、次序和文本；`LirInstruction<P>` 协变返回 `GdInstruction`。`Opcode` 允许将来新增非 LIR 的身份，实际 HIR-only 指令仍须列入生产 sealed 层次，不加入 LIR enum。本期没有生产 HIR-only opcode。HIR 按具体能力及准入表判定，不以有同名 token 为准。LIR parser 从 `GdInstruction` 取表，`ParsedLirInstruction` 维持穷举分派；serializer 只接 `LirInstruction<Lir>`；C 注册表仍用 `GdInstruction` 和 `<Lir>` 消费者。不能靠包名、opcode 字符串或 marker 的通配符 `instanceof` 公用分派。
 - 延续 LIR 的 `resultId` 语义，包括历史宽松文本：有的 `REQUIRED` opcode 在 parser 层仍可缺结果，`assert` 的文本结果前缀会被丢弃，`await` 的缺结果仍报错。HIR 进入已校验模型时单独执行 §3–4 的结果规则，不把 HIR null/type 校验前移到通用 LIR 构造器。生命周期 provenance 是独立字段；保持 LIR serializer 的显式投影以及 strict/compat 验证，不用共有的 `opcode/result/operands` 三元组重建。保留既有 LIR `checkEquals` 的去重含义，不用它替代包含 provenance 的语义回归断言。保留 `NopInsn` 等现有可观察的比较行为。
 - **HIR codec 边界。** XML 直接构造或解构 `HirInstruction<Hir>` 及其阶段角色，只共享词法中确实无阶段含义的工具（如 `StringUtil` 字符串转义），不经 LIR 中转或另造一套指令实体。不用 `GdInstruction` 的 LIR operand/return 元数据决定 HIR 的格式与准入，不调用 `LirInstructionOps`、旧 LIR parser 或 C dispatcher。
 
@@ -308,6 +320,22 @@ CFG 边/入口/返回、构造或 cast 的精确结果、intrinsic 签名使用 
 
 准入交付门禁：共享项逐 opcode 至少一个合法的 HIR 构造用例，限形项的**每个列明子路线**都要有正例，相邻被排除的分支类别要有负例，不能只有 `instanceof` 测试。对象前置条件另测同 ID 紧邻守卫、错误 ID、缺守卫、只在前驱守卫、守卫与使用间含调用，及 builtin/空值查询无需守卫。以 canonical token 校验 57 条一一对应，逐条检查 LIR 的构造/解码及 HIR 资格；LIR-only 的代表编译负例锁住精确边界，并逐项核查标记。若发现与当前语义冲突，停在该项、记录证据和实际阻挡，不放宽校验或用代表集冒充矩阵交付。
 
+### 4.1 固定 LIR 的七条指令
+
+以下七条现有指令固定为非泛型 LIR 叶，只实现 LIR 指令能力，不接入本期 HIR：
+
+| Opcode / 指令类 | 固定为 LIR 的原因 |
+| --- | --- |
+| `assign` / `AssignInsn` | 写入已有槽；首次写与覆盖的清理、所有权行为不同，不是 SSA 定义。 |
+| `construct_lambda` / `ConstructLambdaInsn` | 依赖有序捕获和闭包 userdata 的构造、销毁 ABI。 |
+| `destruct` / `DestructInsn` | 销毁指定槽的载荷，受 provenance 与 `__finally__` 等位置规则约束。 |
+| `try_own_object` / `TryOwnObjectInsn` | 尝试取得槽中对象的引用，成功时增加引用计数；非引用计数对象无操作。受 provenance 与槽位约束。 |
+| `try_release_object` / `TryReleaseObjectInsn` | 尝试释放槽中对象的引用，成功时减少引用计数；非引用计数对象无操作。受 provenance 与清理位置约束。 |
+| `call_super_method` / `CallSuperMethodInsn` | 按调用点的词法类、`self` 和父类链精确解析，不能用普通成员调用代替。 |
+| `await` / `AwaitInsn` | 可能挂起并在等待完成后恢复；协程状态路线会移动 owned 引用并清空源槽。 |
+
+其余 50 条已在 S04 定型为泛型叶：`literal_int`、`goto`、`go_if`、`return` 已接通 HIR 类型能力；另 46 条在 S04–S05 尚未准入，按 S10–S12 分批接入矩阵列明的形态。`get_class_name` 虽未注册 C 生成器，仍属规范层共享，不计入这七条。限制针对现有指令叶，不排除以后为槽写、闭包、生命周期、父类调用或协程另行设计 HIR 节点。
+
 ## 5. 实施顺序与验收
 
 **依赖导航：** 基线 `S01` → 并行准备 `S02 + S03` → LIR 切换 `S04 → S05` → 生产 HIR `S06 → S07 → S08 → S09` → 逐族准入 `S10 → S11 → S12` → 模块与 XML `S12a → S12b → S12c` → 覆盖与联合验收 `S13 → S14`。`S02`、`S03` 可并行准备，旧操作数的 import 由 S02 统一调整；两者合拢后，先跑 **E1、E2** 通过生产和测试编译，再进入 S04。同一工作树的测试按顺序跑。
@@ -319,6 +347,27 @@ CFG 边/入口/返回、构造或 cast 的精确结果、intrinsic 签名使用 
 | 阶段 / 前置 | 实施目标与产出 | 验收标准 |
 | --- | --- | --- |
 | **S01 基线** / 无 | 对照 `GdInstruction.java`、具体指令、旧 `LirInstruction`、块/函数、codec、frontend、C 及测试。记录 opcode→实现清单、8 种操作数表示、代表性块文本和 DOM 重读结构、固定 LIR/C fixture 的规范化输出与诊断，不备份源码或整个构建产物。 | 跑 **E1–E8**，记录命令、退出状态、失败/跳过及证据；核对 57 个唯一 token（含多行的 `construct_standalone_callable`）及其具体实现。固定 LIR 的标签/顺序、缺结果/provenance 异常边界、可变列表语义，以及 C 初始化、返回和清理。既有失败先区分基准问题，不把它当迁移通过。 |
+
+#### LIR 兼容基线
+
+这是 S01 迁移前的行为对照；以下用现存的类名和方法名定位入口。文本只比较指令正文，DOM 比较重读结构，C 只比较实际生成的函数体片段与明确的顺序，不要求整份 XML 或 C 字节一致。
+
+- **DOM 与规范文本。** `DomLirSerializerTest.serialize_module_preservesExplicitEntryBlockOrderAndLegacyInstructionText` 从首读、writer 实际输出和重读分别检查 `entry="1"` 和块次序 `2, 1`，不将入口块提前。块 `2` 仅为 `return;`；块 `1` 保留相同的两个后继。旧整数形状的浮点 `16777217` 经单精度路径写为 `1.6777216E7`；无分号可读，分号后尾文不写出。块 `1` 的规范正文（含尾换行）为：
+
+  ```text
+  $0 = literal_float 1.6777216E7;
+  $1 = literal_string "a<&\u0000b";
+  try_release_object $obj "USER_EXPLICIT";
+  go_if $cond 2 2;
+  ```
+
+- **LIR 读写与拒绝层。** `LifecycleInstructionProvenanceParserTest` 经 `SimpleLirBlockInsnParser` 和 `SimpleLirBlockInsnSerializer` 验证 `AUTO_GENERATED`、`INTERNAL`、`USER_EXPLICIT` 的规范显式写法逐字往返。旧文本省略 provenance 时读为 `UNKNOWN`；S05 的 N1 另证显式 `"UNKNOWN"` 与省略等价，写出时省略该字段。校验器 compat 接受 `UNKNOWN`、strict 拒绝（`LifecycleInstructionRestrictionValidatorTest`）。`SimpleLirBlockInsnParserTest` / `SimpleLirBlockInsnSerializerTest` 固定 `-0.0`、`1e-320`、INF/NAN 等旧形态和字符串转义。坏转义抛 `LirInsnParsingException`（开引号第 21 列）；`$0 = unknown_op 1;` 报 `Unknown opcode`（第 1 行第 6 列）；`goto Infinity;` 报 `Expected label identifier`；无效 provenance 报 `Unknown lifecycle provenance`。`DomLirParserTest.parse_rejectsInstructionAfterTerminatorWithinBasicBlock` 钉住 `return;` 后有普通指令时的 `IllegalStateException`（`terminator`）。
+- **投影与变长列表。** E3 合同固定 `assert` 文本的结果前缀被丢弃，缺结果的 `await` / `builtin_cast` 报 `requires a result`。S01 源码盘点另区分 `assign` / `pack_variant` / `unpack_variant` 的内层 NPE 经公开 parser 包装、Dictionary 单侧 hint 不保留 key/value 的独立位次、`checkEquals` 不比较独立 provenance，而不同 `NopInsn` 实例可按投影比较相等。`ConstructBuiltin` 和五条 call 保留列表别名，lambda 和填充容器复制列表；非变量的填充容器项在构造时拒绝，builtin/call 的对应拒绝仍在 C 消费端。投影和变长边界的独立行为门禁见 S05 的 N1 和 C 用例。
+- **块迭代入口。** `LirBasicBlockTest.instructionsIterator_insertsBeforeTerminatorButDoesNotReplaceInstructions`：`getInstructions()` 是实时只读视图，迭代器 `add` / `set` 抛 `UnsupportedOperationException`；`instructions()` 的迭代器可在终结指令前插入，原只读视图可见，越过终结指令再插入抛含 `terminator` 的 `IllegalStateException`，`set` 仍不支持。
+- **前端与 C 真实入口。** `FrontendLoweringBodyInsnPassTest` 中短路和异型条件臂写入同一 `cfg_merge_*` 槽，异型 int/float 臂经 `c_int_to_float`，不是 SSA 块参数。`FrontendAwaitInsnLoweringTest` 和 `AwaitInsnGenTest` 分别验证 Signal 先构造、协程 state 槽不被重复销毁、冗余 void await 不发 `AwaitInsn`，以及 C 的 `identify` → `$state = NULL;` → `gdcc_coro_await_state(` 顺序。`FrontendLoweringToCProjectBuilderIntegrationTest.lowerFrontendOnreadyNodeLiteralGeneratesC` 经真实 frontend lowering 和 `CCodegen.prepare/generate`，从生成文件列表读取 `entry.c` 的 UTF-8 内容，验证节点查找 → 存活守卫 → 属性读取、default/ready 分开。
+- **C 初始化、清理与分发。** `CCodegenTest.generateCreatesDefaultPropertyInitHelperWhenInitFuncIsUnset` 验证缺省时合成 hidden 初始化器，构造函数调用的 helper 直接写字段；`CBodyBuilderPhaseCTest.AssignmentSemanticsTests.testPrepareBlockNonObjectAssignSkipsDestroy` 验证 `__prepare__` 的 String 首写不销毁旧值。`CPhaseAControlFlowAndFinallyTest` 验证 void 经 `__finally__` 退出，owned 返回写 `_return_val` 且不释放返回槽，清空源槽先于对该槽的自动清理；非 void 的 finally 返回别的槽抛 `InvalidControlFlowGraphException`（`_return_val`）。`CAssignInsnGenTest` 的 move-only 复制、ref 槽赋值均由 C 拒绝。`CLoadPropertyInsnGenTest.gdccGetterUsesFieldAccessInsideGetter` 强化后核对同一临时值的 **复制 → 销毁旧目标 → 赋值**，不递归调用 getter。`CConstructInsnGenTest.unregisteredOpcodeFailsDispatchInsteadOfSkipping` 仍对 `get_class_name` 抛 `UnsupportedOperationException`，不是 codec 拒绝。
+
+**S01 实测（2026-12-01，三轮分开）。** 干净 `8bf9ebbb` 按 §5.7 运行 E1–E8，分别通过 **102/18/209/261/237/283/191/80**，48 份当轮套件 XML 合计 **1381/1381**。独立补测误用只读迭代器的首次夹具失败不计入正式轮；只修夹具后，DOM、迭代器和 String 首写同选择器重跑 **3/3**。审阅修订后再定向运行这三项及 getter 顺序，共 **4/4**。三个采信轮次均 0 失败、0 错误、0 跳过，不累加。未执行全套、Zig/Godot 或 N1，也不把旧实测当作 S02 后迁移、HIR 或后续 API 改名的验收证据。
 
 ### 5.2 迁包与 LIR 切换
 
@@ -418,7 +467,7 @@ script/run-gradle-targeted-tests.sh --tests HirXmlWriterTest
 script/run-gradle-targeted-tests.sh --tests HirXmlReaderTest
 ```
 
-影响面以实际引用为准：首轮旧 FQN 检索约 67 个生产 Java 文件、104 个测试 Java 文件有直接引用，不是文件移动数或修改上限。实施使用 Java 25、JUnit 5，按 `AGENTS.md` 在实现前并行探索文档和调用方；测试可按互不争用的模块并行分工，不并发占用同一构建输出。Linux 使用上述定向 wrapper（含 `--no-daemon --info --console=plain`），不跑全量 clean build，不改 Gradle 或 `module-info.java`（当前无旧包导出）。Java 文件改前 `get_file_problems`、改后 `reformat_file`，IntelliJ 调用都传 `projectPath`。自定义异常按 `doc/module_impl/common_rules.md` 放在 `exception` 并继承 `GdccException`。注释用自洽的 `///`，record 用类型级 `@param`，不引用计划阶段或待办；未落地的方案不写进现有事实源。
+影响面以实际引用为准：首轮旧 FQN 检索约 67 个生产 Java 文件、104 个测试 Java 文件有直接引用，不是文件移动数或修改上限。实施使用 Java 25、JUnit 5，按 `AGENTS.md` 在实现前并行探索文档和调用方；测试可按互不争用的模块并行分工，不并发占用同一构建输出。Linux 使用上述定向 wrapper（含 `--no-daemon --info --console=plain`），不跑全量 clean build，不改 Gradle 或 `module-info.java`（当前无旧包导出）。Java 文件改前用 `get_file_problems`，IntelliJ 调用都传 `projectPath`。按既有风格编码；编码、每批至多 5 文件的微批及并行分工期间不调用 IDEA 格式化、Optimize Imports 或其他会弹格式化模态框的命令。每项任务的全部编码与审阅修订完成后，由协调者指定一人统一进行一次格式化，仅限该项改动；没有合适的批量操作就报告限制，不拆成多次模态请求，不全仓格式化，已冻结阶段不补做。自定义异常按 `doc/module_impl/common_rules.md` 放在 `exception` 并继承 `GdccException`。注释用自洽的 `///`，record 用类型级 `@param`，不引用计划阶段或待办；未落地的方案不写进现有事实源。
 
 ## 核对基准
 

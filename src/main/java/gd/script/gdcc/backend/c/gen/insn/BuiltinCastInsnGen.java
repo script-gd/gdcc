@@ -4,8 +4,9 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.backend.c.gen.PackedRefCNames;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.BuiltinCastInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.BuiltinCastInsn;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -20,6 +21,9 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// Backend codegen for LIR `builtin_cast` (GDScript `as` to a non-Object runtime builtin).
 ///
 /// Contract (see `frontend_cast_expression_implementation.md`):
@@ -27,7 +31,7 @@ import java.util.EnumSet;
 /// - parameterized `Array[T]` / `Dictionary[K, V]` use base ARRAY/DICTIONARY construct only
 /// - non-Variant source packs once; construct via `godot_variant_construct` + `GDExtensionCallError`
 /// - identity / Variant-target / Object decisions fail-fast if they reach this generator
-public final class BuiltinCastInsnGen implements CInsnGen<BuiltinCastInsn> {
+public final class BuiltinCastInsnGen implements CInsnGen<BuiltinCastInsn<Lir>> {
     private final OperatorResolver resolver = new OperatorResolver();
 
     @Override
@@ -43,8 +47,8 @@ public final class BuiltinCastInsnGen implements CInsnGen<BuiltinCastInsn> {
             throw bodyBuilder.invalidInsn("builtin_cast target_type_name must not be empty");
         }
 
-        var valueVariable = requireVariable(bodyBuilder, insn.valueId(), "value");
-        var resultVariable = requireVariable(bodyBuilder, insn.resultId(), "result");
+        var valueVariable = requireVariable(bodyBuilder, useId(insn.value()), "value");
+        var resultVariable = requireVariable(bodyBuilder, defId(insn.result()), "result");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, valueVariable, "builtin_cast value");
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, resultVariable, "builtin_cast result");
 

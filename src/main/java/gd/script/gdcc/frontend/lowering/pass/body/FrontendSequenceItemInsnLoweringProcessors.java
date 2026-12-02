@@ -50,34 +50,36 @@ import gd.script.gdcc.scope.GdScriptEnumGroup;
 import gd.script.gdcc.scope.PropertyDef;
 import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.AssertInsn;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.GetVariantTypeInsn;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.CallSuperMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.ConstructCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.AssertInsn;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.GetVariantTypeInsn;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.CallSuperMethodInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.ConstructCallableInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.DestructInsn;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendVariantBoundaryCompatibility;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.LineNumberInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.frontend.sema.FrontendMatchPatternRoute;
 import gd.script.gdcc.frontend.sema.FrontendTypeTestTarget;
 import gd.script.gdcc.type.GdArrayType;
@@ -94,11 +96,11 @@ import gd.script.gdcc.type.GdccCoroStateType;
 import gd.script.gdcc.util.type.ExplicitCastSupport;
 import gd.script.gdcc.util.type.TypeTestFoldResult;
 import gd.script.gdcc.util.type.TypeTestFoldUtil;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantIsNilInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantIsNilInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
 import dev.superice.gdparser.frontend.ast.AssignmentExpression;
 import dev.superice.gdparser.frontend.ast.AttributeCallStep;
@@ -141,10 +143,10 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             @NotNull String currentCarrierSlotId
     ) {
         var gateSlotId = session.allocateWritableRouteTemp("variant_requires_writeback", GdBoolType.BOOL);
-        block.appendNonTerminatorInstruction(new CallGlobalInsn(
+        block.appendNonTerminatorInstruction(CallGlobalInsn.lir(
                 gateSlotId,
                 "gdcc_variant_requires_writeback",
-                List.of(new LirInstruction.VariableOperand(currentCarrierSlotId))
+                List.of(new LirSlot(currentCarrierSlotId))
         ));
         return gateSlotId;
     }
@@ -210,7 +212,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
         ) {
             var lineNumber = sourceLine(node.statement());
             if (lineNumber > 0) {
-                block.appendNonTerminatorInstruction(new LineNumberInsn(lineNumber));
+                block.appendNonTerminatorInstruction(LineNumberInsn.lir(lineNumber));
             }
             return block;
         }
@@ -252,7 +254,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             );
             var messageValueId = node.messageValueIdOrNull();
             var messageSlotId = messageValueId == null ? null : session.slotIdForValue(messageValueId);
-            block.appendNonTerminatorInstruction(new AssertInsn(boolSlotId, messageSlotId));
+            block.appendNonTerminatorInstruction(AssertInsn.lir(boolSlotId, messageSlotId));
             return block;
         }
     }
@@ -287,7 +289,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     session.requireSourceLocalSlotType(node.declaration()),
                     "local_init"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(
+            block.appendNonTerminatorInstruction(AssignInsn.lir(
                     FrontendBodyLoweringSupport.sourceLocalSlotId(node.declaration()),
                     materializedSlotId
             ));
@@ -313,7 +315,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull BoolConstantItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new LiteralBoolInsn(
+            block.appendNonTerminatorInstruction(LiteralBoolInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     node.value()
             ));
@@ -335,7 +337,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull IntConstantItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new LiteralIntInsn(
+            block.appendNonTerminatorInstruction(LiteralIntInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     node.value()
             ));
@@ -382,7 +384,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @Nullable Void context
         ) {
             var variantSlotId = session.requireVariantSlot(block, node.operandValueId(), "variant_type");
-            block.appendNonTerminatorInstruction(new GetVariantTypeInsn(
+            block.appendNonTerminatorInstruction(GetVariantTypeInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     variantSlotId
             ));
@@ -404,7 +406,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull MatchEqualItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new BinaryOpInsn(
+            block.appendNonTerminatorInstruction(BinaryOpInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     GodotOperator.EQUAL,
                     session.slotIdForValue(node.leftValueId()),
@@ -429,7 +431,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @Nullable Void context
         ) {
             var variantSlotId = session.requireVariantSlot(block, node.operandValueId(), "is_nil");
-            block.appendNonTerminatorInstruction(new VariantIsNilInsn(
+            block.appendNonTerminatorInstruction(VariantIsNilInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     variantSlotId
             ));
@@ -464,7 +466,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     declaredType,
                     "match_bind"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(node.bindSlotId(), materializedSlotId));
+            block.appendNonTerminatorInstruction(AssignInsn.lir(node.bindSlotId(), materializedSlotId));
             return block;
         }
     }
@@ -508,7 +510,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     targetType,
                     "match_container"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(
+            block.appendNonTerminatorInstruction(AssignInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     materializedSlotId
             ));
@@ -534,10 +536,10 @@ final class FrontendSequenceItemInsnLoweringProcessors {
         ) {
             var containerSlotId = session.slotIdForValue(node.containerValueId());
             var sizeSlotId = session.allocateMatchHelperTemp("size", GdIntType.INT);
-            block.appendNonTerminatorInstruction(new CallMethodInsn(sizeSlotId, "size", containerSlotId, List.of()));
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(sizeSlotId, "size", containerSlotId, List.of()));
             var countSlotId = session.allocateMatchHelperTemp("length", GdIntType.INT);
-            block.appendNonTerminatorInstruction(new LiteralIntInsn(countSlotId, node.expectedCount()));
-            block.appendNonTerminatorInstruction(new BinaryOpInsn(
+            block.appendNonTerminatorInstruction(LiteralIntInsn.lir(countSlotId, node.expectedCount()));
+            block.appendNonTerminatorInstruction(BinaryOpInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     node.openEnded() ? GodotOperator.GREATER_EQUAL : GodotOperator.EQUAL,
                     sizeSlotId,
@@ -564,11 +566,11 @@ final class FrontendSequenceItemInsnLoweringProcessors {
         ) {
             var dictionarySlotId = session.slotIdForValue(node.dictionaryValueId());
             var keySlotId = session.requireVariantSlot(block, node.keyValueId(), "match_has_key");
-            block.appendNonTerminatorInstruction(new CallMethodInsn(
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     "has",
                     dictionarySlotId,
-                    List.of(new LirInstruction.VariableOperand(keySlotId))
+                    List.of(new LirSlot(keySlotId))
             ));
             return block;
         }
@@ -595,14 +597,14 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var containerSlotId = session.slotIdForValue(node.containerValueId());
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
             switch (containerType) {
-                case GdArrayType _ -> block.appendNonTerminatorInstruction(new VariantGetIndexedInsn(
+                case GdArrayType _ -> block.appendNonTerminatorInstruction(VariantGetIndexedInsn.lir(
                         resultSlotId,
                         containerSlotId,
                         session.slotIdForValue(node.keyValueId())
                 ));
                 case GdDictionaryType _ -> {
                     var keySlotId = session.requireVariantSlot(block, node.keyValueId(), "match_dict_get");
-                    block.appendNonTerminatorInstruction(new VariantGetKeyedInsn(
+                    block.appendNonTerminatorInstruction(VariantGetKeyedInsn.lir(
                             resultSlotId,
                             containerSlotId,
                             keySlotId
@@ -651,7 +653,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     mergeType,
                     "merge_write"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(
+            block.appendNonTerminatorInstruction(AssignInsn.lir(
                     FrontendBodyLoweringSupport.mergeSlotId(node.resultValueId()),
                     materializedSourceSlotId
             ));
@@ -842,7 +844,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var receiverSlotId = session.materializeCallReceiverLeaf(block, node);
             var arguments = session.materializeCallArguments(block, node, resolvedCall);
             session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
-            block.appendNonTerminatorInstruction(new CallMethodInsn(
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                     emittedExactResultSlotIdOrNull(session, node, resolvedCall),
                     resolvedCall.callableName(),
                     receiverSlotId,
@@ -865,7 +867,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var receiverSlotId = session.materializeCallReceiverLeaf(block, node);
             var arguments = session.materializeCallArguments(block, node, resolvedCall);
             session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
-            block.appendNonTerminatorInstruction(new CallSuperMethodInsn(
+            block.appendNonTerminatorInstruction(CallSuperMethodInsn.lir(
                     emittedExactResultSlotIdOrNull(session, node, resolvedCall),
                     resolvedCall.callableName(),
                     receiverSlotId,
@@ -889,7 +891,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     || session.isAwaitOperandValue(resultValueId)) {
                 return continuation;
             }
-            continuation.appendNonTerminatorInstruction(new DestructInsn(
+            continuation.appendNonTerminatorInstruction(DestructInsn.lir(
                     session.slotIdForValue(resultValueId),
                     LifecycleProvenance.INTERNAL
             ));
@@ -917,12 +919,12 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                             "resource_loader",
                             new GdObjectType("ResourceLoader")
                     );
-                    block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                    block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                             loaderSlotId,
                             "@GlobalScope",
                             "ResourceLoader"
                     ));
-                    block.appendNonTerminatorInstruction(new CallMethodInsn(
+                    block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                             emittedExactResultSlotIdOrNull(session, node, resolvedCall),
                             "load",
                             loaderSlotId,
@@ -930,14 +932,14 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     ));
                     return emitCoroutineDetachIfNeeded(session, block, node);
                 }
-                block.appendNonTerminatorInstruction(new CallGlobalInsn(
+                block.appendNonTerminatorInstruction(CallGlobalInsn.lir(
                         emittedExactResultSlotIdOrNull(session, node, resolvedCall),
                         resolvedCall.callableName(),
                         arguments
                 ));
                 return emitCoroutineDetachIfNeeded(session, block, node);
             }
-            block.appendNonTerminatorInstruction(new CallStaticMethodInsn(
+            block.appendNonTerminatorInstruction(CallStaticMethodInsn.lir(
                     emittedExactResultSlotIdOrNull(session, node, resolvedCall),
                     session.requireStaticReceiverName(resolvedCall.receiverType()),
                     resolvedCall.callableName(),
@@ -989,7 +991,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                     + argumentType.getTypeName()
                     );
                 }
-                block.appendNonTerminatorInstruction(new UnpackVariantInsn(
+                block.appendNonTerminatorInstruction(UnpackVariantInsn.lir(
                         resultSlotId,
                         session.slotIdForValue(argumentValueId)
                 ));
@@ -998,11 +1000,11 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var arguments = session.materializeCallArguments(block, node, resolvedCall);
             switch (constructorResultType) {
                 // Builtin/container constructors materialize directly from the published call route.
-                case GdObjectType _ -> block.appendNonTerminatorInstruction(new ConstructObjectInsn(
+                case GdObjectType _ -> block.appendNonTerminatorInstruction(ConstructObjectInsn.lir(
                         resultSlotId,
                         session.requireClassName(constructorResultType)
                 ));
-                default -> block.appendNonTerminatorInstruction(new ConstructBuiltinInsn(resultSlotId, arguments));
+                default -> block.appendNonTerminatorInstruction(ConstructBuiltinInsn.lir(resultSlotId, arguments));
             }
             return block;
         }
@@ -1025,7 +1027,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var receiverSlotId = session.materializeCallReceiverLeaf(block, node);
             var arguments = session.materializeCallArguments(block, node, resolvedCall);
             session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
-            block.appendNonTerminatorInstruction(new CallMethodInsn(
+            block.appendNonTerminatorInstruction(CallMethodInsn.lir(
                     resultSlotId,
                     resolvedCall.callableName(),
                     receiverSlotId,
@@ -1186,7 +1188,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             // `LoadStaticInsn` route below.
             if (resolvedMember.status() == FrontendMemberResolutionStatus.RESOLVED
                     && resolvedMember.declarationSite() instanceof GdScriptEnumConstant enumConstant) {
-                block.appendNonTerminatorInstruction(new LiteralIntInsn(resultSlotId, enumConstant.value()));
+                block.appendNonTerminatorInstruction(LiteralIntInsn.lir(resultSlotId, enumConstant.value()));
                 return block;
             }
             if (resolvedMember.status() == FrontendMemberResolutionStatus.RESOLVED
@@ -1217,7 +1219,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                         // already materialized in CFG order (side effects preserved), but the
                         // load must read the declaring class's shared static storage, not an
                         // instance field.
-                        block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                        block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                                 resultSlotId,
                                 session.requireStaticReceiverName(resolvedMember.receiverType()),
                                 node.memberName()
@@ -1253,7 +1255,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 "type-meta static member load must not carry a receiver value id"
                         );
                     }
-                    block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                    block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                             resultSlotId,
                             session.requireStaticReceiverName(resolvedMember.receiverType()),
                             node.memberName()
@@ -1312,8 +1314,8 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     "dynamic_member_read_name",
                     GdStringNameType.STRING_NAME
             );
-            block.appendNonTerminatorInstruction(new LiteralStringNameInsn(nameSlotId, node.memberName()));
-            block.appendNonTerminatorInstruction(new VariantGetNamedInsn(
+            block.appendNonTerminatorInstruction(LiteralStringNameInsn.lir(nameSlotId, node.memberName()));
+            block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
                     resultSlotId,
                     receiverVariantSlotId,
                     nameSlotId
@@ -1363,7 +1365,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var receiverSlotId = session.requireLiveObjectReceiverSlotId(node.receiverValueId());
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
             session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
-            block.appendNonTerminatorInstruction(new ConstructSignalInsn(
+            block.appendNonTerminatorInstruction(ConstructSignalInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     node.signalName()
@@ -1414,7 +1416,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             if (receiverIsObject) {
                 session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
             }
-            block.appendNonTerminatorInstruction(new ConstructCallableInsn(
+            block.appendNonTerminatorInstruction(ConstructCallableInsn.lir(
                     resultSlotId,
                     receiverSlotId,
                     node.methodName()
@@ -1453,7 +1455,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 );
             }
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
-            block.appendNonTerminatorInstruction(new ConstructStandaloneCallableInsn(
+            block.appendNonTerminatorInstruction(ConstructStandaloneCallableInsn.lir(
                     resultSlotId,
                     node.kind(),
                     session.requireDeclaringStaticOwnerName(node.ownerName(), node.callableName()),
@@ -1517,12 +1519,12 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 }
             }
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
-            block.appendNonTerminatorInstruction(new ConstructLambdaInsn(
+            block.appendNonTerminatorInstruction(ConstructLambdaInsn.lir(
                     resultSlotId,
                     node.lambdaName(),
                     node.captureOperands().stream()
-                            .<LirInstruction.Operand>map(operand ->
-                                    new LirInstruction.VariableOperand(operand.slotId()))
+                            .<Operand<Lir>>map(operand ->
+                                    new LirSlot(operand.slotId()))
                             .toList()
             ));
             return block;
@@ -1607,7 +1609,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull CompoundAssignmentBinaryOpItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new BinaryOpInsn(
+            block.appendNonTerminatorInstruction(BinaryOpInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     requireCompoundOperator(session, node),
                     session.slotIdForValue(node.currentTargetValueId()),
@@ -1657,7 +1659,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var rhsSlotId = session.slotIdForValue(node.rhsValueId());
             var currentBlock = session.lowerAssignmentTarget(block, node, rhsSlotId);
             if (node.resultValueIdOrNull() != null) {
-                currentBlock.appendNonTerminatorInstruction(new AssignInsn(
+                currentBlock.appendNonTerminatorInstruction(AssignInsn.lir(
                         FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueIdOrNull()),
                         rhsSlotId
                 ));
@@ -1769,7 +1771,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 + " operand requires the enclosing function to be marked as a coroutine"
                 );
             }
-            block.appendNonTerminatorInstruction(new AwaitInsn(resultSlotId, operandSlotId));
+            block.appendNonTerminatorInstruction(AwaitInsn.lir(resultSlotId, operandSlotId));
             return block;
         }
 
@@ -1792,7 +1794,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     resultType,
                     "await_redundant_passthrough"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(resultSlotId, materializedOperandSlotId));
+            block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, materializedOperandSlotId));
             return block;
         }
 
@@ -1815,7 +1817,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 + " and a Variant result"
                 );
             }
-            block.appendNonTerminatorInstruction(new LiteralNullInsn(resultSlotId));
+            block.appendNonTerminatorInstruction(LiteralNullInsn.lir(resultSlotId));
             return block;
         }
 
@@ -1905,7 +1907,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 }
             }
 
-            var materializedOperands = new ArrayList<LirInstruction.Operand>(operandValueIds.size());
+            var materializedOperands = new ArrayList<Operand<Lir>>(operandValueIds.size());
             for (var index = 0; index < operandValueIds.size(); index++) {
                 var operandValueId = operandValueIds.get(index);
                 var planOperand = plan.operands().get(index);
@@ -1919,11 +1921,11 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                         planOperand.decision(),
                         boundaryUse
                 );
-                materializedOperands.add(new LirInstruction.VariableOperand(materializedSlotId));
+                materializedOperands.add(new LirSlot(materializedSlotId));
             }
 
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
-            block.appendNonTerminatorInstruction(new ConstructContainerLiteralInsn(
+            block.appendNonTerminatorInstruction(ConstructContainerLiteralInsn.lir(
                     resultSlotId,
                     List.copyOf(materializedOperands)
             ));
@@ -1979,7 +1981,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     );
                     if (folded != TypeTestFoldResult.RUNTIME_OPEN) {
                         var constant = expression.negated() != (folded == TypeTestFoldResult.TRUE);
-                        block.appendNonTerminatorInstruction(new LiteralBoolInsn(resultSlotId, constant));
+                        block.appendNonTerminatorInstruction(LiteralBoolInsn.lir(resultSlotId, constant));
                         yield block;
                     }
                     yield emitIsInstanceOfWithOptionalNot(
@@ -2003,14 +2005,14 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 boolean negated
         ) {
             if (!negated) {
-                block.appendNonTerminatorInstruction(new IsInstanceOfInsn(resultSlotId, typeName, valueSlotId));
+                block.appendNonTerminatorInstruction(IsInstanceOfInsn.lir(resultSlotId, typeName, valueSlotId));
                 return block;
             }
             // Keep the intermediate positive test in a dedicated temp so the published result slot
             // only ever holds the final (possibly negated) bool.
             var positiveSlotId = session.allocateWritableRouteTemp("type_test_positive", GdBoolType.BOOL);
-            block.appendNonTerminatorInstruction(new IsInstanceOfInsn(positiveSlotId, typeName, valueSlotId));
-            block.appendNonTerminatorInstruction(new UnaryOpInsn(resultSlotId, GodotOperator.NOT, positiveSlotId));
+            block.appendNonTerminatorInstruction(IsInstanceOfInsn.lir(positiveSlotId, typeName, valueSlotId));
+            block.appendNonTerminatorInstruction(UnaryOpInsn.lir(resultSlotId, GodotOperator.NOT, positiveSlotId));
             return block;
         }
 
@@ -2038,9 +2040,9 @@ final class FrontendSequenceItemInsnLoweringProcessors {
         ) {
             var argSlots = resolveInitArgumentSlots(session, block, node);
             var args = argSlots.stream()
-                    .<LirInstruction.Operand>map(LirInstruction.VariableOperand::new)
+                    .<Operand<Lir>>map(LirSlot::new)
                     .toList();
-            block.appendNonTerminatorInstruction(new CallIntrinsicInsn(
+            block.appendNonTerminatorInstruction(CallIntrinsicInsn.lir(
                     node.iteratorStateSlotId(),
                     node.initOperation().intrinsicName(),
                     args
@@ -2102,10 +2104,10 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull ForLoopShouldContinueItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new CallIntrinsicInsn(
+            block.appendNonTerminatorInstruction(CallIntrinsicInsn.lir(
                     FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId()),
                     node.shouldContinueOperation().intrinsicName(),
-                    List.of(new LirInstruction.VariableOperand(node.iteratorStateSlotId()))
+                    List.of(new LirSlot(node.iteratorStateSlotId()))
             ));
             return block;
         }
@@ -2132,10 +2134,10 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @Nullable Void context
         ) {
             var rawSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
-            block.appendNonTerminatorInstruction(new CallIntrinsicInsn(
+            block.appendNonTerminatorInstruction(CallIntrinsicInsn.lir(
                     rawSlotId,
                     node.getOperation().intrinsicName(),
-                    List.of(new LirInstruction.VariableOperand(node.iteratorStateSlotId()))
+                    List.of(new LirSlot(node.iteratorStateSlotId()))
             ));
             var sourceSlot = session.requireForSourceIteratorSlot(node.statement());
             var materializedSlotId = session.materializeFrontendBoundaryValue(
@@ -2145,7 +2147,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     sourceSlot.exposedType(),
                     "for_in_get"
             );
-            block.appendNonTerminatorInstruction(new AssignInsn(node.sourceIteratorSlotId(), materializedSlotId));
+            block.appendNonTerminatorInstruction(AssignInsn.lir(node.sourceIteratorSlotId(), materializedSlotId));
             return block;
         }
     }
@@ -2170,12 +2172,12 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull ForLoopNextItem node,
                 @Nullable Void context
         ) {
-            block.appendNonTerminatorInstruction(new CallIntrinsicInsn(
+            block.appendNonTerminatorInstruction(CallIntrinsicInsn.lir(
                     node.nextTempSlotId(),
                     node.nextOperation().intrinsicName(),
-                    List.of(new LirInstruction.VariableOperand(node.iteratorStateSlotId()))
+                    List.of(new LirSlot(node.iteratorStateSlotId()))
             ));
-            block.appendNonTerminatorInstruction(new AssignInsn(node.iteratorStateSlotId(), node.nextTempSlotId()));
+            block.appendNonTerminatorInstruction(AssignInsn.lir(node.iteratorStateSlotId(), node.nextTempSlotId()));
             return block;
         }
     }

@@ -1,11 +1,13 @@
 package gd.script.gdcc.lir.validation;
 
 import gd.script.gdcc.exception.InvalidControlFlowGraphException;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LirTerminator;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.ControlFlowInstruction;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
 
@@ -39,7 +41,7 @@ public final class ControlFlowIntegrityValidator {
         var sawTerminator = false;
         for (int index = 0; index < instructions.size(); index++) {
             var instruction = instructions.get(index);
-            if (!(instruction instanceof ControlFlowInstruction controlFlowInstruction)) {
+            if (!(instruction instanceof LirTerminator<Lir> terminator)) {
                 if (sawTerminator) {
                     throw invalid(func, block, index, instruction,
                             "non-terminator appears after a control-flow terminator");
@@ -55,8 +57,8 @@ public final class ControlFlowIntegrityValidator {
                 throw invalid(func, block, index, instruction,
                         "control-flow terminator must be the last instruction in the block");
             }
-            validateSuccessorTargets(func, block, index, controlFlowInstruction);
-            if (controlFlowInstruction instanceof ReturnInsn returnInsn) {
+            validateSuccessorTargets(func, block, index, terminator);
+            if (terminator instanceof ReturnInsn<Lir> returnInsn) {
                 validateReturnSurface(func, block, index, returnInsn);
             }
         }
@@ -65,7 +67,7 @@ public final class ControlFlowIntegrityValidator {
     private void validateSuccessorTargets(@NotNull LirFunctionDef func,
                                           @NotNull LirBasicBlock block,
                                           int index,
-                                          @NotNull ControlFlowInstruction instruction) {
+                                          @NotNull LirTerminator<Lir> instruction) {
         for (var successorId : block.getSuccessorIds()) {
             if (!func.hasBasicBlock(successorId)) {
                 throw invalid(func, block, index, instruction,
@@ -75,14 +77,14 @@ public final class ControlFlowIntegrityValidator {
     }
 
     /// Non-void functions publish through `_return_val`.
-    /// On the LIR surface, the only valid `__finally__` terminator is `ReturnInsn("_return_val")`;
-    /// direct `ReturnInsn(<user-var>)` in `__finally__` would bypass the publish slot and drift
+    /// On the LIR surface, the only valid `__finally__` terminator is `ReturnInsn.lir("_return_val")`;
+    /// direct `ReturnInsn.lir(<user-var>)` in `__finally__` would bypass the publish slot and drift
     /// away from the backend ownership contract.
     private void validateReturnSurface(@NotNull LirFunctionDef func,
                                        @NotNull LirBasicBlock block,
                                        int index,
-                                       @NotNull ReturnInsn returnInsn) {
-        var returnValueId = returnInsn.returnValueId();
+                                       @NotNull ReturnInsn<Lir> returnInsn) {
+        var returnValueId = LirSlot.useId(returnInsn.returnValue());
         if ("__finally__".equals(block.id())) {
             if (func.getReturnType() instanceof GdVoidType) {
                 if (returnValueId != null) {
@@ -107,7 +109,7 @@ public final class ControlFlowIntegrityValidator {
     private static @NotNull InvalidControlFlowGraphException invalid(@NotNull LirFunctionDef func,
                                                                      @NotNull LirBasicBlock block,
                                                                      int index,
-                                                                     @NotNull LirInstruction instruction,
+                                                                     @NotNull LirInstruction<Lir> instruction,
                                                                      @NotNull String reason) {
         return new InvalidControlFlowGraphException(
                 func.getName(),

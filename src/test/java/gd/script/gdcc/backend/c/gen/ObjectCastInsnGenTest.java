@@ -6,11 +6,11 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.ObjectCastInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.ObjectCastInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNilType;
@@ -76,7 +76,7 @@ class ObjectCastInsnGenTest {
         func.createAndAddRefVariable("value", GdVariantType.VARIANT);
         func.createAndAddVariable("result", new GdObjectType("Node"));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ObjectCastInsn("result", "Node", "value"));
+        entry.appendInstruction(ObjectCastInsn.lir("result", "Node", "value"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -196,7 +196,7 @@ class ObjectCastInsnGenTest {
             resultId = "result";
         }
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ObjectCastInsn(resultId, className, valueId));
+        entry.appendInstruction(ObjectCastInsn.lir(resultId, className, valueId));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);

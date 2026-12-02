@@ -10,23 +10,23 @@ import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -55,7 +55,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should keep exact engine vararg success, discard and error paths stable in real engine")
     void callMethodEngineVarargShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -132,7 +132,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should execute the ResourceLoader.load singleton call pair in real engine")
     void callMethodResourceLoaderLoadShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -193,7 +193,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should support static GDCC dispatch across different GDCC classes in real engine")
     void callMethodBetweenDifferentGdccClassesShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -250,7 +250,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should emit OBJECT_DYNAMIC for parent-typed GDCC receiver and run in real engine")
     void callMethodParentTypedGdccReceiverShouldUseObjectDynamicAndRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -314,7 +314,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should run GDCC receiver to engine owner static dispatch with safe pointer conversion")
     void callMethodGdccReceiverToEngineOwnerShouldRunWithSafePointerConversion() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -373,7 +373,7 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should run builtin/exact-engine/object-dynamic/variant-dynamic routes in real engine")
     void callMethodPathsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -458,8 +458,8 @@ class CallMethodInsnGenEngineTest {
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newCallMethodEngineClass() {
@@ -518,23 +518,23 @@ class CallMethodInsnGenEngineTest {
         loadFunc.createAndAddVariable("loader", new GdObjectType("ResourceLoader"));
         loadFunc.createAndAddVariable("resource", new GdObjectType("Resource"));
         loadFunc.createAndAddVariable("ok", GdBoolType.BOOL);
-        entry(loadFunc).appendInstruction(new LoadStaticInsn("loader", "@GlobalScope", "ResourceLoader"));
-        entry(loadFunc).appendInstruction(new CallMethodInsn(
+        entry(loadFunc).appendInstruction(LoadStaticInsn.lir("loader", "@GlobalScope", "ResourceLoader"));
+        entry(loadFunc).appendInstruction(CallMethodInsn.lir(
                 "resource",
                 "load",
                 "loader",
                 List.of(varRef("path"))
         ));
-        entry(loadFunc).appendInstruction(new IsInstanceOfInsn("ok", "Resource", "resource"));
-        entry(loadFunc).appendInstruction(new ReturnInsn("ok"));
+        entry(loadFunc).appendInstruction(IsInstanceOfInsn.lir("ok", "Resource", "resource"));
+        entry(loadFunc).appendInstruction(ReturnInsn.lir("ok"));
         clazz.addFunction(loadFunc);
 
         var discardFunc = newMethod("probe_load_discard", GdVoidType.VOID, selfType);
         discardFunc.addParameter(new LirParameterDef("path", GdStringType.STRING, null, discardFunc));
         discardFunc.createAndAddVariable("loader", new GdObjectType("ResourceLoader"));
-        entry(discardFunc).appendInstruction(new LoadStaticInsn("loader", "@GlobalScope", "ResourceLoader"));
-        entry(discardFunc).appendInstruction(new CallMethodInsn(null, "load", "loader", List.of(varRef("path"))));
-        entry(discardFunc).appendInstruction(new ReturnInsn(null));
+        entry(discardFunc).appendInstruction(LoadStaticInsn.lir("loader", "@GlobalScope", "ResourceLoader"));
+        entry(discardFunc).appendInstruction(CallMethodInsn.lir(null, "load", "loader", List.of(varRef("path"))));
+        entry(discardFunc).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(discardFunc);
 
         return clazz;
@@ -592,13 +592,13 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("len", GdIntType.INT, null, func));
         func.createAndAddVariable("result", GdStringType.STRING);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "substr",
                 "text",
                 List.of(varRef("from"), varRef("len"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -607,13 +607,13 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_child_count",
                 "node",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -623,19 +623,19 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("child", new GdObjectType("Node"), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "add_child",
                 "holder",
                 List.of(varRef("child"))
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_child_count",
                 "holder",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -650,29 +650,29 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("totalCount", GdIntType.INT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralBoolInsn("forceReadableName", false));
-        entry(func).appendInstruction(new LiteralBoolInsn("includeInternal", true));
-        entry(func).appendInstruction(new LiteralIntInsn("internalMode", 1));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralBoolInsn.lir("forceReadableName", false));
+        entry(func).appendInstruction(LiteralBoolInsn.lir("includeInternal", true));
+        entry(func).appendInstruction(LiteralIntInsn.lir("internalMode", 1));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "add_child",
                 "holder",
                 List.of(varRef("child"), varRef("forceReadableName"), varRef("internalMode"))
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "visibleCount",
                 "get_child_count",
                 "holder",
                 List.of()
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "totalCount",
                 "get_child_count",
                 "holder",
                 List.of(varRef("includeInternal"))
         ));
-        entry(func).appendInstruction(new BinaryOpInsn("result", GodotOperator.ADD, "visibleCount", "totalCount"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", GodotOperator.ADD, "visibleCount", "totalCount"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -683,19 +683,19 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("arrays", new GdArrayType(GdVariantType.VARIANT), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "add_surface_from_arrays",
                 "mesh",
                 List.of(varRef("primitive"), varRef("arrays"))
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_surface_count",
                 "mesh",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -706,13 +706,13 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("obj", new GdObjectType("Node"), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "missing_dynamic_probe",
                 "obj",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -722,15 +722,15 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("value", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralStringInsn("source", "42"));
-        entry(func).appendInstruction(new PackVariantInsn("value", "source"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralStringInsn.lir("source", "42"));
+        entry(func).appendInstruction(PackVariantInsn.lir("value", "source"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "to_int",
                 "value",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -743,17 +743,17 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("resultVariant", GdVariantType.VARIANT);
         func.createAndAddVariable("resultBool", GdBoolType.BOOL);
 
-        entry(func).appendInstruction(new LiteralStringNameInsn("dispatchMethod", "has_method"));
-        entry(func).appendInstruction(new LiteralStringNameInsn("argMethodName", "queue_free"));
-        entry(func).appendInstruction(new PackVariantInsn("argMethodNameVariant", "argMethodName"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "has_method"));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("argMethodName", "queue_free"));
+        entry(func).appendInstruction(PackVariantInsn.lir("argMethodNameVariant", "argMethodName"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "resultVariant",
                 "call",
                 "node",
                 List.of(varRef("dispatchMethod"), varRef("argMethodNameVariant"))
         ));
-        entry(func).appendInstruction(new UnpackVariantInsn("resultBool", "resultVariant"));
-        entry(func).appendInstruction(new ReturnInsn("resultBool"));
+        entry(func).appendInstruction(UnpackVariantInsn.lir("resultBool", "resultVariant"));
+        entry(func).appendInstruction(ReturnInsn.lir("resultBool"));
         return func;
     }
 
@@ -774,28 +774,28 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("totalCount", GdIntType.INT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "tree",
                 "get_tree",
                 "self",
                 List.of()
         ));
-        entry(func).appendInstruction(new LiteralIntInsn("flags", 0));
-        entry(func).appendInstruction(new LiteralStringNameInsn("groupName", "gdcc_exact_group_flags_smoke"));
-        entry(func).appendInstruction(new LiteralStringNameInsn("dispatchMethod", "add_child"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralIntInsn.lir("flags", 0));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("groupName", "gdcc_exact_group_flags_smoke"));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "add_child"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "add_to_group",
                 "self",
                 List.of(varRef("groupName"))
         ));
-        entry(func).appendInstruction(new LiteralBoolInsn("forceReadableName", false));
-        entry(func).appendInstruction(new LiteralBoolInsn("includeInternal", true));
-        entry(func).appendInstruction(new LiteralIntInsn("internalMode", 1));
-        entry(func).appendInstruction(new PackVariantInsn("childVariant", "child"));
-        entry(func).appendInstruction(new PackVariantInsn("forceReadableNameVariant", "forceReadableName"));
-        entry(func).appendInstruction(new PackVariantInsn("internalModeVariant", "internalMode"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralBoolInsn.lir("forceReadableName", false));
+        entry(func).appendInstruction(LiteralBoolInsn.lir("includeInternal", true));
+        entry(func).appendInstruction(LiteralIntInsn.lir("internalMode", 1));
+        entry(func).appendInstruction(PackVariantInsn.lir("childVariant", "child"));
+        entry(func).appendInstruction(PackVariantInsn.lir("forceReadableNameVariant", "forceReadableName"));
+        entry(func).appendInstruction(PackVariantInsn.lir("internalModeVariant", "internalMode"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "call_group_flags",
                 "tree",
@@ -808,20 +808,20 @@ class CallMethodInsnGenEngineTest {
                         varRef("internalModeVariant")
                 )
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "visibleCount",
                 "get_child_count",
                 "self",
                 List.of()
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "totalCount",
                 "get_child_count",
                 "self",
                 List.of(varRef("includeInternal"))
         ));
-        entry(func).appendInstruction(new BinaryOpInsn("result", GodotOperator.ADD, "visibleCount", "totalCount"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", GodotOperator.ADD, "visibleCount", "totalCount"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -833,22 +833,22 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("argMethodNameVariant", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralStringNameInsn("dispatchMethod", "has_method"));
-        entry(func).appendInstruction(new LiteralStringNameInsn("argMethodName", "queue_free"));
-        entry(func).appendInstruction(new PackVariantInsn("argMethodNameVariant", "argMethodName"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "has_method"));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("argMethodName", "queue_free"));
+        entry(func).appendInstruction(PackVariantInsn.lir("argMethodNameVariant", "argMethodName"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
                 "call",
                 "node",
                 List.of(varRef("dispatchMethod"), varRef("argMethodNameVariant"))
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_child_count",
                 "node",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -859,20 +859,20 @@ class CallMethodInsnGenEngineTest {
         func.createAndAddVariable("ignoredResult", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralStringNameInsn("dispatchMethod", "missing_method"));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "missing_method"));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "ignoredResult",
                 "call",
                 "node",
                 List.of(varRef("dispatchMethod"))
         ));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_child_count",
                 "node",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -882,20 +882,20 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "echo_value",
                 "peer",
                 List.of(varRef("value"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
     private static LirFunctionDef newGdccPeerEchoFunction(GdObjectType selfType) {
         var func = newMethod("echo_value", GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
-        entry(func).appendInstruction(new ReturnInsn("value"));
+        entry(func).appendInstruction(ReturnInsn.lir("value"));
         return func;
     }
 
@@ -905,27 +905,27 @@ class CallMethodInsnGenEngineTest {
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "child_only_echo",
                 "baseRef",
                 List.of(varRef("value"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
     private static LirFunctionDef newGdccDynamicBasePingFunction(GdObjectType selfType) {
         var func = newMethod("ping", GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
-        entry(func).appendInstruction(new ReturnInsn("value"));
+        entry(func).appendInstruction(ReturnInsn.lir("value"));
         return func;
     }
 
     private static LirFunctionDef newGdccDynamicChildOnlyEchoFunction(GdObjectType selfType) {
         var func = newMethod("child_only_echo", GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
-        entry(func).appendInstruction(new ReturnInsn("value"));
+        entry(func).appendInstruction(ReturnInsn.lir("value"));
         return func;
     }
 
@@ -933,13 +933,13 @@ class CallMethodInsnGenEngineTest {
         var func = newMethod("call_self_get_child_count", GdIntType.INT, selfType);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "get_child_count",
                 "self",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -956,8 +956,8 @@ class CallMethodInsnGenEngineTest {
         return functionDef.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varRef(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varRef(String id) {
+        return new LirSlot(id);
     }
 
     private static String testScript() {

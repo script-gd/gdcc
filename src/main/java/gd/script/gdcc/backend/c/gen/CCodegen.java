@@ -12,8 +12,27 @@ import gd.script.gdcc.backend.c.gen.fatptr.CObjectFatPtrCollector;
 import gd.script.gdcc.backend.c.gen.insn.*;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.LifecycleProvenance;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirEdge;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirTerminator;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.*;
-import gd.script.gdcc.lir.insn.*;
 import gd.script.gdcc.lir.validation.ControlFlowIntegrityValidator;
 import gd.script.gdcc.lir.validation.LirPublicAbiValidator;
 import gd.script.gdcc.lir.validation.LifecycleInstructionRestrictionValidator;
@@ -44,7 +63,7 @@ import java.util.Set;
 
 public class CCodegen implements Codegen {
     private static final Logger LOGGER = LoggerFactory.getLogger(CCodegen.class);
-    private static final EnumMap<GdInstruction, CInsnGen<? extends LirInstruction>> INSN_GENS = new EnumMap<>(GdInstruction.class);
+    private static final EnumMap<GdInstruction, CInsnGen<? extends LirInstruction<Lir>>> INSN_GENS = new EnumMap<>(GdInstruction.class);
 
     static {
         registerInsnGen(new NopInsnGen());
@@ -94,15 +113,15 @@ public class CCodegen implements Codegen {
     /// Validator for lifecycle instruction usage restrictions.
     private final LifecycleInstructionRestrictionValidator lifecycleValidator = new LifecycleInstructionRestrictionValidator();
 
-    private static void registerInsnGen(@NotNull CInsnGen<? extends LirInstruction> insnGen) {
+    private static void registerInsnGen(@NotNull CInsnGen<? extends LirInstruction<Lir>> insnGen) {
         for (var opcode : insnGen.getInsnOpcodes()) {
             INSN_GENS.put(opcode, insnGen);
         }
     }
 
-    private static boolean containsInstruction(@NotNull LirBasicBlock block, @NotNull LirInstruction instruction) {
+    private static boolean containsInstruction(@NotNull LirBasicBlock block, @NotNull LirInstruction<Lir> instruction) {
         for (var existingInsn : block.getInstructions()) {
-            if (existingInsn.checkEquals(instruction)) {
+            if (existingInsn == instruction || LirInstructionOps.checkEquals(existingInsn, instruction)) {
                 return true;
             }
         }
@@ -111,7 +130,7 @@ public class CCodegen implements Codegen {
 
     private void appendInsnIfAbsent(@NotNull LirFunctionDef func,
                                     @NotNull LirBasicBlock block,
-                                    @NotNull LirInstruction instruction) {
+                                    @NotNull LirInstruction<Lir> instruction) {
         if (containsInstruction(block, instruction)) {
             LOGGER.warn("Function {} block {} already contains instruction {}, skip append.",
                     func.getName(),
@@ -119,21 +138,22 @@ public class CCodegen implements Codegen {
                     instruction);
             return;
         }
-        if (instruction instanceof ControlFlowInstruction controlFlowInstruction) {
-            block.setTerminator(controlFlowInstruction);
+        if (instruction instanceof LirTerminator<Lir> terminator) {
+            block.setTerminator(terminator);
             return;
         }
         block.appendNonTerminatorInstruction(instruction);
     }
 
-    private @NotNull String resolvePrepareEntryTarget(@NotNull LirFunctionDef func, @NotNull LirBasicBlock prepareBB) {
+    private @NotNull GotoInsn<Lir> resolvePrepareEntryGoto(@NotNull LirFunctionDef func, @NotNull LirBasicBlock prepareBB) {
         var terminator = prepareBB.getTerminator();
-        if (terminator instanceof GotoInsn(var targetBbId) && !"__prepare__".equals(targetBbId)) {
-            return targetBbId;
+        if (terminator instanceof GotoInsn<Lir> gotoInsn
+                && !"__prepare__".equals(LirEdge.labelOf(gotoInsn.target()))) {
+            return gotoInsn;
         }
         LOGGER.warn("Function {} already enters __prepare__ without a non-self goto target, keep __prepare__ as goto target.",
                 func.getName());
-        return "__prepare__";
+        return GotoInsn.lir("__prepare__");
     }
 
     private void generateDefaultGetterSetterInitialization() {
@@ -167,8 +187,8 @@ public class CCodegen implements Codegen {
                     var tmpVar = func.createAndAddTmpVariable(propertyDef.getType());
                     var bb = new LirBasicBlock("entry");
                     func.addBasicBlock(bb);
-                    bb.appendNonTerminatorInstruction(new LoadPropertyInsn(tmpVar.id(), propertyDef.getName(), "self"));
-                    bb.setTerminator(new ReturnInsn(tmpVar.id()));
+                    bb.appendNonTerminatorInstruction(LoadPropertyInsn.lir(tmpVar.id(), propertyDef.getName(), "self"));
+                    bb.setTerminator(ReturnInsn.lir(tmpVar.id()));
                     func.setEntryBlockId("entry");
                     classDef.addFunction(func);
                 }
@@ -182,8 +202,8 @@ public class CCodegen implements Codegen {
 
                     var bb = new LirBasicBlock("entry");
                     func.addBasicBlock(bb);
-                    bb.appendNonTerminatorInstruction(new StorePropertyInsn(propertyDef.getName(), "self", "value"));
-                    bb.setTerminator(new ReturnInsn(null));
+                    bb.appendNonTerminatorInstruction(StorePropertyInsn.lir(propertyDef.getName(), "self", "value"));
+                    bb.setTerminator(ReturnInsn.lir(null));
                     func.setEntryBlockId("entry");
                     classDef.addFunction(func);
                 }
@@ -230,25 +250,25 @@ public class CCodegen implements Codegen {
             case GdCompilerType _ -> throw new IllegalStateException(
                     "compiler-only type leaked into property initializer: " + propertyDef.getType().getTypeName()
             );
-            case GdObjectType _ -> bb.appendNonTerminatorInstruction(new LiteralNullInsn(tmpVar.id()));
+            case GdObjectType _ -> bb.appendNonTerminatorInstruction(LiteralNullInsn.lir(tmpVar.id()));
             case GdVariantType _, GdNilType _ ->
-                    bb.appendNonTerminatorInstruction(new LiteralNilInsn(tmpVar.id()));
-            case GdBoolType _ -> bb.appendNonTerminatorInstruction(new LiteralBoolInsn(tmpVar.id(), false));
-            case GdIntType _ -> bb.appendNonTerminatorInstruction(new LiteralIntInsn(tmpVar.id(), 0));
-            case GdFloatType _ -> bb.appendNonTerminatorInstruction(new LiteralFloatInsn(tmpVar.id(), 0.0));
+                    bb.appendNonTerminatorInstruction(LiteralNilInsn.lir(tmpVar.id()));
+            case GdBoolType _ -> bb.appendNonTerminatorInstruction(LiteralBoolInsn.lir(tmpVar.id(), false));
+            case GdIntType _ -> bb.appendNonTerminatorInstruction(LiteralIntInsn.lir(tmpVar.id(), 0));
+            case GdFloatType _ -> bb.appendNonTerminatorInstruction(LiteralFloatInsn.lir(tmpVar.id(), 0.0));
             case GdStringType _ ->
-                    bb.appendNonTerminatorInstruction(new LiteralStringInsn(tmpVar.id(), ""));
+                    bb.appendNonTerminatorInstruction(LiteralStringInsn.lir(tmpVar.id(), ""));
             case GdStringNameType _ ->
-                    bb.appendNonTerminatorInstruction(new LiteralStringNameInsn(tmpVar.id(), ""));
+                    bb.appendNonTerminatorInstruction(LiteralStringNameInsn.lir(tmpVar.id(), ""));
             case GdArrayType gdArrayType ->
-                    bb.appendNonTerminatorInstruction(new ConstructArrayInsn(tmpVar.id(), gdArrayType.getValueType().getTypeName()));
+                    bb.appendNonTerminatorInstruction(ConstructArrayInsn.lir(tmpVar.id(), gdArrayType.getValueType().getTypeName()));
             case GdPackedArrayType _ ->
-                    bb.appendNonTerminatorInstruction(new ConstructArrayInsn(tmpVar.id(), null));
+                    bb.appendNonTerminatorInstruction(ConstructArrayInsn.lir(tmpVar.id(), null));
             case GdDictionaryType gdDictionaryType ->
-                    bb.appendNonTerminatorInstruction(new ConstructDictionaryInsn(tmpVar.id(), gdDictionaryType.getKeyType().getTypeName(), gdDictionaryType.getValueType().getTypeName()));
-            default -> bb.appendNonTerminatorInstruction(new ConstructBuiltinInsn(tmpVar.id(), List.of()));
+                    bb.appendNonTerminatorInstruction(ConstructDictionaryInsn.lir(tmpVar.id(), gdDictionaryType.getKeyType().getTypeName(), gdDictionaryType.getValueType().getTypeName()));
+            default -> bb.appendNonTerminatorInstruction(ConstructBuiltinInsn.lir(tmpVar.id(), List.of()));
         }
-        bb.setTerminator(new ReturnInsn(tmpVar.id()));
+        bb.setTerminator(ReturnInsn.lir(tmpVar.id()));
         func.setEntryBlockId("entry");
         return func;
     }
@@ -375,32 +395,32 @@ public class CCodegen implements Codegen {
                         continue;
                     }
                     var initInsn = switch (variable.type()) {
-                        case GdCompilerType compilerType -> new CallIntrinsicInsn(
+                        case GdCompilerType compilerType -> CallIntrinsicInsn.lir(
                                 variable.id(),
                                 helper.renderCompilerOnlyInitFunctionName(compilerType),
                                 List.of()
                         );
-                        case GdObjectType _ -> new LiteralNullInsn(variable.id());
-                        case GdVariantType _, GdNilType _ -> new LiteralNilInsn(variable.id());
-                        case GdBoolType _ -> new LiteralBoolInsn(variable.id(), false);
-                        case GdIntType _ -> new LiteralIntInsn(variable.id(), 0);
-                        case GdFloatType _ -> new LiteralFloatInsn(variable.id(), 0.0);
-                        case GdStringType _ -> new LiteralStringInsn(variable.id(), "");
-                        case GdStringNameType _ -> new LiteralStringNameInsn(variable.id(), "");
+                        case GdObjectType _ -> LiteralNullInsn.lir(variable.id());
+                        case GdVariantType _, GdNilType _ -> LiteralNilInsn.lir(variable.id());
+                        case GdBoolType _ -> LiteralBoolInsn.lir(variable.id(), false);
+                        case GdIntType _ -> LiteralIntInsn.lir(variable.id(), 0);
+                        case GdFloatType _ -> LiteralFloatInsn.lir(variable.id(), 0.0);
+                        case GdStringType _ -> LiteralStringInsn.lir(variable.id(), "");
+                        case GdStringNameType _ -> LiteralStringNameInsn.lir(variable.id(), "");
                         case GdArrayType gdArrayType ->
-                                new ConstructArrayInsn(variable.id(), gdArrayType.getValueType().getTypeName());
-                        case GdPackedArrayType _ -> new ConstructArrayInsn(variable.id(), null);
+                                ConstructArrayInsn.lir(variable.id(), gdArrayType.getValueType().getTypeName());
+                        case GdPackedArrayType _ -> ConstructArrayInsn.lir(variable.id(), null);
                         case GdDictionaryType gdDictionaryType ->
-                                new ConstructDictionaryInsn(variable.id(), gdDictionaryType.getKeyType().getTypeName(), gdDictionaryType.getValueType().getTypeName());
-                        default -> new ConstructBuiltinInsn(variable.id(), List.of());
+                                ConstructDictionaryInsn.lir(variable.id(), gdDictionaryType.getKeyType().getTypeName(), gdDictionaryType.getValueType().getTypeName());
+                        default -> ConstructBuiltinInsn.lir(variable.id(), List.of());
                     };
                     appendInsnIfAbsent(func, prepareBB, initInsn);
                 }
                 var funcEntry = func.getEntryBlockId();
-                var targetEntry = "__prepare__".equals(funcEntry)
-                        ? resolvePrepareEntryTarget(func, prepareBB)
-                        : funcEntry;
-                appendInsnIfAbsent(func, prepareBB, new GotoInsn(targetEntry));
+                var gotoInsn = "__prepare__".equals(funcEntry)
+                        ? resolvePrepareEntryGoto(func, prepareBB)
+                        : GotoInsn.lir(funcEntry);
+                appendInsnIfAbsent(func, prepareBB, gotoInsn);
                 func.setEntryBlockId("__prepare__");
             }
         }
@@ -679,12 +699,12 @@ public class CCodegen implements Codegen {
                         continue;
                     }
                     appendInsnIfAbsent(func, finallyBB,
-                            new DestructInsn(variable.id(), LifecycleProvenance.AUTO_GENERATED));
+                            DestructInsn.lir(variable.id(), LifecycleProvenance.AUTO_GENERATED));
                 }
                 if (func.getReturnType() instanceof GdVoidType) {
-                    appendInsnIfAbsent(func, finallyBB, new ReturnInsn(null));
+                    appendInsnIfAbsent(func, finallyBB, ReturnInsn.lir(null));
                 } else {
-                    appendInsnIfAbsent(func, finallyBB, new ReturnInsn("_return_val"));
+                    appendInsnIfAbsent(func, finallyBB, ReturnInsn.lir("_return_val"));
                 }
             }
         }
@@ -735,7 +755,6 @@ public class CCodegen implements Codegen {
         return generateFuncBody(clazz, func, GodotBindingUsageBuffer.noOp());
     }
 
-    @SuppressWarnings("unchecked")
     @NotNull String generateFuncBody(@NotNull LirClassDef clazz,
                                      @NotNull LirFunctionDef func,
                                      @NotNull GodotBindingUsageBuffer usageBuffer) {
@@ -767,7 +786,7 @@ public class CCodegen implements Codegen {
             bodyBuilder.beginBasicBlock(bb.id());
             for (int i = 0; i < bb.getInstructionCount(); i++) {
                 var insn = bb.getInstruction(i);
-                CInsnGen<LirInstruction> insnGen = (CInsnGen<LirInstruction>) INSN_GENS.get(insn.opcode());
+                var insnGen = INSN_GENS.get(insn.opcode());
                 if (insnGen == null) {
                     throw new UnsupportedOperationException("Unsupported instruction opcode: " + insn.opcode().opcode());
                 }
