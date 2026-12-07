@@ -8,7 +8,7 @@ import org.jetbrains.annotations.Nullable;
 public record VariantIsNilInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull Use<P> variant
-) implements TypeInstruction<P> {
+) implements TypeInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

@@ -35,7 +35,7 @@ public record GdPackedVectorArrayType(@NotNull GdVectorType elementType) impleme
             return GdExtensionTypeEnum.PACKED_VECTOR3_ARRAY;
         } else if (equals(PACKED_VECTOR4_ARRAY)) {
             return GdExtensionTypeEnum.PACKED_VECTOR4_ARRAY;
-        } else if (equals(PACKED_COLOR_ARRAY)) {
+        } else if (elementType instanceof GdColorType) {
             return GdExtensionTypeEnum.PACKED_COLOR_ARRAY;
         } else {
             throw new IllegalStateException("Unknown PackedVectorArray type.");

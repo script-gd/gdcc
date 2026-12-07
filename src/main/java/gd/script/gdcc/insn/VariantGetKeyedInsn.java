@@ -9,7 +9,7 @@ public record VariantGetKeyedInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull Use<P> keyedVariant,
         @NotNull Use<P> key
-) implements IndexingInstruction<P> {
+) implements IndexingInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

@@ -9,17 +9,17 @@ import java.util.List;
 
 /// Invokes a method on the indicated receiver.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
+/// @param <P>        the instruction phase
+/// @param result     the destination for the result, if present
 /// @param methodName the method name
-/// @param object the object read by the instruction
-/// @param args the argument list, retained by reference
+/// @param object     the object read by the instruction
+/// @param args       the argument list, retained by reference
 public record CallMethodInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String methodName,
         @NotNull Use<P> object,
         @NotNull List<Operand<P>> args
-) implements CallInstruction<P> {
+) implements CallInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

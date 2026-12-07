@@ -18,13 +18,13 @@ import java.util.Objects;
 /// - Not a lifecycle instruction: no provenance, no retain/release/destroy.
 /// - Not a terminator: it sits in the ordinary instruction region of a basic block.
 ///
-/// @param <P> the instruction phase
+/// @param <P>       the instruction phase
 /// @param condition the Boolean value that controls the instruction
-/// @param message the optional message value
+/// @param message   the optional message value
 public record AssertInsn<P extends Phase>(
         @NotNull Use<P> condition,
         @Nullable Use<P> message
-) implements MiscInstruction<P> {
+) implements MiscInstruction<P>, HirInstruction<P> {
 
     public AssertInsn {
         Objects.requireNonNull(condition, "conditionId must not be null");

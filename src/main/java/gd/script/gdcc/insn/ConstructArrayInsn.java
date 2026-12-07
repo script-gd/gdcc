@@ -6,13 +6,13 @@ import org.jetbrains.annotations.Nullable;
 
 /// Constructs an empty array with an optional element type hint.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
+/// @param <P>       the instruction phase
+/// @param result    the destination for the result, if present
 /// @param className the optional element type hint
 public record ConstructArrayInsn<P extends Phase>(
         @Nullable Def<P> result,
         @Nullable String className
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

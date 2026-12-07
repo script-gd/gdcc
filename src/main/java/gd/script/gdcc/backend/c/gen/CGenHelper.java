@@ -34,18 +34,6 @@ import static gd.script.gdcc.util.StringUtil.escapeStringLiteral;
 public final class CGenHelper {
     private static final String GODOT_UTILITY_PREFIX = "godot_";
     private static final String VARIANT_WRITEBACK_HELPER_NAME = "gdcc_variant_requires_writeback";
-    /// Static route table from synthetic GDScript language function names to their `gdcc_*`
-    /// runtime helper. `load` is deliberately absent: frontend lowering rewrites it into a
-    /// ResourceLoader singleton call, so it must never reach `call_global` routing.
-    private static final Map<String, String> GDSCRIPT_LANGUAGE_FUNCTION_C_NAMES = Map.of(
-            "len", "gdcc_len",
-            "char", "gdcc_char",
-            "ord", "gdcc_ord",
-            "range", "gdcc_range",
-            // Named `*_global` to keep the hard boundary against the `x is T` expression
-            // helper family `gdcc_is_instance_of_object_*`.
-            "is_instance_of", "gdcc_is_instance_of_global"
-    );
     private static final FunctionSignature VARIANT_WRITEBACK_HELPER_SIGNATURE = new FunctionSignature(
             VARIANT_WRITEBACK_HELPER_NAME,
             List.of(new FunctionSignature.Parameter("value", GdVariantType.VARIANT, null)),
@@ -1341,13 +1329,13 @@ public final class CGenHelper {
             case GdCompilerType _ ->
                     throw new IllegalArgumentException("compiler-only type leaked into Variant unpack: " + type.getTypeName());
             case GdObjectType objectType ->
-                    // Object unpack materializes a fat pointer that preserves the Variant's instance ID.
+                // Object unpack materializes a fat pointer that preserves the Variant's instance ID.
                     renderObjectFatPtrStorageType(objectType) + "_from_variant";
             case GdPackedArrayType _ ->
-                    // Packed storage IS a Variant: unpack degenerates to an identity-sharing holder
-                    // copy. Callers that accept arbitrary runtime Variants must emit the exact-kind
-                    // `gdcc_packed_ref_is` check first (InsnGenSupport.unpackVariantAssign does); the
-                    // call_func wrapper gate and engine metadata already guarantee the kind on their paths.
+                // Packed storage IS a Variant: unpack degenerates to an identity-sharing holder
+                // copy. Callers that accept arbitrary runtime Variants must emit the exact-kind
+                // `gdcc_packed_ref_is` check first (InsnGenSupport.unpackVariantAssign does); the
+                // call_func wrapper gate and engine metadata already guarantee the kind on their paths.
                     "godot_new_Variant_with_Variant";
             default -> "godot_new_" + renderGdTypeName(type) + "_with_Variant";
         };
@@ -2650,7 +2638,8 @@ public final class CGenHelper {
     /// backend/runtime counterpart (or, for `load`, that lowering failed to rewrite the call);
     /// fail fast instead of silently emitting a nonexistent `godot_*` wrapper.
     static @NotNull String requireGdScriptLanguageFunctionCName(@NotNull String lookupName) {
-        var cName = GDSCRIPT_LANGUAGE_FUNCTION_C_NAMES.get(lookupName);
+        var definition = GdScriptLanguageUtility.find(lookupName);
+        var cName = definition == null ? null : definition.directCName();
         if (cName == null) {
             throw new InvalidInsnException("GDScript language function '" + lookupName +
                     "' has no gdcc_* runtime helper mapping; 'load'/'preload' must be rewritten to a " +

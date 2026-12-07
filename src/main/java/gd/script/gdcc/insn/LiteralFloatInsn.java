@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 public record LiteralFloatInsn<P extends Phase>(
         @Nullable Def<P> result,
         double value
-) implements NewDataInstruction<P> {
+) implements NewDataInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

@@ -9,7 +9,7 @@ public record StorePropertyInsn<P extends Phase>(
         @NotNull String propertyName,
         @NotNull Use<P> object,
         @NotNull Use<P> value
-) implements LoadStoreInstruction<P> {
+) implements LoadStoreInstruction<P>, HirInstruction<P> {
 
     @Override
     public @Nullable Def<P> result() {

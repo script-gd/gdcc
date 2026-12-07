@@ -11,13 +11,13 @@ import org.jetbrains.annotations.Nullable;
 /// instruction. The backend deliberately performs no raw-lexeme shape rejection: a decoded payload
 /// may legitimately look like a lexeme (e.g. `^"foo"` decoded from `^"^\"foo\""`).
 ///
-/// @param <P> the instruction phase
+/// @param <P>    the instruction phase
 /// @param result the destination for the result, if present
-/// @param value the decoded literal payload
+/// @param value  the decoded literal payload
 public record LiteralNodePathInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String value
-) implements NewDataInstruction<P> {
+) implements NewDataInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

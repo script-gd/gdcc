@@ -4,7 +4,7 @@ import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.insn.Phase.Lir;
 import org.jetbrains.annotations.Nullable;
 
-public record LineNumberInsn<P extends Phase>(int lineNumber) implements MiscInstruction<P> {
+public record LineNumberInsn<P extends Phase>(int lineNumber) implements MiscInstruction<P>, HirInstruction<P> {
 
     @Override
     public @Nullable Def<P> result() {

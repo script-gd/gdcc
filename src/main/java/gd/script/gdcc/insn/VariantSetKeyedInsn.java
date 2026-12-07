@@ -9,7 +9,7 @@ public record VariantSetKeyedInsn<P extends Phase>(
         @NotNull Use<P> keyedVariant,
         @NotNull Use<P> key,
         @NotNull Use<P> value
-) implements IndexingInstruction<P> {
+) implements IndexingInstruction<P>, HirInstruction<P> {
 
     @Override
     public @Nullable Def<P> result() {

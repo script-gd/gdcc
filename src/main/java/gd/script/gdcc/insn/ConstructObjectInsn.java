@@ -8,7 +8,7 @@ import org.jetbrains.annotations.Nullable;
 public record ConstructObjectInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String className
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

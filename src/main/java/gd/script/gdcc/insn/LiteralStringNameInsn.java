@@ -10,13 +10,13 @@ import org.jetbrains.annotations.Nullable;
 /// Producers must strip the `StringName` literal syntax and decode escapes before publishing this
 /// instruction.
 ///
-/// @param <P> the instruction phase
+/// @param <P>    the instruction phase
 /// @param result the destination for the result, if present
-/// @param value the decoded literal payload
+/// @param value  the decoded literal payload
 public record LiteralStringNameInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String value
-) implements NewDataInstruction<P> {
+) implements NewDataInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

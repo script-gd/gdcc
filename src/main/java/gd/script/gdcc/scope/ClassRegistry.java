@@ -2,12 +2,10 @@ package gd.script.gdcc.scope;
 
 import gd.script.gdcc.exception.TypeParsingException;
 import gd.script.gdcc.gdextension.*;
-import gd.script.gdcc.gdextension.*;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.scope.resolver.ScopeTypeResolver;
 import gd.script.gdcc.scope.resolver.ScopeTypeTextSupport;
 import gd.script.gdcc.scope.resolver.UnresolvedTypeMapper;
-import gd.script.gdcc.type.*;
 import gd.script.gdcc.type.*;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -126,17 +124,25 @@ public final class ClassRegistry implements Scope {
 
     public ClassRegistry(@NotNull ExtensionAPI api) {
         for (var bc : api.builtinClasses()) {
-            if (bc != null && bc.name() != null) builtinByName.put(bc.name(), bc);
+            if (bc != null && bc.name() != null) {
+                indexExtensionMetadata(builtinByName, bc.name(), bc, "builtin_classes");
+            }
         }
         for (var gc : api.classes()) {
-            if (gc != null && gc.name() != null) gdClassByName.put(gc.name(), gc);
+            if (gc != null && gc.name() != null) {
+                indexExtensionMetadata(gdClassByName, gc.name(), gc, "classes");
+            }
         }
         for (var uf : api.utilityFunctions()) {
-            if (uf != null && uf.name() != null) utilityByName.put(uf.name(), uf);
+            if (uf != null && uf.name() != null) {
+                indexExtensionMetadata(utilityByName, uf.name(), uf, "utility_functions");
+            }
         }
         for (var ge : api.globalEnums()) {
             if (ge == null) continue;
-            if (ge.name() != null) globalEnumByName.put(ge.name(), ge);
+            if (ge.name() != null) {
+                indexExtensionMetadata(globalEnumByName, ge.name(), ge, "global_enums");
+            }
             if (ge.values() == null) continue;
             // Bare-name flattening is deliberately decoupled from group registration: members of
             // anonymous groups still enter the engine's flat constant map and must stay resolvable.
@@ -148,17 +154,25 @@ public final class ClassRegistry implements Scope {
         }
         for (var globalConstant : api.globalConstants()) {
             if (globalConstant != null && globalConstant.name() != null) {
-                globalConstantByName.put(globalConstant.name(), globalConstant);
+                indexExtensionMetadata(globalConstantByName, globalConstant.name(), globalConstant, "global_constants");
             }
         }
         for (var s : api.singletons()) {
-            if (s != null && s.name() != null) singletonByName.put(s.name(), s);
+            if (s != null && s.name() != null) {
+                indexExtensionMetadata(singletonByName, s.name(), s, "singletons");
+            }
         }
         registerSyntheticGdScriptLanguageConstants();
         registerSyntheticGdScriptLanguageFunctions();
         registerSyntheticExtremeConstants();
         validateGlobalValueNamespacesDisjoint();
         validateSingletonMetadata();
+    }
+
+    private static <T> void indexExtensionMetadata(Map<String, T> index, String name, T entry, String table) {
+        if (index.putIfAbsent(name, entry) != null) {
+            throw new IllegalStateException("Duplicate extension metadata name '" + name + "' in " + table);
+        }
     }
 
     /// Registers the GDScript language-level globals mirrored from Godot's
@@ -182,63 +196,23 @@ public final class ClassRegistry implements Scope {
     /// Synthetic records carry `hash=0`: the only hash consumers (`construct_standalone_callable`
     /// via [findUtilityFunction], `godot_utility` wrapper generation via
     /// [getExtensionUtilityFunctionList]) read the raw extension table and never see this map.
-    /// When adding a new language function, its backend `gdcc_*` route-table entry and runtime
-    /// helper must land together with the registration.
     private void registerSyntheticGdScriptLanguageFunctions() {
-        registerSyntheticGdScriptLanguageFunction("len", "int", false, "var", "Variant");
-        registerSyntheticGdScriptLanguageFunction("char", "String", false, "code", "int");
-        registerSyntheticGdScriptLanguageFunction("ord", "int", false, "char", "String");
-        // `range` mirrors Godot's MethodInfo: vararg with zero fixed parameters; the elements
-        // are always int, but the declared return stays an unparameterized `Array`.
-        // Arity (1..3) is enforced by the frontend diagnostic layer since vararg matching
-        // accepts any count.
-        registerSyntheticGdScriptLanguageFunction("range", "Array", true);
-        registerSyntheticGdScriptLanguageFunction(
-                "is_instance_of", "bool", false, "value", "Variant", "type", "Variant");
-        // `load` mirrors Godot's MethodInfo, but never enters the backend `gdcc_*` route table:
-        // frontend lowering rewrites the call to a `ResourceLoader` singleton instance call,
-        // so a `call_global "load"` reaching the backend indicates a lowering gap and must fail
-        // fast there.
-        registerSyntheticGdScriptLanguageFunction("load", "Resource", false, "path", "String");
-    }
-
-    /// @param argumentNameTypePairs flattened `(name, extension-type)` pairs, mirroring the raw
-    ///                              string metadata shape used by the extension API loader.
-    private void registerSyntheticGdScriptLanguageFunction(
-            @NotNull String name,
-            @NotNull String returnType,
-            boolean isVararg,
-            @NotNull String... argumentNameTypePairs
-    ) {
-        if (argumentNameTypePairs.length % 2 != 0) {
-            throw new IllegalArgumentException(
-                    "argumentNameTypePairs must contain flattened (name, type) pairs for '" + name + "'");
+        for (var definition : GdScriptLanguageUtility.definitions()) {
+            var name = definition.functionName();
+            if (utilityByName.containsKey(name)) {
+                // Resolution gives the extension table priority, but synthetic names have their own C route.
+                throw new IllegalStateException(
+                        "Synthetic GDScript language function '" + name + "' collides with an extension utility");
+            }
+            var arguments = new ArrayList<ExtensionFunctionArgument>();
+            var function = new ExtensionUtilityFunction(
+                    name, definition.returnType(), "GDScript", definition.isVararg(), 0,
+                    Collections.unmodifiableList(arguments));
+            for (var parameter : definition.parameters()) {
+                arguments.add(new ExtensionFunctionArgument(parameter.name(), parameter.type(), null, function));
+            }
+            gdScriptLanguageFunctionByName.put(name, function);
         }
-        if (utilityByName.containsKey(name)) {
-            // Resolution queries give the extension table priority, while backend routing keys
-            // off the synthetic table; a same-name extension utility would make the two views
-            // disagree, so refuse to boot instead of silently routing one name to two backends.
-            throw new IllegalStateException(
-                    "Synthetic GDScript language function '" + name + "' collides with an extension utility");
-        }
-        var arguments = new ArrayList<ExtensionFunctionArgument>();
-        var function = new ExtensionUtilityFunction(
-                name,
-                returnType,
-                "GDScript",
-                isVararg,
-                0,
-                Collections.unmodifiableList(arguments)
-        );
-        for (var i = 0; i < argumentNameTypePairs.length; i += 2) {
-            arguments.add(new ExtensionFunctionArgument(
-                    argumentNameTypePairs[i],
-                    argumentNameTypePairs[i + 1],
-                    null,
-                    function
-            ));
-        }
-        gdScriptLanguageFunctionByName.put(name, function);
     }
 
     /// Registers the extreme-value constants introduced by Godot master (4.6+) as compiler-synthesized
@@ -721,7 +695,7 @@ public final class ClassRegistry implements Scope {
             return strict;
         }
 
-        var compatibleContainerType = tryParseCompatibleContainerType(trimmed, null);
+        var compatibleContainerType = tryParseCompatibleContainerType(trimmed);
         if (compatibleContainerType != null) {
             return compatibleContainerType;
         }
@@ -737,14 +711,13 @@ public final class ClassRegistry implements Scope {
     /// still be treated as a guessed `GdObjectType` when it is a legal Godot identifier. The outer container
     /// remains typed, so `Array[MissingType]` becomes `Array[MissingType]` instead of degrading into a fake
     /// top-level object type named `"Array[MissingType]"`.
-    private static @Nullable GdType tryParseCompatibleContainerType(@NotNull String textType,
-                                                                    @Nullable ClassRegistry registry) {
+    private static @Nullable GdType tryParseCompatibleContainerType(@NotNull String textType) {
         if (textType.startsWith("Array[") && textType.endsWith("]")) {
             var inner = textType.substring(6, textType.length() - 1).trim();
             if (inner.isEmpty()) {
                 return null;
             }
-            var innerType = resolveCompatibleNestedType(inner, registry);
+            var innerType = resolveCompatibleNestedType(inner);
             return innerType != null ? new GdArrayType(innerType) : null;
         }
         if (textType.startsWith("Dictionary[") && textType.endsWith("]")) {
@@ -753,8 +726,8 @@ public final class ClassRegistry implements Scope {
             if (parts == null) {
                 return null;
             }
-            var keyType = resolveCompatibleNestedType(parts.getFirst(), registry);
-            var valueType = resolveCompatibleNestedType(parts.getLast(), registry);
+            var keyType = resolveCompatibleNestedType(parts.getFirst());
+            var valueType = resolveCompatibleNestedType(parts.getLast());
             if (keyType == null || valueType == null) {
                 return null;
             }
@@ -769,25 +742,15 @@ public final class ClassRegistry implements Scope {
     /// or `Dictionary[..., ...]` we intentionally reject texts such as `Array[int]` or
     /// `Dictionary[String, int]`. Bare container family names like `Array` / `Dictionary` are still legal
     /// leaf types here and represent `Array[Variant]` / `Dictionary[Variant, Variant]`.
-    private static @Nullable GdType resolveCompatibleNestedType(@NotNull String typeText,
-                                                                @Nullable ClassRegistry registry) {
+    private static @Nullable GdType resolveCompatibleNestedType(@NotNull String typeText) {
         var trimmed = typeText.trim();
         if (trimmed.isEmpty() || ScopeTypeTextSupport.looksStructuredTypeText(trimmed)) {
             return null;
         }
 
-        var strictType = tryParseStrictTextType(trimmed, registry);
+        var strictType = tryParseStrictTextType(trimmed, null);
         if (strictType != null) {
             return strictType;
-        }
-        if (registry != null) {
-            var typeMeta = registry.resolveTypeMetaHere(trimmed);
-            if (typeMeta != null) {
-                return typeMeta.instanceType();
-            }
-            if (registry.isUtilityFunction(trimmed)) {
-                return null;
-            }
         }
         return guessObjectTypeIfValidIdentifier(trimmed);
     }

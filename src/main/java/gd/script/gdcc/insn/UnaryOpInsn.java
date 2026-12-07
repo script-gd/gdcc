@@ -10,7 +10,7 @@ public record UnaryOpInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull GodotOperator op,
         @NotNull Use<P> operand
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

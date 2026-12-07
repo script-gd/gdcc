@@ -1,9 +1,13 @@
 package gd.script.gdcc.hir.consumer;
 
+import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.exception.InvalidHirFunctionException;
+import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.hir.HirFunction;
 import gd.script.gdcc.hir.HirFunctionBuilder;
 import gd.script.gdcc.hir.HirFunctionSignature;
+import gd.script.gdcc.hir.HirInstructionFacts;
+import gd.script.gdcc.insn.BinaryOpInsn;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.HirDef;
@@ -11,8 +15,10 @@ import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
 import gd.script.gdcc.insn.HirUse;
+import gd.script.gdcc.insn.LineNumberInsn;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdFloatType;
@@ -21,6 +27,7 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
@@ -103,6 +110,84 @@ public interface HirPublicationCases {
         assertEquals(new HirEdge(loop.head(), indexArgument), gotoEdge(step));
         assertEquals(List.of(loop.exitResult()), exit.parameters());
         assertEquals(new ReturnInsn<>(new HirUse(loop.exitResult().id())), exit.terminator());
+    }
+
+    @Test
+    default void publishesCountingLoopWithAnAddOnItsBackEdge() throws IOException {
+        var builder = new HirFunctionBuilder("count",
+                new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT));
+        var entry = builder.allocateBlock("entry");
+        var head = builder.allocateBlock("head");
+        var step = builder.allocateBlock("step");
+        var exit = builder.allocateBlock("exit");
+        var again = definition(builder, "again", GdBoolType.BOOL);
+        var zero = definition(builder, "zero", GdIntType.INT);
+        var one = definition(builder, "one", GdIntType.INT);
+        var i = definition(builder, "i", GdIntType.INT);
+        var next = definition(builder, "next", GdIntType.INT);
+        var r = definition(builder, "r", GdIntType.INT);
+        var add = new BinaryOpInsn<>(next, GodotOperator.ADD, new HirUse(i.id()), new HirUse(one.id()));
+        var returned = new ReturnInsn<>(new HirUse(r.id()));
+        builder.addBlock(entry, List.of(again));
+        builder.setEntryBlock(entry);
+        builder.appendInstruction(entry, new LiteralIntInsn<>(zero, 0L));
+        builder.appendInstruction(entry, new LiteralIntInsn<>(one, 1L));
+        builder.setTerminator(entry, new GotoInsn<>(new HirEdge(head, List.of(new HirUse(zero.id())))));
+        builder.addBlock(head, List.of(i));
+        builder.setTerminator(head, new GoIfInsn<>(new HirUse(again.id()),
+                new HirEdge(step, List.of()), new HirEdge(exit, List.of(new HirUse(i.id())))));
+        builder.addBlock(step, List.of());
+        builder.appendInstruction(step, add);
+        builder.setTerminator(step, new GotoInsn<>(new HirEdge(head, List.of(new HirUse(next.id())))));
+        builder.addBlock(exit, List.of(r));
+        builder.setTerminator(exit, returned);
+
+        var function = builder.finish(operatorFacts());
+
+        assertTrue(function.isFrozen());
+        assertSame(entry, function.entryBlockId());
+        var blocks = function.blocks();
+        assertEquals(List.of(entry, head, step, exit), blocks.stream().map(HirFunction.Block::id).toList());
+        assertEquals(List.of(new LiteralIntInsn<>(zero, 0L), new LiteralIntInsn<>(one, 1L)),
+                blocks.getFirst().instructions());
+        assertEquals(new HirEdge(head, List.of(new HirUse(zero.id()))), gotoEdge(blocks.getFirst()));
+        assertEquals(List.of(i), blocks.get(1).parameters());
+        assertEquals(new GoIfInsn<>(new HirUse(again.id()),
+                new HirEdge(step, List.of()), new HirEdge(exit, List.of(new HirUse(i.id())))),
+                blocks.get(1).terminator());
+        assertSame(add, blocks.get(2).instructions().getFirst());
+        assertEquals(new HirEdge(head, List.of(new HirUse(next.id()))), gotoEdge(blocks.get(2)));
+        assertEquals(List.of(r), blocks.getLast().parameters());
+        assertEquals(returned, blocks.getLast().terminator());
+    }
+
+    @Test
+    default void refusesPublicationWhenAddReadsItsOwnResult() throws IOException {
+        refusesAddBeforeDefinition(true);
+    }
+
+    @Test
+    default void refusesPublicationWhenAddReadsALaterInstructionResult() throws IOException {
+        refusesAddBeforeDefinition(false);
+    }
+
+    @Test
+    default void diagnosesAddSelfUseBeforeALaterInvalidLineNumber() throws IOException {
+        var facts = operatorFacts();
+        var selfUseBeforeBadLine = addBeforeOptionalBadLine(true, true);
+        assertAddSelfUse(assertThrows(InvalidHirFunctionException.class, () -> selfUseBeforeBadLine.finish(facts)));
+
+        var validAddBeforeBadLine = addBeforeOptionalBadLine(false, true);
+        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, () -> validAddBeforeBadLine.finish(facts)),
+                "block 'entry'", "instruction 2", "line_number", "positive line number", "got 0");
+    }
+
+    @Test
+    default void diagnosesAddSelfUseBeforeMissingOperatorFacts() {
+        assertAddSelfUse(assertThrows(InvalidHirFunctionException.class, addBeforeOptionalBadLine(true, false)::finish));
+
+        assertInvalidPublication(addBeforeOptionalBadLine(false, false), "block 'entry'", "instruction 1", "binary_op",
+                "unsupported static signature", "ADD");
     }
 
     @Test
@@ -755,6 +840,55 @@ public interface HirPublicationCases {
         builder.appendInstruction(yes, new LiteralIntInsn<>(siblingResult, 1L));
         builder.setTerminator(yes, new ReturnInsn<>(new HirUse(siblingResult.id())));
         return builder;
+    }
+
+    private static HirFunctionBuilder addBeforeOptionalBadLine(boolean selfUse, boolean badLine) {
+        var builder = new HirFunctionBuilder("wrongOrder",
+                new HirFunctionSignature(List.of(GdIntType.INT), GdIntType.INT));
+        var entry = builder.allocateBlock("entry");
+        var one = definition(builder, "one", GdIntType.INT);
+        var x = definition(builder, "x", GdIntType.INT);
+        builder.addBlock(entry, List.of(one));
+        builder.setEntryBlock(entry);
+        builder.appendInstruction(entry, new BinaryOpInsn<>(x, GodotOperator.ADD,
+                new HirUse(selfUse ? x.id() : one.id()), new HirUse(one.id())));
+        if (badLine) {
+            builder.appendInstruction(entry, new LineNumberInsn<>(0));
+        }
+        builder.setTerminator(entry, new ReturnInsn<>(new HirUse(x.id())));
+        return builder;
+    }
+
+    private static void assertAddSelfUse(InvalidHirFunctionException failure) {
+        assertDiagnostic(failure, "'wrongOrder'", "block 'entry'", "instruction 1 (binary_op) left operand",
+                "'x' must be defined before use", "instruction 1 result");
+    }
+
+    private static void refusesAddBeforeDefinition(boolean selfUse) throws IOException {
+        var builder = new HirFunctionBuilder("wrongOrder",
+                new HirFunctionSignature(List.of(GdIntType.INT), GdIntType.INT));
+        var entry = builder.allocateBlock("entry");
+        var one = definition(builder, "one", GdIntType.INT);
+        var x = definition(builder, "x", GdIntType.INT);
+        var result = selfUse ? x : definition(builder, "y", GdIntType.INT);
+        builder.addBlock(entry, List.of(one));
+        builder.setEntryBlock(entry);
+        builder.appendInstruction(entry, new BinaryOpInsn<>(result, GodotOperator.ADD,
+                new HirUse(x.id()), new HirUse(one.id())));
+        if (!selfUse) {
+            builder.appendInstruction(entry, new LiteralIntInsn<>(x, 1L));
+        }
+        builder.setTerminator(entry, new ReturnInsn<>(new HirUse(result.id())));
+        var facts = operatorFacts();
+
+        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, () -> builder.finish(facts)),
+                "'wrongOrder'", "block 'entry'", "instruction 1", "binary_op", "left operand",
+                "'x'", "defined before use",
+                "instruction " + (selfUse ? 1 : 2) + " result");
+    }
+
+    private static HirInstructionFacts operatorFacts() throws IOException {
+        return HirInstructionFacts.fromClassRegistry(new ClassRegistry(ExtensionApiLoader.loadDefault()));
     }
 
     private static HirDef definition(HirFunctionBuilder builder, String name, GdType type) {

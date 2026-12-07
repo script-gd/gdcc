@@ -1,10 +1,10 @@
 package gd.script.gdcc.hir;
 
 import gd.script.gdcc.exception.InvalidHirFunctionException;
-import gd.script.gdcc.hir.HirFunctionVerifier.EdgeOccurrence;
-import gd.script.gdcc.hir.HirFunctionVerifier.EdgePosition;
-import gd.script.gdcc.hir.HirVerificationView.BlockView;
 import gd.script.gdcc.hir.consumer.HirPublicationCases;
+import gd.script.gdcc.hir.verify.HirVerificationView;
+import gd.script.gdcc.hir.verify.HirVerificationView.BlockView;
+import gd.script.gdcc.hir.verify.HirVerifierAssertions;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.HirDef;
@@ -33,7 +33,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicationCases {
+class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicationCases, HirVariadicInstallationCases {
     @Test
     void verificationViewPreservesExplicitEntryAndOrderedSeedInstructionsWithForwardReferences() {
         var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT), GdIntType.INT);
@@ -115,7 +115,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         var returnValue = assertInstanceOf(HirUse.class, viewReturn.returnValue());
         assertEquals(finish, viewReturn);
         assertSame(result.id(), returnValue.id());
-        assertDoesNotThrow(() -> HirFunctionVerifier.validateStructure(view));
+        assertDoesNotThrow(() -> HirVerifierAssertions.validateStructure(view));
     }
 
     @Test
@@ -160,15 +160,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         assertEquals(List.of(new HirUse(right), new HirUse(left)), no.args());
         assertEquals(new GotoInsn<>(new HirEdge(secondBlock, List.of())), view.blocks().get(1).terminator());
 
-        var structure = assertDoesNotThrow(() -> HirFunctionVerifier.validateStructure(view));
-        var expectedBranches = List.of(
-                new EdgeOccurrence(entry, EdgePosition.TRUE, yes),
-                new EdgeOccurrence(entry, EdgePosition.FALSE, no));
-        var outgoing = structure.edges().stream().filter(edge -> edge.senderId() == entry).toList();
-        var incoming = structure.predecessors().get(firstBlock);
-        assertEquals(expectedBranches, outgoing);
-        assertEquals(expectedBranches, incoming);
-        assertEquals(List.of(), structure.predecessors().get(entry));
+        HirVerifierAssertions.assertEntryBranchOrder(view, entry, firstBlock, yes, no);
     }
 
     @Test
@@ -323,7 +315,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         builder.setTerminator(step, new GotoInsn<>(new HirEdge(head, List.of(new HirUse(current.id())))));
         builder.setTerminator(done, new ReturnInsn<>(null));
 
-        assertDoesNotThrow(() -> HirFunctionVerifier.validateStructure(builder.verificationView()));
+        assertDoesNotThrow(() -> HirVerifierAssertions.validateStructure(builder.verificationView()));
     }
 
     @ParameterizedTest
@@ -641,7 +633,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
 
     private static void assertInvalidStructure(HirVerificationView view, String... fragments) {
         var failure = assertThrows(InvalidHirFunctionException.class,
-                () -> HirFunctionVerifier.validateStructure(view));
+                () -> HirVerifierAssertions.validateStructure(view));
         var message = failure.getMessage();
         assertNotNull(message);
         assertTrue(message.contains("'" + view.name() + "'"), () -> "Missing function name in: " + message);
@@ -677,12 +669,12 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
 
     /// Test-only view for shapes the builder rejects before validation.
     ///
-    /// @param name the source function name
-    /// @param signature the source signature
+    /// @param name         the source function name
+    /// @param signature    the source signature
     /// @param entryBlockId the source entry identity
-    /// @param blocks the deliberately malformed placement list
-    /// @param blockNames the source block registrations
-    /// @param valueNames the source value registrations
+    /// @param blocks       the deliberately malformed placement list
+    /// @param blockNames   the source block registrations
+    /// @param valueNames   the source value registrations
     private record MalformedFunctionView(
             String name,
             HirFunctionSignature signature,
@@ -699,10 +691,10 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
 
     /// Test-only block that can hold a terminator in its ordinary instruction list.
     ///
-    /// @param id the source block identity
-    /// @param parameters the source block parameters
+    /// @param id           the source block identity
+    /// @param parameters   the source block parameters
     /// @param instructions the deliberately malformed ordinary instruction list
-    /// @param terminator the block's separate terminator
+    /// @param terminator   the block's separate terminator
     private record MalformedBlockView(
             BlockId id,
             List<HirDef> parameters,

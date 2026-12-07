@@ -11,7 +11,7 @@ public record BinaryOpInsn<P extends Phase>(
         @NotNull GodotOperator op,
         @NotNull Use<P> left,
         @NotNull Use<P> right
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

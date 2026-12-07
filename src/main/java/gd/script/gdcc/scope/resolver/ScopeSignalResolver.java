@@ -6,7 +6,6 @@ import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.scope.SignalDef;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
-import gd.script.gdcc.type.GdVariantType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -90,9 +89,7 @@ public final class ScopeSignalResolver {
     ///
     /// Dispatch policy is intentionally shallow and explicit:
     /// - known object receivers delegate to `resolveObjectSignal(...)`
-    /// - all remaining receiver kinds stop immediately with a structured resolution failure
-    /// - `Variant` still uses the same unsupported-receiver failure, but we keep the explicit branch
-    ///   to document that the resolver must not guess dynamic signals
+    /// - all remaining receiver kinds, including `Variant`, stop with a structured resolution failure
     public static @NotNull Result resolveInstanceSignal(@NotNull ClassRegistry registry,
                                                         @NotNull GdType receiverType,
                                                         @NotNull String signalName) {
@@ -102,16 +99,6 @@ public final class ScopeSignalResolver {
 
         if (receiverType instanceof GdObjectType objectType) {
             return resolveObjectSignal(registry, objectType, signalName);
-        }
-        if (receiverType instanceof GdVariantType) {
-            return new Failed(
-                    FailureKind.UNSUPPORTED_RECEIVER_KIND,
-                    receiverType,
-                    signalName,
-                    null,
-                    null,
-                    List.of()
-            );
         }
         return new Failed(
                 FailureKind.UNSUPPORTED_RECEIVER_KIND,
@@ -202,12 +189,31 @@ public final class ScopeSignalResolver {
 
     private static @Nullable SignalDef findOwnSignalDef(@NotNull ClassDef classDef,
                                                         @NotNull String signalName) {
+        return findOwnSignalDef(classDef, signalName, false);
+    }
+
+    /// Reads the exact declaration on an already resolved owner, failing on duplicate declarations.
+    public static @Nullable SignalDef findUniqueDeclaredSignal(@NotNull ClassDef owner, @NotNull String signalName) {
+        return findOwnSignalDef(owner, signalName, true);
+    }
+
+    private static @Nullable SignalDef findOwnSignalDef(ClassDef classDef, String signalName, boolean requireUnique) {
+        SignalDef found = null;
         for (var signal : classDef.getSignals()) {
-            if (signal.getName().equals(signalName)) {
+            var matches = requireUnique ? signal != null && signalName.equals(signal.getName())
+                    : signal.getName().equals(signalName);
+            if (!matches) {
+                continue;
+            }
+            if (!requireUnique) {
                 return signal;
             }
+            if (found != null) {
+                throw new IllegalArgumentException("Duplicate signal '" + classDef.getName() + "." + signalName + "'");
+            }
+            found = signal;
         }
-        return null;
+        return found;
     }
 
     private static @Nullable ScopeOwnerKind resolveOwnerKind(@NotNull ClassRegistry registry,

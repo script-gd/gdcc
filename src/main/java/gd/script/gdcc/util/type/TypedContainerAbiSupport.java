@@ -14,6 +14,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 /// Pure type-shape classifier for typed Array/Dictionary construction leaves.
 ///
@@ -79,14 +81,30 @@ public final class TypedContainerAbiSupport {
             @NotNull GdType leafType,
             @Nullable ClassRegistry classRegistry
     ) {
-        return classifyLeaf(leafType, classRegistry, false);
+        return classifyLeaf(leafType, classRegistry, TypedContainerAbiSupport::isKnownObject, false);
     }
 
     public static @NotNull LeafSupport classifyDictionarySideLeaf(
             @NotNull GdType leafType,
             @Nullable ClassRegistry classRegistry
     ) {
-        return classifyLeaf(leafType, classRegistry, true);
+        return classifyLeaf(leafType, classRegistry, TypedContainerAbiSupport::isKnownObject, true);
+    }
+
+    /// Checks an Array element using only the caller's read-only Object identity query.
+    public static @NotNull LeafSupport classifyArrayElementLeafWithObjectFacts(
+            @NotNull GdType leafType,
+            @NotNull Predicate<GdObjectType> knownObject
+    ) {
+        return classifyLeaf(leafType, knownObject, Predicate::test, false);
+    }
+
+    /// Checks a Dictionary key or value using only the caller's read-only Object identity query.
+    public static @NotNull LeafSupport classifyDictionarySideLeafWithObjectFacts(
+            @NotNull GdType leafType,
+            @NotNull Predicate<GdObjectType> knownObject
+    ) {
+        return classifyLeaf(leafType, knownObject, Predicate::test, true);
     }
 
     private static @Nullable String failureReasonFor(@NotNull LeafSupport support, @NotNull GdType leafType) {
@@ -98,17 +116,16 @@ public final class TypedContainerAbiSupport {
                     "Variant element must stay generic Array; typed Array[Variant] is not an ABI leaf";
             case VOID_OR_COMPILER_ONLY ->
                     "Void/compiler-only type '" + leafType.getTypeName() + "' is not a valid typed-container leaf";
-            case UNSUPPORTED_SCRIPT_LEAF ->
-                    "Script-typed leaf '" + leafType.getTypeName()
-                            + "' is not supported by the current typed-container ABI";
-            case MISSING_METADATA ->
-                    "Type '" + leafType.getTypeName() + "' lacks typed-container ABI metadata";
+            case UNSUPPORTED_SCRIPT_LEAF -> "Script-typed leaf '" + leafType.getTypeName()
+                    + "' is not supported by the current typed-container ABI";
+            case MISSING_METADATA -> "Type '" + leafType.getTypeName() + "' lacks typed-container ABI metadata";
         };
     }
 
-    private static @NotNull LeafSupport classifyLeaf(
+    private static <C> @NotNull LeafSupport classifyLeaf(
             @NotNull GdType leafType,
-            @Nullable ClassRegistry classRegistry,
+            C context,
+            BiPredicate<C, GdObjectType> knownObject,
             boolean allowVariantLeaf
     ) {
         Objects.requireNonNull(leafType, "leafType must not be null");
@@ -124,19 +141,17 @@ public final class TypedContainerAbiSupport {
             case GdDictionaryType dictionaryType -> dictionaryType.isGenericDictionary()
                     ? LeafSupport.ALLOWED
                     : LeafSupport.NESTED_TYPED_CONTAINER;
-            case GdObjectType objectType -> {
-                // Null registry is preview-only; without registry identity we cannot prove engine/GDCC leaf.
-                if (classRegistry == null) {
-                    yield LeafSupport.UNSUPPORTED_SCRIPT_LEAF;
-                }
-                if (objectType.checkEngineType(classRegistry) || objectType.checkGdccType(classRegistry)) {
-                    yield LeafSupport.ALLOWED;
-                }
-                yield LeafSupport.UNSUPPORTED_SCRIPT_LEAF;
-            }
+            case GdObjectType objectType -> knownObject.test(context, objectType)
+                    ? LeafSupport.ALLOWED : LeafSupport.UNSUPPORTED_SCRIPT_LEAF;
             default -> leafType.getGdExtensionType() == null
                     ? LeafSupport.MISSING_METADATA
                     : LeafSupport.ALLOWED;
         };
+    }
+
+    private static boolean isKnownObject(@Nullable ClassRegistry classRegistry, GdObjectType objectType) {
+        // Without a registry, a preview cannot prove an Object leaf's engine or GDCC identity.
+        return classRegistry != null
+                && (objectType.checkEngineType(classRegistry) || objectType.checkGdccType(classRegistry));
     }
 }

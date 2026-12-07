@@ -1,5 +1,6 @@
 package gd.script.gdcc.hir;
 
+import gd.script.gdcc.hir.verify.HirVerificationView;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
@@ -45,7 +46,13 @@ public final class HirFunctionBuilder {
 
     /// Freezes and hands off the function. A validation failure does not retire the builder.
     public @NotNull HirFunction finish() {
-        var frozen = requireFunction().freeze();
+        return finish(HirInstructionFacts.empty());
+    }
+
+    /// Freezes with the supplied read-only facts, then hands off the function. The caller must
+    /// keep those facts unchanged through consumption, as for [HirFunction#freeze(HirInstructionFacts)].
+    public @NotNull HirFunction finish(@NotNull HirInstructionFacts facts) {
+        var frozen = requireFunction().freeze(facts);
         function = null;
         return frozen;
     }

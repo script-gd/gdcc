@@ -12,15 +12,14 @@ import java.util.Objects;
 ///
 /// @param targetTypeName is opaque compile-time type text from `GdType.getTypeName()`
 /// (e.g. `"int"`, `"Array[int]"`, `"Dictionary[String, int]"`); the parser does not re-resolve it.
-/// @param result       is required. Exact/identity and Variant-target casts use other insns, not this one.
-///
-/// @param <P> the instruction phase
-/// @param value the input value
+/// @param result         is required. Exact/identity and Variant-target casts use other insns, not this one.
+/// @param <P>            the instruction phase
+/// @param value          the input value
 public record BuiltinCastInsn<P extends Phase>(
         @NotNull Def<P> result,
         @NotNull String targetTypeName,
         @NotNull Use<P> value
-) implements TypeInstruction<P> {
+) implements TypeInstruction<P>, HirInstruction<P> {
 
     public BuiltinCastInsn {
         Objects.requireNonNull(result, "resultId must not be null");

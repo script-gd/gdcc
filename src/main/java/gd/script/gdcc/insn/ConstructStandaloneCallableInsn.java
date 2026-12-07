@@ -14,17 +14,17 @@ import static java.util.Objects.requireNonNull;
 /// Utility names use an empty owner. GDCC/engine static names require a class owner.
 /// The result is a destroyable builtin value created through `godot_callable_custom_create2`.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
-/// @param kind the callable dispatch kind
-/// @param ownerName the callable owner, empty for a utility
+/// @param <P>          the instruction phase
+/// @param result       the destination for the result, if present
+/// @param kind         the callable dispatch kind
+/// @param ownerName    the callable owner, empty for a utility
 /// @param callableName the callable name
 public record ConstructStandaloneCallableInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull StandaloneCallableKind kind,
         @NotNull String ownerName,
         @NotNull String callableName
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     public ConstructStandaloneCallableInsn {
         requireNonNull(kind, "kind must not be null");

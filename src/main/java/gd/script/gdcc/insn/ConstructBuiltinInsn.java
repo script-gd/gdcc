@@ -9,13 +9,13 @@ import java.util.List;
 
 /// Constructs a builtin value from a list retained by reference.
 ///
-/// @param <P> the instruction phase
+/// @param <P>    the instruction phase
 /// @param result the destination for the result, if present
-/// @param args the constructor argument list, retained by reference
+/// @param args   the constructor argument list, retained by reference
 public record ConstructBuiltinInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull List<Operand<P>> args
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

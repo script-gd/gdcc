@@ -1,6 +1,13 @@
 package gd.script.gdcc.hir;
 
-import gd.script.gdcc.hir.HirVerificationView.BlockView;
+import gd.script.gdcc.hir.verify.HirFunctionVerifier;
+import gd.script.gdcc.hir.verify.HirVerificationView;
+import gd.script.gdcc.hir.verify.HirVerificationView.BlockView;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
 import gd.script.gdcc.insn.Def;
 import gd.script.gdcc.insn.Edge;
 import gd.script.gdcc.insn.GoIfInsn;
@@ -13,7 +20,7 @@ import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
 import gd.script.gdcc.insn.HirInstruction;
 import gd.script.gdcc.insn.HirTerminator;
 import gd.script.gdcc.insn.HirUse;
-import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.Operand;
 import gd.script.gdcc.insn.Phase.Hir;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.Use;
@@ -28,8 +35,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /// A function whose control-flow structure is edited and frozen in place.
-/// Only a frozen function has passed validation. Referenced type objects must stay unchanged
-/// from validation through consumption. The function is not thread-safe.
+/// Only a frozen function has passed validation. Referenced types and external instruction facts
+/// must stay unchanged from validation through the end of consumption. The function is not thread-safe.
 public final class HirFunction {
     private final HirFunctionDomain domain = HirFunctionDomain.create();
     private final String name;
@@ -61,13 +68,21 @@ public final class HirFunction {
     /// Validates and freezes this function in place. A failed validation leaves its edits intact.
     /// If already frozen, returns this function without revalidating it.
     public @NotNull HirFunction freeze() {
+        return freeze(HirInstructionFacts.empty());
+    }
+
+    /// Validates and freezes with the supplied facts without retaining them. If already frozen,
+    /// returns this function without consulting the facts or revalidating. To use changed facts,
+    /// stop consumers, thaw, and successfully freeze with the new facts before resuming consumption.
+    public @NotNull HirFunction freeze(@NotNull HirInstructionFacts facts) {
         if (state == State.FROZEN) {
             return this;
         }
         checkEditable();
+        Objects.requireNonNull(facts, "facts");
         state = State.VALIDATING;
         try {
-            HirFunctionVerifier.validateHirFunction(verificationView);
+            HirFunctionVerifier.validateHirFunction(verificationView(), facts);
             state = State.FROZEN;
             return this;
         } finally {
@@ -78,6 +93,7 @@ public final class HirFunction {
     }
 
     /// Enables editing of this same function. Existing references observe subsequent edits.
+    /// Stop consumers of the old validation before thawing.
     public void thaw() {
         if (state == State.FROZEN) {
             state = State.EDITABLE;
@@ -213,9 +229,9 @@ public final class HirFunction {
     public void replaceInstruction(@NotNull BlockId id, int index, @NotNull HirInstruction<Hir> instruction) {
         checkEditable();
         var block = requirePlacedBlock(id);
-        checkInstruction(block, instruction);
-        var previous = block.instructions.set(index, instruction).result();
-        var replacement = instruction.result();
+        var installed = prepareInstruction(block, index, instruction);
+        var previous = block.instructions.set(index, installed).result();
+        var replacement = installed.result();
         if (previous instanceof HirDef(var previousId, _) && replacement instanceof HirDef(var replacementId, _)
                 && previousId == replacementId) {
             return;
@@ -255,20 +271,45 @@ public final class HirFunction {
     }
 
     private void insertInstruction(Block block, int index, HirInstruction<Hir> instruction) {
-        checkInstruction(block, instruction);
-        block.instructions.add(index, instruction);
-        addDefinition(instruction.result());
+        var installed = prepareInstruction(block, index, instruction);
+        block.instructions.add(index, installed);
+        addDefinition(installed.result());
     }
 
-    private void checkInstruction(Block block, HirInstruction<Hir> instruction) {
-        switch (Objects.requireNonNull(instruction, "instruction")) {
-            case LiteralIntInsn(var result, _) -> {
-                if (result instanceof HirDef(var id, _) && isUnregisteredValue(id)) {
-                    throw invalidValueRegistration(blockLocation(block.id) + " instruction result");
-                }
-            }
-            case HirTerminator<Hir> _ -> throw new IllegalArgumentException(
-                    blockLocation(block.id) + " requires a separate terminator slot");
+    private HirInstruction<Hir> prepareInstruction(Block block, int index, HirInstruction<Hir> instruction) {
+        if (Objects.requireNonNull(instruction, "instruction") instanceof HirTerminator<?>) {
+            throw new IllegalArgumentException(blockLocation(block.id) + " requires a separate terminator slot");
+        }
+        if (instruction.result() instanceof HirDef(var id, _) && isUnregisteredValue(id)) {
+            throw invalidValueRegistration(blockLocation(block.id) + " instruction result");
+        }
+        var installed = switch (instruction) {
+            case ConstructBuiltinInsn(var result, var args) ->
+                    new ConstructBuiltinInsn<>(result, snapshotArguments(args));
+            case CallGlobalInsn(var result, var functionName, var args) ->
+                    new CallGlobalInsn<>(result, functionName, snapshotArguments(args));
+            case CallMethodInsn(var result, var methodName, var receiver, var args) ->
+                    new CallMethodInsn<>(result, methodName, receiver, snapshotArguments(args));
+            case CallStaticMethodInsn(var result, var owner, var methodName, var args) ->
+                    new CallStaticMethodInsn<>(result, owner, methodName, snapshotArguments(args));
+            case CallIntrinsicInsn(var result, var intrinsicName, var args) ->
+                    new CallIntrinsicInsn<>(result, intrinsicName, snapshotArguments(args));
+            default -> instruction;
+        };
+        HirInstructionReads.forEachRead(installed, this, block, index, HirFunction::checkInstalledRead);
+        return installed;
+    }
+
+    private List<Operand<Hir>> snapshotArguments(List<Operand<Hir>> args) {
+        // Leave bad slots intact for the verifier's operand diagnostics.
+        return Collections.unmodifiableList(copyCallerList(args));
+    }
+
+    private void checkInstalledRead(Block block, int index, int argumentIndex, String role,
+                                    @Nullable Operand<Hir> operand) {
+        if (operand instanceof HirUse(var id) && isUnregisteredValue(id)) {
+            throw invalidValueRegistration(blockLocation(block.id) + " instruction " + (index + 1) + " "
+                    + HirInstructionReads.describeRole(role, argumentIndex));
         }
     }
 
@@ -292,15 +333,19 @@ public final class HirFunction {
     }
 
     private ArrayList<HirDef> copyParameters(BlockId id, List<HirDef> parameters) {
+        var copy = copyCallerList(parameters);
+        var location = blockLocation(id);
+        for (var index = 0; index < copy.size(); index++) {
+            checkValueRegistration(copy.get(index).id(), location + " parameter " + index);
+        }
+        return copy;
+    }
+
+    private <T> ArrayList<T> copyCallerList(List<T> list) {
         // A caller-provided list can call back into this function while it is being copied.
-        state = State.COPYING_PARAMETERS;
+        state = State.COPYING_LIST;
         try {
-            var copy = new ArrayList<>(parameters);
-            var location = blockLocation(id);
-            for (var index = 0; index < copy.size(); index++) {
-                checkValueRegistration(copy.get(index).id(), location + " parameter " + index);
-            }
-            return copy;
+            return new ArrayList<>(list);
         } finally {
             state = State.EDITABLE;
         }
@@ -370,7 +415,7 @@ public final class HirFunction {
 
     private enum State {
         EDITABLE,
-        COPYING_PARAMETERS,
+        COPYING_LIST,
         VALIDATING,
         FROZEN
     }

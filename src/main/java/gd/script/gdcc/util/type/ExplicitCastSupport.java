@@ -14,6 +14,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 /// Shared pure classifier for GDScript {@code value as T} explicit casts.
 ///
@@ -39,6 +41,20 @@ public final class ExplicitCastSupport {
             @NotNull GdType targetType
     ) {
         var registry = Objects.requireNonNull(classRegistry, "classRegistry must not be null");
+        return classifyWithFacts(sourceType, targetType, ExplicitCastSupport::sameStaticType,
+                registry::checkAssignable, ExplicitCastSupport::extensionTypeForCast);
+    }
+
+    /// Classifies an already-resolved pair using the caller's exact type and runtime ABI facts.
+    /// Object classes must be resolved before calling; `objectAssignable` checks a single
+    /// direction from source to target, and `extensionType` gives the base runtime type or null.
+    public static @NotNull ExplicitCastDecision classifyWithFacts(
+            @NotNull GdType sourceType,
+            @NotNull GdType targetType,
+            @NotNull BiPredicate<GdType, GdType> sameType,
+            @NotNull BiPredicate<GdObjectType, GdObjectType> objectAssignable,
+            @NotNull Function<GdType, @Nullable GdExtensionTypeEnum> extensionType
+    ) {
         var source = Objects.requireNonNull(sourceType, "sourceType must not be null");
         var target = Objects.requireNonNull(targetType, "targetType must not be null");
         TypeCheckUtil.requireNonCompilerOnly(source, "explicit cast source type");
@@ -49,7 +65,7 @@ public final class ExplicitCastSupport {
             return ExplicitCastDecision.INVALID;
         }
 
-        if (sameStaticType(source, target)) {
+        if (sameType.test(source, target)) {
             // Packed*Array same-family `as` is NOT an identity op: the Godot interpreter produces
             // a COW copy with a fresh identity (probe-locked on Godot 4.5.2 for both static and
             // Variant sources). Route it through
@@ -68,14 +84,14 @@ public final class ExplicitCastSupport {
         }
 
         // Object targets: same inheritance chain only (Godot reduce_cast object rule).
-        if (target instanceof GdObjectType) {
-            return classifyObjectTarget(registry, source, (GdObjectType) target);
+        if (target instanceof GdObjectType objectTarget) {
+            return classifyObjectTarget(source, objectTarget, objectAssignable);
         }
 
         // Variant / DYNAMIC-open sources stay runtime-open for every non-Object hard target.
         // DYNAMIC is not a GdType; callers pass Variant for runtime-open expression status.
         if (source instanceof GdVariantType) {
-            return isRuntimeBuiltinTarget(target)
+            return isRuntimeBuiltinTarget(extensionType.apply(target))
                     ? ExplicitCastDecision.BUILTIN_RUNTIME_CAST
                     : ExplicitCastDecision.INVALID;
         }
@@ -86,8 +102,8 @@ public final class ExplicitCastSupport {
         }
 
         // Builtin / packed / bare-or-parameterized container / RID path via can_convert base enums.
-        var sourceExt = extensionTypeForCast(source);
-        var targetExt = extensionTypeForCast(target);
+        var sourceExt = extensionType.apply(source);
+        var targetExt = extensionType.apply(target);
         if (sourceExt != null && targetExt != null && canConvert(sourceExt, targetExt)) {
             return ExplicitCastDecision.BUILTIN_RUNTIME_CAST;
         }
@@ -104,9 +120,9 @@ public final class ExplicitCastSupport {
     }
 
     private static @NotNull ExplicitCastDecision classifyObjectTarget(
-            @NotNull ClassRegistry registry,
             @NotNull GdType source,
-            @NotNull GdObjectType target
+            @NotNull GdObjectType target,
+            @NotNull BiPredicate<GdObjectType, GdObjectType> objectAssignable
     ) {
         if (source instanceof GdNilType || source instanceof GdVariantType) {
             return ExplicitCastDecision.OBJECT_RUNTIME_CAST;
@@ -115,10 +131,10 @@ public final class ExplicitCastSupport {
             return ExplicitCastDecision.INVALID;
         }
         // Same type already returned IDENTITY above; remaining object pairs use chain relation.
-        if (registry.checkAssignable(sourceObject, target)) {
+        if (objectAssignable.test(sourceObject, target)) {
             return ExplicitCastDecision.OBJECT_UPCAST;
         }
-        if (registry.checkAssignable(target, sourceObject)) {
+        if (objectAssignable.test(target, sourceObject)) {
             return ExplicitCastDecision.OBJECT_RUNTIME_CAST;
         }
         return ExplicitCastDecision.INVALID;
@@ -133,8 +149,7 @@ public final class ExplicitCastSupport {
                 && targetDictionary.isGenericDictionary();
     }
 
-    private static boolean isRuntimeBuiltinTarget(@NotNull GdType target) {
-        var extension = extensionTypeForCast(target);
+    private static boolean isRuntimeBuiltinTarget(@Nullable GdExtensionTypeEnum extension) {
         return extension != null && extension != GdExtensionTypeEnum.OBJECT && extension != GdExtensionTypeEnum.NIL;
     }
 
@@ -187,14 +202,13 @@ public final class ExplicitCastSupport {
             case VECTOR3I -> from == GdExtensionTypeEnum.VECTOR3;
             case VECTOR4 -> from == GdExtensionTypeEnum.VECTOR4I;
             case VECTOR4I -> from == GdExtensionTypeEnum.VECTOR4;
-            case TRANSFORM2D -> from == GdExtensionTypeEnum.TRANSFORM3D;
+            case TRANSFORM2D, PROJECTION -> from == GdExtensionTypeEnum.TRANSFORM3D;
             case QUATERNION -> from == GdExtensionTypeEnum.BASIS;
             case BASIS -> from == GdExtensionTypeEnum.QUATERNION;
             case TRANSFORM3D -> from == GdExtensionTypeEnum.TRANSFORM2D
                     || from == GdExtensionTypeEnum.QUATERNION
                     || from == GdExtensionTypeEnum.BASIS
                     || from == GdExtensionTypeEnum.PROJECTION;
-            case PROJECTION -> from == GdExtensionTypeEnum.TRANSFORM3D;
             case COLOR -> from == GdExtensionTypeEnum.STRING || from == GdExtensionTypeEnum.INT;
             case RID -> from == GdExtensionTypeEnum.OBJECT;
             case STRING_NAME, NODE_PATH -> from == GdExtensionTypeEnum.STRING;

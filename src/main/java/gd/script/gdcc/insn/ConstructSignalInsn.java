@@ -11,15 +11,15 @@ import org.jetbrains.annotations.Nullable;
 /// pass the already-materialized object slot. The result is a destroyable builtin value, not an
 /// object fat pointer, and does not keep the receiver alive.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
-/// @param receiver the object providing the named member
+/// @param <P>        the instruction phase
+/// @param result     the destination for the result, if present
+/// @param receiver   the object providing the named member
 /// @param signalName the compile-time signal name
 public record ConstructSignalInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull Use<P> receiver,
         @NotNull String signalName
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

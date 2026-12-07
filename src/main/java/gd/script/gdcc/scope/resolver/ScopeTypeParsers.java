@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 /// Shared type-text helpers used by metadata-driven scope resolvers.
 ///
@@ -87,18 +89,53 @@ public final class ScopeTypeParsers {
     public static @NotNull GdType parseExtensionTypeMetadata(@Nullable String rawTypeName,
                                                              @NotNull String typeUseSite,
                                                              @Nullable ClassRegistry registry) {
+        return parseExtensionTypeMetadata(rawTypeName, typeUseSite,
+                registry == null ? ClassRegistry::tryParseTextType : registry::tryResolveDeclaredType, null);
+    }
+
+    /// Decodes an exact signature type using the caller's leaf facts, without property union hints,
+    /// guessing classes, or accepting a normalized spelling in place of the metadata. The enum
+    /// predicate verifies the exact declaration name and whether the encoding names a bitfield.
+    public static @NotNull GdType parseExactExtensionTypeMetadata(
+            @NotNull String rawTypeName, @NotNull String typeUseSite,
+            @NotNull Function<String, @Nullable GdType> resolveLeaf,
+            @NotNull BiPredicate<String, Boolean> matchesEnumDeclaration) {
+        return parseExtensionTypeMetadata(rawTypeName, typeUseSite, resolveLeaf,
+                Objects.requireNonNull(matchesEnumDeclaration, "matchesEnumDeclaration"));
+    }
+
+    private static @NotNull GdType parseExtensionTypeMetadata(
+            @Nullable String rawTypeName, @NotNull String typeUseSite,
+            @NotNull Function<String, @Nullable GdType> resolveLeaf,
+            @Nullable BiPredicate<String, Boolean> matchesEnumDeclaration) {
+        var exact = matchesEnumDeclaration != null;
+        if (exact && (rawTypeName == null || rawTypeName.isBlank() || !rawTypeName.equals(rawTypeName.strip())
+                || rawTypeName.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.isIdentifierIgnorable(c)))) {
+            throw unsupportedTypeMetadata(rawTypeName, typeUseSite);
+        }
         if (rawTypeName == null || rawTypeName.isBlank()) {
             return GdVoidType.VOID;
         }
-        var normalized = rawTypeName.trim();
+        var normalized = exact ? rawTypeName : rawTypeName.trim();
         // Comma-joined union property metadata (e.g. `CanvasItemMaterial,ShaderMaterial`)
         // resolves through the load-time NCA mapping before any generic rule applies.
-        normalized = unionTypeMetadataMappings.getOrDefault(normalized, normalized);
+        if (!exact) {
+            normalized = unionTypeMetadataMappings.getOrDefault(normalized, normalized);
+        }
         if (normalized.startsWith("enum::") || normalized.startsWith("bitfield::")) {
+            if (matchesEnumDeclaration != null) {
+                var name = normalized.substring(normalized.indexOf("::") + 2);
+                if (!isQualifiedMetadataName(name) || !matchesEnumDeclaration.test(name, normalized.startsWith("bitfield::"))) {
+                    throw unsupportedTypeMetadata(rawTypeName, typeUseSite);
+                }
+            }
             return GdIntType.INT;
         }
         if (normalized.startsWith("typedarray::")) {
-            var elementTypeName = normalized.substring("typedarray::".length()).trim();
+            var elementTypeName = normalized.substring("typedarray::".length());
+            if (!exact) {
+                elementTypeName = elementTypeName.trim();
+            }
             if (elementTypeName.isBlank()) {
                 throw new IllegalArgumentException(
                         typeUseSite + " has malformed typedarray metadata: '" + rawTypeName + "'"
@@ -107,71 +144,83 @@ public final class ScopeTypeParsers {
             // Godot's `typedarray::T` metadata models a single element type, not an arbitrary
             // nested container expression. Reject bracketed forms up front so malformed metadata
             // like `typedarray::Array[]` does not silently degrade into `Array[Object]`.
-            if (elementTypeName.contains("[") || elementTypeName.contains("]")) {
-                throw new IllegalArgumentException(
-                        typeUseSite + " has unsupported type metadata: '" + rawTypeName + "'"
-                );
+            if (elementTypeName.contains("[") || elementTypeName.contains("]")
+                    || exact && (elementTypeName.startsWith("typedarray::") || elementTypeName.startsWith("typeddictionary::"))) {
+                throw unsupportedTypeMetadata(rawTypeName, typeUseSite);
             }
-            var elementType = parseExtensionTypeMetadata(elementTypeName, typeUseSite, registry);
+            var elementType = parseExtensionTypeMetadata(elementTypeName, typeUseSite, resolveLeaf, matchesEnumDeclaration);
+            if (exact && elementType instanceof GdVoidType) {
+                throw unsupportedTypeMetadata(rawTypeName, typeUseSite);
+            }
             if (elementType instanceof GdPackedArrayType) {
                 return elementType;
             }
             return new GdArrayType(elementType);
         }
         if (normalized.startsWith("typeddictionary::")) {
-            return parseTypedDictionaryMetadata(normalized, rawTypeName, typeUseSite, registry);
+            return parseTypedDictionaryMetadata(normalized, rawTypeName, typeUseSite, resolveLeaf, matchesEnumDeclaration);
         }
-        var parsed = registry != null
-                ? registry.tryResolveDeclaredType(normalized)
-                : ClassRegistry.tryParseTextType(normalized);
+        var parsed = resolveLeaf.apply(normalized);
         if (parsed == null) {
-            throw new IllegalArgumentException(
-                    typeUseSite + " has unsupported type metadata: '" + rawTypeName + "'"
-            );
+            throw unsupportedTypeMetadata(rawTypeName, typeUseSite);
         }
         return parsed;
+    }
+
+    private static boolean isQualifiedMetadataName(String name) {
+        for (var part : name.split("\\.", -1)) {
+            if (!part.equals(part.strip()) || !ClassRegistry.isLegalGodotIdentifier(part)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static IllegalArgumentException unsupportedTypeMetadata(@Nullable String rawTypeName, String typeUseSite) {
+        return new IllegalArgumentException(typeUseSite + " has unsupported type metadata: '" + rawTypeName + "'");
     }
 
     private static @NotNull GdType parseTypedDictionaryMetadata(@NotNull String normalized,
                                                                 @NotNull String rawTypeName,
                                                                 @NotNull String typeUseSite,
-                                                                @Nullable ClassRegistry registry) {
-        var leafText = normalized.substring("typeddictionary::".length()).trim();
+                                                                Function<String, @Nullable GdType> resolveLeaf,
+                                                                @Nullable BiPredicate<String, Boolean> matchesEnumDeclaration) {
+        var leafText = normalized.substring("typeddictionary::".length());
         var separatorIndex = leafText.indexOf(';');
         if (separatorIndex < 0 || separatorIndex != leafText.lastIndexOf(';')) {
             throw new IllegalArgumentException(
                     typeUseSite + " has malformed typeddictionary metadata: '" + rawTypeName + "'"
             );
         }
-        var keyTypeText = leafText.substring(0, separatorIndex).trim();
-        var valueTypeText = leafText.substring(separatorIndex + 1).trim();
+        var keyTypeText = leafText.substring(0, separatorIndex);
+        var valueTypeText = leafText.substring(separatorIndex + 1);
+        if (matchesEnumDeclaration == null) {
+            keyTypeText = keyTypeText.trim();
+            valueTypeText = valueTypeText.trim();
+        }
         if (keyTypeText.isEmpty() || valueTypeText.isEmpty()) {
             throw new IllegalArgumentException(
                     typeUseSite + " has malformed typeddictionary metadata: '" + rawTypeName + "'"
             );
         }
         return new GdDictionaryType(
-                parseTypedDictionaryLeafMetadata(keyTypeText, typeUseSite + " key leaf", registry),
-                parseTypedDictionaryLeafMetadata(valueTypeText, typeUseSite + " value leaf", registry)
+                parseTypedDictionaryLeafMetadata(keyTypeText, typeUseSite + " key leaf", resolveLeaf, matchesEnumDeclaration),
+                parseTypedDictionaryLeafMetadata(valueTypeText, typeUseSite + " value leaf", resolveLeaf, matchesEnumDeclaration)
         );
     }
 
     private static @NotNull GdType parseTypedDictionaryLeafMetadata(@NotNull String rawLeafTypeName,
                                                                     @NotNull String typeUseSite,
-                                                                    @Nullable ClassRegistry registry) {
-        var normalizedLeaf = rawLeafTypeName.trim();
-        if (normalizedLeaf.startsWith("typedarray::")
-                || normalizedLeaf.startsWith("typeddictionary::")
-                || ScopeTypeTextSupport.looksStructuredTypeText(normalizedLeaf)) {
-            throw new IllegalArgumentException(
-                    typeUseSite + " has unsupported type metadata: '" + rawLeafTypeName + "'"
-            );
+                                                                    Function<String, @Nullable GdType> resolveLeaf,
+                                                                    @Nullable BiPredicate<String, Boolean> matchesEnumDeclaration) {
+        if (rawLeafTypeName.startsWith("typedarray::")
+                || rawLeafTypeName.startsWith("typeddictionary::")
+                || ScopeTypeTextSupport.looksStructuredTypeText(rawLeafTypeName)) {
+            throw unsupportedTypeMetadata(rawLeafTypeName, typeUseSite);
         }
-        var parsedLeaf = parseExtensionTypeMetadata(normalizedLeaf, typeUseSite, registry);
+        var parsedLeaf = parseExtensionTypeMetadata(rawLeafTypeName, typeUseSite, resolveLeaf, matchesEnumDeclaration);
         if (parsedLeaf == GdVoidType.VOID) {
-            throw new IllegalArgumentException(
-                    typeUseSite + " has unsupported type metadata: '" + rawLeafTypeName + "'"
-            );
+            throw unsupportedTypeMetadata(rawLeafTypeName, typeUseSite);
         }
         return parsedLeaf;
     }

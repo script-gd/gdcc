@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 public record LiteralBoolInsn<P extends Phase>(
         @Nullable Def<P> result,
         boolean value
-) implements NewDataInstruction<P> {
+) implements NewDataInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

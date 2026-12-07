@@ -1,5 +1,6 @@
-package gd.script.gdcc.hir;
+package gd.script.gdcc.hir.verify;
 
+import gd.script.gdcc.hir.HirFunctionSignature;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
@@ -13,7 +14,7 @@ import java.util.Map;
 
 /// Read-only graph input for synchronous HIR validation.
 /// The graph and referenced type facts must remain stable for the duration of validation.
-interface HirVerificationView {
+public interface HirVerificationView {
     String name();
 
     HirFunctionSignature signature();

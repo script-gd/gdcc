@@ -17,13 +17,13 @@ import java.util.Objects;
 ///
 /// An empty element list is legal. This differs from `construct_array` and `construct_dictionary`.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
+/// @param <P>      the instruction phase
+/// @param result   the destination for the result, if present
 /// @param elements the ordered elements or alternating dictionary keys and values
 public record ConstructContainerLiteralInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull List<Operand<P>> elements
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     public ConstructContainerLiteralInsn {
         elements = List.copyOf(Objects.requireNonNull(elements, "operands must not be null"));

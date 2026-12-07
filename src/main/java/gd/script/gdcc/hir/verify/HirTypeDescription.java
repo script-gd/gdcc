@@ -1,4 +1,4 @@
-package gd.script.gdcc.hir;
+package gd.script.gdcc.hir.verify;
 
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdCallableType;

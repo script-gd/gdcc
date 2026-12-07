@@ -4,7 +4,7 @@ import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.insn.Phase.Lir;
 import org.jetbrains.annotations.Nullable;
 
-public final class NopInsn<P extends Phase> implements MiscInstruction<P> {
+public final class NopInsn<P extends Phase> implements MiscInstruction<P>, HirInstruction<P> {
     public NopInsn() {
     }
 

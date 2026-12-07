@@ -15,15 +15,15 @@ import java.util.Objects;
 /// Backend dispatches by value static type + type name; see the frontend type-test implementation
 /// contract.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
+/// @param <P>      the instruction phase
+/// @param result   the destination for the result, if present
 /// @param typeName the compile-time type text
-/// @param value the input value
+/// @param value    the input value
 public record IsInstanceOfInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String typeName,
         @NotNull Use<P> value
-) implements TypeInstruction<P> {
+) implements TypeInstruction<P>, HirInstruction<P> {
 
     public IsInstanceOfInsn {
         Objects.requireNonNull(typeName, "typeName must not be null");

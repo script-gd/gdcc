@@ -3,7 +3,6 @@ package gd.script.gdcc.backend.c.gen;
 import gd.script.gdcc.backend.c.gen.insn.PackedNativeAbiCallSupport;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.type.GdArrayType;
-import gd.script.gdcc.type.GdBasisType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdFloatType;
@@ -11,13 +10,11 @@ import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNodePathType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdPackedArrayType;
-import gd.script.gdcc.type.GdProjectionType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdStringType;
-import gd.script.gdcc.type.GdTransform2DType;
-import gd.script.gdcc.type.GdTransform3DType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
+import gd.script.gdcc.util.type.BuiltinConstructorShimSignatures;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -149,15 +146,7 @@ public final class CBuiltinBuilder {
         for (var arg : args) {
             ctorArgTypes.add(arg.type());
         }
-        if (!hasConstructor(packedArrayType, ctorArgTypes)) {
-            var argTypeNames = new ArrayList<String>(ctorArgTypes.size());
-            for (var argType : ctorArgTypes) {
-                argTypeNames.add(helper.renderGdTypeName(argType));
-            }
-            throw new IllegalArgumentException("Builtin constructor validation failed: '" +
-                    helper.renderGdTypeName(packedArrayType) + "' with args [" +
-                    String.join(", ", argTypeNames) + "] is not defined in ExtensionBuiltinClass");
-        }
+        validateConstructor(packedArrayType, ctorArgTypes, false);
         if (args.isEmpty()) {
             bodyBuilder.callAssign(
                     target,
@@ -354,24 +343,6 @@ public final class CBuiltinBuilder {
         }
     }
 
-    private @Nullable List<GdType> resolveHelperShimCtorArgTypes(@NotNull GdType type, int argCount) {
-        return switch (type) {
-            case GdTransform2DType _ when argCount == 6 -> repeatedFloatCtorArgTypes(6);
-            case GdTransform3DType _ when argCount == 12 -> repeatedFloatCtorArgTypes(12);
-            case GdBasisType _ when argCount == 9 -> repeatedFloatCtorArgTypes(9);
-            case GdProjectionType _ when argCount == 16 -> repeatedFloatCtorArgTypes(16);
-            default -> null;
-        };
-    }
-
-    private @NotNull List<GdType> repeatedFloatCtorArgTypes(int count) {
-        var suffixes = new ArrayList<GdType>(count);
-        for (var i = 0; i < count; i++) {
-            suffixes.add(GdFloatType.FLOAT);
-        }
-        return suffixes;
-    }
-
     private void constructRegularBuiltin(@NotNull CBodyBuilder bodyBuilder,
                                          @NotNull CBodyBuilder.TargetRef target,
                                          @NotNull GdType targetType,
@@ -391,7 +362,7 @@ public final class CBuiltinBuilder {
             bodyBuilder.callAssign(target, ctorFunc, targetType, args);
             return;
         }
-        var helperCtorArgTypes = resolveHelperShimCtorArgTypes(targetType, ctorArgTypes.size());
+        var helperCtorArgTypes = BuiltinConstructorShimSignatures.flatFloatParameterTypes(targetType, ctorArgTypes.size());
         if (helperCtorArgTypes != null && checkExactTypeNames(helperCtorArgTypes, ctorArgTypes)) {
             var ctorFunc = renderConstructorFunctionNameByTypes(targetType, helperCtorArgTypes);
             bodyBuilder.callAssign(target, ctorFunc, targetType, args);
@@ -625,7 +596,7 @@ public final class CBuiltinBuilder {
             }
         }
 
-        var helperShimArgTypes = resolveHelperShimCtorArgTypes(ctorType, ctorArgCount);
+        var helperShimArgTypes = BuiltinConstructorShimSignatures.flatFloatParameterTypes(ctorType, ctorArgCount);
         if (helperShimArgTypes != null) {
             candidates.add(helperShimArgTypes);
         }

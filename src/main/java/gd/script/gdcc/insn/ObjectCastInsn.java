@@ -12,15 +12,14 @@ import java.util.Objects;
 /// Text form: `$result = object_cast "<class_name>" $value` (opcode text unchanged).
 ///
 /// @param className must be the canonical / Godot-facing runtime name; parser stores it as opaque text.
-/// @param value   is the source operand (source may be Object, Variant, or Nil).
-/// @param result  is optional: null means validated no-op at the backend (no runtime cast).
-///
-/// @param <P> the instruction phase
+/// @param value     is the source operand (source may be Object, Variant, or Nil).
+/// @param result    is optional: null means validated no-op at the backend (no runtime cast).
+/// @param <P>       the instruction phase
 public record ObjectCastInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull String className,
         @NotNull Use<P> value
-) implements TypeInstruction<P> {
+) implements TypeInstruction<P>, HirInstruction<P> {
 
     public ObjectCastInsn {
         Objects.requireNonNull(className, "className must not be null");

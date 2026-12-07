@@ -1,6 +1,7 @@
-package gd.script.gdcc.hir;
+package gd.script.gdcc.hir.verify;
 
 import gd.script.gdcc.exception.InvalidHirFunctionException;
+import gd.script.gdcc.hir.HirInstructionFacts;
 import gd.script.gdcc.type.GdAABBType;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBasisType;
@@ -51,16 +52,24 @@ final class HirTypeVerifier {
     }
 
     private final IdentityHashMap<GdType, Visit> visits = new IdentityHashMap<>();
+    private final @Nullable HirInstructionFacts objectFacts;
 
-    private HirTypeVerifier() {
+    private HirTypeVerifier(@Nullable HirInstructionFacts objectFacts) {
+        this.objectFacts = objectFacts;
     }
 
     static void checkValueType(@Nullable GdType type, @NotNull String position) {
-        new HirTypeVerifier().checkType(type, position, false);
+        new HirTypeVerifier(null).checkType(type, position, false);
+    }
+
+    /// Checks the value type and requires a complete canonical class chain at each Object node.
+    static void checkValueTypeWithKnownObjectChains(
+            @Nullable GdType type, @NotNull HirInstructionFacts facts, @NotNull String position) {
+        new HirTypeVerifier(facts).checkType(type, position, false);
     }
 
     static void checkReturnType(@Nullable GdType type, @NotNull String position) {
-        new HirTypeVerifier().checkType(type, position, true);
+        new HirTypeVerifier(null).checkType(type, position, true);
     }
 
     /// Compares exact semantic types after both graphs have been checked and while they remain unchanged.
@@ -104,9 +113,13 @@ final class HirTypeVerifier {
         pending.push(new FinishType(type, position));
         switch (type) {
             case GdCompilerType _ -> throw invalidType(position, type, "compiler-only type is not allowed in HIR");
-            case GdObjectType(var className) -> {
+            case GdObjectType object -> {
+                var className = object.className();
                 if (className == null || className.isBlank()) {
                     throw invalidType(position, type, "missing canonical class name");
+                }
+                if (objectFacts != null && !HirTypeInstructionVerifier.hasKnownObjectChain(object, objectFacts)) {
+                    throw invalidType(position, type, "Object '" + className + "' has no known canonical class chain");
                 }
             }
             case GdPureVectorType vector -> {

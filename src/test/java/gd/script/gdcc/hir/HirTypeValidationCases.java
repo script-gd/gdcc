@@ -1,6 +1,8 @@
 package gd.script.gdcc.hir;
 
 import gd.script.gdcc.exception.InvalidHirFunctionException;
+import gd.script.gdcc.hir.verify.HirVerificationView;
+import gd.script.gdcc.hir.verify.HirVerifierAssertions;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirEdge;
@@ -226,9 +228,7 @@ interface HirTypeValidationCases {
         assertIllegalValue("null Callable argument",
                 callable(new GdVoidType(), Collections.singletonList(null), false), "Callable parameter 1", "missing type");
         assertIllegalValue("blank Object identity", new GdObjectType(" \t"), "object", "canonical class name");
-        var missingRoot = assertThrows(InvalidHirFunctionException.class,
-                () -> HirTypeVerifier.checkValueType(null, "direct value type"));
-        assertTrue(missingRoot.getMessage().contains("direct value type"));
+        HirVerifierAssertions.assertRejectsMissingValueType();
     }
 
     @Test
@@ -361,8 +361,8 @@ interface HirTypeValidationCases {
 
     private static void assertMatchingTypes(String label, GdType expected, GdType actual) {
         assertDoesNotThrow(() -> {
-            HirFunctionVerifier.validateStructure(valueView(expected, actual, expected));
-            HirFunctionVerifier.validateStructure(edgeView(actual, expected));
+            HirVerifierAssertions.validateStructure(valueView(expected, actual, expected));
+            HirVerifierAssertions.validateStructure(edgeView(actual, expected));
         }, label);
     }
 
@@ -376,7 +376,8 @@ interface HirTypeValidationCases {
     }
 
     private static String assertTypeFailure(String label, HirVerificationView view, String... fragments) {
-        var failure = assertThrows(InvalidHirFunctionException.class, () -> HirFunctionVerifier.validateStructure(view), label);
+        var failure = assertThrows(InvalidHirFunctionException.class,
+                () -> HirVerifierAssertions.validateStructure(view), label);
         var message = failure.getMessage();
         assertDiagnostic(label, message, view.name());
         assertDiagnostic(label, message, fragments);

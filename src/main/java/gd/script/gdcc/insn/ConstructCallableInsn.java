@@ -11,15 +11,15 @@ import org.jetbrains.annotations.Nullable;
 /// receivers use `godot_Callable_create` after an in-generator temporary Variant pack.
 /// Static and utility references never produce this instruction.
 ///
-/// @param <P> the instruction phase
-/// @param result the destination for the result, if present
-/// @param receiver the object providing the named member
+/// @param <P>        the instruction phase
+/// @param result     the destination for the result, if present
+/// @param receiver   the object providing the named member
 /// @param methodName the method name
 public record ConstructCallableInsn<P extends Phase>(
         @Nullable Def<P> result,
         @NotNull Use<P> receiver,
         @NotNull String methodName
-) implements ConstructionInstruction<P> {
+) implements ConstructionInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {

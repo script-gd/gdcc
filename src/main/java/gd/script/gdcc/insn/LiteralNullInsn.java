@@ -4,7 +4,8 @@ import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.insn.Phase.Lir;
 import org.jetbrains.annotations.Nullable;
 
-public record LiteralNullInsn<P extends Phase>(@Nullable Def<P> result) implements NewDataInstruction<P> {
+public record LiteralNullInsn<P extends Phase>(
+        @Nullable Def<P> result) implements NewDataInstruction<P>, HirInstruction<P> {
 
     @Override
     public GdInstruction opcode() {
