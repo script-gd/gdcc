@@ -131,10 +131,15 @@ interface HirConstructionAdmissionCases {
         assertConstructed(facts, builtin(INT_ARRAY, RAW_ARRAY));
         assertConstructed(facts, builtin(STRING_INT_DICTIONARY));
         assertConstructed(facts, builtin(STRING_INT_DICTIONARY, RAW_DICTIONARY));
+        assertConstructed(facts, builtin(new GdArrayType(RAW_ARRAY)));
         assertConstructionRejected(facts, builtin(INT_ARRAY, RAW_DICTIONARY));
         assertConstructionRejected(facts, builtin(STRING_INT_DICTIONARY, VARIANT));
-        assertConstructionRejected(facts, builtin(new GdArrayType(INT_ARRAY)));
-        assertConstructionRejected(facts, builtin(new GdDictionaryType(STRING, NIL)));
+        var unknownObjects = new GdArrayType(new GdObjectType("MissingHirConstructionClass"));
+        assertConstructionRejected(facts, builtin(unknownObjects), "is not supported by the typed-container ABI");
+        assertConstructionRejected(facts, builtin(new GdDictionaryType(STRING, NIL)),
+                "typed-container constructor cannot distinguish a Nil leaf from Variant");
+        assertNestedTypeRejected(facts, builtin(new GdArrayType(INT_ARRAY)),
+                "block 'entry'", "instruction 1 result array element");
     }
 
     @Test
@@ -237,14 +242,18 @@ interface HirConstructionAdmissionCases {
         assertConstructed(facts, literal(STRING_INT_DICTIONARY, STRING, INT, STRING, INT));
         assertConstructed(facts, literal(STRING_INT_DICTIONARY));
         assertConstructed(facts, literal(RAW_ARRAY, NIL, VARIANT, CONSTRUCT_NODE));
+        assertConstructed(facts, literal(RAW_ARRAY, new GdArrayType(RAW_ARRAY)));
         assertConstructed(facts, literal(RAW_DICTIONARY, STRING_NAME, INT));
         assertConstructionRejected(facts, literal(STRING_INT_DICTIONARY, STRING, INT, STRING), "even number");
         assertConstructionRejected(facts, literal(STRING_INT_DICTIONARY, STRING, STRING, INT, INT),
                 "value 1: expected int, got String");
         assertConstructionRejected(facts, literal(INT_ARRAY, FLOAT), "element 1: expected int, got float");
         assertConstructionRejected(facts, literal(PACKED_INT32_ARRAY, INT), "expected an Array or Dictionary literal");
-        assertConstructionRejected(facts, literal(RAW_ARRAY, new GdArrayType(INT_ARRAY)),
-                "cannot pack Array[Array[int]] as Variant");
+        var unknownObjects = new GdArrayType(new GdObjectType("MissingHirConstructionClass"));
+        assertConstructionRejected(facts, literal(RAW_ARRAY, unknownObjects),
+                "element 1: cannot pack", "MissingHirConstructionClass", "as Variant");
+        assertNestedTypeRejected(facts, literal(RAW_ARRAY, new GdArrayType(INT_ARRAY)),
+                "signature parameter 1 array element");
     }
 
     @Test
@@ -530,6 +539,20 @@ interface HirConstructionAdmissionCases {
         fixture.builder().appendInstruction(fixture.entry(), test.instruction());
         var function = fixture.builder().takeEditableFunction();
         assertConstructionFailure(facts, function, test.instruction(), "entry", 1, fragments);
+    }
+
+    private static void assertNestedTypeRejected(HirInstructionFacts facts, ConstructionCase test, String... locations) {
+        var fixture = test.fixture();
+        fixture.builder().appendInstruction(fixture.entry(), test.instruction());
+        var function = fixture.builder().takeEditableFunction();
+        var failure = assertThrows(InvalidHirFunctionException.class, () -> function.freeze(facts));
+        var message = Objects.requireNonNull(failure.getMessage());
+        assertTrue(message.contains("Function 'constructValue'"), message);
+        assertTrue(message.contains("directly nested typed container is not allowed"), message);
+        for (var location : locations) {
+            assertTrue(message.contains(location), message);
+        }
+        assertFalse(function.isFrozen());
     }
 
     private static void assertConstructionFailure(HirInstructionFacts facts, HirFunction function,

@@ -385,6 +385,7 @@ public final class ExtensionApiLoader {
                     var isVararg = mo.has("is_vararg") && mo.get("is_vararg").getAsBoolean();
                     var isStatic = mo.has("is_static") && mo.get("is_static").getAsBoolean();
                     var isVirtual = mo.has("is_virtual") && mo.get("is_virtual").getAsBoolean();
+                    var isRequired = mo.has("is_required") && mo.get("is_required").getAsBoolean();
                     var hash = mo.has("hash") ? mo.get("hash").getAsLong() : 0L;
                     var hc = new ArrayList<Long>();
                     if (mo.has("hash_compatibility")) {
@@ -396,7 +397,10 @@ public final class ExtensionApiLoader {
                         rv = new ExtensionGdClass.ClassMethod.ClassMethodReturn(rvo.has("type") ? rvo.get("type").getAsString() : null);
                     }
                     var args = new ArrayList<ExtensionFunctionArgument>();
-                    var method = new ExtensionGdClass.ClassMethod(methodName, isConst, isVararg, isStatic, isVirtual, hash, Collections.unmodifiableList(hc), rv, Collections.unmodifiableList(args));
+                    var method = new ExtensionGdClass.ClassMethod(
+                            methodName, isConst, isVararg, isStatic, isVirtual, hash,
+                            Collections.unmodifiableList(hc), rv, Collections.unmodifiableList(args), isRequired
+                    );
                     if (mo.has("arguments")) {
                         for (var ae : mo.getAsJsonArray("arguments")) {
                             var a = ae.getAsJsonObject();

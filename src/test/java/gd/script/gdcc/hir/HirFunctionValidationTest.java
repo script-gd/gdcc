@@ -22,9 +22,11 @@ import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
@@ -298,6 +300,19 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         assertEquals(terminator, block.terminator());
     }
 
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "null")
+    void distinguishesDisplayNamesInDuplicateBlockPlacement(@Nullable String name) {
+        var builder = voidFunction("duplicatePlacement");
+        var entry = name == null ? builder.allocateBlock() : builder.allocateBlock(name);
+        builder.addBlock(entry, List.of());
+
+        var failure = assertThrows(IllegalStateException.class, () -> builder.addBlock(entry, List.of()));
+        var label = name == null ? "unnamed block" : "block '" + name + "'";
+        assertEquals(label + " has already been placed", failure.getMessage());
+    }
+
     @Test
     void validatesReachableNonEntryLoopWithBlockArguments() {
         var builder = voidFunction("repeat", GdBoolType.BOOL, GdIntType.INT);
@@ -442,16 +457,22 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         assertInvalidStructure(builder.verificationView(), "block 'entry'", "instruction 1", "duplicate definition", "'shared'");
     }
 
-    @Test
-    void rejectsResultRedefiningEarlierResult() {
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"shared", "null"})
+    void rejectsResultRedefiningEarlierResult(@Nullable String name) {
         var builder = voidFunction("resultRedefined");
-        var value = define(builder, "shared", GdIntType.INT);
+        var id = name == null ? builder.allocateValue() : builder.allocateValue(name);
+        var value = new HirDef(id, GdIntType.INT);
         var entry = placeEntry(builder);
         builder.appendInstruction(entry, new LiteralIntInsn<>(value, 7L));
         builder.appendInstruction(entry, new LiteralIntInsn<>(value, 19L));
         builder.setTerminator(entry, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "instruction 2", "duplicate definition", "'shared'");
+        var label = name == null ? "unnamed value" : "value '" + name + "'";
+        assertInvalidStructure(builder.verificationView(),
+                "block 'entry' (#1), instruction 2 result: duplicate definition of " + label + ";",
+                "first defined at Function 'resultRedefined', block 'entry' (#1), instruction 1 result");
     }
 
     @Test

@@ -59,17 +59,18 @@ final class HirTypeVerifier {
     }
 
     static void checkValueType(@Nullable GdType type, @NotNull String position) {
-        new HirTypeVerifier(null).checkType(type, position, false);
+        checkRootType(type, null, position, false);
     }
 
     /// Checks the value type and requires a complete canonical class chain at each Object node.
     static void checkValueTypeWithKnownObjectChains(
             @Nullable GdType type, @NotNull HirInstructionFacts facts, @NotNull String position) {
-        new HirTypeVerifier(facts).checkType(type, position, false);
+        checkRootType(type, facts, position, false);
     }
 
-    static void checkReturnType(@Nullable GdType type, @NotNull String position) {
-        new HirTypeVerifier(null).checkType(type, position, true);
+    static void checkRootType(@Nullable GdType type, @Nullable HirInstructionFacts objectFacts,
+                              @NotNull String position, boolean allowVoid) {
+        new HirTypeVerifier(objectFacts).checkType(type, position, allowVoid);
     }
 
     /// Compares exact semantic types after both graphs have been checked and while they remain unchanged.
@@ -115,6 +116,8 @@ final class HirTypeVerifier {
             case GdCompilerType _ -> throw invalidType(position, type, "compiler-only type is not allowed in HIR");
             case GdObjectType object -> {
                 var className = object.className();
+                // GdObjectType does not enforce its non-null class name at construction.
+                //noinspection ConstantValue
                 if (className == null || className.isBlank()) {
                     throw invalidType(position, type, "missing canonical class name");
                 }
@@ -152,8 +155,13 @@ final class HirTypeVerifier {
     }
 
     private void finishType(@NotNull GdType type, TypePosition position) {
-        // Diagnose an illegal Packed element before checking the Packed shape itself.
+        // Check the container shape only after each member's type graph has passed validation.
         switch (type) {
+            case GdArrayType array -> checkContainerMember(array.getValueType(), position, " array element");
+            case GdDictionaryType dictionary -> {
+                checkContainerMember(dictionary.getKeyType(), position, " dictionary key");
+                checkContainerMember(dictionary.getValueType(), position, " dictionary value");
+            }
             case GdPackedNumericArrayType(var size, var element) -> {
                 var supported = size == PrimitiveSize.SIZE_32 || size == PrimitiveSize.SIZE_64
                         || (size == PrimitiveSize.SIZE_8 && element instanceof GdIntType);
@@ -172,6 +180,17 @@ final class HirTypeVerifier {
             default -> {}
         }
         visits.put(type, Visit.CHECKED);
+    }
+
+    private static void checkContainerMember(GdType member, TypePosition position, String role) {
+        var isTypedContainer = switch (member) {
+            case GdArrayType array -> !array.isGenericArray();
+            case GdDictionaryType dictionary -> !dictionary.isGenericDictionary();
+            default -> false;
+        };
+        if (isTypedContainer) {
+            throw invalidType(position.child(role), member, "directly nested typed container is not allowed");
+        }
     }
 
     private static void pushParameters(

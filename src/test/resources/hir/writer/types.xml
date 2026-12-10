@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Type\u0020graph">
+  <class_def name="Typed" super="Object" is_abstract="true">
+    <properties>
+      <property name="payload" type="Dictionary[String, Signal[Array[Object[Typed]], Array[Object[Typed]]]]">
+        <annotation key="type" value="shared"/>
+      </property>
+    </properties>
+    <functions>
+      <function name="inspect" is_abstract="true">
+        <parameters>
+          <parameter name="receiver" type="Object[Typed]"/>
+          <parameter name="rootObject" type="Object[Object]"/>
+          <parameter name="unicode" type="Object[ObjectAlias𐐀]"/>
+          <parameter name="types" type="Signal[Callable[[String, int, Array[Object[Typed]]], Signal[float, bool], false], Callable[unknown, Variant, false], Callable[[], void, true], Signal[]]"/>
+          <parameter name="array" type="Array"/>
+          <parameter name="dictionary" type="Dictionary"/>
+          <parameter name="arrayHandles" type="Array[Array]"/>
+          <parameter name="dictionaryHandles" type="Dictionary[String, Dictionary]"/>
+          <parameter name="packedArrays" type="Array[PackedByteArray]"/>
+          <parameter name="typedKey" type="Dictionary[StringName, Variant]"/>
+          <parameter name="typedValue" type="Dictionary[Variant, StringName]"/>
+          <parameter name="vector2" type="Vector2"/>
+          <parameter name="vector3" type="Vector3"/>
+          <parameter name="vector4" type="Vector4"/>
+          <parameter name="vector2i" type="Vector2i"/>
+          <parameter name="vector3i" type="Vector3i"/>
+          <parameter name="vector4i" type="Vector4i"/>
+          <parameter name="bytes" type="PackedByteArray"/>
+          <parameter name="ints32" type="PackedInt32Array"/>
+          <parameter name="ints64" type="PackedInt64Array"/>
+          <parameter name="floats32" type="PackedFloat32Array"/>
+          <parameter name="floats64" type="PackedFloat64Array"/>
+          <parameter name="strings" type="PackedStringArray"/>
+          <parameter name="vectors2" type="PackedVector2Array"/>
+          <parameter name="vectors3" type="PackedVector3Array"/>
+          <parameter name="vectors4" type="PackedVector4Array"/>
+          <parameter name="colors" type="PackedColorArray"/>
+        </parameters>
+        <return_type type="Callable[[String, int, Array[Object[Typed]]], Signal[float, bool], false]"/>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="ObjectAlias𐐀" super="Object"/>
+</hir>

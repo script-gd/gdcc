@@ -365,25 +365,55 @@ interface HirCallAdmissionCases {
         addStaticDeclaration(owner, "produce_array", nestedArray);
         addStaticDeclaration(owner, "produce_dictionary", nestedDictionary);
         addStaticDeclaration(owner, "regular", typedArray, new GdArrayType(rawArray));
-        addStaticDeclaration(owner, "choose_container", nestedArray, node2d);
+        addStaticDeclaration(owner, "malformed_overload", nestedArray, node2d);
+        addStaticDeclaration(owner, "malformed_overload", typedArray, node);
+        var lambda = new LirFunctionDef("choose_container");
+        lambda.setStatic(true);
+        lambda.setLambda(true);
+        lambda.setHidden(true);
+        lambda.setReturnType(new GdDictionaryType(STRING, INT));
+        lambda.addParameter(new LirParameterDef("node", node2d, null, lambda));
+        owner.addFunction(lambda);
         addStaticDeclaration(owner, "choose_container", typedArray, node);
         registry.addGdccClass(owner);
         var facts = HirInstructionFacts.fromClassRegistry(registry);
 
         accept(staticCall("ContainerCalls", "regular", typedArray, new GdArrayType(rawArray)), facts);
         accept(staticCall("ContainerCalls", "regular", rawArray, new GdArrayType(rawArray)), facts);
-        assertEquals(2, facts.findStaticMethodCandidates("ContainerCalls", "choose_container").size());
+        var candidates = facts.findStaticMethodCandidates("ContainerCalls", "choose_container");
+        assertEquals(2, candidates.size());
+        assertTrue(candidates.stream().anyMatch(candidate -> !candidate.hasDirectCallAbi() && !candidate.isCoroutine()
+                && candidate.signature().fixedTypes().equals(List.of(node2d))));
         accept(staticCall("ContainerCalls", "choose_container", typedArray, node2d), facts);
         accept(staticCall("ContainerCalls", "choose_container", null, node2d), facts);
+        assertTrue(facts.findStaticMethodCandidates("ContainerCalls", "malformed_overload").isEmpty());
+        rejectMethodRoute(staticCall("ContainerCalls", "malformed_overload", typedArray, node2d),
+                facts, "call_static_method", 1, "malformed_overload");
         for (var pair : List.of(
                 new ContainerDeclaration("array", nestedArray),
                 new ContainerDeclaration("dictionary", nestedDictionary))) {
-            reject(staticCall("ContainerCalls", "consume_" + pair.suffix(), null, pair.type()),
-                    facts, "call_static_method", "block 'entry'", "instruction 1", "declaration parameter 0");
-            reject(staticCall("ContainerCalls", "produce_" + pair.suffix(), pair.type()),
-                    facts, "call_static_method", "block 'entry'", "instruction 1", "declaration return type");
-            reject(staticCall("ContainerCalls", "produce_" + pair.suffix(), null),
-                    facts, "call_static_method", "block 'entry'", "instruction 1", "declaration return type");
+            var consume = "consume_" + pair.suffix();
+            var produce = "produce_" + pair.suffix();
+            var member = pair.type() instanceof GdArrayType ? "array element" : "dictionary value";
+            var invalidParameter = staticCall("ContainerCalls", consume, null, pair.type());
+            var parameterFailure = assertThrows(InvalidHirFunctionException.class,
+                    () -> invalidParameter.function().freeze(facts));
+            assertContains(parameterFailure.getMessage(), "signature parameter 1", member, "directly nested typed container");
+            assertFalse(invalidParameter.function().isFrozen());
+            var invalidResult = staticCall("ContainerCalls", produce, pair.type());
+            var resultFailure = assertThrows(InvalidHirFunctionException.class,
+                    () -> invalidResult.function().freeze(facts));
+            assertContains(resultFailure.getMessage(), "instruction 1 result", member, "directly nested typed container");
+            assertFalse(invalidResult.function().isFrozen());
+
+            assertTrue(facts.findStaticMethodCandidates("ContainerCalls", consume).isEmpty());
+            assertTrue(facts.findStaticMethodCandidates("ContainerCalls", produce).isEmpty());
+            var validArgument = pair.type() instanceof GdArrayType
+                    ? typedArray : new GdDictionaryType(VARIANT, INT);
+            rejectMethodRoute(staticCall("ContainerCalls", consume, null, validArgument),
+                    facts, "call_static_method", 1, consume);
+            rejectMethodRoute(staticCall("ContainerCalls", produce, null),
+                    facts, "call_static_method", 1, produce);
         }
     }
 
@@ -392,10 +422,10 @@ interface HirCallAdmissionCases {
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         var owner = new LirClassDef("ContainerCalls", "Object");
         var ghost = new GdObjectType("GhostClass");
-        var nestedArray = new GdArrayType(new GdArrayType(INT));
+        var arrayOfRawArrays = new GdArrayType(new GdArrayType(VARIANT));
         var callable = new GdCallableType();
-        callable.arguments = List.of(nestedArray);
-        callable.returnType = nestedArray;
+        callable.arguments = List.of(arrayOfRawArrays);
+        callable.returnType = arrayOfRawArrays;
         addStaticDeclaration(owner, "consume_array_handle", VOID, new GdArrayType(VARIANT));
         addStaticDeclaration(owner, "consume_nodes", VOID, new GdArrayType(new GdObjectType("Node")));
         addStaticDeclaration(owner, "consume_dictionary_values", VOID, new GdDictionaryType(VARIANT, INT));
@@ -414,7 +444,15 @@ interface HirCallAdmissionCases {
                 new GdDictionaryType(ghost, FLOAT)), facts, "call_static_method", 1, "consume_dictionary_values");
         rejectMethodRoute(staticCall("ContainerCalls", "consume_dictionary_keys", null,
                 new GdDictionaryType(FLOAT, ghost)), facts, "call_static_method", 1, "consume_dictionary_keys");
-        accept(staticCall("ContainerCalls", "pass_callable_handle", callable, callable), facts);
+        var matchingCallable = new GdCallableType();
+        matchingCallable.arguments = List.of(new GdArrayType(new GdArrayType(VARIANT)));
+        matchingCallable.returnType = new GdArrayType(new GdArrayType(VARIANT));
+        accept(staticCall("ContainerCalls", "pass_callable_handle", matchingCallable, matchingCallable), facts);
+        var wrongCallable = new GdCallableType();
+        wrongCallable.arguments = List.of(new GdArrayType(INT));
+        wrongCallable.returnType = matchingCallable.returnType;
+        rejectMethodRoute(staticCall("ContainerCalls", "pass_callable_handle", matchingCallable, wrongCallable),
+                facts, "call_static_method", 1, "pass_callable_handle");
     }
 
     @Test

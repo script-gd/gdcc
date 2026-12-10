@@ -10,6 +10,7 @@ import gd.script.gdcc.hir.HirInstructionFacts.MethodCandidate;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.scope.FunctionDef;
 import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.scope.resolver.ScopeMethodResolver;
 import gd.script.gdcc.scope.resolver.ScopeResolvedMethod;
@@ -73,6 +74,67 @@ final class RegistryHirMethodFacts {
         return !isCanonicalIdentifier(name) || name.equals("_init") || name.equals("new");
     }
 
+    /// Keeps missing metadata distinct from a complete empty candidate set at an external Object boundary.
+    static @Nullable List<MethodCandidate> findCompleteObjectMethods(ClassRegistry registry, HirInstructionFacts facts,
+                                                                     String ownerName, String name, boolean isStatic) {
+        if (isUnsupportedMethodName(name)) {
+            return List.of();
+        }
+        try {
+            var owners = RegistryHirTypeFacts.readObjectChain(registry, facts, ownerName);
+            if (owners.isEmpty()) {
+                return null;
+            }
+            for (var owner : owners) {
+                if (readCompleteDeclarations(owner) == null) {
+                    return null;
+                }
+            }
+            return readMethods(owners, registry, facts, name, isStatic);
+        } catch (IllegalArgumentException | InvalidHirFunctionException | ScopeMethodResolutionException
+                 | UnsupportedOperationException ex) {
+            return null;
+        }
+    }
+
+    static @Nullable List<? extends FunctionDef> readCompleteDeclarations(ClassDef owner) {
+        var methods = owner instanceof ExtensionGdClass engine ? engine.methods() : owner.getFunctions();
+        if (methods == null) {
+            return null;
+        }
+        for (var method : methods) {
+            var name = switch (method) {
+                case null -> null;
+                case ExtensionGdClass.ClassMethod engine -> engine.name();
+                default -> method.getName();
+            };
+            if (name == null || name.isBlank()) {
+                return null;
+            }
+        }
+        return methods;
+    }
+
+    /// Checks raw roots before the shared resolver creates non-null parameter and method records.
+    static void checkGdccSignatureRoots(ClassDef owner, List<? extends FunctionDef> declarations,
+                                        String name, boolean isStatic, HirInstructionFacts facts) {
+        for (var method : declarations) {
+            if (method == null || !name.equals(method.getName()) || method.isStatic() != isStatic) {
+                continue;
+            }
+            var site = "Method declaration '" + owner.getName() + "." + name + "'";
+            if (!(method instanceof LirFunctionDef lir)) {
+                throw new IllegalArgumentException(site + " has no supported GDCC function declaration");
+            }
+            HirModuleTypeVerifier.checkReturnType(lir.getReturnType(), facts, site + " return");
+            for (var i = 0; i < lir.getParameterCount(); i++) {
+                var parameter = lir.getParameter(i);
+                HirModuleTypeVerifier.checkValueType(parameter == null ? null : parameter.getType(), facts,
+                        site + " parameter " + (i + 1));
+            }
+        }
+    }
+
     private static @Nullable ExtensionBuiltinClass findBuiltin(ClassRegistry registry, String name) {
         var type = ClassRegistry.tryParseStrictTextType(name, null);
         return type == null || type instanceof GdObjectType || type instanceof GdNilType
@@ -94,6 +156,9 @@ final class RegistryHirMethodFacts {
             if (kind == null) {
                 return List.of();
             }
+            if (kind == ScopeOwnerKind.GDCC) {
+                checkGdccSignatureRoots(owner, owner.getFunctions(), name, isStatic, facts);
+            }
             for (var method : ScopeMethodResolver.readDeclaredMethods(kind, owner, name, distance, isStatic,
                     (type, site) -> RegistryHirTypeFacts.readExtensionType(type, site, registry, facts))) {
                 candidates.add(toCandidate(method, facts));
@@ -102,7 +167,7 @@ final class RegistryHirMethodFacts {
         return List.copyOf(candidates);
     }
 
-    private static @NotNull MethodCandidate toCandidate(ScopeResolvedMethod method, HirInstructionFacts facts) {
+    static @NotNull MethodCandidate toCandidate(ScopeResolvedMethod method, HirInstructionFacts facts) {
         var function = method.function();
         var ownerName = method.ownerClass().getName();
         var site = "Method declaration '" + ownerName + "." + method.methodName() + "'";

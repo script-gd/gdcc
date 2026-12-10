@@ -1,6 +1,7 @@
 package gd.script.gdcc.hir.verify;
 
 import gd.script.gdcc.enums.GodotOperator;
+import gd.script.gdcc.frontend.FrontendClassNameContract;
 import gd.script.gdcc.hir.HirInstructionFacts;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdObjectType;
@@ -28,6 +29,29 @@ final class ClassRegistryHirInstructionFacts implements HirInstructionFacts {
 
     static @NotNull HirInstructionFacts fromClassRegistry(@NotNull ClassRegistry registry) {
         return new ClassRegistryHirInstructionFacts(Objects.requireNonNull(registry, "registry"));
+    }
+
+    @Override
+    public @NotNull CanonicalNameStatus exactCanonicalNameStatus(@NotNull String canonicalName) {
+        if (canonicalName.startsWith("compiler::")
+                || FrontendClassNameContract.startsWithCoroStateClassPrefix(canonicalName)
+                || canonicalName.contains(FrontendClassNameContract.CORO_STATE_CLASS_SEPARATOR)) {
+            return CanonicalNameStatus.OCCUPIED;
+        }
+        if (!HirTypeInstructionVerifier.isCanonicalIdentifier(canonicalName)) {
+            return CanonicalNameStatus.UNKNOWN;
+        }
+        if (ClassRegistry.tryParseStrictTextType(canonicalName, null) != null
+                || registry != null && (registry.isGdClass(canonicalName) || registry.isGdccClass(canonicalName)
+                || registry.isBuiltinClass(canonicalName) || registry.isGlobalEnum(canonicalName))) {
+            return CanonicalNameStatus.OCCUPIED;
+        }
+        return registry == null ? CanonicalNameStatus.UNKNOWN : CanonicalNameStatus.AVAILABLE;
+    }
+
+    @Override
+    public @Nullable List<AbstractMethodContract> findAbstractInstanceContracts(@NotNull String canonicalOwner) {
+        return registry == null ? null : RegistryHirAbstractMethodFacts.findContracts(registry, this, canonicalOwner);
     }
 
     @Override
@@ -94,6 +118,21 @@ final class ClassRegistryHirInstructionFacts implements HirInstructionFacts {
     public @NotNull List<MethodCandidate> findStaticMethodCandidates(@NotNull String canonicalOwner,
                                                                      @NotNull String name) {
         return registry == null ? List.of() : RegistryHirMethodFacts.findStaticMethods(registry, this, canonicalOwner, name);
+    }
+
+    @Override
+    public @Nullable List<MethodCandidate> findCompleteInstanceMethodCandidates(
+            @NotNull GdType receiver, @NotNull String name) {
+        return registry != null && receiver instanceof GdObjectType(var owner)
+                ? RegistryHirMethodFacts.findCompleteObjectMethods(registry, this, owner, name, false)
+                : null;
+    }
+
+    @Override
+    public @Nullable List<MethodCandidate> findCompleteStaticMethodCandidates(
+            @NotNull String canonicalOwner, @NotNull String name) {
+        return registry == null ? null
+                : RegistryHirMethodFacts.findCompleteObjectMethods(registry, this, canonicalOwner, name, true);
     }
 
     @Override

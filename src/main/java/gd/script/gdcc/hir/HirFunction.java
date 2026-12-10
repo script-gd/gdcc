@@ -34,7 +34,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/// A function whose control-flow structure is edited and frozen in place.
+/// An executable control-flow graph (CFG), edited and frozen in place.
+///
+/// The body signature is used to verify entry block parameters and return instructions, not to
+/// resolve calls to the function. In a published module, it must match the [HirFunctionDecl]
+/// that supplies the class member's call contract.
+///
 /// Only a frozen function has passed validation. Referenced types and external instruction facts
 /// must stay unchanged from validation through the end of consumption. The function is not thread-safe.
 public final class HirFunction {
@@ -50,6 +55,7 @@ public final class HirFunction {
     private final Map<ValueId, Integer> definitionCounts = new HashMap<>();
     private final HirVerificationView verificationView = new VerificationView();
     private State state = State.EDITABLE;
+    private boolean moduleValidationPinned;
 
     private HirFunction(@NotNull String name, @NotNull HirFunctionSignature signature) {
         this.name = Objects.requireNonNull(name, "name");
@@ -66,7 +72,7 @@ public final class HirFunction {
     }
 
     /// Validates and freezes this function in place. A failed validation leaves its edits intact.
-    /// If already frozen, returns this function without revalidating it.
+    /// If already frozen and not being validated for module publication, returns without revalidating.
     public @NotNull HirFunction freeze() {
         return freeze(HirInstructionFacts.empty());
     }
@@ -74,15 +80,30 @@ public final class HirFunction {
     /// Validates and freezes with the supplied facts without retaining them. If already frozen,
     /// returns this function without consulting the facts or revalidating. To use changed facts,
     /// stop consumers, thaw, and successfully freeze with the new facts before resuming consumption.
+    /// Reentrant calls during validation, including module publication, are rejected.
     public @NotNull HirFunction freeze(@NotNull HirInstructionFacts facts) {
+        checkNotPinnedForModuleValidation();
         if (state == State.FROZEN) {
             return this;
         }
+        return freezeEditable(facts, false);
+    }
+
+    /// Validates and freezes a function created privately for a module.
+    @NotNull HirFunction freezeForModule(@NotNull HirInstructionFacts facts) {
+        return freezeEditable(facts, true);
+    }
+
+    private @NotNull HirFunction freezeEditable(@NotNull HirInstructionFacts facts, boolean forModule) {
         checkEditable();
         Objects.requireNonNull(facts, "facts");
         state = State.VALIDATING;
         try {
-            HirFunctionVerifier.validateHirFunction(verificationView(), facts);
+            if (forModule) {
+                HirFunctionVerifier.validateModuleBody(verificationView(), facts);
+            } else {
+                HirFunctionVerifier.validateHirFunction(verificationView(), facts);
+            }
             state = State.FROZEN;
             return this;
         } finally {
@@ -95,10 +116,39 @@ public final class HirFunction {
     /// Enables editing of this same function. Existing references observe subsequent edits.
     /// Stop consumers of the old validation before thawing.
     public void thaw() {
+        checkNotPinnedForModuleValidation();
         if (state == State.FROZEN) {
             state = State.EDITABLE;
         } else {
             checkEditable();
+        }
+    }
+
+    /// Keeps a caller's frozen body stable until the enclosing publication attempt ends.
+    void pinForModuleValidation() {
+        checkNotPinnedForModuleValidation();
+        if (!isFrozen()) {
+            throw new IllegalStateException("Function '" + name + "' is not frozen");
+        }
+        moduleValidationPinned = true;
+    }
+
+    /// Checks the current frozen body against the module's facts without changing its state.
+    void validatePinnedForModule(@NotNull HirInstructionFacts facts) {
+        if (!moduleValidationPinned) {
+            throw new IllegalStateException("Function '" + name + "' is not pinned for module validation");
+        }
+        HirFunctionVerifier.validateModuleBody(verificationView(), facts);
+    }
+
+    /// Releases a pin acquired by the current publication attempt.
+    void unpinAfterModuleValidation() {
+        moduleValidationPinned = false;
+    }
+
+    private void checkNotPinnedForModuleValidation() {
+        if (moduleValidationPinned) {
+            throw new IllegalStateException("Function '" + name + "' is being validated for module publication");
         }
     }
 
@@ -125,27 +175,45 @@ public final class HirFunction {
         return blocksView;
     }
 
-    /// Returns the display name for a placed block, or null if this function has no such block.
+    /// Returns the display name for a placed block, or null if the block is absent or unnamed.
     public @Nullable String blockName(@NotNull BlockId id) {
         return blocksById.containsKey(id) ? blockNames.get(id) : null;
     }
 
-    /// Returns the display name for a defined value, or null if this function has no such value.
+    /// Returns the display name for a defined value, or null if the definition is absent or unnamed.
     public @Nullable String valueName(@NotNull ValueId id) {
         return definitionCounts.containsKey(id) ? valueNames.get(id) : null;
     }
 
+    /// Allocates a value identity without a display name.
+    public @NotNull ValueId allocateValue() {
+        checkEditable();
+        return registerValue(null);
+    }
+
     public @NotNull ValueId allocateValue(@NotNull String displayName) {
         checkEditable();
-        Objects.requireNonNull(displayName, "displayName");
+        return registerValue(Objects.requireNonNull(displayName, "displayName"));
+    }
+
+    private ValueId registerValue(@Nullable String displayName) {
         var id = domain.allocateValue();
         valueNames.put(id, displayName);
         return id;
     }
 
+    /// Allocates a block identity without a display name.
+    public @NotNull BlockId allocateBlock() {
+        checkEditable();
+        return registerBlock(null);
+    }
+
     public @NotNull BlockId allocateBlock(@NotNull String displayName) {
         checkEditable();
-        Objects.requireNonNull(displayName, "displayName");
+        return registerBlock(Objects.requireNonNull(displayName, "displayName"));
+    }
+
+    private BlockId registerBlock(@Nullable String displayName) {
         var id = domain.allocateBlock();
         blockNames.put(id, displayName);
         return id;
@@ -410,7 +478,8 @@ public final class HirFunction {
     }
 
     private @NotNull String blockLocation(BlockId id) {
-        return "block '" + blockNames.get(id) + "'";
+        var name = blockNames.get(id);
+        return name == null ? "unnamed block" : "block '" + name + "'";
     }
 
     private enum State {

@@ -109,21 +109,31 @@ public final class HirFunctionVerifier {
     /// Checks shape, types and opcode contracts without checking dominance.
     static ValidatedStructure validateStructure(HirVerificationView view) {
         var verifier = new HirFunctionVerifier(view, HirInstructionFacts.empty());
-        var entry = verifier.checkStructure();
+        var entry = verifier.checkStructure(null);
         verifier.checkOpcodeContracts();
         return new ValidatedStructure(entry, verifier.definitions, verifier.edges, verifier.predecessors);
     }
 
     /// Checks the current function, including SSA dominance and definition order.
     public static void validateHirFunction(HirVerificationView view, HirInstructionFacts facts) {
+        validate(view, facts, null);
+    }
+
+    /// Checks a module body, requiring complete canonical Object chains at every type root.
+    public static void validateModuleBody(HirVerificationView view, HirInstructionFacts facts) {
+        validate(view, facts, Objects.requireNonNull(facts, "facts"));
+    }
+
+    private static void validate(HirVerificationView view, HirInstructionFacts facts,
+                                 @Nullable HirInstructionFacts typeRootFacts) {
         var verifier = new HirFunctionVerifier(view, facts);
-        var entry = verifier.checkStructure();
+        var entry = verifier.checkStructure(typeRootFacts);
         verifier.checkDominance(entry);
         verifier.checkOpcodeContracts();
     }
 
-    private BlockId checkStructure() {
-        checkTypeRoots();
+    private BlockId checkStructure(@Nullable HirInstructionFacts typeRootFacts) {
+        checkTypeRoots(typeRootFacts);
         var entry = checkGraph();
         collectDefinitions();
         checkEntrySignature(entry);
@@ -227,33 +237,35 @@ public final class HirFunctionVerifier {
             if (definition.kind() == DefinitionKind.PARAMETER || definition.index() < index) {
                 return null;
             }
-            return "value '" + view.valueNames().get(use.id()) + "' must be defined before use; defined at "
+            return valueLabel(use.id(), "value") + " must be defined before use; defined at "
                     + definitionLocation(definition);
         }
         if (!dominators.get(block).contains(definition.blockId())) {
-            return "definition of value '" + view.valueNames().get(use.id()) + "' at "
+            return "definition of " + valueLabel(use.id(), "value") + " at "
                     + definitionLocation(definition) + " does not dominate this use";
         }
         return null;
     }
 
-    private void checkTypeRoots() {
+    private void checkTypeRoots(@Nullable HirInstructionFacts typeRootFacts) {
         var signature = view.signature();
         var function = functionLocation();
         for (var index = 0; index < signature.parameterTypes().size(); index++) {
-            HirTypeVerifier.checkValueType(signature.parameterTypes().get(index),
-                    function + ", signature parameter " + (index + 1));
+            HirTypeVerifier.checkRootType(signature.parameterTypes().get(index), typeRootFacts,
+                    function + ", signature parameter " + (index + 1), false);
         }
-        HirTypeVerifier.checkReturnType(signature.returnType(), function + ", signature return type");
+        HirTypeVerifier.checkRootType(signature.returnType(), typeRootFacts, function + ", signature return type", true);
         for (var block : view.blocks()) {
             var location = blockLocation(block.id());
             for (var index = 0; index < block.parameters().size(); index++) {
-                HirTypeVerifier.checkValueType(block.parameters().get(index).type(), parameterLocation(location, index));
+                HirTypeVerifier.checkRootType(block.parameters().get(index).type(), typeRootFacts,
+                        parameterLocation(location, index), false);
             }
             for (var index = 0; index < block.instructions().size(); index++) {
                 var insn = block.instructions().get(index);
                 if (insn.result() instanceof HirDef def) {
-                    HirTypeVerifier.checkValueType(def.type(), instructionLocation(location, index) + " result");
+                    HirTypeVerifier.checkRootType(def.type(), typeRootFacts,
+                            instructionLocation(location, index) + " result", false);
                 }
             }
         }
@@ -365,8 +377,8 @@ public final class HirFunctionVerifier {
         var previous = definitions.putIfAbsent(id, definition);
         if (previous != null) {
             throw invalid(definitionLocation(definition),
-                    "duplicate definition of value '" + view.valueNames().get(id)
-                            + "'; first defined at " + definitionLocation(previous));
+                    "duplicate definition of " + valueLabel(id, "value")
+                            + "; first defined at " + definitionLocation(previous));
         }
     }
 
@@ -644,8 +656,8 @@ public final class HirFunctionVerifier {
                 && guarded instanceof HirUse(var guardedId) && guardedId == receiverId) {
             return;
         }
-        throw invalid(position + " receiver", "expected an immediately preceding assert_object_live on the same SSA value '"
-                + view.valueNames().get(receiverId) + "'");
+        throw invalid(position + " receiver", "expected an immediately preceding assert_object_live on the same "
+                + valueLabel(receiverId, "SSA value"));
     }
 
     private static void checkResultType(GdType expected, HirInstruction<Hir> instruction, String position) {
@@ -699,9 +711,12 @@ public final class HirFunctionVerifier {
         }
         var definition = definitions.get(id);
         if (definition == null) {
-            var name = view.valueNames().get(id);
-            throw invalid(position, name == null ? "use of an unregistered value identity"
-                    : "use of undefined value '" + name + "'");
+            var registeredValues = view.valueNames();
+            if (!registeredValues.containsKey(id)) {
+                throw invalid(position, "use of an unregistered value identity");
+            }
+            var name = registeredValues.get(id);
+            throw invalid(position, name == null ? "use of an undefined unnamed value" : "use of undefined value '" + name + "'");
         }
         return definition.type();
     }
@@ -775,6 +790,11 @@ public final class HirFunctionVerifier {
         var number = blockNumbers.get(id);
         var label = name == null ? "unnamed block" : "block '" + name + "'";
         return number == null ? label : label + " (#" + number + ")";
+    }
+
+    private String valueLabel(ValueId id, String kind) {
+        var name = view.valueNames().get(id);
+        return name == null ? "unnamed " + kind : kind + " '" + name + "'";
     }
 
     private String functionLocation() {

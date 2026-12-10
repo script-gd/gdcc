@@ -176,6 +176,70 @@ public interface HirInstructionFacts {
         }
     }
 
+    /// Whether an exact canonical name is free to declare in a module.
+    enum CanonicalNameStatus {
+        AVAILABLE,
+        OCCUPIED,
+        UNKNOWN
+    }
+
+    /// A visible abstract instance requirement, whether or not it is implemented at the queried owner.
+    ///
+    /// @param name           the exact method name
+    /// @param declaringOwner the canonical owner declaring the requirement
+    /// @param signature      the declared user signature, excluding the instance receiver
+    /// @param nearest        the nearest same-name instance declaration, or null if no implementation is proved
+    record AbstractMethodContract(@NotNull String name, @NotNull String declaringOwner,
+                                  @NotNull CallSignature signature, @Nullable InstanceDeclaration nearest) {
+        public AbstractMethodContract {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(declaringOwner, "declaringOwner");
+            Objects.requireNonNull(signature, "signature");
+        }
+
+        public AbstractMethodContract(@NotNull String name, @NotNull String declaringOwner,
+                                      @NotNull CallSignature signature) {
+            this(name, declaringOwner, signature, null);
+        }
+    }
+
+    /// The nearest same-name instance declaration, before filtering by ABI or visibility.
+    ///
+    /// @param declaringOwner the canonical owner at which nearest lookup stopped
+    /// @param signature      the declared user signature, or null when the nearest owner has multiple candidates
+    /// @param isBindable     whether a unique concrete implementation is bindable
+    record InstanceDeclaration(@NotNull String declaringOwner, @Nullable CallSignature signature, boolean isBindable) {
+        public InstanceDeclaration {
+            Objects.requireNonNull(declaringOwner, "declaringOwner");
+            if (isBindable && signature == null) {
+                throw new IllegalArgumentException("A bindable declaration requires a unique signature");
+            }
+        }
+    }
+
+    /// Tests the exact canonical name without guessing. Unknown is not evidence that the name is available.
+    default @NotNull CanonicalNameStatus exactCanonicalNameStatus(@NotNull String canonicalName) {
+        return CanonicalNameStatus.UNKNOWN;
+    }
+
+    /// Returns all visible abstract instance contracts in this owner's chain, including implemented contracts.
+    /// Null means the facts are incomplete; an empty list proves there are no such contracts.
+    default @Nullable List<AbstractMethodContract> findAbstractInstanceContracts(@NotNull String canonicalOwner) {
+        return null;
+    }
+
+    /// Returns the complete set of instance candidates, or null if the metadata cannot prove completeness.
+    default @Nullable List<MethodCandidate> findCompleteInstanceMethodCandidates(
+            @NotNull GdType receiver, @NotNull String name) {
+        return null;
+    }
+
+    /// Returns the complete set of static candidates, or null if the metadata cannot prove completeness.
+    default @Nullable List<MethodCandidate> findCompleteStaticMethodCandidates(
+            @NotNull String canonicalOwner, @NotNull String name) {
+        return null;
+    }
+
     /// Tests whether more than one type namespace claims this exact canonical leaf name.
     /// An unknown name is not ambiguous. This query does not resolve or guess a type.
     boolean isAmbiguousTypeName(@NotNull String canonicalName);

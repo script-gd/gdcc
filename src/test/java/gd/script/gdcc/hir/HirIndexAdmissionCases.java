@@ -80,6 +80,7 @@ interface HirIndexAdmissionCases {
     GdObjectType INDEX_NODE = new GdObjectType("Node");
     GdArrayType INDEX_RAW_ARRAY = new GdArrayType(VARIANT);
     GdArrayType INDEX_INT_ARRAY = new GdArrayType(INT);
+    GdArrayType INDEX_NODE_ARRAY = new GdArrayType(INDEX_NODE);
     GdDictionaryType INDEX_RAW_DICTIONARY = new GdDictionaryType(VARIANT, VARIANT);
     GdDictionaryType INDEX_STRING_INT_DICTIONARY = new GdDictionaryType(STRING, INT);
     GdDictionaryType INDEX_NAMED_INT_DICTIONARY = new GdDictionaryType(STRING_NAME, INT);
@@ -95,7 +96,8 @@ interface HirIndexAdmissionCases {
         assertIndexAccepted(read(address, VARIANT, key, INT), facts);
         assertIndexAccepted(read(address, VARIANT, key, INDEX_INT_ARRAY), facts);
         assertIndexAccepted(read(address, VARIANT, key, NIL), facts);
-        assertIndexRejected(read(address, VARIANT, key, new GdArrayType(INDEX_INT_ARRAY)), facts,
+        assertIndexAccepted(read(address, VARIANT, key, INDEX_NODE_ARRAY), facts);
+        assertIndexRejected(read(address, VARIANT, key, INDEX_NODE_ARRAY), HirInstructionFacts.empty(),
                 "result", "cannot unpack Variant result");
         assertIndexRejected(read(address, VARIANT, key, null), facts, "result");
     }
@@ -135,9 +137,13 @@ interface HirIndexAdmissionCases {
     @Test
     default void requiresSsaStringNameAndIntReadsAndPackableGenericKeys() throws IOException {
         var facts = indexFacts();
-        var nestedTyped = new GdArrayType(INDEX_INT_ARRAY);
-        assertIndexRejected(read(GENERIC, INDEX_RAW_DICTIONARY, nestedTyped, VARIANT), facts, "key");
-        assertIndexRejected(read(KEYED, INDEX_RAW_DICTIONARY, nestedTyped, VARIANT), facts, "key");
+        var withoutClassFacts = HirInstructionFacts.empty();
+        assertIndexAccepted(read(GENERIC, INDEX_RAW_DICTIONARY, INDEX_NODE_ARRAY, VARIANT), facts);
+        assertIndexAccepted(read(KEYED, INDEX_RAW_DICTIONARY, INDEX_NODE_ARRAY, VARIANT), facts);
+        assertIndexRejected(read(GENERIC, INDEX_RAW_DICTIONARY, INDEX_NODE_ARRAY, VARIANT), withoutClassFacts,
+                "key: cannot pack");
+        assertIndexRejected(read(KEYED, INDEX_RAW_DICTIONARY, INDEX_NODE_ARRAY, VARIANT), withoutClassFacts,
+                "key: cannot pack");
         assertIndexRejected(read(NAMED, INDEX_RAW_DICTIONARY, STRING, VARIANT), facts, "name");
         assertIndexRejected(read(INDEXED, INDEX_RAW_ARRAY, FLOAT, VARIANT), facts, "index");
     }

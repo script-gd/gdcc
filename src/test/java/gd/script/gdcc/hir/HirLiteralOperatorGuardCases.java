@@ -333,25 +333,35 @@ interface HirLiteralOperatorGuardCases {
 
     @Test
     default void rejectsDynamicOperandThatIsLegalHirButHasNoPackingRoute() throws IOException {
-        var nestedTypedArray = new GdArrayType(new GdArrayType(INT));
-        var facts = operatorFacts();
-        assertFrozen(body("nestedArrayIsAValidHirParameter", nestedTypedArray), facts, List.of());
+        var nodeArray = new GdArrayType(new GdObjectType("Node"));
+        var noClassFacts = HirInstructionFacts.empty();
+        assertFrozen(body("nodeArrayWithoutMaterialization", nodeArray), noClassFacts, List.of());
 
-        var fixture = body("dynamicOperandNotPackable", VARIANT, nestedTypedArray);
-        assertRejected(fixture, facts,
+        var positive = body("dynamicOperandPackable", VARIANT, nodeArray);
+        assertFrozen(positive, operatorFacts(), List.of(
+                new BinaryOpInsn<>(positive.define("result", VARIANT), GodotOperator.ADD,
+                        positive.inputs().getFirst(), positive.inputs().get(1))));
+
+        var fixture = body("dynamicOperandNotPackable", VARIANT, nodeArray);
+        assertRejected(fixture, noClassFacts,
                 new BinaryOpInsn<>(fixture.define("result", VARIANT), GodotOperator.ADD,
                         fixture.inputs().getFirst(), fixture.inputs().get(1)),
-                "binary_op", "cannot pack right operand", "Array");
+                "binary_op", "cannot pack right operand of type Array[Object 'Node'] as Variant");
     }
 
     @Test
-    default void rejectsDynamicResultWithAnUnsupportedNestedTypedContainerAbi() {
-        var fixture = body("nestedTypedDynamicResult", VARIANT, VARIANT);
-        var nestedTypedArray = new GdArrayType(new GdArrayType(INT));
+    default void rejectsDynamicTypedArrayResultWithoutAProvenObjectLeaf() throws IOException {
+        var nodeArray = new GdArrayType(new GdObjectType("Node"));
+        var positive = body("dynamicTypedArrayResult", VARIANT, VARIANT);
+        assertFrozen(positive, operatorFacts(), List.of(
+                new BinaryOpInsn<>(positive.define("result", nodeArray), GodotOperator.ADD,
+                        positive.inputs().getFirst(), positive.inputs().get(1))));
+
+        var fixture = body("dynamicTypedArrayResultWithoutClassFacts", VARIANT, VARIANT);
         assertRejected(fixture, HirInstructionFacts.empty(),
-                new BinaryOpInsn<>(fixture.define("result", nestedTypedArray), GodotOperator.ADD,
+                new BinaryOpInsn<>(fixture.define("result", nodeArray), GodotOperator.ADD,
                         fixture.inputs().getFirst(), fixture.inputs().get(1)),
-                "binary_op", "cannot unpack Variant result as Array[Array[int]]");
+                "binary_op", "cannot unpack Variant result as Array[Object 'Node']");
     }
 
     @Test

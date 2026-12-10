@@ -1,0 +1,83 @@
+[First.lexical/b0]
+line_number 37;
+nop;
+$v4 = literal_bool true;
+$v5 = literal_int -9223372036854775808;
+$v6 = literal_float 1.6777217E7;
+$v7 = literal_float -0.0;
+$v8 = literal_float NaN;
+$v9 = literal_float Infinity;
+$v10 = literal_float -Infinity;
+$v11 = literal_string "space kept \"\\\t\r\n\u0000\u0001\uFFFE𝛼<&]]>; &amp;";
+$v12 = literal_string_name "name\"\\<&";
+$v13 = literal_node_path "child\\part:\"slot\"<&";
+$v14 = literal_null;
+$v15 = literal_nil;
+assert $v4;
+assert $v0 $v11;
+$v16 = unary_op "NEGATE" $v1;
+$v17 = binary_op "ADD" $v16 $v5;
+$v18 = get_variant_type $v2;
+$v19 = variant_is_nil $v2;
+$v20 = object_is_null $v3;
+$v21 = get_class_name $v3;
+$v22 = pack_variant $v17;
+$v23 = unpack_variant $v22;
+$v24 = builtin_cast "Array[Later]" $v2;
+$v25 = is_instance_of "Dictionary[StringName, Later]" $v2;
+$v26 = object_cast "Node" $v3;
+object_cast "Node" $v3;
+return;
+
+[First.build_and_call/b0]
+$v9 = construct_builtin $v3 $v1 $v2;
+$v10 = construct_array;
+$v11 = construct_array "Later";
+$v12 = construct_dictionary "StringName" -;
+$v13 = construct_dictionary - "StringName";
+$v14 = construct_dictionary - -;
+$v15 = construct_dictionary "Variant" -;
+$v16 = construct_container_literal $v5 $v7 $v6 $v8;
+$v17 = construct_object "Later";
+assert_object_live $v0;
+$v18 = construct_signal $v0 "child_entered_tree";
+$v19 = construct_callable $v5 "substr";
+$v20 = construct_standalone_callable "utility" "" "absf";
+$v21 = call_global "absf" $v2;
+call_global "absf" $v1;
+call_global "print" $v8 $v7 $v8;
+$v22 = call_method "substr" $v5 $v4 $v4;
+call_method "substr" $v5 $v4 $v4;
+$v23 = call_static_method "Later" "choose" $v4 $v5;
+call_static_method "Later" "choose" $v4 $v5;
+$v24 = call_intrinsic "c_int_to_float" $v4;
+return;
+
+[First.access/b0]
+$v6 = variant_get $v0 $v3;
+$v7 = variant_get_keyed $v0 $v1;
+$v8 = variant_get_named $v0 $v2;
+$v9 = variant_get_indexed $v0 $v3;
+variant_set $v0 $v3 $v4;
+variant_set_keyed $v0 $v1 $v4;
+variant_set_named $v0 $v2 $v4;
+variant_set_indexed $v0 $v3 $v4;
+assert_object_live $v5;
+$v10 = load_property "name" $v5;
+assert_object_live $v5;
+store_property "name" $v5 $v2;
+$v11 = load_static "Later" "slot";
+store_static "Later" "slot" $v3;
+return;
+
+[First.route/b0]
+go_if $v0 b1($v1,$v2) b1($v2,$v1);
+
+[First.route/b1]
+goto b2($v3);
+
+[First.route/b2]
+return $v5;
+
+[Later.choose/b0]
+return $v0;

@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir name="Opcode\u0020fields" version="1">
+  <class_def name="First" super="Node">
+    <functions>
+      <function name="lexical" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool"/>
+          <parameter name="number" type="int"/>
+          <parameter name="value" type="Variant"/>
+          <parameter name="receiver" type="Object[Node2D]"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v26" name="parent" type="Object[Node]"/>
+          <variable id="v25" name="isDictionary" type="bool"/>
+          <variable id="v24" name="array" type="Array[Object[Later]]"/>
+          <variable id="v23" name="unpacked" type="int"/>
+          <variable id="v22" name="packed" type="Variant"/>
+          <variable id="v21" name="className" type="String"/>
+          <variable id="v20" name="isNull" type="bool"/>
+          <variable id="v19" name="isNil" type="bool"/>
+          <variable id="v18" name="tag" type="int"/>
+          <variable id="v17" name="sum" type="int"/>
+          <variable id="v16" name="negative" type="int"/>
+          <variable id="v15" name="nil" type="Nil"/>
+          <variable id="v14" name="nullObject" type="Object[Node2D]"/>
+          <variable id="v13" name="path" type="NodePath"/>
+          <variable id="v12" name="name" type="StringName"/>
+          <variable id="v11" name="text" type="String"/>
+          <variable id="v10" name="negativeInfinity" type="float"/>
+          <variable id="v9" name="positiveInfinity" type="float"/>
+          <variable id="v8" name="notANumber" type="float"/>
+          <variable id="v7" name="negativeZero" type="float"/>
+          <variable id="v6" name="exactDouble" type="float"/>
+          <variable id="v5" name="min" type="int"/>
+          <variable id="v4" name="truth" type="bool"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="flag" type="bool"/>
+              <parameter id="v1" name="number" type="int"/>
+              <parameter id="v2" name="value" type="Variant"/>
+              <parameter id="v3" name="receiver" type="Object[Node2D]"/>
+            </parameters>
+            <instructions>@@First.lexical/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="build_and_call" is_static="true">
+        <parameters>
+          <parameter name="node" type="Object[Node]"/>
+          <parameter name="x" type="float"/>
+          <parameter name="y" type="float"/>
+          <parameter name="z" type="float"/>
+          <parameter name="index" type="int"/>
+          <parameter name="text" type="String"/>
+          <parameter name="key" type="StringName"/>
+          <parameter name="first" type="Variant"/>
+          <parameter name="second" type="Variant"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v9" name="vector" type="Vector3"/>
+          <variable id="v10" name="rawArray" type="Array"/>
+          <variable id="v11" name="typedArray" type="Array[Object[Later]]"/>
+          <variable id="v12" name="keyHint" type="Dictionary[StringName, Variant]"/>
+          <variable id="v13" name="valueHint" type="Dictionary[Variant, StringName]"/>
+          <variable id="v14" name="rawDictionary" type="Dictionary"/>
+          <variable id="v15" name="variantHint" type="Dictionary"/>
+          <variable id="v16" name="dictionary" type="Dictionary"/>
+          <variable id="v17" name="object" type="Object[Later]"/>
+          <variable id="v18" name="signal" type="Signal[Object[Node]]"/>
+          <variable id="v19" name="method" type="Callable[[int, int], String, false]"/>
+          <variable id="v20" name="utility" type="Callable[[float], float, false]"/>
+          <variable id="v21" name="absolute" type="float"/>
+          <variable id="v22" name="piece" type="String"/>
+          <variable id="v23" name="choice" type="int"/>
+          <variable id="v24" name="converted" type="float"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="node" type="Object[Node]"/>
+              <parameter id="v1" name="x" type="float"/>
+              <parameter id="v2" name="y" type="float"/>
+              <parameter id="v3" name="z" type="float"/>
+              <parameter id="v4" name="index" type="int"/>
+              <parameter id="v5" name="text" type="String"/>
+              <parameter id="v6" name="key" type="StringName"/>
+              <parameter id="v7" name="first" type="Variant"/>
+              <parameter id="v8" name="second" type="Variant"/>
+            </parameters>
+            <instructions>@@First.build_and_call/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="access" is_static="true">
+        <parameters>
+          <parameter name="dictionary" type="Dictionary"/>
+          <parameter name="key" type="String"/>
+          <parameter name="name" type="StringName"/>
+          <parameter name="index" type="int"/>
+          <parameter name="value" type="Variant"/>
+          <parameter name="node" type="Object[Node]"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v6" name="genericRead" type="Variant"/>
+          <variable id="v7" name="keyedRead" type="Variant"/>
+          <variable id="v8" name="namedRead" type="Variant"/>
+          <variable id="v9" name="indexedRead" type="Variant"/>
+          <variable id="v10" name="propertyRead" type="StringName"/>
+          <variable id="v11" name="staticRead" type="int"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="dictionary" type="Dictionary"/>
+              <parameter id="v1" name="key" type="String"/>
+              <parameter id="v2" name="name" type="StringName"/>
+              <parameter id="v3" name="index" type="int"/>
+              <parameter id="v4" name="value" type="Variant"/>
+              <parameter id="v5" name="node" type="Object[Node]"/>
+            </parameters>
+            <instructions>@@First.access/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="route" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool"/>
+          <parameter name="a" type="int"/>
+          <parameter name="b" type="int"/>
+        </parameters>
+        <return_type type="int"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="flag" type="bool"/>
+              <parameter id="v1" name="a" type="int"/>
+              <parameter id="v2" name="b" type="int"/>
+            </parameters>
+            <instructions>@@First.route/b0@@</instructions>
+          </basic_block>
+          <basic_block id="b1" name="join">
+            <parameters>
+              <parameter id="v3" name="first" type="int"/>
+              <parameter id="v4" name="second" type="int"/>
+            </parameters>
+            <instructions>@@First.route/b1@@</instructions>
+          </basic_block>
+          <basic_block id="b2" name="exit">
+            <parameters><parameter id="v5" name="value" type="int"/></parameters>
+            <instructions>@@First.route/b2@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Node">
+    <properties><property name="slot" type="int" is_static="true"/></properties>
+    <functions>
+      <function name="choose" is_static="true">
+        <parameters>
+          <parameter name="index" type="int"/>
+          <parameter name="text" type="String"/>
+        </parameters>
+        <return_type type="int"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="index" type="int"/>
+              <parameter id="v1" name="text" type="String"/>
+            </parameters>
+            <instructions>@@Later.choose/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

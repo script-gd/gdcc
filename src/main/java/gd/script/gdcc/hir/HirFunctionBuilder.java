@@ -20,8 +20,16 @@ public final class HirFunctionBuilder {
         function = HirFunction.create(name, signature);
     }
 
+    public @NotNull ValueId allocateValue() {
+        return requireFunction().allocateValue();
+    }
+
     public @NotNull ValueId allocateValue(@NotNull String displayName) {
         return requireFunction().allocateValue(displayName);
+    }
+
+    public @NotNull BlockId allocateBlock() {
+        return requireFunction().allocateBlock();
     }
 
     public @NotNull BlockId allocateBlock(@NotNull String displayName) {

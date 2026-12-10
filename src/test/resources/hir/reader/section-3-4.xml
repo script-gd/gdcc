@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="demo">
+  <class_def name="First" super="Object" source_file="res://demo.gd">
+    <annotation key="note" value="a\u0020b\t\r\n&lt;&amp;\\\u0000"/>
+    <functions>
+      <function name="pick" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool"/>
+          <parameter name="a" type="int"/>
+          <parameter name="other" type="float"/>
+          <parameter name="later" type="Object[Later]"/>
+        </parameters>
+        <return_type type="int"/>
+        <variables><variable id="seed" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters>
+              <parameter id="flag" type="bool"/>
+              <parameter id="a" type="int"/>
+              <parameter id="other" type="float"/>
+              <parameter id="later" type="Object[Later]"/>
+            </parameters>
+            <instructions>
+              $seed = load_static "Later" "seed";
+              go_if $flag join($a,$seed) join($seed,$a);
+            </instructions>
+          </basic_block>
+          <basic_block id="join">
+            <parameters><parameter id="x" type="int"/><parameter id="y" type="int"/></parameters>
+            <instructions>return $x;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Object" is_abstract="true">
+    <signals>
+      <signal name="updated"><parameters><parameter name="value" type="int"/></parameters></signal>
+    </signals>
+    <properties><property name="seed" type="int" is_static="true"/></properties>
+    <functions>
+      <function name="pick" is_static="true">
+        <parameters><parameter name="a" type="int"/><parameter name="again" type="bool"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="one" type="int"/><variable id="next" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters><parameter id="a" type="int"/><parameter id="again" type="bool"/></parameters>
+            <instructions>
+              $one = literal_int 1;
+              goto head($a);
+            </instructions>
+          </basic_block>
+          <basic_block id="head">
+            <parameters><parameter id="i" type="int"/></parameters>
+            <instructions>go_if $again step() exit($i);</instructions>
+          </basic_block>
+          <basic_block id="step">
+            <parameters/>
+            <instructions>
+              $next = binary_op "ADD" $i $one;
+              goto head($next);
+            </instructions>
+          </basic_block>
+          <basic_block id="exit">
+            <parameters><parameter id="r" type="int"/></parameters>
+            <instructions>return $r;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="inspect" is_abstract="true">
+        <parameters>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="payload" type="Callable[[], Dictionary[String, int], true]"/>
+        </parameters>
+        <return_type type="void"/>
+      </function>
+    </functions>
+  </class_def>
+</hir>

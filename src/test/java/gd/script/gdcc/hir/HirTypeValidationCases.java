@@ -1,6 +1,8 @@
 package gd.script.gdcc.hir;
 
 import gd.script.gdcc.exception.InvalidHirFunctionException;
+import gd.script.gdcc.exception.InvalidHirModuleException;
+import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.hir.verify.HirVerificationView;
 import gd.script.gdcc.hir.verify.HirVerifierAssertions;
 import gd.script.gdcc.insn.GotoInsn;
@@ -9,6 +11,7 @@ import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirUse;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdAABBType;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBasisType;
@@ -102,10 +105,10 @@ interface HirTypeValidationCases {
 
     @Test
     default void nestedTypesMatchWithExactObjectNamesAndCallableStates() {
-        var expected = new GdDictionaryType(new GdObjectType("Outer__sub__Inner"), new GdArrayType(
-                new GdSignalType(List.of(callable(new GdVoidType(), List.of(new GdIntType()), true)))));
-        var actual = new GdDictionaryType(new GdObjectType("Outer__sub__Inner"), new GdArrayType(
-                new GdSignalType(List.of(callable(new GdVoidType(), List.of(new GdIntType()), true)))));
+        var expected = new GdDictionaryType(new GdObjectType("Outer__sub__Inner"), new GdSignalType(
+                List.of(new GdArrayType(callable(new GdVoidType(), List.of(new GdIntType()), true)))));
+        var actual = new GdDictionaryType(new GdObjectType("Outer__sub__Inner"), new GdSignalType(
+                List.of(new GdArrayType(callable(new GdVoidType(), List.of(new GdIntType()), true)))));
         assertMatchingTypes("nested dictionary, array, signal and Callable", expected, actual);
         assertMatchingTypes("known empty Signal", new GdSignalType(), new GdSignalType(List.of()));
         assertMatchingTypes("unknown Callable arguments", new GdCallableType(), new GdCallableType());
@@ -187,6 +190,8 @@ interface HirTypeValidationCases {
             assertIllegalValue("Packed float width " + size, new GdPackedNumericArrayType(size, new GdFloatType()),
                     "Packed numeric width " + size.toInt());
         }
+        // Intentionally omit the width to exercise the verifier's missing-width diagnostic.
+        //noinspection DataFlowIssue
         assertIllegalValue("missing Packed width", new GdPackedNumericArrayType(null, new GdIntType()),
                 "Packed numeric width", "null");
         for (var dimension : List.of(2, 3, 4)) {
@@ -216,6 +221,7 @@ interface HirTypeValidationCases {
     }
 
     @Test
+    @SuppressWarnings("DataFlowIssue")
     default void malformedTypeMembersAreRejectedWithoutLegacyTypeRendering() {
         // These carriers accept null at runtime despite their annotations.
         assertIllegalValue("null Array element", new GdArrayType(null), "array element", "missing type");
@@ -232,11 +238,54 @@ interface HirTypeValidationCases {
     }
 
     @Test
+    default void rejectsDirectTypedContainerMembersAcrossAllMemberPositions() {
+        var integer = new GdIntType();
+        for (var member : List.of(new GdArrayType(integer),
+                new GdDictionaryType(integer, new GdVariantType()))) {
+            assertIllegalValue("direct typed Array element", new GdArrayType(member),
+                    "array element", "nested typed container");
+            assertIllegalValue("direct typed Dictionary key", new GdDictionaryType(member, integer),
+                    "dictionary key", "nested typed container");
+            assertIllegalValue("direct typed Dictionary value", new GdDictionaryType(integer, member),
+                    "dictionary value", "nested typed container");
+        }
+        var integerArray = new GdArrayType(integer);
+        for (var member : List.of(new GdArrayType(new GdVariantType()),
+                new GdDictionaryType(new GdVariantType(), new GdVariantType()), new GdPackedStringArrayType(),
+                new GdSignalType(List.of(integerArray)), callable(integerArray, List.of(integerArray), false))) {
+            assertMatchingTypes("legal container leaf", new GdArrayType(member), new GdArrayType(member));
+            assertMatchingTypes("legal dictionary leaves",
+                    new GdDictionaryType(member, member), new GdDictionaryType(member, member));
+        }
+    }
+
+    @Test
+    default void directNestedTypedContainersFailPublicFreezeAndModulePublication() throws Exception {
+        var nested = new GdArrayType(new GdArrayType(new GdIntType()));
+        var function = HirFunction.create("nested", new HirFunctionSignature(List.of(nested), new GdVoidType()));
+        var block = function.allocateBlock("entry");
+        function.addBlock(block, List.of(new HirDef(function.allocateValue("input"), nested)));
+        function.setEntryBlock(block);
+        function.setTerminator(block, new ReturnInsn<>(null));
+        assertDiagnostic("public freeze", assertThrows(InvalidHirFunctionException.class, function::freeze).getMessage(),
+                "nested", "signature parameter 1", "array element", "nested typed container");
+
+        var facts = HirInstructionFacts.fromClassRegistry(new ClassRegistry(ExtensionApiLoader.loadDefault()));
+        var builder = new HirModuleBuilder("nested_module");
+        var property = new HirProperty("payload", nested, false, List.of(), null, null, null);
+        builder.addClass(new HirClass("Owner", "Object", false, false, null, null,
+                List.of(), List.of(), List.of(property), List.of()));
+        assertDiagnostic("module publication",
+                assertThrows(InvalidHirModuleException.class, () -> builder.finish(facts)).getMessage(),
+                "nested_module", "Owner", "payload", "array element", "nested typed container");
+    }
+
+    @Test
     default void sharedTypeSubtreesPassButCallableArrayCyclesDoNotOverflow() {
         var shared = callable(new GdVoidType(), List.of(new GdIntType()), false);
-        var expected = new GdDictionaryType(shared, new GdArrayType(shared));
+        var expected = new GdDictionaryType(shared, new GdSignalType(List.of(new GdArrayType(shared))));
         var actual = new GdDictionaryType(callable(new GdVoidType(), List.of(new GdIntType()), false),
-                new GdArrayType(callable(new GdVoidType(), List.of(new GdIntType()), false)));
+                new GdSignalType(List.of(new GdArrayType(callable(new GdVoidType(), List.of(new GdIntType()), false)))));
         assertMatchingTypes("shared Callable left and unshared Callable right", expected, actual);
 
         var cycle = new GdCallableType();
@@ -258,20 +307,31 @@ interface HirTypeValidationCases {
     }
 
     @Test
-    default void deepIndependentArraysMatchButDifferentLeavesAreDiagnosed() {
-        var intArray = deepArray(new GdIntType());
-        assertMatchingTypes("independent deep Array chains", intArray, deepArray(new GdIntType()));
-        assertTypeFailure("deep Array leaf mismatch", edgeView(deepArray(new GdFloatType()), intArray),
+    default void deepIndependentTypeGraphsMatchButDifferentLeavesAreDiagnosed() {
+        var intArray = deepArrayAndSignal(new GdIntType());
+        assertMatchingTypes("independent deep Array and Signal graphs", intArray, deepArrayAndSignal(new GdIntType()));
+        assertTypeFailure("deep Array leaf mismatch", edgeView(deepArrayAndSignal(new GdFloatType()), intArray),
                 "entry", "argument 1", "expected", "int", "float");
     }
 
     @Test
     default void deepIllegalMembersAndCyclesAreRejectedAsTypeErrors() {
-        assertIllegalValue("deep compiler-only Array element", deepArray(GdccCoroStateType.CORO_STATE), "compiler-only");
+        assertIllegalValue("deep compiler-only Array element", deepArrayAndSignal(GdccCoroStateType.CORO_STATE), "compiler-only");
 
         var cycle = new GdCallableType();
-        cycle.returnType = deepArray(cycle);
+        cycle.returnType = deepArrayAndSignal(cycle);
         assertIllegalValue("deep Array path back to Callable", cycle, "cycle", "callable");
+    }
+
+    @Test
+    default void checksMemberGraphsBeforeRejectingTheirDirectNesting() {
+        var cycle = new GdCallableType();
+        cycle.returnType = new GdArrayType(new GdArrayType(cycle));
+        assertIllegalValue("cycle through directly nested Arrays", cycle, "cycle", "callable");
+        // Intentionally omit the inner element to check that its diagnostic comes first.
+        //noinspection DataFlowIssue
+        assertIllegalValue("missing child in a directly nested Array", new GdArrayType(new GdArrayType(null)),
+                "array element array element", "missing type");
     }
 
     @Test
@@ -313,15 +373,16 @@ interface HirTypeValidationCases {
         // Each layer adds one node but has two links to the previous node.
         var type = leaf;
         for (var layer = 0; layer < 9; layer++) {
-            type = new GdDictionaryType(type, type);
+            var member = new GdSignalType(List.of(type));
+            type = new GdDictionaryType(member, member);
         }
         return type;
     }
 
-    private static GdType deepArray(GdType leaf) {
+    private static GdType deepArrayAndSignal(GdType leaf) {
         var type = leaf;
-        for (var layer = 0; layer < 12_000; layer++) {
-            type = new GdArrayType(type);
+        for (var layer = 0; layer < 6_000; layer++) {
+            type = new GdArrayType(new GdSignalType(List.of(type)));
         }
         return type;
     }

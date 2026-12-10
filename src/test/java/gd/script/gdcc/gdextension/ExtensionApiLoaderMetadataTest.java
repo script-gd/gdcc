@@ -160,15 +160,15 @@ class ExtensionApiLoaderMetadataTest {
         var fixtureApi = ExtensionApiLoader.loadFromResource("/extension_api_metadata_fixture.json");
         assertEquals(
                 34_359_738_368L,
-                globalEnumValueOf(fixtureApi, "GdccWideGlobalFlags", "GDCC_WIDE_GLOBAL_FLAG")
+                wideGlobalFlagValueOf(fixtureApi, "GDCC_WIDE_GLOBAL_FLAG")
         );
         assertEquals(
                 -2_147_483_648L,
-                globalEnumValueOf(fixtureApi, "GdccWideGlobalFlags", "GDCC_NEGATIVE_INT_BOUNDARY")
+                wideGlobalFlagValueOf(fixtureApi, "GDCC_NEGATIVE_INT_BOUNDARY")
         );
         assertEquals(
                 4_294_967_296L,
-                builtinEnumValueOf(fixtureApi, "GdccWideBuiltin", "WideBuiltinFlags", "GDCC_WIDE_BUILTIN_FLAG")
+                wideBuiltinFlagValueOf(fixtureApi)
         );
         assertEquals(
                 34_359_738_368L,
@@ -251,6 +251,37 @@ class ExtensionApiLoaderMetadataTest {
         assertNull(forcedCount.setter());
     }
 
+    @Test
+    void engineClassMethodsShouldKeepRequiredFlagSeparateFromVirtual() throws IOException {
+        var api = ExtensionApiLoader.loadDefault();
+
+        var instantiate = classMethodOf(api, "AudioEffect", "_instantiate");
+        assertTrue(instantiate.isRequired());
+        assertTrue(instantiate.isVirtual());
+        assertTrue(instantiate.isAbstract());
+
+        var ready = classMethodOf(api, "Node", "_ready");
+        assertFalse(ready.isRequired());
+        assertTrue(ready.isVirtual());
+        assertTrue(ready.isAbstract());
+
+        var start = classMethodOf(api, "AESContext", "start");
+        assertFalse(start.isRequired());
+        assertFalse(start.isVirtual());
+        assertFalse(start.isAbstract());
+    }
+
+    @Test
+    void legacyClassMethodConstructorShouldNotInferRequiredFromVirtual() {
+        var method = new ExtensionGdClass.ClassMethod(
+                "_virtual", false, false, false, true, 0L, List.of(), null, List.of()
+        );
+
+        assertFalse(method.isRequired());
+        assertTrue(method.isVirtual());
+        assertTrue(method.isAbstract());
+    }
+
     private static ExtensionBuiltinClass builtinClass(ExtensionAPI api, String className) {
         return api.builtinClasses().stream()
                 .filter(builtinClass -> className.equals(builtinClass.name()))
@@ -271,30 +302,30 @@ class ExtensionApiLoaderMetadataTest {
                 .toList();
     }
 
-    private static long globalEnumValueOf(ExtensionAPI api, String enumName, String valueName) {
+    private static long wideGlobalFlagValueOf(ExtensionAPI api, String valueName) {
         return api.globalEnums().stream()
-                .filter(globalEnum -> enumName.equals(globalEnum.name()))
+                .filter(globalEnum -> "GdccWideGlobalFlags".equals(globalEnum.name()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing global enum " + enumName))
+                .orElseThrow(() -> new AssertionError("Missing global enum GdccWideGlobalFlags"))
                 .values()
                 .stream()
                 .filter(value -> valueName.equals(value.name()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing global enum value " + enumName + "." + valueName))
+                .orElseThrow(() -> new AssertionError("Missing global enum value GdccWideGlobalFlags." + valueName))
                 .value();
     }
 
-    private static long builtinEnumValueOf(ExtensionAPI api, String className, String enumName, String valueName) {
-        return builtinClass(api, className).enums().stream()
-                .filter(classEnum -> enumName.equals(classEnum.name()))
+    private static long wideBuiltinFlagValueOf(ExtensionAPI api) {
+        return builtinClass(api, "GdccWideBuiltin").enums().stream()
+                .filter(classEnum -> "WideBuiltinFlags".equals(classEnum.name()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing builtin enum " + className + "." + enumName))
+                .orElseThrow(() -> new AssertionError("Missing builtin enum GdccWideBuiltin.WideBuiltinFlags"))
                 .values()
                 .stream()
-                .filter(value -> valueName.equals(value.name()))
+                .filter(value -> "GDCC_WIDE_BUILTIN_FLAG".equals(value.name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError(
-                        "Missing builtin enum value " + className + "." + enumName + "." + valueName
+                        "Missing builtin enum value GdccWideBuiltin.WideBuiltinFlags.GDCC_WIDE_BUILTIN_FLAG"
                 ))
                 .value();
     }
@@ -329,6 +360,18 @@ class ExtensionApiLoaderMetadataTest {
                 .filter(property -> propertyName.equals(property.name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Missing property " + className + "." + propertyName));
+    }
+
+    private static ExtensionGdClass.ClassMethod classMethodOf(ExtensionAPI api, String className, String methodName) {
+        return api.classes().stream()
+                .filter(clazz -> className.equals(clazz.name()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing class " + className))
+                .methods()
+                .stream()
+                .filter(method -> methodName.equals(method.name()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing method " + className + "." + methodName));
     }
 
 }

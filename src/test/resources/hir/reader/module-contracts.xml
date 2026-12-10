@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="module-contracts">
+  <class_def name="First" super="Object">
+    <functions>
+      <function name="callM" is_static="true">
+        <parameters/>
+        <return_type type="void"/>
+        <variables>
+          <variable id="target" type="Object[SubLater]"/>
+          <variable id="one" type="int"/>
+        </variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters/>
+            <instructions>
+              $target = construct_object "SubLater";
+              $one = literal_int 1;
+              assert_object_live $target;
+              call_method "m" $target $one;
+              call_static_method "SubLater" "staticM" $one;
+              return;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="SubLater" super="Later"/>
+  <class_def name="Later" super="Object">
+    <properties>
+      <property name="global" type="int" is_static="true" init_func="initGlobal"/>
+      <property name="count" type="int" getter_func="readCount" setter_func="writeCount"/>
+    </properties>
+    <functions>
+      <function name="m">
+        <parameters>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="n" type="int" default_value_func="_default_m$n"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters>
+              <parameter id="receiver" type="Object[Later]"/>
+              <parameter id="n" type="int"/>
+            </parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="mVararg" is_vararg="true">
+        <parameters>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="fixed" type="int"/>
+          <parameter name="n" type="int" default_value_func="_default_m$n"/>
+          <parameter name="extra" type="int" default_value_func="_default_s_m$n"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters>
+              <parameter id="receiver" type="Object[Later]"/>
+              <parameter id="fixed" type="int"/>
+              <parameter id="n" type="int"/>
+              <parameter id="extra" type="int"/>
+            </parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="staticM" is_static="true">
+        <parameters>
+          <parameter name="receiver" type="int" default_value_func="_default_s_m$n"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters><parameter id="receiver" type="int"/></parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="_default_m$n" is_hidden="true">
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="value" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters><parameter id="receiver" type="Object[Later]"/></parameters>
+            <instructions>
+              $value = literal_int 17;
+              return $value;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="_default_s_m$n" is_static="true" is_hidden="true">
+        <parameters/>
+        <return_type type="int"/>
+        <variables><variable id="value" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters/>
+            <instructions>
+              $value = literal_int 18;
+              return $value;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="initGlobal" is_static="true" is_hidden="true">
+        <parameters/>
+        <return_type type="int"/>
+        <variables><variable id="value" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters/>
+            <instructions>
+              $value = literal_int 19;
+              return $value;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="readCount">
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="value" type="int"/></variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters><parameter id="receiver" type="Object[Later]"/></parameters>
+            <instructions>
+              $value = literal_int 20;
+              return $value;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="writeCount">
+        <parameters>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="value" type="int"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="entry">
+          <basic_block id="entry">
+            <parameters>
+              <parameter id="receiver" type="Object[Later]"/>
+              <parameter id="value" type="int"/>
+            </parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

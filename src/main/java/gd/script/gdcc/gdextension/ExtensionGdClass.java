@@ -3,7 +3,6 @@ package gd.script.gdcc.gdextension;
 import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.SerializedName;
 import gd.script.gdcc.scope.*;
-import gd.script.gdcc.scope.*;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.type.GdType;
 import org.jetbrains.annotations.NotNull;
@@ -94,6 +93,7 @@ public record ExtensionGdClass(
     public record ClassEnum(String name, boolean isBitfield, List<ExtensionEnumValue> values) {
     }
 
+    /// @param isRequired whether Godot requires an override, independent of the virtual flag
     public record ClassMethod(
             String name,
             boolean isConst,
@@ -103,8 +103,23 @@ public record ExtensionGdClass(
             long hash,
             List<Long> hashCompatibility,
             ClassMethodReturn returnValue,
-            List<ExtensionFunctionArgument> arguments
+            List<ExtensionFunctionArgument> arguments,
+            boolean isRequired
     ) implements FunctionDef {
+        public ClassMethod(
+                String name,
+                boolean isConst,
+                boolean isVararg,
+                boolean isStatic,
+                boolean isVirtual,
+                long hash,
+                List<Long> hashCompatibility,
+                ClassMethodReturn returnValue,
+                List<ExtensionFunctionArgument> arguments
+        ) {
+            this(name, isConst, isVararg, isStatic, isVirtual, hash, hashCompatibility, returnValue, arguments, false);
+        }
+
         @Override
         public @NotNull String getName() {
             return name;

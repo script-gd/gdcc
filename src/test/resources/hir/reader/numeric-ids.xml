@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir name="Numeric\u0020IDs" version="1">
+  <class_def name="First" super="Object" source_class_name="">
+    <annotation key="note&lt;&amp;𐐀" value=""/>
+    <functions>
+      <function name="probe" is_static="true">
+        <parameters><parameter name="input" type="int"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="00" type="int" name=""/></variables>
+        <basic_blocks entry="1">
+          <basic_block id="0" name="">
+            <parameters><parameter id="2" type="int"/><parameter id="3" type="int"/></parameters>
+            <instructions>return $2;</instructions>
+          </basic_block>
+          <basic_block id="1">
+            <parameters><parameter id="0" type="int" name="value\u0020&lt;&amp;"/></parameters>
+            <instructions>
+              $00 = load_static "SubLater" "seed";
+              goto 0($0,$00);
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="SubLater" super="Later">
+    <functions>
+      <function name="inspect">
+        <parameters><parameter name="receiver" type="Object[SubLater]"/></parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="0">
+          <basic_block id="0">
+            <parameters><parameter id="0" type="Object[SubLater]"/></parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Object" is_abstract="true">
+    <signals>
+      <signal name="changed">
+        <parameters><parameter name="callback" type="Callable[unknown, Object[Object], false]"/></parameters>
+      </signal>
+    </signals>
+    <properties>
+      <property name="seed" type="int" is_static="true"/>
+      <property name="profile" type="Callable[[Signal[Array[int], Object[Later]], PackedStringArray], Dictionary[String, Variant], false]"/>
+    </properties>
+    <functions>
+      <function name="inspect" is_abstract="true">
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="void"/>
+      </function>
+    </functions>
+  </class_def>
+</hir>

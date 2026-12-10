@@ -434,8 +434,13 @@ class HirInstructionAdmissionTest
     void unpackRejectsNestedTypedContainersOutsideTheAbi() {
         var rawArray = new GdArrayType(VARIANT);
         assertAccepted(singleInstruction(VARIANT, new GdArrayType(rawArray), UnpackVariantInsn::new));
-        assertRejected(singleInstruction(VARIANT, new GdArrayType(INT_ARRAY), UnpackVariantInsn::new),
-                " result: cannot unpack Variant into Array[Array[int]]");
+        assertAccepted(singleInstruction(VARIANT, new GdArrayType(NODE), UnpackVariantInsn::new));
+        var unknownObjects = new GdArrayType(new GdObjectType(UNKNOWN_CLASS));
+        assertRejected(singleInstruction(VARIANT, unknownObjects, UnpackVariantInsn::new),
+                " result: cannot unpack Variant into", UNKNOWN_CLASS);
+        var nested = singleInstruction(VARIANT, new GdArrayType(INT_ARRAY), UnpackVariantInsn::new);
+        var failure = assertThrows(InvalidHirFunctionException.class, () -> nested.builder().finish(facts));
+        assertDiagnostic(failure, "result array element", "directly nested typed container is not allowed");
     }
 
     @Test

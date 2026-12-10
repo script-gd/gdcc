@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Demo\u0020module">
+  <class_def name="First" super="Object" is_tool="true" source_file="res://a\u0020b\\demo.gd" source_class_name="">
+    <annotation key="a&lt;&amp;𐐀" value="a\u0020b\t\r\n&lt;&amp;\\\u0000\uD800"/>
+    <annotation key="z" value=""/>
+    <functions>
+      <function name="pick" is_static="true">
+        <annotation key="method" value="first"/>
+        <parameters>
+          <parameter name="flag" type="bool"/>
+          <parameter name="a" type="int"/>
+          <parameter name="other" type="float"/>
+          <parameter name="later" type="Object[Later]"/>
+        </parameters>
+        <return_type type="int"/>
+        <variables><variable id="v4" type="int" name="value\u0020&lt;&amp;"/></variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="bool"/>
+              <parameter id="v1" type="int" name=""/>
+              <parameter id="v2" type="float" name="input"/>
+              <parameter id="v3" type="Object[Later]" name="input"/>
+            </parameters>
+            <instructions>
+              $v4 = load_static "Later" "seed";
+              go_if $v0 b1($v1,$v4) b1($v4,$v1);
+            </instructions>
+          </basic_block>
+          <basic_block id="b1" name="">
+            <parameters>
+              <parameter id="v5" type="int" name="item"/>
+              <parameter id="v6" type="int" name="item"/>
+            </parameters>
+            <instructions>return $v5;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Object" is_abstract="true">
+    <signals>
+      <signal name="updated">
+        <annotation key="signal" value=""/>
+        <parameters>
+          <parameter name="value" type="int"/>
+          <parameter name="label" type="String"/>
+        </parameters>
+      </signal>
+      <signal name="cleared"><parameters/></signal>
+    </signals>
+    <properties>
+      <property name="seed" type="int" is_static="true" init_func="_default_s_pick$a">
+        <annotation key="property" value="static"/>
+      </property>
+      <property name="count" type="int" init_func="initCount" getter_func="readCount" setter_func="writeCount"/>
+    </properties>
+    <functions>
+      <function name="pick" is_static="true">
+        <parameters>
+          <parameter name="again" type="bool"/>
+          <parameter name="a" type="int" default_value_func="_default_s_pick$a"/>
+        </parameters>
+        <return_type type="int"/>
+        <variables>
+          <variable id="v3" type="int"/>
+          <variable id="v4" type="int" name=""/>
+        </variables>
+        <basic_blocks entry="b1">
+          <basic_block id="b0" name="loop\u0020head">
+            <parameters><parameter id="v0" type="int"/></parameters>
+            <instructions>go_if $v1 b2() b3($v0);</instructions>
+          </basic_block>
+          <basic_block id="b1">
+            <parameters>
+              <parameter id="v1" type="bool"/>
+              <parameter id="v2" type="int"/>
+            </parameters>
+            <instructions>
+              $v3 = literal_int 1;
+              goto b0($v2);
+            </instructions>
+          </basic_block>
+          <basic_block id="b2">
+            <parameters/>
+            <instructions>
+              $v4 = binary_op "ADD" $v0 $v3;
+              goto b0($v4);
+            </instructions>
+          </basic_block>
+          <basic_block id="b3">
+            <parameters><parameter id="v5" type="int"/></parameters>
+            <instructions>return $v5;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="inspect" is_abstract="true" is_vararg="true">
+        <annotation key="method" value="declaration"/>
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="void"/>
+      </function>
+      <function name="_default_s_pick$a" is_static="true" is_hidden="true">
+        <parameters/>
+        <return_type type="int"/>
+        <variables><variable id="v0" type="int"/></variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters/>
+            <instructions>
+              $v0 = literal_int 7;
+              return $v0;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="initCount" is_hidden="true">
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="v1" type="int"/></variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters><parameter id="v0" type="Object[Later]"/></parameters>
+            <instructions>
+              $v1 = literal_int 7;
+              return $v1;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="readCount">
+        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <return_type type="int"/>
+        <variables><variable id="v1" type="int"/></variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters><parameter id="v0" type="Object[Later]"/></parameters>
+            <instructions>
+              $v1 = literal_int 7;
+              return $v1;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="writeCount">
+        <parameters>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="value" type="int"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="Object[Later]"/>
+              <parameter id="v1" type="int"/>
+            </parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Empty" super="First"/>
+</hir>

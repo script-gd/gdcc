@@ -21,6 +21,9 @@ S02 至 S05 已按顺序完成，S02 与 S03 未并行实施。S06 至 S09 的�
 | S10 字面量、运算、类型及守卫 | 2026-12-03 | 已验收，两位原审阅者批准实际 R3。新增 22 个现有指令类的 HIR 准入，验证 `ADD` 计数回环与同块读写次序。需要时显式传只读 facts；Object 事实校验最多走 1,024 个类（含根）。Variant → 具体类型按 §3.1 由用户保证载荷，不新增运行时检查。R3 当轮 N2/N3/E3/E5/E7 分别 71/101/212/240/191，共 815 通过；另有 codec 57（含 `get_class_name`）和前端定向 14，合计 886/886，均 0 失败、0 错误、0 跳过，不累加早轮。未新增 C `get_class_name` 分发，未验收 S11 或后续阶段。 |
 | S11 构造、绑定和调用 | 2026-12-03 | 已验收，两位原审阅者批准实际 R3，本阶段准入无未关闭的中高风险或阻塞项。新增 8 个构造/绑定和 4 个调用叶，累计 38 个 HIR 准入；复用只读签名，安装时隔离变长实参，冻结逐项核验 SSA。对象专用绑定与调用保留紧邻同 ID 守卫，普通 Object 加名称的 builtin 构造不附加专用绑定校验。R3 当轮 N2/N3/E3/E6/facts/legacy 分别 74/153/212/286/27/54，共 806/806，均 0 失败、0 错误、0 跳过，不累加早轮。R2→R3 分列 4 个授权修复文件与 18 个来源未确认的额外字节变化，后者原样保留并随实际树验证，不计为授权修复。保留 `absf` 的 HIR 绑定正例；§4 的 standalone utility C 回调执行 ABI 仍未修，留待独立阶段，绑定与 C 生成测试不代表原生执行验证。未改变 native C、ABI 或默认 LIR，未验收 S12。 |
 | S12 索引、属性和静态访问 | 2026-12-03 | 已验收，两位原审阅者批准实际 R3。新增 8 个索引、2 个属性和 2 个静态访问叶，累计 50 个 HIR 准入，另有 7 个固定 LIR。读取按可证的完整类型或基族约束结果，动态载荷按 §3.1 由调用方负责；属性 Object 路线保留紧邻同 ID 守卫，拒绝未适配的 ABI。修正非单例 Color 元素映射到既有 PackedColorArray 标签，实际 C 生成对照显示相同 guard 与物化路径，不代表原生执行。R3 当轮 N3/E5/E6/E7/facts/legacy/compat 分别 212/240/288/191/42/3/59，共 1,035/1,035，均 0 失败、0 错误、0 跳过，不累加早轮。R1 锁后 15 个来源未确认的额外字节变化按后续实际树取证，不归因；R2→R3 仅 5 个授权 Java 路径变化。未改变 native C 或 ABI，未解锁 S11 遗留的 standalone utility 执行。§5.4 至此完成，不实施或验收 §5.5、模块 XML 或 S13。 |
+| S12a 模块声明与受检发布 | 2026-12-08 | 已验收，两位原审阅者批准实际 R2（1,198 个 Java 文件，指纹 `a0086698…`）。交付模块、类和成员声明、只读局部与外部事实链接及原子发布；自建体按模块事实冻结，调用方已冻结体按同一事实完整复验且不改变其状态。D1 保留继承抽象义务并核最近可绑定实例声明；D2/B1 仅以外部事实证明外部静态字段类型，B2 拒同一 caller 函数体绑定两个声明，B3 不把未知名称当作可用；D3/D4 的定向反例已复核。R2 当轮 N5/N2/N3/E2/E6/E7 分别 39/74/211/19/288/191，共 822/822；另三辅助类独立 55/55，均 0 失败、0 错误、0 跳过，不累加早轮。未实施 S12b/S12c 的 XML 读写，未接入默认 frontend → LIR → C 管线；LIR/C 回归不代表原生执行验收。 |
+| S12b 规范 XML 写出 | 2026-12-08 | 已验收，两位原审阅者批准实际 R3。交付独立 UTF-8 writer，写前重验并在完整编码后才向调用方流提交；所有类型仅用 `type` 字符串，按结构保留 Callable/Signal 与容器语义；缺省显示名和显式空串不折叠，50 个准入 opcode 的指令字段由同一份定义写出。R3 当轮 N6/N5 为 10/39，共 49/49；四辅助类 N2/N3/operand/shared 为 83/211/5/69，独立 368/368；共 417/417，均 0 失败、0 错误、0 跳过，不累加早轮。D1 为用户接受的限制，不是修复：极端共享签名图展开超出表示容量或可用内存时可在提交前失败，不保证提前诊断。D6a 为非阻塞维护建议，未改。未交付或验收 S12c reader、往返、默认管线接入或原生执行。 |
+| S12c 整模块 XML 读取与往返 | 2026-12-08 | 已验收，两位原审阅者批准实际 R2。交付严格 UTF-8 XML v1 reader：先检查整模块结构、预收声明，再绑定函数内块和值身份，以同一 HIR 指令定义构造 record 并复用 S12a 受检发布；独立手写 XML、程序化写→读→写及手写读→写→读通过。R2 保留调用方 EOF 异常对象和流所有权，区分空默认命名空间与额外命名空间绑定，正文形状先于外部事实检查并保留显示名解码原因。R2 当轮 N7/N5/N6/E1 分别 77/39/10/105，共 231/231；独立辅助 N3/operand/shared 为 211/5/69，共 285/285；合计 516/516，0 失败、0 错误、0 跳过，不累加早轮。至此仅完成 §5.5；未验收 S13/S14、默认管线或原生执行。 |
 
 ## 1. 目标与边界
 
@@ -76,7 +79,7 @@ HirEdge(targetBlockId, List<HirUse> args) : Edge<Hir>
 **冻结时的外部事实。** `freeze(HirInstructionFacts)` 和 `finish(HirInstructionFacts)` 显式接收只读查询，用于依赖的 canonical 类和父链、名称歧义和有序运算符签名；无参 `freeze()` / `finish()` 使用空事实，不隐式加载元数据，需要而缺失的事实按指令合同拒绝。`HirInstructionFacts.fromClassRegistry(...)` 是调用方已加载 registry 的活只读查询视图，不写入 registry；函数不保留该视图，也不侦测事实变化。所有被消费的外部类型、类或运算符事实须自冻结验证到消费结束保持不变。更换相关事实前停止依赖旧结论的消费，随后显式 `thaw()`，并以新事实 `freeze(...)` 成功后再用；已冻结函数即使收到不同 facts 也直接返回同一对象，不重验。需要证明完整 Object 父链的 S10 路线按 exact canonical 名逐级查至已知根，拒绝缺失、歧义、环或超过 1,024 个类（含根）；该上限不施加给无需查类事实的普通 CFG 位置。
 
 - **先校验类型图。** 校验签名、块参数、指令结果及所用的外部签名类型时，先遍历 Array/Dictionary 元素或键值、Packed 元素、Signal 参数和 Callable 参数/返回，再做比较或递归渲染。用对象身份跟踪**当前递归路径**以拒绝环（包括可变 `Callable` 经 `Array` 回到自身），不拒绝合法共享子树；诊断记录位置和类型族，不对有环对象调用 `equals`、`hashCode` 或 `getTypeName()`。任意深度禁止 compiler-only；`void` 只在函数或 Callable 的返回位置合法，不是值或容器成员。保留 Callable 的 `arguments == null`（未知参数）与已知空列表的区别；其他不合法空值拒绝。
-- **HIR v1 类型域。** 向量只承认标准 int/float 的 2、3、4 维结构；Packed 数值元素只承认 int 的 8、32、64 位（8 对应 `PackedByteArray`）和 float 的 32、64 位；Packed 向量元素只承认 float `Vector2`/`Vector3`/`Vector4` 或 `Color`，另有 `PackedStringArray`，共十种 Packed 族。按结构识别，不要求 Java 单例。不因 Java 构造器可创建 `Vector5`、Packed int16/float8 或 Packed 整型向量，或 ABI 把未知宽度转成默认值，就接纳它们。S07 定义同一个 HIR 局部门禁，S12a 将其用于模块中所有类型位点（包括无体签名、属性、signal、嵌套类型），reader、writer 同用。此域只约束 HIR，不改全局类型/ABI；可声明的复合类型不等于某个 opcode 有相应运行期/ABI 路线。
+- **HIR v1 类型域。** 向量只承认标准 int/float 的 2、3、4 维结构；Packed 数值元素只承认 int 的 8、32、64 位（8 对应 `PackedByteArray`）和 float 的 32、64 位；Packed 向量元素只承认 float `Vector2`/`Vector3`/`Vector4` 或 `Color`，另有 `PackedStringArray`，共十种 Packed 族。按结构识别，不要求 Java 单例。不因 Java 构造器可创建 `Vector5`、Packed int16/float8 或 Packed 整型向量，或 ABI 把未知宽度转成默认值，就接纳它们。typed `Array` 的元素、typed `Dictionary` 的键和值不得直接是 typed `Array` 或 typed `Dictionary`；元素为 `Variant` 的 `Array`、键值均为 `Variant` 的 `Dictionary` 是 bare，单侧 `Variant` 的 `Dictionary` 仍为 typed。bare 容器和 Packed 不受这一直接嵌套限制；不能因此禁止 Callable/Signal 签名内的合法容器。S07 定义的 HIR 局部门禁用于模块中所有类型位点（包括无体签名、属性、signal 和深层成员），程序化发布、reader、writer 同用。此域只约束 HIR，不改全局类型/ABI；可声明的复合类型不等于某个 opcode 有相应运行期/ABI 路线。
 - **再比较精确语义类型。** 边、入口和返回使用 HIR 局部的结构比较，不直接依赖 `GdType.equals`：如两个不同的 `new GdIntType()` 仍同型。经确认无状态的类型按具体种类比较；Object 比 canonical 类身份；向量比数值种类和维度；Packed 比族、元素 kind/宽度或元素结构；Array/Dictionary、Signal 参数和 Callable 签名逐成员递归，Callable 也比较 `nativeCallable` 和未知参数状态。未知类型形态拒绝。不得用对象引用、只比 `getTypeName()` 或改用 `checkAssignable`；不全局更改或 intern 现有类型。需要跨 CFG 边转换时须先用已有明确语义的指令物化，无适用指令的组合暂不接纳。
 
 **校验顺序。**
@@ -176,16 +179,23 @@ fn repeat(%again: bool) -> int:
 
 用一处双向 HIR 分派定义每种已注册生产形态的字段、构造和解构；它受 sealed 能力及 §4 准入约束，不另抄 50 条白名单。未注册、LIR-only、缺少或多出字段以及未准入的形态不回退 LIR。SSA 变长尾部逐项写出并按原顺序还原；`$c = construct_standalone_callable "utility" "" "absf";` 的 owner 字段不可省。先解码，再在送入共享 record **之前**检查 `owner.isEmpty()`，拒绝 `" "`、`"\u0020"`，不能用 LIR 兼容构造器的 `isBlank()` 归一化吞掉原输入；utility 名不作 `godot_` 归一化。`variant_*_named` 的名称是 SSA use，`load_property`/`store_property` 的名称是引号属性。可选结果有无分别往返，例如 `object_cast` 无结果仍经有效性校验，不替它补结果；四条转换 intrinsic 必须有结果。`construct_dictionary` 固定两个独立 hint 槽（key、value），未加引号的 `-` 代表缺省，和引号中的 `"Variant"` 或 `""` 不同，后两者照合同校验；支持 `$d = construct_dictionary "StringName" -;` 和 `$d = construct_dictionary - "StringName";`，分别匹配 `Dictionary[StringName,Variant]` 与 `Dictionary[Variant,StringName]`。不经 LIR 跳过 null 的展平，不从结果类型猜目标、owner 或 hint。
 
-**类型。** 每个类型位点恰有一种权威写法：无损叶用 `type="int"` 等固定 canonical 名，或用一个直属 `<type kind="...">` 递归编码复合类型；两者同现或同缺都拒绝。叶名只取现有 `GdType` 能无歧义恢复的标量、builtin、标准向量与 Packed 等映射，含 `Array`（Variant 元素）、`Dictionary`（双 Variant）、`void`（仅合法返回位）。不是任意 `ClassRegistry.findType()` 字符串；`Callable`/`Signal`、对象名或组合型显示串不是叶名。
+**类型。** 每个类型位点必须恰有一个非空 `type` 属性；函数和 Signal 声明已有的 `<parameters>`、`<parameter>` 及函数 `<return_type>` 承载元素不变。没有类型子元素、类型表或前向类型 ID；拒绝旧 `<type kind="…">` 子树，包括与 `type` 属性同时出现的情况。下列文法匹配 **XML 属性解码后** 的完整字符串；字面量大小写精确，分隔符 `, ` 固定为逗号加一个 ASCII 空格，不接受外层或其他额外空白、别名或尾随文本。
 
-| `<type kind="…">` | 直属内容（子项承载类型时按同一规则递归） |
-| --- | --- |
-| `object` | `name` 为经过模块或外部类型事实核实的 exact canonical 类名；无子项。 |
-| `array` / `dictionary` | `array` 恰一 `<element>`；`dictionary` 依次为 `<key>`、`<value>`。规范写出时等同无损叶的形态用叶名。 |
-| `signal` | 一个 `<parameters>`，下接零个或多个有序 `<parameter>`。空表表示已知零参。 |
-| `callable` | 明示 `arguments="unknown\|known"` 与 `native="true\|false"`，先写一个 `<return_type>`；`known` 另有一个 `<parameters>`（可以为空），`unknown` 禁止它。 |
+```text
+Type      := Leaf | "Object[" CanonicalClass "]"
+           | "Array[" Type "]" | "Dictionary[" Type ", " Type "]"
+           | "Callable[" Arguments ", " Type ", " Boolean "]"
+           | "Signal[" [ Types ] "]"
+Arguments := "unknown" | "[" [ Types ] "]"
+Types     := Type { ", " Type }
+Boolean   := "true" | "false"
+```
 
-§3.1 的标准向量和 Packed 结构均用无损 canonical 叶名，不另造同型结构 kind。不使用类型表或前向类型 ID，XML 组合本身是树；程序化传入的类型图仍须拒绝当前路径成环（合法共享子树可重复编码）。所有类型位点及其深层成员依旧禁止 compiler-only、非法 `void`、未知类型和无事实的 canonical 对象类型。解构和比较不信任展示串，也不把未知 Callable 参数还原成空表。
+- **固定叶。** `bool`、`int`、`float`、`Nil`、`Variant`、`void`、`RID`、`String`、`StringName`、`NodePath`、`Color`、`AABB`、`Basis`、`Plane`、`Quaternion`、`Rect2`、`Rect2i`、`Projection`、`Transform2D`、`Transform3D`，六个标准向量 `Vector2`、`Vector3`、`Vector4`、`Vector2i`、`Vector3i`、`Vector4i`，十个 Packed `PackedByteArray`、`PackedInt32Array`、`PackedInt64Array`、`PackedFloat32Array`、`PackedFloat64Array`、`PackedVector2Array`、`PackedVector3Array`、`PackedVector4Array`、`PackedColorArray`、`PackedStringArray`，以及 bare `Array`、`Dictionary`。按 §3.1 结构映射，不依赖 Java 单例或展示串。bare 只写 `Array` 或 `Dictionary`，不接受 `Array[Variant]`、`Dictionary[Variant, Variant]`；单侧 `Variant` 明写，例如 `Dictionary[String, Variant]`。`Array[int]`、`Dictionary[String, int]`、`Array[Array]` 合法；`Array[Array[int]]` 和 `Dictionary[String, Array[int]]` 违反 §3.1 直接嵌套门禁。
+- **对象。** `Object[Later]`、`Object[Object]` 的类名须符合现有 Unicode canonical 类名及原始符号合同，并由模块或外部事实证实是不歧义的 exact canonical Object。不 trim、不改大小写、不转换 C 名，不猜未知类，也不借 LIR 别名、builtin 或 enum 解析替代此查询。`Object[Vector2]` 不合法；`Object` 裸名不是类型叶。canonical 类名不含文法分隔符。类型字符串不增加引号或自定义转义层，由 XML 层独立转义属性；不套自由文本的 `\u0020` 或行内转义规则。
+- **签名。** `Callable[unknown, int, false]` 和 `Callable[[], int, false]` 分别是未知参数与已知零参，不能折叠；`Callable[[int, String], void, true]` 有两个有序参数，返回类型及 `native` 布尔恒显式。`Signal[]` 为零参，`Signal[int, String]` 为两个有序参数。两者都不接受裸名。签名可组合，例如 `Callable[[Signal[Array[int], Object[Later]]], Dictionary[String, int], true]`；类型内的参数没有声明名。此文法不改变 §3.2 指令 String 类型字段的有限语法。
+
+所有类型位点及深层成员继续执行 §3.1：`void` 仅用于函数或 Callable 返回位，禁止 compiler-only、未知类型、无事实 Object 及直接 typed 容器嵌套。程序化类型图仍拒绝当前路径成环；合法共享子树按每次出现编码。解构和比较不使用展示串。
 
 **规范写出与等价。** 保留模块、类、成员、块、参数与指令的模型顺序；无顺序语义的注解按 key 排序，属性按固定 schema 次序写出。每个函数按块序分配 `b0、b1…`，按块序先计其参数、再计其指令结果分配 `v0、v1…`；结果类型表按定义顺序写出。原 wire 拼写不作为语义数据，显示名若有仍独立保存。在同一套外部事实下，读回的新函数域按上述对应关系逐一比较声明与可选字段、结构类型、精确指令字段、CFG/入口和边序位；不用 Java 引用、LIR `checkEquals` 或任意输入字节判等。规范输出再次读写后稳定。
 
@@ -204,7 +214,7 @@ fn repeat(%again: bool) -> int:
           <parameter name="flag" type="bool"/>
           <parameter name="a" type="int"/>
           <parameter name="other" type="float"/>
-          <parameter name="later"><type kind="object" name="Later"/></parameter>
+          <parameter name="later" type="Object[Later]"/>
         </parameters>
         <return_type type="int"/>
         <variables><variable id="seed" type="int"/></variables>
@@ -214,7 +224,7 @@ fn repeat(%again: bool) -> int:
               <parameter id="flag" type="bool"/>
               <parameter id="a" type="int"/>
               <parameter id="other" type="float"/>
-              <parameter id="later"><type kind="object" name="Later"/></parameter>
+              <parameter id="later" type="Object[Later]"/>
             </parameters>
             <instructions>
               $seed = load_static "Later" "seed";
@@ -266,22 +276,8 @@ fn repeat(%again: bool) -> int:
       </function>
       <function name="inspect" is_abstract="true">
         <parameters>
-          <parameter name="receiver"><type kind="object" name="Later"/></parameter>
-          <parameter name="payload">
-            <type kind="dictionary">
-              <key type="String"/>
-              <value>
-                <type kind="array">
-                  <element>
-                    <type kind="callable" arguments="known" native="true">
-                      <return_type type="int"/>
-                      <parameters/>
-                    </type>
-                  </element>
-                </type>
-              </value>
-            </type>
-          </parameter>
+          <parameter name="receiver" type="Object[Later]"/>
+          <parameter name="payload" type="Callable[[], Dictionary[String, int], true]"/>
         </parameters>
         <return_type type="void"/>
       </function>
@@ -290,7 +286,7 @@ fn repeat(%again: bool) -> int:
 </hir>
 ```
 
-上例 `payload` 是 `Dictionary` 的 String 键和 Array 值，元素 Callable 为 native、已知零参、返回 int；把 `arguments="known"` 单独改为 `unknown` 而保留 `<parameters/>`，必须报类型形状错误。把第一条 `go_if` 的假边单独改成 `join($seed,$other)`，必须定位 `First.pick` 的假边第 2 实参 `float` 对 `int`，不能只比较两边目标。只把 `note` 的 `\t` 改为非法 `\q` 则拒绝该注解。原正例读回后验证两个 `pick` 的值/块域不同、同目标边的有序实参分别反向、回边指向 `head` 且实参是 `$next` 的定义。
+上例 `payload` 是 native、已知零参、返回 `Dictionary[String, int]` 的 Callable。把该类型中的 `[]` 单独改成 `unknown[]`，须报类型字符串格式错误；把返回类型单独改成 `Dictionary[String, Array[int]]`，须拒绝直接 typed 容器嵌套。把第一条 `go_if` 的假边单独改成 `join($seed,$other)`，必须定位 `First.pick` 的假边第 2 实参 `float` 对 `int`，不能只比较两边目标。只把 `note` 的 `\t` 改为非法 `\q` 则拒绝该注解。原正例读回后验证两个 `pick` 的值/块域不同、同目标边的有序实参分别反向、回边指向 `head` 且实参是 `$next` 的定义。
 
 ## 4. 57 条现有 opcode 逐项矩阵
 
@@ -434,8 +430,8 @@ CFG 边/入口/返回、构造或 cast 的精确结果、intrinsic 签名使用 
 | 阶段 / 前置 | 实施目标与产出 | 验收标准 |
 | --- | --- | --- |
 | **S12a 模块声明与受检发布** / S12 | 建 §3.2 模块/类/成员、统一完成入口、局部 owner/签名/ABI 窄查询与只读外部事实。程序化发布就执行 §3.3 的符号门禁；全模块类型位点复用 S07 的类型域。此时不依赖 XML。建立 **N5**。 | 跑 **N5、N2、N3、E2、E6、E7**。从公开 builder 构造两类、多函数与后置父类/成员，核验下表所有模型正负条件、空模块/抽象声明/具体空操作体及元数据不丢。最后一个体失败不发布且 caller 事实不变；对调用方提供的未冻结体拒绝，不自动改其状态；不能以预注册局部类绕过验收。 |
-| **S12b 规范 XML 写出** / S12a | 建 §3.3 生产 writer 和从实际 HIR 字段到 v1 的类型、指令和元数据编码，不经 LIR。建立 **N6**，独立于 reader。 | 跑 **N6、N5**。程序化发布模块与人工规范 golden 对照（类/语义序列、无体声明、模块成员/元数据、SSA 类型单一来源、逐边实参、ID 规范化）。标准非单例向量/Packed 写标准叶名；测嵌套 Callable/Signal、两个单边字典 hint、空 owner、精确浮点/负零/非有限值、合法增补符号和字符串双层转义。缺省与空串不折叠；写前拒绝未冻结函数，不改其状态；保留写前重新校验，拒绝变更后非法或不可表示的模块/类型，不能用未建 reader 的往返冒充验收。 |
-| **S12c 整模块 XML 读取与往返** / S12b | 建安全 XML reader、直属结构和物理行 parser，按预声明顺序解析整个模块；在构造前验原始行内字段，装出精确的 HIR record，在完整声明事实下验证冻结自建函数并复用 S12a 发布。建立 **N7**。 | 跑 **N7、N5、N6、E1**。直接读取 §3.4 手写 XML（不由 writer 生成），再用下表同一套逐轴语义做整模块读入正负例。正例核对前类解析后类、同名函数/局部域、逐边顺序、回边、无体声明与嵌套类型；验证 `$0` 值和数字块输入读回后规范写 `vN`/`bN`。跑程序化写→读→写、手写读→写→读。测空模块/无成员类、错根/版本/扩展、DTD 禁止且不查外部资源、坏转义、非法结果/重复 ID、未知目标/use/opcode 和后一个函数失败；失败定位实际点，不发部分模块、不改 caller 事实。旧 E1 不过或新读写有字段丢失就停。 |
+| **S12b 规范 XML 写出** / S12a | 建 §3.3 生产 writer 和从实际 HIR 字段到 v1 的类型、指令和元数据编码，不经 LIR。建立 **N6**，独立于 reader。 | 跑 **N6、N5**。程序化发布模块与人工规范 golden 对照（类/语义序列、无体声明、模块成员/元数据、SSA 类型单一来源、逐边实参、ID 规范化）。所有类型只写 `type` 属性；核对非单例向量/Packed 的标准叶、bare 容器、单侧 Variant、exact Object、组合 Callable/Signal 与未知/已知零参。测两个单边字典 hint、空 owner、精确浮点/负零/非有限值、合法增补符号和自由文本/行内字符串的双层转义。缺省与空串不折叠；写前拒绝未冻结函数，不改其状态；保留写前重新校验，拒绝变更后非法或不可表示的模块/类型（含直接 typed 容器嵌套），不能用未建 reader 的往返冒充验收。 |
+| **S12c 整模块 XML 读取与往返** / S12b | 建安全 XML reader、直属结构和物理行 parser，按预声明顺序解析整个模块；在构造前验原始行内字段，装出精确的 HIR record，在完整声明事实下验证冻结自建函数并复用 S12a 发布。建立 **N7**。 | 跑 **N7、N5、N6、E1**。直接读取 §3.4 手写 XML（不由 writer 生成），再用下表同一套逐轴语义做整模块读入正负例。正例核对前类解析后类、同名函数/局部域、逐边顺序、回边、无体声明与合法组合类型字符串；验证 `$0` 值和数字块输入读回后规范写 `vN`/`bN`。跑程序化写→读→写、手写读→写→读。测空模块/无成员类、错根/版本/扩展、DTD 禁止且不查外部资源、坏转义、非法类型字符串/直接 typed 容器嵌套、非法结果/重复 ID、未知目标/use/opcode 和后一个函数失败；失败定位实际点，不发部分模块、不改 caller 事实。旧 E1 不过或新读写有字段丢失就停。 |
 
 **模块查询与格式的同形夹具（N5 / N7）。** 使用早写的 `First`、后写的 `SubLater extends Later` 和 `Later`，caller 只提供外部事实、不预注册文件内类。N5 用程序化整模块，N7 用等价手写 XML；每次只替换一个字段或声明产生负例。仅 XML 原字段的测试在 N7 执行。
 
