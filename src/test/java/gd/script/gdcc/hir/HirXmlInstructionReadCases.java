@@ -54,6 +54,7 @@ import java.util.Objects;
 
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireClass;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireFunction;
+import static gd.script.gdcc.hir.HirXmlGoldenAssertions.fixtureText;
 import static gd.script.gdcc.hir.HirXmlReaderAssertions.frozenBody;
 import static gd.script.gdcc.insn.StandaloneCallableKind.STATIC_GDCC;
 import static gd.script.gdcc.type.GdBoolType.BOOL;
@@ -249,12 +250,12 @@ public interface HirXmlInstructionReadCases {
 
     @Test
     default void roundTripsSymbolicTargetsAndExplicitCastAndConstructionResultTypes() throws IOException {
-        assertConversionRoundTrip(resource("/hir/reader/section-6-6.xml"), "Sprite2D");
+        assertConversionRoundTrip(fixtureText("/hir/reader/section-6-6.xml"), "Sprite2D");
     }
 
     @Test
     default void roundTripsAnUnresolvedConstructionTargetWithAnExplicitResult() throws IOException {
-        var xml = resource("/hir/reader/section-6-6.xml")
+        var xml = fixtureText("/hir/reader/section-6-6.xml")
                 .replace("construct_object \"Sprite2D\"", "construct_object \"RuntimeOnly\"");
         assertConversionRoundTrip(xml, "RuntimeOnly");
     }
@@ -499,7 +500,7 @@ public interface HirXmlInstructionReadCases {
 
     @Test
     default void bindsInheritedStaticMembersWithoutLosingTheLookupOwnerOrSignature() throws IOException {
-        var xml = resource("/hir/reader/module-contracts.xml")
+        var xml = fixtureText("/hir/reader/module-contracts.xml")
                 .replace("<class_def name=\"SubLater\" super=\"Later\"/>", """
                         <class_def name="SubLater" super="Later">
                           <properties><property name="global" type="String"/></properties>
@@ -549,7 +550,7 @@ public interface HirXmlInstructionReadCases {
     default void preservesCallOperandsIndependentOfParameterTypes() throws IOException {
         var callbackArray = "Array[Callable[[int], String, false]]";
         var signalArray = "Array[Signal[int]]";
-        var xml = resource("/hir/reader/module-contracts.xml")
+        var xml = fixtureText("/hir/reader/module-contracts.xml")
                 .replace("<function name=\"callM\"",
                         staticVoidFunction("match", "call_static_method \"SubLater\" \"accept\" $v0 $v1 $v2 $v3;",
                                 "SubLater", "Array[SubLater]", callbackArray, signalArray)
@@ -784,21 +785,15 @@ public interface HirXmlInstructionReadCases {
     }
 
     private static String opcodeDocument() throws IOException {
-        var document = resource("/hir/reader/opcode-envelope.xml");
+        var document = fixtureText("/hir/reader/opcode-envelope.xml");
         // The checked-in instruction golden is input, not freshly serialized writer output.
-        for (var section : resource("/hir/writer/opcodes.txt").stripTrailing().split("\n\n")) {
+        for (var section : fixtureText("/hir/writer/opcodes.txt").stripTrailing().split("\n\n")) {
             var end = section.indexOf("]\n");
             var marker = "@@" + section.substring(1, end) + "@@";
             assertTrue(document.contains(marker), marker);
             document = document.replace(marker, "\n" + escapeXmlText(section.substring(end + 2)) + "\n");
         }
         return document;
-    }
-
-    private static String resource(String path) throws IOException {
-        try (var input = Objects.requireNonNull(HirXmlInstructionReadCases.class.getResourceAsStream(path), path)) {
-            return new String(input.readAllBytes(), UTF_8);
-        }
     }
 
     private static String escapeXmlText(String text) {

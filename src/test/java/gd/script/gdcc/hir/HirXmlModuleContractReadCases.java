@@ -30,12 +30,12 @@ import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.property;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.receiver;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireClass;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireFunction;
+import static gd.script.gdcc.hir.HirXmlGoldenAssertions.fixtureText;
 import static gd.script.gdcc.hir.HirXmlReaderAssertions.frozenBody;
 import static gd.script.gdcc.insn.HirOwnership.TRIVIAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -195,10 +195,7 @@ public interface HirXmlModuleContractReadCases {
     }
 
     private static String contractXml() throws IOException {
-        try (var resource = HirXmlModuleContractReadCases.class.getResourceAsStream("/hir/reader/module-contracts.xml")) {
-            assertNotNull(resource, "module-contracts.xml");
-            return new String(resource.readAllBytes(), StandardCharsets.UTF_8);
-        }
+        return fixtureText("/hir/reader/module-contracts.xml");
     }
 
     private static HirModule readContractModule(String xml) throws IOException {

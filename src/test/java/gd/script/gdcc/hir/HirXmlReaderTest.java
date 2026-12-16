@@ -27,6 +27,7 @@ import java.util.stream.Stream;
 
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireClass;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireFunction;
+import static gd.script.gdcc.hir.HirXmlGoldenAssertions.fixtureText;
 import static gd.script.gdcc.hir.HirXmlInstructionReadCases.compareBodies;
 import static gd.script.gdcc.hir.HirXmlReaderAssertions.assertNumericIds;
 import static gd.script.gdcc.hir.HirXmlReaderAssertions.assertSection34;
@@ -501,11 +502,14 @@ class HirXmlReaderTest implements HirXmlInstructionReadCases, HirXmlModuleContra
     }
 
     private static byte[] mutateNumericIds(String original, String replacement) throws IOException {
-        return replaceOnce(readerFixture("numeric-ids.xml"), original, replacement);
+        return replaceOnce(fixtureText("/hir/reader/numeric-ids.xml"), original, replacement);
     }
 
     private static byte[] replaceOnce(byte[] xml, String original, String replacement) {
-        var text = new String(xml, UTF_8);
+        return replaceOnce(new String(xml, UTF_8), original, replacement);
+    }
+
+    private static byte[] replaceOnce(String text, String original, String replacement) {
         var start = text.indexOf(original);
         assertTrue(start >= 0, original);
         var end = start + original.length();

@@ -101,6 +101,7 @@ import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.parameter;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.property;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireClass;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.requireFunction;
+import static gd.script.gdcc.hir.HirXmlGoldenAssertions.fixtureText;
 import static gd.script.gdcc.insn.HirOwnership.OWNED;
 import static gd.script.gdcc.insn.StandaloneCallableKind.UTILITY;
 import static gd.script.gdcc.type.GdBoolType.BOOL;
@@ -137,10 +138,7 @@ interface HirXmlOpcodeCases {
     default void writesCanonicalOpcodeFieldsAndLiteralEscapes() throws Exception {
         var module = opcodeModule().finish();
         var bytes = writeModule(module);
-        String expected;
-        try (var golden = Objects.requireNonNull(HirXmlOpcodeCases.class.getResourceAsStream("/hir/writer/opcodes.txt"))) {
-            expected = new String(golden.readAllBytes(), UTF_8).stripTrailing();
-        }
+        var expected = fixtureText("/hir/writer/opcodes.txt").stripTrailing();
         var document = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder()
                 .parse(new ByteArrayInputStream(bytes));
         var xpath = XPathFactory.newDefaultInstance().newXPath();

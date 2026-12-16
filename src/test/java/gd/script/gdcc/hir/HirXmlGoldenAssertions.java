@@ -7,6 +7,7 @@ import org.w3c.dom.Node;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class HirXmlGoldenAssertions {
     private HirXmlGoldenAssertions() {
+    }
+
+    static String fixtureText(String path) throws IOException {
+        try (var stream = HirXmlGoldenAssertions.class.getResourceAsStream(path)) {
+            assertNotNull(stream, path);
+            // Match Java text blocks and LF-delimited opcode sections even after a CRLF checkout.
+            return new String(stream.readAllBytes(), UTF_8).replace("\r\n", "\n");
+        }
     }
 
     static void assertGolden(String resource, byte[] xml, String... wireAnchors) throws Exception {
