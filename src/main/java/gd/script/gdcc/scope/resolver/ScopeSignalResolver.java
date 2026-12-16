@@ -189,31 +189,12 @@ public final class ScopeSignalResolver {
 
     private static @Nullable SignalDef findOwnSignalDef(@NotNull ClassDef classDef,
                                                         @NotNull String signalName) {
-        return findOwnSignalDef(classDef, signalName, false);
-    }
-
-    /// Reads the exact declaration on an already resolved owner, failing on duplicate declarations.
-    public static @Nullable SignalDef findUniqueDeclaredSignal(@NotNull ClassDef owner, @NotNull String signalName) {
-        return findOwnSignalDef(owner, signalName, true);
-    }
-
-    private static @Nullable SignalDef findOwnSignalDef(ClassDef classDef, String signalName, boolean requireUnique) {
-        SignalDef found = null;
         for (var signal : classDef.getSignals()) {
-            var matches = requireUnique ? signal != null && signalName.equals(signal.getName())
-                    : signal.getName().equals(signalName);
-            if (!matches) {
-                continue;
-            }
-            if (!requireUnique) {
+            if (signal.getName().equals(signalName)) {
                 return signal;
             }
-            if (found != null) {
-                throw new IllegalArgumentException("Duplicate signal '" + classDef.getName() + "." + signalName + "'");
-            }
-            found = signal;
         }
-        return found;
+        return null;
     }
 
     private static @Nullable ScopeOwnerKind resolveOwnerKind(@NotNull ClassRegistry registry,

@@ -14,8 +14,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
-import java.util.function.BiPredicate;
-import java.util.function.Predicate;
 
 /// Pure type-shape classifier for typed Array/Dictionary construction leaves.
 ///
@@ -81,30 +79,14 @@ public final class TypedContainerAbiSupport {
             @NotNull GdType leafType,
             @Nullable ClassRegistry classRegistry
     ) {
-        return classifyLeaf(leafType, classRegistry, TypedContainerAbiSupport::isKnownObject, false);
+        return classifyLeaf(leafType, classRegistry, false);
     }
 
     public static @NotNull LeafSupport classifyDictionarySideLeaf(
             @NotNull GdType leafType,
             @Nullable ClassRegistry classRegistry
     ) {
-        return classifyLeaf(leafType, classRegistry, TypedContainerAbiSupport::isKnownObject, true);
-    }
-
-    /// Checks an Array element using only the caller's read-only Object identity query.
-    public static @NotNull LeafSupport classifyArrayElementLeafWithObjectFacts(
-            @NotNull GdType leafType,
-            @NotNull Predicate<GdObjectType> knownObject
-    ) {
-        return classifyLeaf(leafType, knownObject, Predicate::test, false);
-    }
-
-    /// Checks a Dictionary key or value using only the caller's read-only Object identity query.
-    public static @NotNull LeafSupport classifyDictionarySideLeafWithObjectFacts(
-            @NotNull GdType leafType,
-            @NotNull Predicate<GdObjectType> knownObject
-    ) {
-        return classifyLeaf(leafType, knownObject, Predicate::test, true);
+        return classifyLeaf(leafType, classRegistry, true);
     }
 
     private static @Nullable String failureReasonFor(@NotNull LeafSupport support, @NotNull GdType leafType) {
@@ -122,10 +104,9 @@ public final class TypedContainerAbiSupport {
         };
     }
 
-    private static <C> @NotNull LeafSupport classifyLeaf(
+    private static @NotNull LeafSupport classifyLeaf(
             @NotNull GdType leafType,
-            C context,
-            BiPredicate<C, GdObjectType> knownObject,
+            @Nullable ClassRegistry classRegistry,
             boolean allowVariantLeaf
     ) {
         Objects.requireNonNull(leafType, "leafType must not be null");
@@ -141,7 +122,7 @@ public final class TypedContainerAbiSupport {
             case GdDictionaryType dictionaryType -> dictionaryType.isGenericDictionary()
                     ? LeafSupport.ALLOWED
                     : LeafSupport.NESTED_TYPED_CONTAINER;
-            case GdObjectType objectType -> knownObject.test(context, objectType)
+            case GdObjectType objectType -> isKnownObject(classRegistry, objectType)
                     ? LeafSupport.ALLOWED : LeafSupport.UNSUPPORTED_SCRIPT_LEAF;
             default -> leafType.getGdExtensionType() == null
                     ? LeafSupport.MISSING_METADATA

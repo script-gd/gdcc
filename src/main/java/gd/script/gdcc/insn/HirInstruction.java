@@ -12,8 +12,11 @@ public sealed interface HirInstruction<P extends Phase> extends Instruction<P>
         NopInsn, LineNumberInsn, AssertInsn, AssertObjectLiveInsn,
         ConstructBuiltinInsn, ConstructArrayInsn, ConstructDictionaryInsn, ConstructContainerLiteralInsn,
         ConstructObjectInsn, ConstructSignalInsn, ConstructCallableInsn, ConstructStandaloneCallableInsn,
-        CallGlobalInsn, CallMethodInsn, CallStaticMethodInsn, CallIntrinsicInsn,
+        HirConstructLambdaInsn,
+        CallGlobalInsn, CallMethodInsn, HirCallSuperMethodInsn, CallStaticMethodInsn, CallIntrinsicInsn,
         VariantGetInsn, VariantGetKeyedInsn, VariantGetNamedInsn, VariantGetIndexedInsn,
         VariantSetInsn, VariantSetKeyedInsn, VariantSetNamedInsn, VariantSetIndexedInsn,
-        LoadPropertyInsn, StorePropertyInsn, LoadStaticInsn, StoreStaticInsn {
+        LoadPropertyInsn, StorePropertyInsn, LoadStaticInsn, StoreStaticInsn,
+        CopyValueInsn, DropValueInsn,
+        DynCallMethodInsn, VariantTypeRequiresWritebackInsn, WithPropertyInsn, AwaitSignalInsn, AwaitCoroutineInsn {
 }

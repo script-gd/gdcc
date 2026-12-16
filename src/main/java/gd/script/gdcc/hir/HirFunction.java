@@ -9,9 +9,11 @@ import gd.script.gdcc.insn.CallMethodInsn;
 import gd.script.gdcc.insn.CallStaticMethodInsn;
 import gd.script.gdcc.insn.ConstructBuiltinInsn;
 import gd.script.gdcc.insn.Def;
+import gd.script.gdcc.insn.DynCallMethodInsn;
 import gd.script.gdcc.insn.Edge;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.HirCallSuperMethodInsn;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirFunctionDomain;
@@ -36,12 +38,8 @@ import java.util.Objects;
 
 /// An executable control-flow graph (CFG), edited and frozen in place.
 ///
-/// The body signature is used to verify entry block parameters and return instructions, not to
-/// resolve calls to the function. In a published module, it must match the [HirFunctionDecl]
-/// that supplies the class member's call contract.
-///
-/// Only a frozen function has passed validation. Referenced types and external instruction facts
-/// must stay unchanged from validation through the end of consumption. The function is not thread-safe.
+/// Freezing checks the CFG and SSA form, not the meaning of types or instructions.
+/// Access to the function and its borrowed type expressions must be serialized by the caller.
 public final class HirFunction {
     private final HirFunctionDomain domain = HirFunctionDomain.create();
     private final String name;
@@ -56,6 +54,7 @@ public final class HirFunction {
     private final HirVerificationView verificationView = new VerificationView();
     private State state = State.EDITABLE;
     private boolean moduleValidationPinned;
+    private Object generationToken = new Object();
 
     private HirFunction(@NotNull String name, @NotNull HirFunctionSignature signature) {
         this.name = Objects.requireNonNull(name, "name");
@@ -74,36 +73,14 @@ public final class HirFunction {
     /// Validates and freezes this function in place. A failed validation leaves its edits intact.
     /// If already frozen and not being validated for module publication, returns without revalidating.
     public @NotNull HirFunction freeze() {
-        return freeze(HirInstructionFacts.empty());
-    }
-
-    /// Validates and freezes with the supplied facts without retaining them. If already frozen,
-    /// returns this function without consulting the facts or revalidating. To use changed facts,
-    /// stop consumers, thaw, and successfully freeze with the new facts before resuming consumption.
-    /// Reentrant calls during validation, including module publication, are rejected.
-    public @NotNull HirFunction freeze(@NotNull HirInstructionFacts facts) {
         checkNotPinnedForModuleValidation();
         if (state == State.FROZEN) {
             return this;
         }
-        return freezeEditable(facts, false);
-    }
-
-    /// Validates and freezes a function created privately for a module.
-    @NotNull HirFunction freezeForModule(@NotNull HirInstructionFacts facts) {
-        return freezeEditable(facts, true);
-    }
-
-    private @NotNull HirFunction freezeEditable(@NotNull HirInstructionFacts facts, boolean forModule) {
         checkEditable();
-        Objects.requireNonNull(facts, "facts");
         state = State.VALIDATING;
         try {
-            if (forModule) {
-                HirFunctionVerifier.validateModuleBody(verificationView(), facts);
-            } else {
-                HirFunctionVerifier.validateHirFunction(verificationView(), facts);
-            }
+            HirFunctionVerifier.validateHirFunction(verificationView());
             state = State.FROZEN;
             return this;
         } finally {
@@ -118,10 +95,16 @@ public final class HirFunction {
     public void thaw() {
         checkNotPinnedForModuleValidation();
         if (state == State.FROZEN) {
+            generationToken = new Object();
             state = State.EDITABLE;
         } else {
             checkEditable();
         }
+    }
+
+    /// Identifies the current body generation independently of reused SSA identities.
+    @NotNull Object generationToken() {
+        return generationToken;
     }
 
     /// Keeps a caller's frozen body stable until the enclosing publication attempt ends.
@@ -131,14 +114,6 @@ public final class HirFunction {
             throw new IllegalStateException("Function '" + name + "' is not frozen");
         }
         moduleValidationPinned = true;
-    }
-
-    /// Checks the current frozen body against the module's facts without changing its state.
-    void validatePinnedForModule(@NotNull HirInstructionFacts facts) {
-        if (!moduleValidationPinned) {
-            throw new IllegalStateException("Function '" + name + "' is not pinned for module validation");
-        }
-        HirFunctionVerifier.validateModuleBody(verificationView(), facts);
     }
 
     /// Releases a pin acquired by the current publication attempt.
@@ -163,6 +138,16 @@ public final class HirFunction {
     public void setSignature(@NotNull HirFunctionSignature signature) {
         checkEditable();
         this.signature = Objects.requireNonNull(signature, "signature");
+    }
+
+    public boolean isCoroutine() {
+        return signature.isCoroutine();
+    }
+
+    public void setCoroutine(boolean coroutine) {
+        setSignature(new HirFunctionSignature(signature.parameterTypes(), signature.parameterOwnerships(),
+                signature.returnType(), signature.returnOwnership(), coroutine,
+                signature.isLambda(), signature.captureCount()));
     }
 
     /// Returns the selected entry identity, or null if none is selected.
@@ -248,7 +233,7 @@ public final class HirFunction {
             removeDefinition(parameter);
         }
         for (var instruction : block.instructions) {
-            removeDefinition(instruction.result());
+            instruction.results().forEach(this::removeDefinition);
         }
     }
 
@@ -298,20 +283,15 @@ public final class HirFunction {
         checkEditable();
         var block = requirePlacedBlock(id);
         var installed = prepareInstruction(block, index, instruction);
-        var previous = block.instructions.set(index, installed).result();
-        var replacement = installed.result();
-        if (previous instanceof HirDef(var previousId, _) && replacement instanceof HirDef(var replacementId, _)
-                && previousId == replacementId) {
-            return;
-        }
-        removeDefinition(previous);
-        addDefinition(replacement);
+        var previous = block.instructions.set(index, installed);
+        previous.results().forEach(this::removeDefinition);
+        installed.results().forEach(this::addDefinition);
     }
 
     public void removeInstruction(@NotNull BlockId id, int index) {
         checkEditable();
         var instruction = requirePlacedBlock(id).instructions.remove(index);
-        removeDefinition(instruction.result());
+        instruction.results().forEach(this::removeDefinition);
     }
 
     /// Sets or replaces the terminator, including its outgoing edges.
@@ -341,23 +321,29 @@ public final class HirFunction {
     private void insertInstruction(Block block, int index, HirInstruction<Hir> instruction) {
         var installed = prepareInstruction(block, index, instruction);
         block.instructions.add(index, installed);
-        addDefinition(installed.result());
+        installed.results().forEach(this::addDefinition);
     }
 
     private HirInstruction<Hir> prepareInstruction(Block block, int index, HirInstruction<Hir> instruction) {
         if (Objects.requireNonNull(instruction, "instruction") instanceof HirTerminator<?>) {
             throw new IllegalArgumentException(blockLocation(block.id) + " requires a separate terminator slot");
         }
-        if (instruction.result() instanceof HirDef(var id, _) && isUnregisteredValue(id)) {
-            throw invalidValueRegistration(blockLocation(block.id) + " instruction result");
+        for (var result : instruction.results()) {
+            if (result instanceof HirDef(var id, _, _) && isUnregisteredValue(id)) {
+                throw invalidValueRegistration(blockLocation(block.id) + " instruction result");
+            }
         }
         var installed = switch (instruction) {
             case ConstructBuiltinInsn(var result, var args) ->
                     new ConstructBuiltinInsn<>(result, snapshotArguments(args));
             case CallGlobalInsn(var result, var functionName, var args) ->
                     new CallGlobalInsn<>(result, functionName, snapshotArguments(args));
-            case CallMethodInsn(var result, var methodName, var receiver, var args) ->
-                    new CallMethodInsn<>(result, methodName, receiver, snapshotArguments(args));
+            case CallMethodInsn(var result, var post, var methodName, var receiver, var args) ->
+                    new CallMethodInsn<>(result, post, methodName, receiver, snapshotArguments(args));
+            case DynCallMethodInsn(var result, var post, var methodName, var receiver, var args) ->
+                    new DynCallMethodInsn(result, post, methodName, receiver, snapshotArguments(args));
+            case HirCallSuperMethodInsn(var result, var lexicalClass, var methodName, var receiver, var args) ->
+                    new HirCallSuperMethodInsn(result, lexicalClass, methodName, receiver, snapshotArguments(args));
             case CallStaticMethodInsn(var result, var owner, var methodName, var args) ->
                     new CallStaticMethodInsn<>(result, owner, methodName, snapshotArguments(args));
             case CallIntrinsicInsn(var result, var intrinsicName, var args) ->
@@ -375,7 +361,7 @@ public final class HirFunction {
 
     private void checkInstalledRead(Block block, int index, int argumentIndex, String role,
                                     @Nullable Operand<Hir> operand) {
-        if (operand instanceof HirUse(var id) && isUnregisteredValue(id)) {
+        if (operand instanceof HirUse(var id, _) && isUnregisteredValue(id)) {
             throw invalidValueRegistration(blockLocation(block.id) + " instruction " + (index + 1) + " "
                     + HirInstructionReads.describeRole(role, argumentIndex));
         }
@@ -419,20 +405,20 @@ public final class HirFunction {
         }
     }
 
-    private void addDefinition(@Nullable Def<Hir> definition) {
-        if (definition instanceof HirDef(var id, _)) {
+    private void addDefinition(Def<Hir> definition) {
+        if (definition instanceof HirDef(var id, _, _)) {
             definitionCounts.merge(id, 1, Integer::sum);
         }
     }
 
-    private void removeDefinition(@Nullable Def<Hir> definition) {
-        if (definition instanceof HirDef(var id, _)) {
+    private void removeDefinition(Def<Hir> definition) {
+        if (definition instanceof HirDef(var id, _, _)) {
             definitionCounts.computeIfPresent(id, (_, count) -> count == 1 ? null : count - 1);
         }
     }
 
     private void checkUse(@Nullable Use<Hir> use, String position) {
-        if (use instanceof HirUse(var id)) {
+        if (use instanceof HirUse(var id, _)) {
             checkValueRegistration(id, position);
         }
     }

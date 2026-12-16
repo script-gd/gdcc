@@ -7,16 +7,16 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/// Unified type-test LIR instruction (GDScript `is` / `is not`).
+/// Type test shared by HIR and LIR (GDScript `is` / `is not`).
 ///
 /// Represents `$result = is_instance_of "<type_name>" $value`. [typeName] is the full compile-time
 /// type text (builtin name, canonical object class, or parameterized container like `"Array[int]"`);
 /// [value] is the ordinary typed value being tested (not forced to Variant).
-/// Backend dispatches by value static type + type name; see the frontend type-test implementation
-/// contract.
+/// HIR preserves unresolved target text and requires a result without proving its Boolean
+/// type. LIR backend dispatch uses the value's static type and the target name.
 ///
 /// @param <P>      the instruction phase
-/// @param result   the destination for the result, if present
+/// @param result   required in HIR, optional in the LIR representation
 /// @param typeName the compile-time type text
 /// @param value    the input value
 public record IsInstanceOfInsn<P extends Phase>(

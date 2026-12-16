@@ -86,6 +86,13 @@ class ConstructStandaloneCallableInsnContractTest {
     }
 
     @Test
+    void normalizesBlankUtilityOwnerInLir() {
+        var parsed = parse("$cb = construct_standalone_callable \"utility\" \" \" \"print\";\n");
+        assertEquals("", requireStandaloneCallable(parsed.getFirst()).ownerName());
+        assertEquals("", ConstructStandaloneCallableInsn.lir(null, StandaloneCallableKind.UTILITY, "\t", "print").ownerName());
+    }
+
+    @Test
     void roundTripPreservesOperands() {
         var original = ConstructStandaloneCallableInsn.lir(
                 "result",

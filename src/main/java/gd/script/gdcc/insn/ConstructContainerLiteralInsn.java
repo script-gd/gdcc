@@ -31,7 +31,7 @@ public record ConstructContainerLiteralInsn<P extends Phase>(
             var operand = elements.get(index);
             if (!(operand instanceof Use<?>)) {
                 throw new IllegalArgumentException(
-                        "construct_container_literal operand[" + index + "] must be VariableOperand, got "
+                        "construct_container_literal operand[" + index + "] must be a Use, got "
                                 + operand.getClass().getSimpleName()
                 );
             }

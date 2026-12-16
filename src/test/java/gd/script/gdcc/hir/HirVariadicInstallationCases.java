@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 
+import static gd.script.gdcc.insn.HirOwnership.TRIVIAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -44,13 +45,14 @@ interface HirVariadicInstallationCases {
 
     private static void assertAtomicInstallation(Installation install,
                                                  BiConsumer<HirFunction, BlockId> onCopy, boolean replacesOriginal) {
-        var function = HirFunction.create("variadicInstall", new HirFunctionSignature(List.of(), GdVoidType.VOID));
+        var function = HirFunction.create("variadicInstall", new HirFunctionSignature(List.of(),
+                List.of(), GdVoidType.VOID, null));
         var entry = function.allocateBlock("entry");
         function.addBlock(entry, List.of());
         function.setEntryBlock(entry);
-        var source = new HirDef(function.allocateValue("source"), GdIntType.INT);
-        var prior = new HirDef(function.allocateValue("prior"), GdIntType.INT);
-        var converted = new HirDef(function.allocateValue("converted"), GdFloatType.FLOAT);
+        var source = new HirDef(function.allocateValue("source"), GdIntType.INT, TRIVIAL);
+        var prior = new HirDef(function.allocateValue("prior"), GdIntType.INT, TRIVIAL);
+        var converted = new HirDef(function.allocateValue("converted"), GdFloatType.FLOAT, TRIVIAL);
         var sourceInstruction = new LiteralIntInsn<>(source, 1L);
         var priorInstruction = new LiteralIntInsn<>(prior, 2L);
         var terminator = new ReturnInsn<Hir>(null);

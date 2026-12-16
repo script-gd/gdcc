@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Text">
+  <class_def name="Words" super="Object">
+    <functions>
+      <function name="duplicate" is_static="true">
+        <parameters><parameter name="source" type="String" ownership="owned"/></parameters>
+        <return_type type="String" ownership="owned"/>
+        <variables>
+          <variable id="v1" type="int" ownership="trivial"/>
+          <variable id="v2" type="String" ownership="owned"/>
+          <variable id="v4" type="String" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters><parameter id="v0" type="String"/></parameters>
+            <instructions>
+              $v1, $v2 = call_method "length" consume{$v0};
+              goto b1($v2);
+            </instructions>
+          </basic_block>
+          <basic_block id="b1">
+            <parameters><parameter id="v3" type="String" ownership="borrowed"/></parameters>
+            <instructions>
+              $v4 = copy_value consume{$v3};
+              drop_value take{$v2};
+              return take{$v4};
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

@@ -1,14 +1,14 @@
 package gd.script.gdcc.hir.codec;
 
 import gd.script.gdcc.exception.InvalidHirModuleException;
-import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.hir.verify.HirTypeVerifier;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdType;
-import gd.script.gdcc.type.GdVoidType;
+import gd.script.gdcc.type.GdccCoroStateType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -23,20 +23,35 @@ import java.util.Set;
 /// Converts between HIR types and the canonical text of a v1 XML type attribute.
 final class HirXmlTypeCodec {
     private static final String SEPARATOR = ", ";
+    private static final String COROUTINE_STATE = "GdccCoroState";
 
     private HirXmlTypeCodec() {
     }
 
-    /// Returns canonical type text before XML escaping. Module validation must already have
-    /// checked the type graph and its Object class facts at this position.
+    /// Returns lossless type text before XML escaping.
     static @NotNull String encode(@NotNull GdType type, @NotNull String position) {
         return new Encoder().encode(type, new Position(null, position));
     }
 
-    /// Parses an XML-decoded type attribute without normalizing its text. Exact Object names are
-    /// kept as written; module validation checks their facts after all declarations are known.
-    static @NotNull GdType decode(@NotNull String attributeText, @NotNull String position, boolean allowVoid) {
-        return new Decoder(attributeText).decode(new Position(null, position), allowVoid);
+    /// Parses type syntax without resolving names or checking its use in a declaration.
+    static @NotNull GdType decode(@NotNull String attributeText, @NotNull String position) {
+        return new Decoder(attributeText).decode(new Position(null, position));
+    }
+
+    /// The internal state is a standalone SSA value, not a declaration or container element type.
+    static @NotNull String encodeDefinition(@NotNull GdType type, @NotNull String position) {
+        return type instanceof GdccCoroStateType ? COROUTINE_STATE : encode(type, position);
+    }
+
+    static @NotNull GdType decodeDefinition(@NotNull String attributeText, @NotNull String position) {
+        return COROUTINE_STATE.equals(attributeText) ? GdccCoroStateType.CORO_STATE : decode(attributeText, position);
+    }
+
+    private static boolean isReservedTypeName(String name) {
+        return switch (name) {
+            case "Callable", "Signal", COROUTINE_STATE -> true;
+            default -> false;
+        };
     }
 
     private static final class Encoder {
@@ -70,7 +85,15 @@ final class HirXmlTypeCodec {
                 return;
             }
             switch (type) {
-                case GdObjectType(var name) -> text.append("Object[").append(name).append(']');
+                case GdObjectType(var name) -> {
+                    if (!HirTypeVerifier.isClassName(name)) {
+                        throw position.invalid("expected an exact canonical Object class name");
+                    }
+                    if (HirXmlLeafTypes.typeOf(name) != null || isReservedTypeName(name)) {
+                        throw position.invalid("Object class name '" + name + "' conflicts with a HIR type name");
+                    }
+                    text.append(name);
+                }
                 case GdArrayType array -> {
                     enterType(type, "Array[", "]", position);
                     pending.push(new TypePart(array.getValueType(), position.child(" array element")));
@@ -132,8 +155,8 @@ final class HirXmlTypeCodec {
             this.text = text;
         }
 
-        private GdType decode(Position position, boolean allowVoid) {
-            readThen(position, allowVoid, () -> {
+        private GdType decode(Position position) {
+            readThen(position, () -> {
                 if (cursor != text.length()) {
                     throw invalid(position, cursor, "unexpected trailing type text");
                 }
@@ -145,15 +168,19 @@ final class HirXmlTypeCodec {
         }
 
         // Read one child and leave it in type for a continuation on the work stack, not the Java stack.
-        private void readThen(Position position, boolean allowVoid, Runnable next) {
+        private void readThen(Position position, Runnable next) {
             pending.push(next);
-            pending.push(() -> readType(position, allowVoid));
+            pending.push(() -> readType(position));
         }
 
-        private void readType(Position position, boolean allowVoid) {
+        private void readType(Position position) {
             var start = cursor;
-            while (cursor < text.length() && isTypeNameCharacter(text.charAt(cursor))) {
-                cursor++;
+            while (cursor < text.length()) {
+                var codePoint = text.codePointAt(cursor);
+                if (!Character.isUnicodeIdentifierPart(codePoint)) {
+                    break;
+                }
+                cursor += Character.charCount(codePoint);
             }
             if (cursor == start) {
                 throw invalid(position, start, "expected a type name");
@@ -161,7 +188,6 @@ final class HirXmlTypeCodec {
             var name = text.substring(start, cursor);
             if (take("[")) {
                 switch (name) {
-                    case "Object" -> type = readObject(position);
                     case "Array" -> readArray(position, start);
                     case "Dictionary" -> readDictionary(position, start);
                     case "Signal" -> {
@@ -173,38 +199,20 @@ final class HirXmlTypeCodec {
                 }
             } else {
                 var leaf = HirXmlLeafTypes.typeOf(name);
-                if (leaf == null) {
+                if (leaf != null) {
+                    type = leaf;
+                } else if (!isReservedTypeName(name) && HirTypeVerifier.isClassName(name)) {
+                    type = new GdObjectType(name);
+                } else {
                     throw invalid(position, start, "unknown type '" + name + "'");
                 }
-                if (leaf instanceof GdVoidType && !allowVoid) {
-                    throw invalid(position, start, "void is only allowed as a function or Callable return type");
-                }
-                type = leaf;
             }
-        }
-
-        private GdObjectType readObject(Position position) {
-            var start = cursor;
-            var end = text.indexOf(']', start);
-            if (end < 0) {
-                throw invalid(position, text.length(), "expected ']' after the canonical Object class name");
-            }
-            var name = text.substring(start, end);
-            // The identifier helper accepts trimmed text; a wire name must match that spelling exactly.
-            if (!name.equals(name.trim()) || !ClassRegistry.isLegalGodotIdentifier(name)
-                    || name.codePoints().anyMatch(cp -> Character.isISOControl(cp) || Character.isIdentifierIgnorable(cp))) {
-                throw invalid(position, start, "expected an exact canonical Object class name");
-            }
-            cursor = end + 1;
-            return new GdObjectType(name);
         }
 
         private void readArray(Position position, int start) {
             var element = position.child(" array element");
-            var elementStart = cursor;
-            readThen(element, false, () -> {
+            readThen(element, () -> {
                 require("]", position);
-                checkContainerMember(type, element, elementStart);
                 var array = new GdArrayType(type);
                 if (array.isGenericArray()) {
                     throw invalid(position, start, "generic Array must use the bare 'Array' spelling");
@@ -215,16 +223,12 @@ final class HirXmlTypeCodec {
 
         private void readDictionary(Position position, int start) {
             var keyPosition = position.child(" dictionary key");
-            var keyStart = cursor;
-            readThen(keyPosition, false, () -> {
+            readThen(keyPosition, () -> {
                 var key = type;
                 require(SEPARATOR, position);
                 var valuePosition = position.child(" dictionary value");
-                var valueStart = cursor;
-                readThen(valuePosition, false, () -> {
+                readThen(valuePosition, () -> {
                     require("]", position);
-                    checkContainerMember(key, keyPosition, keyStart);
-                    checkContainerMember(type, valuePosition, valueStart);
                     var dictionary = new GdDictionaryType(key, type);
                     if (dictionary.isGenericDictionary()) {
                         throw invalid(position, start, "generic Dictionary must use the bare 'Dictionary' spelling");
@@ -250,7 +254,7 @@ final class HirXmlTypeCodec {
 
         private void readCallableReturn(Position position, @Nullable List<GdType> arguments) {
             require(SEPARATOR, position.child(" Callable arguments"));
-            readThen(position.child(" Callable return"), true, () -> {
+            readThen(position.child(" Callable return"), () -> {
                 require(SEPARATOR, position);
                 var callable = new GdCallableType();
                 callable.arguments = arguments;
@@ -274,7 +278,7 @@ final class HirXmlTypeCodec {
         }
 
         private void readParameter(Position position, List<GdType> parameters, Runnable next) {
-            readThen(position.child(" parameter " + (parameters.size() + 1)), false, () -> {
+            readThen(position.child(" parameter " + (parameters.size() + 1)), () -> {
                 parameters.add(type);
                 if (take("]")) {
                     pending.push(next);
@@ -283,13 +287,6 @@ final class HirXmlTypeCodec {
                     readParameter(position, parameters, next);
                 }
             });
-        }
-
-        private static void checkContainerMember(GdType member, Position position, int start) {
-            if ((member instanceof GdArrayType array && !array.isGenericArray())
-                    || (member instanceof GdDictionaryType dictionary && !dictionary.isGenericDictionary())) {
-                throw invalid(position, start, "directly nested typed container is not allowed");
-            }
         }
 
         private boolean take(String token) {
@@ -304,11 +301,6 @@ final class HirXmlTypeCodec {
             if (!take(token)) {
                 throw invalid(position, cursor, "expected '" + token + "'");
             }
-        }
-
-        private static boolean isTypeNameCharacter(char character) {
-            return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z')
-                    || (character >= '0' && character <= '9');
         }
 
         private static InvalidHirModuleException invalid(Position position, int index, String reason) {

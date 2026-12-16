@@ -1,6 +1,5 @@
 package gd.script.gdcc.hir.codec;
 
-import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.hir.codec.HirLineCursor.Kind;
 import gd.script.gdcc.hir.codec.HirLineCursor.Token;
 import gd.script.gdcc.insn.HirDef;
@@ -9,7 +8,8 @@ import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
 import gd.script.gdcc.insn.HirInstruction;
 import gd.script.gdcc.insn.Phase.Hir;
 
-import org.jetbrains.annotations.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 
 /// Maps one physical instruction line to or from a phase-qualified HIR instruction.
 final class HirInstructionCodec {
@@ -38,12 +38,10 @@ final class HirInstructionCodec {
 
     /// Returns a complete line including its semicolon but no newline or XML escaping.
     static String writeLine(HirInstruction<Hir> instruction, IdProjection ids) {
-        if (!(instruction.opcode() instanceof GdInstruction opcode)) {
-            throw new IllegalArgumentException("Expected a canonical HIR opcode, got '" + instruction.opcode() + "'");
-        }
+        var opcode = instruction.opcode();
         var row = ROWS.byOpcode().get(opcode);
         if (row == null) {
-            throw new IllegalArgumentException("No HIR instruction form for opcode '" + opcode.opcode() + "'");
+            throw new IllegalArgumentException("No HIR instruction form for opcode '" + opcode.opcodeName() + "'");
         }
         return row.writeLine(instruction, ids);
     }
@@ -52,13 +50,23 @@ final class HirInstructionCodec {
     static HirInstruction<Hir> readLine(String line, int physicalLine, IdResolution ids) {
         var cursor = new HirLineCursor(line, physicalLine);
         var mnemonic = cursor.take();
-        @Nullable Token result = null;
+        List<Token> results = List.of();
         if (mnemonic.kind() == Kind.DOLLAR_ID) {
-            result = mnemonic;
+            var prefix = new ArrayList<Token>();
+            prefix.add(mnemonic);
+            while (cursor.peek().kind() == Kind.COMMA) {
+                cursor.take();
+                var result = cursor.take();
+                if (result.kind() != Kind.DOLLAR_ID) {
+                    throw cursor.error(result.column(), "Expected a result ID after ','");
+                }
+                prefix.add(result);
+            }
             var equals = cursor.take();
             if (equals.kind() != Kind.EQUALS) {
                 throw cursor.error(equals.column(), "Expected '=' after the result ID");
             }
+            results = prefix;
             mnemonic = cursor.take();
         }
         if (mnemonic.kind() != Kind.BARE) {
@@ -68,7 +76,7 @@ final class HirInstructionCodec {
         if (row == null) {
             throw cursor.error(mnemonic.column(), "Unknown or non-HIR opcode '" + mnemonic.text() + "'");
         }
-        return row.readLine(result, mnemonic, cursor, ids);
+        return row.readLine(results, mnemonic, cursor, ids);
     }
 
     private static HirInsnForms.Registry createRows() {

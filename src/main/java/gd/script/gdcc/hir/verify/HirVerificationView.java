@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /// Read-only graph input for synchronous HIR validation.
-/// The graph and referenced type facts must remain stable for the duration of validation.
+/// The graph and referenced type expressions must remain stable for the duration of validation.
 public interface HirVerificationView {
     String name();
 

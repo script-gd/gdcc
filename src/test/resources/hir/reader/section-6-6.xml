@@ -1,0 +1,55 @@
+<hir version="1" name="symbolic-type-targets">
+  <class_def name="First" super="Node">
+    <functions>
+      <function name="convert" is_static="true">
+        <parameters>
+          <parameter name="value" type="Variant" ownership="owned"/>
+          <parameter name="hint" type="RuntimeOnly" ownership="owned"/>
+          <parameter name="handler" type="Callable[unknown, Variant, false]" ownership="owned"/>
+          <parameter name="items" type="Array[int]" ownership="owned"/>
+          <parameter name="entries" type="Dictionary[String, int]" ownership="owned"/>
+        </parameters>
+        <return_type type="RuntimeOnly" ownership="owned"/>
+        <variables>
+          <variable id="r" type="RuntimeOnly" ownership="owned"/>
+          <variable id="variantMatch" type="bool" ownership="trivial"/>
+          <variable id="classMatch" type="bool" ownership="trivial"/>
+          <variable id="arrayMatch" type="bool" ownership="trivial"/>
+          <variable id="binding" type="Callable[[int], bool, false]" ownership="owned"/>
+          <variable id="adjusted" type="Array[float]" ownership="owned"/>
+          <variable id="reshaped" type="Dictionary[bool, String]" ownership="owned"/>
+          <variable id="node" type="Node2D" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="entry">
+          <basic_block id="entry" name="entry">
+            <parameters>
+              <parameter id="value" type="Variant"/>
+              <parameter id="hint" type="RuntimeOnly"/>
+              <parameter id="handler" type="Callable[unknown, Variant, false]"/>
+              <parameter id="items" type="Array[int]"/>
+              <parameter id="entries" type="Dictionary[String, int]"/>
+            </parameters>
+            <instructions>
+              $r = object_cast "RuntimeOnly" $value;
+              $variantMatch = is_instance_of "Variant" $value;
+              $classMatch = is_instance_of "RuntimeOnly" $hint;
+              $arrayMatch = is_instance_of "Array[RuntimeElement]" $value;
+              $binding = builtin_cast "Callable" $handler;
+              $adjusted = builtin_cast "Array" $items;
+              $reshaped = builtin_cast "Dictionary[int, float]" $entries;
+              $node = construct_object "Sprite2D";
+              goto exit($r,$binding);
+            </instructions>
+          </basic_block>
+          <basic_block id="exit" name="exit">
+            <parameters>
+              <parameter id="returned" type="RuntimeOnly" ownership="owned"/>
+              <parameter id="typedHandler" type="Callable[[int], bool, false]" ownership="owned"/>
+            </parameters>
+            <instructions>return $returned;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

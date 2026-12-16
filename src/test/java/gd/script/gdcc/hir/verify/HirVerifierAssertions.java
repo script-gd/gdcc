@@ -38,7 +38,7 @@ public final class HirVerifierAssertions {
 
     public static void assertRejectsMissingValueType() {
         var missingRoot = assertThrows(InvalidHirFunctionException.class,
-                () -> HirTypeVerifier.checkValueType(null, "direct value type"));
+                () -> HirTypeVerifier.checkShape(null, "direct value type"));
         assertTrue(missingRoot.getMessage().contains("direct value type"));
     }
 }

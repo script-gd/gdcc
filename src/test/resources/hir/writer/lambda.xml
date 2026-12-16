@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Closures">
+  <class_def name="Counter" super="Node2D">
+    <functions>
+      <function name="make">
+        <parameters>
+          <parameter name="receiver" type="Counter" ownership="owned"/>
+          <parameter name="base" type="int" ownership="trivial"/>
+        </parameters>
+        <return_type type="Callable[unknown, Variant, false]" ownership="owned"/>
+        <variables>
+          <variable id="v2" type="Callable[unknown, Variant, false]" ownership="owned"/>
+          <variable id="v3" type="Callable[unknown, Variant, false]" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="Counter"/>
+              <parameter id="v1" type="int"/>
+            </parameters>
+            <instructions>
+              $v2 = construct_lambda "Counter" "bare";
+              $v3 = construct_lambda "Counter" "outer" $v0 $v1;
+              return $v3;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="bare" is_static="true" is_hidden="true" is_lambda="true">
+        <captures/>
+        <parameters/>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters/>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="outer" is_static="true" is_vararg="true" is_hidden="true" is_lambda="true">
+        <captures>
+          <capture name="self" type="Counter" ownership="owned"/>
+          <capture name="seed" type="int" ownership="trivial"/>
+        </captures>
+        <meta source_identity_key="Counter::make#1" call_site_context="return\u0020&lt;&amp;\t\\\n"/>
+        <parameters><parameter name="x" type="int" ownership="trivial" default_value_func="defaultX"/></parameters>
+        <return_type type="Callable[unknown, Variant, false]" ownership="owned"/>
+        <variables><variable id="v3" type="Callable[unknown, Variant, false]" ownership="owned"/></variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="Counter"/>
+              <parameter id="v1" type="int" name="saved"/>
+              <parameter id="v2" type="int"/>
+            </parameters>
+            <instructions>
+              $v3 = construct_lambda "Counter" "inner" $v0 $v2 $v1;
+              return $v3;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="inner" is_static="true" is_hidden="true" is_coroutine="true" is_lambda="true">
+        <captures>
+          <capture name="self" type="Counter" ownership="owned"/>
+          <capture name="x" type="int" ownership="trivial"/>
+          <capture name="seed" type="int" ownership="trivial"/>
+        </captures>
+        <meta source_identity_key="Counter::make#2"/>
+        <parameters/>
+        <return_type type="int" ownership="trivial"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="Counter"/>
+              <parameter id="v1" type="int"/>
+              <parameter id="v2" type="int"/>
+            </parameters>
+            <instructions>
+              call_super_method "Counter" "queue_redraw" $v0;
+              return $v2;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

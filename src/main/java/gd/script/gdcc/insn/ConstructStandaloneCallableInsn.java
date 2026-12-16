@@ -6,7 +6,6 @@ import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-
 import static java.util.Objects.requireNonNull;
 
 /// Materializes a `godot_Callable` for a compile-time known function with no instance receiver.
@@ -28,15 +27,20 @@ public record ConstructStandaloneCallableInsn<P extends Phase>(
 
     public ConstructStandaloneCallableInsn {
         requireNonNull(kind, "kind must not be null");
-        callableName = StringUtil.requireNonBlank(callableName, "callableName");
+        // HIR requires a definition; only LIR permits an absent destination.
+        var hir = result instanceof HirDef;
+        callableName = hir ? StringUtil.requireUnicodeNonBlank(callableName, "callableName")
+                : StringUtil.requireNonBlank(callableName, "callableName");
         if (kind == StandaloneCallableKind.UTILITY) {
-            if (!ownerName.isBlank()) {
+            if (!hir && ownerName.isBlank()) {
+                ownerName = "";
+            }
+            if (!ownerName.isEmpty()) {
                 throw new IllegalArgumentException(
                         "construct_standalone_callable utility owner must be empty, got '" + ownerName + "'"
                 );
             }
-            ownerName = "";
-        } else if (ownerName.isBlank()) {
+        } else if (hir ? StringUtil.isUnicodeBlank(ownerName) : ownerName.isBlank()) {
             throw new IllegalArgumentException(
                     "construct_standalone_callable " + kind.token() + " owner must not be blank"
             );

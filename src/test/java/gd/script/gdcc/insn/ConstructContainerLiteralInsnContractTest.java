@@ -17,10 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/// Anchors the frozen LIR contract for `construct_container_literal`.
-///
-/// Covers opcode shape, slot-only operands, empty varargs, order-preserving
-/// serialize/parse round-trip, and negative parse/construction cases.
+/// LIR container literals preserve the order of their slot operands, including an empty list.
 class ConstructContainerLiteralInsnContractTest {
 
     private static List<LirInstruction<Lir>> parse(String input) {
@@ -179,7 +176,7 @@ class ConstructContainerLiteralInsnContractTest {
     }
 
     @Test
-    void rejectsNonVariableOperandInRecord() {
+    void rejectsNonUseOperandInRecord() {
         var ex = assertThrows(
                 IllegalArgumentException.class,
                 () -> new ConstructContainerLiteralInsn<>(
@@ -187,7 +184,7 @@ class ConstructContainerLiteralInsnContractTest {
                         List.of(new LirSlot("ok"), new StringValue<>("bad"))
                 )
         );
-        assertTrue(ex.getMessage().contains("VariableOperand"), ex.getMessage());
+        assertEquals("construct_container_literal operand[1] must be a Use, got StringValue", ex.getMessage());
     }
 
     @Test
@@ -212,8 +209,7 @@ class ConstructContainerLiteralInsnContractTest {
 
     @Test
     void parseWithoutResultProducesNullResultId() {
-        // Parser currently permits a null resultId for REQUIRED construction opcodes;
-        // backend rejects missing / ref / non-container results at codegen time.
+        // The LIR parser permits an absent result; code generation requires a container slot.
         var insn = requireContainerLiteral(parse("construct_container_literal $a;\n").getFirst());
         assertNull(insn.result());
         assertEquals(1, LirInstructionOps.operands(insn).size());

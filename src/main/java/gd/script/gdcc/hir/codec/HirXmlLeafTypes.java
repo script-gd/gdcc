@@ -66,7 +66,7 @@ final class HirXmlLeafTypes {
         return shape == null ? null : NAMES_BY_SHAPE.get(shape);
     }
 
-    /// Resolves only an exact leaf spelling; role checks such as where void is legal belong to the caller.
+    /// Resolves an exact leaf spelling.
     static @Nullable GdType typeOf(String name) {
         return TYPES_BY_NAME.get(name);
     }

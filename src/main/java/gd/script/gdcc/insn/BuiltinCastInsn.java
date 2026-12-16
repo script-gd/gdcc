@@ -6,13 +6,13 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
 
-/// Runtime builtin conversion for GDScript `as` (non-Object / non-Variant target).
+/// Builtin conversion for GDScript `as`, or an explicit same-family type declaration in HIR.
 ///
 /// Text form: `$result = builtin_cast "<target_type_name>" $value`.
 ///
 /// @param targetTypeName is opaque compile-time type text from `GdType.getTypeName()`
 /// (e.g. `"int"`, `"Array[int]"`, `"Dictionary[String, int]"`); the parser does not re-resolve it.
-/// @param result         is required. Exact/identity and Variant-target casts use other insns, not this one.
+/// @param result         is required. LIR uses other instructions for identity and Variant-target casts.
 /// @param <P>            the instruction phase
 /// @param value          the input value
 public record BuiltinCastInsn<P extends Phase>(

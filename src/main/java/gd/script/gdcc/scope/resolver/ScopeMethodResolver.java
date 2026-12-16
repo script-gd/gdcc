@@ -2,6 +2,8 @@ package gd.script.gdcc.scope.resolver;
 
 import gd.script.gdcc.exception.ScopeMethodResolutionException;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
+import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
+import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.FunctionDef;
@@ -9,8 +11,6 @@ import gd.script.gdcc.scope.ParameterDef;
 import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.scope.ScopeTypeMeta;
 import gd.script.gdcc.scope.ScopeTypeMetaKind;
-import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
-import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdObjectType;
@@ -25,10 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.StringJoiner;
-import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
 import java.util.function.ToIntBiFunction;
 
 /// Shared method metadata resolver for frontend/backend.
@@ -490,8 +487,7 @@ public final class ScopeMethodResolver {
                     if (!function.getName().equals(methodName)) {
                         continue;
                     }
-                    declaredHere.add(new MethodCandidate(toResolvedMethod(ownerKind, current, function, 0,
-                            (type, site) -> parseExtensionTypeWithScopeHelper(registry, type, site))));
+                    declaredHere.add(new MethodCandidate(toResolvedMethod(registry, ownerKind, current, function, 0)));
                 }
                 if (!declaredHere.isEmpty()) {
                     var selection = chooseBestCandidate(
@@ -579,9 +575,11 @@ public final class ScopeMethodResolver {
                 break;
             }
             var ownerKind = resolveOwnerKind(registry, current.getName());
-            visitDeclaredMethods(ownerKind, current, methodName, ownerDistance, _ -> true,
-                    (type, site) -> parseExtensionTypeWithScopeHelper(registry, type, site),
-                    method -> out.add(new MethodCandidate(method)));
+            for (var function : current.getFunctions()) {
+                if (function.getName().equals(methodName)) {
+                    out.add(new MethodCandidate(toResolvedMethod(registry, ownerKind, current, function, ownerDistance)));
+                }
+            }
             var superCanonicalName = current.getSuperName();
             if (superCanonicalName.isBlank()) {
                 break;
@@ -590,68 +588,6 @@ public final class ScopeMethodResolver {
             ownerDistance++;
         }
         return out;
-    }
-
-    /// Reads only declarations of the requested role on a single, already resolved owner.
-    /// This does not match arguments, fill defaults, rank overloads, or fall back to dynamic lookup.
-    public static @NotNull List<ScopeResolvedMethod> readDeclaredMethods(
-            @NotNull ScopeOwnerKind ownerKind, @NotNull ClassDef owner, @NotNull String name,
-            int ownerDistance, boolean isStatic,
-            @NotNull BiFunction<@Nullable String, String, GdType> readExtensionType) {
-        var methods = new ArrayList<ScopeResolvedMethod>();
-        visitDeclaredMethods(ownerKind, owner, name, ownerDistance, method -> {
-            if (method == null || !name.equals(method.getName()) || method.isStatic() != isStatic) {
-                return false;
-            }
-            checkParameterMetadata(method);
-            if (ownerKind == ScopeOwnerKind.GDCC && !isStatic) {
-                checkExactImplicitReceiver(owner, method);
-            }
-            return true;
-        }, readExtensionType, methods::add);
-        return List.copyOf(methods);
-    }
-
-    private static void checkExactImplicitReceiver(ClassDef owner, FunctionDef method) {
-        var receiver = method.getParameter(0);
-        if (receiver != null && "self".equals(receiver.getName())
-                && (!(receiver.getType() instanceof GdObjectType(var name)) || !owner.getName().equals(name)
-                || receiver.getDefaultValueFunc() != null)) {
-            throw new IllegalArgumentException("Method declaration '" + owner.getName() + "." + method.getName()
-                    + "' has a malformed implicit receiver");
-        }
-    }
-
-    private static void checkParameterMetadata(FunctionDef method) {
-        if ((method instanceof ExtensionBuiltinClass.ClassMethod builtin && builtin.arguments() == null)
-                || (method instanceof ExtensionGdClass.ClassMethod engine && engine.arguments() == null)) {
-            throw new IllegalArgumentException("Method declaration '" + method.getName() + "' has no parameter metadata");
-        }
-        for (var parameter : method.getParameters()) {
-            var name = switch (parameter) {
-                case null -> null;
-                case ExtensionFunctionArgument raw -> raw.name();
-                default -> parameter.getName();
-            };
-            if (name == null || name.isBlank()) {
-                throw new IllegalArgumentException("Method declaration '" + method.getName() + "' has an unnamed parameter");
-            }
-            if (parameter instanceof ExtensionFunctionArgument raw && raw.defaultValue() != null
-                    && raw.defaultValue().isBlank()) {
-                throw new IllegalArgumentException("Method declaration '" + method.getName() + "' has a blank default");
-            }
-        }
-    }
-
-    private static void visitDeclaredMethods(
-            ScopeOwnerKind ownerKind, ClassDef owner, String name, int ownerDistance,
-            Predicate<FunctionDef> hasRole, BiFunction<@Nullable String, String, GdType> readExtensionType,
-            Consumer<ScopeResolvedMethod> accept) {
-        for (var function : owner.getFunctions()) {
-            if (hasRole.test(function) && function.getName().equals(name)) {
-                accept.accept(toResolvedMethod(ownerKind, owner, function, ownerDistance, readExtensionType));
-            }
-        }
     }
 
     /// Candidate ranking is intentionally shared with the backend baseline:
@@ -793,7 +729,7 @@ public final class ScopeMethodResolver {
     }
 
     private static boolean hasRequiredTrailingParameter(@NotNull List<ScopeMethodParameter> parameters,
-                                                     int providedCount) {
+                                                        int providedCount) {
         for (var i = providedCount; i < parameters.size(); i++) {
             if (!parameters.get(i).hasDefaultValue()) {
                 return true;
@@ -837,11 +773,10 @@ public final class ScopeMethodResolver {
         };
     }
 
-    private static @NotNull ScopeResolvedMethod toResolvedMethod(@NotNull ScopeOwnerKind ownerKind,
+    private static @NotNull ScopeResolvedMethod toResolvedMethod(@NotNull ClassRegistry registry, @NotNull ScopeOwnerKind ownerKind,
                                                                  @NotNull ClassDef ownerClass,
                                                                  @NotNull FunctionDef function,
-                                                                 int ownerDistance,
-                                                                 BiFunction<@Nullable String, String, GdType> readExtensionType) {
+                                                                 int ownerDistance) {
         var params = new ArrayList<ScopeMethodParameter>();
         var ownerType = resolveOwnerType(ownerKind, ownerClass.getName());
         var startParamIndex = ownerKind == ScopeOwnerKind.GDCC && !function.isStatic()
@@ -856,7 +791,7 @@ public final class ScopeMethodResolver {
                                 ownerClass.getName() + "." + function.getName() + "'"
                 );
             }
-            var parameterType = resolveMethodParameterType(ownerClass, function, parameter, i + 1, readExtensionType);
+            var parameterType = resolveMethodParameterType(registry, ownerClass, function, parameter, i + 1);
             var defaultKind = resolveDefaultArgKind(parameter);
             var defaultLiteral = defaultKind == ScopeDefaultArgKind.LITERAL && parameter instanceof ExtensionFunctionArgument extensionArgument
                     ? extensionArgument.defaultValue()
@@ -872,7 +807,7 @@ public final class ScopeMethodResolver {
                     defaultFunctionName
             ));
         }
-        var returnType = resolveMethodReturnType(ownerClass, function, readExtensionType);
+        var returnType = resolveMethodReturnType(registry, ownerClass, function);
         return new ScopeResolvedMethod(
                 ownerKind,
                 ownerClass,
@@ -922,13 +857,12 @@ public final class ScopeMethodResolver {
         return ScopeDefaultArgKind.NONE;
     }
 
-    private static @NotNull GdType resolveMethodParameterType(@NotNull ClassDef ownerClass,
+    private static @NotNull GdType resolveMethodParameterType(@NotNull ClassRegistry registry, @NotNull ClassDef ownerClass,
                                                               @NotNull FunctionDef function,
                                                               @NotNull ParameterDef parameter,
-                                                              int parameterIndexBaseOne,
-                                                              BiFunction<@Nullable String, String, GdType> readExtensionType) {
+                                                              int parameterIndexBaseOne) {
         if (parameter instanceof ExtensionFunctionArgument extensionArgument) {
-            return readExtensionType.apply(
+            return parseExtensionTypeWithScopeHelper(registry,
                     extensionArgument.type(),
                     "method parameter #" + parameterIndexBaseOne + " of '" +
                             ownerClass.getName() + "." + function.getName() + "'"
@@ -937,8 +871,7 @@ public final class ScopeMethodResolver {
         return parameter.getType();
     }
 
-    private static @NotNull GdType resolveMethodReturnType(@NotNull ClassDef ownerClass, @NotNull FunctionDef function,
-                                                           BiFunction<@Nullable String, String, GdType> readExtensionType) {
+    private static @NotNull GdType resolveMethodReturnType(@NotNull ClassRegistry registry, @NotNull ClassDef ownerClass, @NotNull FunctionDef function) {
         if (function instanceof ExtensionBuiltinClass.ClassMethod builtinMethod) {
             if (builtinMethod.returnValue() == null && builtinMethod.returnType() == null) {
                 return GdVoidType.VOID;
@@ -946,7 +879,7 @@ public final class ScopeMethodResolver {
             var rawReturnType = builtinMethod.returnValue() != null
                     ? builtinMethod.returnValue().type()
                     : builtinMethod.returnType();
-            return readExtensionType.apply(
+            return parseExtensionTypeWithScopeHelper(registry,
                     rawReturnType,
                     "return type of '" + ownerClass.getName() + "." + function.getName() + "'"
             );
@@ -954,7 +887,7 @@ public final class ScopeMethodResolver {
         if (function instanceof ExtensionGdClass.ClassMethod gdMethod) {
             var returnInfo = gdMethod.returnValue();
             var rawReturnType = returnInfo == null ? "void" : returnInfo.type();
-            return readExtensionType.apply(
+            return parseExtensionTypeWithScopeHelper(registry,
                     rawReturnType,
                     "return type of '" + ownerClass.getName() + "." + function.getName() + "'"
             );

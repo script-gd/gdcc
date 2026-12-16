@@ -1,5 +1,7 @@
 package gd.script.gdcc.hir.codec;
 
+import gd.script.gdcc.insn.HirUse;
+
 import java.util.List;
 import java.util.StringJoiner;
 
@@ -7,8 +9,15 @@ import java.util.StringJoiner;
 final class HirLineWriter {
     private final StringBuilder text = new StringBuilder();
 
-    void result(String id) {
-        text.append('$').append(requireId(id)).append(" = ");
+    void results(List<String> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        var prefix = new StringJoiner(", ", "", " = ");
+        for (var id : ids) {
+            prefix.add("$" + requireId(id));
+        }
+        text.append(prefix);
     }
 
     void opcode(String mnemonic) {
@@ -19,16 +28,17 @@ final class HirLineWriter {
         text.append(' ').append(encoded);
     }
 
-    void use(String id) {
-        text.append(" $").append(requireId(id));
+    static String use(String id, HirUse.Mode mode) {
+        var value = "$" + requireId(id);
+        return switch (mode) {
+            case PLAIN -> value;
+            case CONSUME -> "consume{" + value + "}";
+            case TAKE -> "take{" + value + "}";
+        };
     }
 
     void edge(String target, List<String> arguments) {
-        var edge = new StringJoiner(",", requireId(target) + "(", ")");
-        for (var argument : arguments) {
-            edge.add("$" + requireId(argument));
-        }
-        text.append(' ').append(edge);
+        token(requireId(target) + "(" + String.join(",", arguments) + ")");
     }
 
     String finish() {

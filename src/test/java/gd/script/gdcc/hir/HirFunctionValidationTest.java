@@ -7,6 +7,7 @@ import gd.script.gdcc.hir.verify.HirVerificationView.BlockView;
 import gd.script.gdcc.hir.verify.HirVerifierAssertions;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.HirConstructLambdaInsn;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
@@ -18,6 +19,7 @@ import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.Phase.Hir;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.type.GdBoolType;
+import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdType;
@@ -30,25 +32,116 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
+import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.ownership;
+import static gd.script.gdcc.insn.HirOwnership.TRIVIAL;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicationCases, HirVariadicInstallationCases {
     @Test
+    @SuppressWarnings("DataFlowIssue")
+    void lambdaConstructionRequiresBothNamesEvenForAnEmptyCaptureList() {
+        var builder = voidFunction("make");
+        var result = define(builder, "cb", new GdCallableType());
+        assertThrows(NullPointerException.class, () -> new HirConstructLambdaInsn(null, "Owner", "cb", List.of()));
+        assertThrows(NullPointerException.class, () -> new HirConstructLambdaInsn(result, null, "cb", List.of()));
+        assertThrows(NullPointerException.class, () -> new HirConstructLambdaInsn(result, "Owner", null, List.of()));
+        for (var blank : List.of("", " ", "\u0085", "\u00A0", "\u2007", "\u202F")) {
+            assertThrows(IllegalArgumentException.class, () -> new HirConstructLambdaInsn(result, blank, "cb", List.of()));
+            assertThrows(IllegalArgumentException.class, () -> new HirConstructLambdaInsn(result, "Owner", blank, List.of()));
+        }
+        var entry = placeEntry(builder);
+        builder.appendInstruction(entry, new HirConstructLambdaInsn(result, "Not-a-class", "cb", List.of()));
+        builder.setTerminator(entry, new ReturnInsn<>(null));
+        var invalid = assertThrows(InvalidHirFunctionException.class, builder::finish);
+        assertTrue(invalid.getMessage().contains("lambda owner"), invalid::getMessage);
+    }
+
+    @Test
+    void lambdaCaptureReadsAreCheckedOnInstallationAndInInstructionOrder() {
+        var builder = voidFunction("make");
+        var entry = placeEntry(builder);
+        builder.setTerminator(entry, new ReturnInsn<>(null));
+        var result = define(builder, "cb", new GdCallableType());
+        var input = define(builder, "value", GdIntType.INT);
+        var read = new HirUse(input.id());
+        var other = voidFunction("other").allocateValue("value");
+        var foreign = new HirConstructLambdaInsn(result, "Owner", "cb", List.of(read, new HirUse(other)));
+        assertRejectedWithoutMutation(builder, IllegalArgumentException.class, () -> builder.appendInstruction(entry, foreign));
+        var body = builder.takeEditableFunction();
+        var construction = new HirConstructLambdaInsn(result, "Owner", "cb", List.of(read));
+        body.insertInstruction(entry, 0, construction);
+        var installed = body.blocks().getFirst().instructions().getFirst();
+        assertThrows(IllegalArgumentException.class, () -> body.replaceInstruction(entry, 0, foreign));
+        assertSame(installed, body.blocks().getFirst().instructions().getFirst());
+        var undefined = assertThrows(InvalidHirFunctionException.class, body::freeze);
+        assertTrue(undefined.getMessage().contains("undefined value"), undefined::getMessage);
+        var literal = new LiteralIntInsn<>(input, 1);
+        body.appendInstruction(entry, literal);
+        var early = assertThrows(InvalidHirFunctionException.class, body::freeze);
+        assertTrue(early.getMessage().contains("defined before use"), early::getMessage);
+        body.removeInstruction(entry, 1);
+        body.insertInstruction(entry, 0, literal);
+        assertTrue(body.freeze().isFrozen());
+    }
+
+    @Test
+    void capturesCannotReadAValueDefinedOnlyOnTheOtherBranch() {
+        var builder = voidFunction("make", GdBoolType.BOOL);
+        var condition = define(builder, "flag", GdBoolType.BOOL);
+        var entry = placeEntry(builder, condition);
+        var yes = placeBlock(builder, "yes");
+        var no = placeBlock(builder, "no");
+        builder.setTerminator(entry, new GoIfInsn<>(new HirUse(condition.id()),
+                new HirEdge(yes, List.of()), new HirEdge(no, List.of())));
+        var local = define(builder, "local", GdIntType.INT);
+        builder.appendInstruction(yes, new LiteralIntInsn<>(local, 7));
+        builder.setTerminator(yes, new ReturnInsn<>(null));
+        builder.appendInstruction(no, new HirConstructLambdaInsn(define(builder, "cb", new GdCallableType()),
+                "Owner", "cb", List.of(new HirUse(condition.id()), new HirUse(local.id()))));
+        builder.setTerminator(no, new ReturnInsn<>(null));
+        var failure = assertThrows(InvalidHirFunctionException.class, builder::finish);
+        assertTrue(failure.getMessage().contains("capture 2"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("does not dominate"), failure::getMessage);
+    }
+
+    @Test
+    void standaloneLambdaSignatureRetainsItsCaptureBoundaryAndAllEntryTypes() {
+        var types = new ArrayList<GdType>(List.of(GdIntType.INT, GdIntType.INT));
+        var signature = new HirFunctionSignature(types, List.of(TRIVIAL, TRIVIAL), GdVoidType.VOID, null, false, true, 1);
+        types.clear();
+        assertEquals(List.of(GdIntType.INT, GdIntType.INT), signature.parameterTypes());
+        assertTrue(signature.isLambda());
+        assertEquals(1, signature.captureCount());
+        assertFalse(new HirFunctionSignature(List.of(), List.of(), GdVoidType.VOID, null).isLambda());
+        for (var count : List.of(-1, 3)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    new HirFunctionSignature(signature.parameterTypes(),
+                            signature.parameterOwnerships(), signature.returnType(), signature.returnOwnership(), false, true, count));
+        }
+        assertThrows(IllegalArgumentException.class, () ->
+                new HirFunctionSignature(signature.parameterTypes(),
+                        signature.parameterOwnerships(), signature.returnType(), signature.returnOwnership(), false, false, 1));
+    }
+
+    @Test
     void verificationViewPreservesExplicitEntryAndOrderedSeedInstructionsWithForwardReferences() {
-        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT), GdIntType.INT);
+        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT),
+                List.of(TRIVIAL, TRIVIAL), GdIntType.INT, TRIVIAL);
         var builder = new HirFunctionBuilder("choose", signature);
         var entry = builder.allocateBlock("entry");
         var whenTrue = builder.allocateBlock("yes");
         var whenFalse = builder.allocateBlock("no");
         var join = builder.allocateBlock("join");
-        var flag = new HirDef(builder.allocateValue("flag"), GdBoolType.BOOL);
-        var fallback = new HirDef(builder.allocateValue("fallback"), GdIntType.INT);
-        var first = new HirDef(builder.allocateValue("first"), GdIntType.INT);
-        var second = new HirDef(builder.allocateValue("second"), GdIntType.INT);
-        var result = new HirDef(builder.allocateValue("result"), GdIntType.INT);
+        var flag = new HirDef(builder.allocateValue("flag"), GdBoolType.BOOL, TRIVIAL);
+        var fallback = new HirDef(builder.allocateValue("fallback"), GdIntType.INT, TRIVIAL);
+        var first = new HirDef(builder.allocateValue("first"), GdIntType.INT, TRIVIAL);
+        var second = new HirDef(builder.allocateValue("second"), GdIntType.INT, TRIVIAL);
+        var result = new HirDef(builder.allocateValue("result"), GdIntType.INT, TRIVIAL);
 
         builder.setEntryBlock(entry);
         builder.addBlock(whenFalse, List.of());
@@ -123,16 +216,17 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     @Test
     void sameDisplayNamesKeepSeparateIdentitiesAndBranchArguments() {
         var builder = new HirFunctionBuilder("choose",
-                new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT, GdIntType.INT), GdVoidType.VOID));
+                new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT, GdIntType.INT),
+                        List.of(TRIVIAL, TRIVIAL, TRIVIAL), GdVoidType.VOID, null));
         var entry = builder.allocateBlock("entry");
         var firstBlock = builder.allocateBlock("next");
         var secondBlock = builder.allocateBlock("next");
         var left = builder.allocateValue("item");
         var right = builder.allocateValue("item");
-        var flag = new HirDef(builder.allocateValue("flag"), GdBoolType.BOOL);
-        var firstParameter = new HirDef(builder.allocateValue("first"), GdIntType.INT);
-        var secondParameter = new HirDef(builder.allocateValue("second"), GdIntType.INT);
-        builder.addBlock(entry, List.of(flag, new HirDef(left, GdIntType.INT), new HirDef(right, GdIntType.INT)));
+        var flag = new HirDef(builder.allocateValue("flag"), GdBoolType.BOOL, TRIVIAL);
+        var firstParameter = new HirDef(builder.allocateValue("first"), GdIntType.INT, TRIVIAL);
+        var secondParameter = new HirDef(builder.allocateValue("second"), GdIntType.INT, TRIVIAL);
+        builder.addBlock(entry, List.of(flag, new HirDef(left, GdIntType.INT, TRIVIAL), new HirDef(right, GdIntType.INT, TRIVIAL)));
         builder.setEntryBlock(entry);
         builder.setTerminator(entry, new GoIfInsn<>(new HirUse(flag.id()),
                 new HirEdge(firstBlock, List.of(new HirUse(left), new HirUse(right))),
@@ -168,10 +262,10 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     @Test
     void verificationViewIsLiveReadOnlyAndIsolatedFromCallerLists() {
         var parameterTypes = new ArrayList<GdType>(List.of(GdIntType.INT));
-        var signature = new HirFunctionSignature(parameterTypes, GdVoidType.VOID);
+        var signature = new HirFunctionSignature(parameterTypes, List.of(TRIVIAL), GdVoidType.VOID, null);
         var builder = new HirFunctionBuilder("liveView", signature);
         var entry = builder.allocateBlock("entry");
-        var parameter = new HirDef(builder.allocateValue("input"), GdIntType.INT);
+        var parameter = new HirDef(builder.allocateValue("input"), GdIntType.INT, TRIVIAL);
         var parameters = new ArrayList<>(List.of(parameter));
         builder.addBlock(entry, parameters);
 
@@ -203,7 +297,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         assertTrue(instructions.isEmpty());
 
         builder.addBlock(later, List.of());
-        var literal = new LiteralIntInsn<>(new HirDef(laterValue, GdIntType.INT), 7L);
+        var literal = new LiteralIntInsn<>(new HirDef(laterValue, GdIntType.INT, TRIVIAL), 7L);
         builder.appendInstruction(entry, literal);
         var jump = new GotoInsn<>(new HirEdge(later, List.of()));
         builder.setTerminator(entry, jump);
@@ -222,25 +316,26 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
 
     @Test
     void foreignHandlesWithMatchingNamesAreRejectedWithoutPartialWrites() {
-        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT), GdIntType.INT);
+        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL, GdIntType.INT),
+                List.of(TRIVIAL, TRIVIAL), GdIntType.INT, TRIVIAL);
         var local = new HirFunctionBuilder("local", signature);
         var foreign = new HirFunctionBuilder("foreign", signature);
         var entry = local.allocateBlock("entry");
         var target = local.allocateBlock("target");
         var foreignEntry = foreign.allocateBlock("entry");
         var foreignTarget = foreign.allocateBlock("target");
-        var flag = new HirDef(local.allocateValue("flag"), GdBoolType.BOOL);
-        var input = new HirDef(local.allocateValue("input"), GdIntType.INT);
-        var result = new HirDef(local.allocateValue("result"), GdIntType.INT);
-        var foreignFlag = new HirDef(foreign.allocateValue("flag"), GdBoolType.BOOL);
-        var foreignInput = new HirDef(foreign.allocateValue("input"), GdIntType.INT);
-        var foreignResult = new HirDef(foreign.allocateValue("result"), GdIntType.INT);
+        var flag = new HirDef(local.allocateValue("flag"), GdBoolType.BOOL, TRIVIAL);
+        var input = new HirDef(local.allocateValue("input"), GdIntType.INT, TRIVIAL);
+        var result = new HirDef(local.allocateValue("result"), GdIntType.INT, TRIVIAL);
+        var foreignFlag = new HirDef(foreign.allocateValue("flag"), GdBoolType.BOOL, TRIVIAL);
+        var foreignInput = new HirDef(foreign.allocateValue("input"), GdIntType.INT, TRIVIAL);
+        var foreignResult = new HirDef(foreign.allocateValue("result"), GdIntType.INT, TRIVIAL);
         local.addBlock(entry, List.of(flag, input));
         local.setEntryBlock(entry);
         foreign.addBlock(foreignEntry, List.of(foreignFlag, foreignInput));
         foreign.setEntryBlock(foreignEntry);
         foreign.addBlock(foreignTarget, List.of(foreignResult));
-        var prior = new LiteralIntInsn<>(new HirDef(local.allocateValue("prior"), GdIntType.INT), 11L);
+        var prior = new LiteralIntInsn<>(new HirDef(local.allocateValue("prior"), GdIntType.INT, TRIVIAL), 11L);
         local.appendInstruction(entry, prior);
 
         var use = new HirUse(input.id());
@@ -278,12 +373,13 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
 
     @Test
     void builderRejectsDuplicatePlacementAndTerminatorWithoutOverwritingBlock() {
-        var builder = new HirFunctionBuilder("edit", new HirFunctionSignature(List.of(GdIntType.INT), GdVoidType.VOID));
+        var builder = new HirFunctionBuilder("edit", new HirFunctionSignature(List.of(GdIntType.INT),
+                List.of(TRIVIAL), GdVoidType.VOID, null));
         var entry = builder.allocateBlock("entry");
-        var parameter = new HirDef(builder.allocateValue("input"), GdIntType.INT);
+        var parameter = new HirDef(builder.allocateValue("input"), GdIntType.INT, TRIVIAL);
         builder.addBlock(entry, List.of(parameter));
         builder.setEntryBlock(entry);
-        var literal = new LiteralIntInsn<>(new HirDef(builder.allocateValue("result"), GdIntType.INT), 7L);
+        var literal = new LiteralIntInsn<>(new HirDef(builder.allocateValue("result"), GdIntType.INT, TRIVIAL), 7L);
         builder.appendInstruction(entry, literal);
         var terminator = new ReturnInsn<Hir>(null);
 
@@ -357,14 +453,14 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     }
 
     @Test
-    void rejectsWrongEntryParameterTypeAtItsPosition() {
+    void acceptsWrongEntryParameterTypeAtItsPosition() {
         var builder = voidFunction("badEntryType", GdBoolType.BOOL, GdIntType.INT);
         var flag = define(builder, "flag", GdBoolType.BOOL);
         var wrong = define(builder, "wrong", GdFloatType.FLOAT);
         var entry = placeEntry(builder, flag, wrong);
         builder.setTerminator(entry, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "parameter 2", "expected int", "got float");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @Test
@@ -463,7 +559,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     void rejectsResultRedefiningEarlierResult(@Nullable String name) {
         var builder = voidFunction("resultRedefined");
         var id = name == null ? builder.allocateValue() : builder.allocateValue(name);
-        var value = new HirDef(id, GdIntType.INT);
+        var value = new HirDef(id, GdIntType.INT, TRIVIAL);
         var entry = placeEntry(builder);
         builder.appendInstruction(entry, new LiteralIntInsn<>(value, 7L));
         builder.appendInstruction(entry, new LiteralIntInsn<>(value, 19L));
@@ -506,7 +602,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     }
 
     @Test
-    void checksSecondArgumentOfFalseEdgeEvenWhenTrueEdgeHasSameTarget() {
+    void acceptsMismatchedSecondArgumentOfFalseEdgeEvenWhenTrueEdgeHasSameTarget() {
         var builder = voidFunction("badFalseEdge", GdBoolType.BOOL, GdIntType.INT, GdIntType.INT, GdFloatType.FLOAT);
         var flag = define(builder, "flag", GdBoolType.BOOL);
         var left = define(builder, "left", GdIntType.INT);
@@ -521,8 +617,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
                 new HirEdge(join, List.of(new HirUse(right.id()), new HirUse(wrong.id())))));
         builder.setTerminator(join, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "go_if false edge", "block 'join'",
-                "argument 2", "expected int", "got float");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @Test
@@ -536,15 +631,14 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     }
 
     @Test
-    void rejectsLiteralIntWithNonIntResult() {
+    void acceptsLiteralIntWithNonIntResult() {
         var builder = voidFunction("badLiteralResult");
         var entry = placeEntry(builder);
         var result = define(builder, "result", GdBoolType.BOOL);
         builder.appendInstruction(entry, new LiteralIntInsn<>(result, 7L));
         builder.setTerminator(entry, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "instruction 1", "literal_int",
-                "expected int", "got bool");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @Test
@@ -571,7 +665,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     }
 
     @Test
-    void rejectsGoIfWithNonBoolCondition() {
+    void acceptsGoIfWithNonBoolCondition() {
         var builder = voidFunction("badCondition", GdIntType.INT);
         var input = define(builder, "input", GdIntType.INT);
         var entry = placeEntry(builder, input);
@@ -580,7 +674,7 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
         builder.setTerminator(entry, new GoIfInsn<>(new HirUse(input.id()), edge, edge));
         builder.setTerminator(target, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "go_if condition", "expected bool", "got int");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @ParameterizedTest
@@ -602,42 +696,43 @@ class HirFunctionValidationTest implements HirTypeValidationCases, HirPublicatio
     }
 
     @Test
-    void rejectsVoidReturnWithValue() {
+    void acceptsVoidReturnWithValue() {
         var builder = voidFunction("valueInVoidReturn", GdIntType.INT);
         var value = define(builder, "input", GdIntType.INT);
         var entry = placeEntry(builder, value);
         builder.setTerminator(entry, new ReturnInsn<>(new HirUse(value.id())));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "void function", "no return value", "got a value");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @Test
-    void rejectsNonVoidReturnWithoutValue() {
-        var builder = new HirFunctionBuilder("missingReturnValue", new HirFunctionSignature(List.of(), GdIntType.INT));
+    void acceptsNonVoidReturnWithoutValue() {
+        var builder = new HirFunctionBuilder("missingReturnValue", new HirFunctionSignature(List.of(),
+                List.of(), GdIntType.INT, TRIVIAL));
         var entry = placeEntry(builder);
         builder.setTerminator(entry, new ReturnInsn<>(null));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "return",
-                "non-void function requires a return value", "got none");
+        assertTrue(builder.finish().isFrozen());
     }
 
     @Test
-    void rejectsReturnWithDifferentType() {
-        var signature = new HirFunctionSignature(List.of(GdFloatType.FLOAT), GdIntType.INT);
+    void acceptsReturnWithDifferentType() {
+        var signature = new HirFunctionSignature(List.of(GdFloatType.FLOAT), List.of(TRIVIAL), GdIntType.INT, TRIVIAL);
         var builder = new HirFunctionBuilder("badReturnType", signature);
         var value = define(builder, "input", GdFloatType.FLOAT);
         var entry = placeEntry(builder, value);
         builder.setTerminator(entry, new ReturnInsn<>(new HirUse(value.id())));
 
-        assertInvalidStructure(builder.verificationView(), "block 'entry'", "return", "expected int", "got float");
+        assertTrue(builder.finish().isFrozen());
     }
 
     private static HirFunctionBuilder voidFunction(String name, GdType... parameterTypes) {
-        return new HirFunctionBuilder(name, new HirFunctionSignature(List.of(parameterTypes), GdVoidType.VOID));
+        return new HirFunctionBuilder(name, new HirFunctionSignature(List.of(parameterTypes),
+                Arrays.stream(parameterTypes).map(HirModuleDeclarationFixtures::ownership).toList(), GdVoidType.VOID, null));
     }
 
     private static HirDef define(HirFunctionBuilder builder, String name, GdType type) {
-        return new HirDef(builder.allocateValue(name), type);
+        return new HirDef(builder.allocateValue(name), type, Objects.requireNonNull(ownership(type)));
     }
 
     private static BlockId placeBlock(HirFunctionBuilder builder, String name, HirDef... parameters) {

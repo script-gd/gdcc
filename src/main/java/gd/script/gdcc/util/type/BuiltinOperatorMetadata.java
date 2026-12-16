@@ -29,27 +29,12 @@ public final class BuiltinOperatorMetadata {
     public static @Nullable GdType resolveFirstReturnType(
             @Nullable ExtensionBuiltinClass owner, @NotNull GodotOperator op, @Nullable GdType right,
             @NotNull Function<String, @Nullable GdType> resolveType) {
-        return resolveReturnType(owner, op, right, resolveType, false);
-    }
-
-    /// Requires exactly one matching entry with a resolvable type. A null right operand selects
-    /// unary metadata; an unknown operator name cannot match a known operator.
-    public static @Nullable GdType resolveUniqueReturnType(
-            @Nullable ExtensionBuiltinClass owner, @NotNull GodotOperator op, @Nullable GdType right,
-            @NotNull Function<String, @Nullable GdType> resolveType) {
-        return resolveReturnType(owner, op, right, resolveType, true);
-    }
-
-    private static @Nullable GdType resolveReturnType(
-            @Nullable ExtensionBuiltinClass owner, @NotNull GodotOperator op, @Nullable GdType right,
-            @NotNull Function<String, @Nullable GdType> resolveType, boolean requireUnique) {
-        if (owner == null || (requireUnique && owner.operators() == null)) {
+        if (owner == null) {
             return null;
         }
         var rightName = right == null ? "" : StringUtil.trimToEmpty(operandName(right));
-        GdType result = null;
         for (var entry : owner.operators()) {
-            if (entry == null || operator(entry, requireUnique) != op) {
+            if (entry == null || entry.operator() != op) {
                 continue;
             }
             var metadataRight = StringUtil.trimToEmpty(entry.rightType());
@@ -57,35 +42,13 @@ public final class BuiltinOperatorMetadata {
                 continue;
             }
             var name = StringUtil.trimToEmpty(entry.returnType());
-            if (requireUnique) {
-                if (result != null || name.isEmpty()) {
-                    return null;
-                }
-                result = resolveType.apply(name);
-                if (result == null) {
-                    return null;
-                }
-            } else if (!name.isEmpty()) {
+            if (!name.isEmpty()) {
                 var resolved = resolveType.apply(name);
                 if (resolved != null) {
                     return resolved;
                 }
             }
         }
-        return result;
-    }
-
-    private static @Nullable GodotOperator operator(ExtensionBuiltinClass.ClassOperator entry, boolean requireUnique) {
-        if (!requireUnique) {
-            return entry.operator();
-        }
-        if (entry.name() == null) {
-            return null;
-        }
-        try {
-            return entry.operator();
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
+        return null;
     }
 }

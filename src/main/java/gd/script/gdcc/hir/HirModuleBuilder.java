@@ -2,6 +2,7 @@ package gd.script.gdcc.hir;
 
 import gd.script.gdcc.exception.InvalidHirFunctionException;
 import gd.script.gdcc.exception.InvalidHirModuleException;
+import gd.script.gdcc.hir.verify.HirFunctionVerifier;
 import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
@@ -22,9 +23,9 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-/// Collects module declarations and publishes them only after linking and body validation.
+/// Collects module declarations and publishes them only after checking declaration and body structure.
 ///
-/// Callers serialize operations on this builder and keep shared types and external facts stable.
+/// Callers serialize operations on this builder and keep shared types stable.
 public final class HirModuleBuilder {
     private final String name;
     private final List<HirClass> classes = new ArrayList<>();
@@ -48,24 +49,23 @@ public final class HirModuleBuilder {
         bodyAuthors.add(new BodyAuthor(new BodyKey(ownerName, functionName), Objects.requireNonNull(author, "author")));
     }
 
-    /// Links declarations and validates every body against the same module facts.
+    /// Attaches authored bodies and checks the module's structure.
     /// Caller-provided bodies must already be frozen and remain the same objects.
-    public @NotNull HirModule finish(@NotNull HirInstructionFacts external) {
+    public @NotNull HirModule finish() {
         checkNotCompleting();
-        Objects.requireNonNull(external, "external");
         completing = true;
         try {
             var declarations = List.copyOf(classes);
             var authors = collectAuthors(name, bodyAuthors);
-            return withValidatedBodies(name, declarations, authors, external, verified -> new HirModule(name, verified));
+            return withValidatedBodies(name, declarations, authors,
+                    verified -> new HirModule(name, verified));
         } finally {
             completing = false;
         }
     }
 
-    static <T> T readValidated(HirModule module, HirInstructionFacts external,
-                               Function<? super HirModule, ? extends T> consumer) {
-        return withValidatedBodies(module.name(), module.classes(), Map.of(), external, _ -> consumer.apply(module));
+    static <T> T readValidated(HirModule module, Function<? super HirModule, ? extends T> consumer) {
+        return withValidatedBodies(module.name(), module.classes(), Map.of(), _ -> consumer.apply(module));
     }
 
     private void checkNotCompleting() {
@@ -86,14 +86,13 @@ public final class HirModuleBuilder {
 
     private static <T> T withValidatedBodies(
             String name, List<HirClass> classes, Map<BodyKey, Consumer<BodyEditor>> authors,
-            HirInstructionFacts external, Function<List<HirClass>, T> consumer
+            Function<List<HirClass>, T> consumer
     ) {
         checkBodySources(name, classes, authors);
         var pinned = new ArrayList<HirFunction>();
         try {
             pinCallerBodies(name, classes, pinned);
-            var facts = createModuleFacts(name, classes, external);
-            HirModuleLinker.checkDeclarations(name, classes, facts);
+            HirModuleLinker.checkDeclarations(name, classes);
             checkDistinctCallerBodies(name, classes);
             ArrayList<HirClass> boundClasses = null;
             for (var classIndex = 0; classIndex < classes.size(); classIndex++) {
@@ -102,7 +101,7 @@ public final class HirModuleBuilder {
                 for (var index = 0; index < owner.functions().size(); index++) {
                     var declaration = owner.functions().get(index);
                     var key = new BodyKey(owner.name(), declaration.name());
-                    var bound = validateBody(key.position(name), declaration, authors.get(key), facts);
+                    var bound = validateBody(key.position(name), declaration, authors.get(key));
                     if (bound != declaration) {
                         if (boundFunctions == null) {
                             boundFunctions = new ArrayList<>(owner.functions());
@@ -122,16 +121,6 @@ public final class HirModuleBuilder {
             for (var body : pinned.reversed()) {
                 body.unpinAfterModuleValidation();
             }
-        }
-    }
-
-    private static HirInstructionFacts createModuleFacts(
-            String name, List<HirClass> classes, HirInstructionFacts external
-    ) {
-        try {
-            return HirModuleInstructionFacts.create(classes, external);
-        } catch (InvalidHirModuleException e) {
-            throw new InvalidHirModuleException("Module '" + name + "': " + e.getMessage(), e);
         }
     }
 
@@ -200,8 +189,7 @@ public final class HirModuleBuilder {
     }
 
     private static HirFunctionDecl validateBody(
-            String position, HirFunctionDecl declaration, @Nullable Consumer<BodyEditor> author,
-            HirInstructionFacts facts
+            String position, HirFunctionDecl declaration, @Nullable Consumer<BodyEditor> author
     ) {
         if (declaration.isAbstract()) {
             return declaration;
@@ -209,12 +197,12 @@ public final class HirModuleBuilder {
         try {
             var callerBody = declaration.body();
             if (callerBody != null) {
-                callerBody.validatePinnedForModule(facts);
+                HirFunctionVerifier.validateHirFunction(callerBody.verificationView());
                 HirModuleLinker.checkBodySignature(position, declaration, callerBody);
                 return declaration;
             }
             var body = authorBody(position, declaration, Objects.requireNonNull(author, "author"));
-            body.freezeForModule(facts);
+            body.freeze();
             HirModuleLinker.checkBodySignature(position, declaration, body);
             return declaration.withBody(body);
         } catch (InvalidHirFunctionException e) {

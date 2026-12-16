@@ -397,16 +397,16 @@ class SharedInstructionContractTest {
                         new VariantGetIndexedInsn<>(slot("value"), slot("sequence"), slot("index")),
                         "$value = variant_get_indexed $sequence $index;\n", "value", slots("sequence", "index")),
                 new InstructionCase(GdInstruction.VARIANT_SET,
-                        new VariantSetInsn<>(slot("container"), slot("key"), slot("value")),
+                        new VariantSetInsn<>(null, slot("container"), slot("key"), slot("value")),
                         "variant_set $container $key $value;\n", null, slots("container", "key", "value")),
                 new InstructionCase(GdInstruction.VARIANT_SET_KEYED,
-                        new VariantSetKeyedInsn<>(slot("table"), slot("key"), slot("value")),
+                        new VariantSetKeyedInsn<>(null, slot("table"), slot("key"), slot("value")),
                         "variant_set_keyed $table $key $value;\n", null, slots("table", "key", "value")),
                 new InstructionCase(GdInstruction.VARIANT_SET_NAMED,
-                        new VariantSetNamedInsn<>(slot("instance"), slot("name"), slot("value")),
+                        new VariantSetNamedInsn<>(null, slot("instance"), slot("name"), slot("value")),
                         "variant_set_named $instance $name $value;\n", null, slots("instance", "name", "value")),
                 new InstructionCase(GdInstruction.VARIANT_SET_INDEXED,
-                        new VariantSetIndexedInsn<>(slot("sequence"), slot("index"), slot("value")),
+                        new VariantSetIndexedInsn<>(null, slot("sequence"), slot("index"), slot("value")),
                         "variant_set_indexed $sequence $index $value;\n", null, slots("sequence", "index", "value"))
         );
     }
@@ -419,7 +419,7 @@ class SharedInstructionContractTest {
                         List.of(text("range"), slot("start"), slot("stop"))),
                 new InstructionCase(GdInstruction.CALL_METHOD,
                         new CallMethodInsn<>(
-                                slot("res"), "route", slot("receiver"), slots("first", "second", "first", "third")),
+                                slot("res"), null, "route", slot("receiver"), slots("first", "second", "first", "third")),
                         "$res = call_method \"route\" $receiver $first $second $first $third;\n", "res",
                         List.of(text("route"), slot("receiver"),
                                 slot("first"), slot("second"), slot("first"), slot("third"))),

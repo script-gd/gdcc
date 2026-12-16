@@ -2,17 +2,22 @@ package gd.script.gdcc.type;
 
 import org.jetbrains.annotations.NotNull;
 
-/// Compiler-only storage type for an OWNED coroutine state object reference
-/// (contract: `gdcc_low_ir.md` §Coroutine Instructions, `gdcc_ownership_lifecycle_spec.md`
-/// §3.10). Produced solely by a static `call_method` on a coroutine callee and consumed
-/// solely by `await` or `destruct` (single-consumer move semantics).
+/// Compiler-only, move-only coroutine state reference.
+///
+/// In HIR an exact coroutine call produces a state, not its completion value.
+/// `await_coroutine` takes the holding and on normal continuation returns both the
+/// completion value and a fresh `post` for the same state. A subsequent wait takes
+/// `post`; `drop_value` can instead end the holding. No direct state copy is allowed.
+///
+/// In LIR a statically resolved `call_method` produces the owned slot, consumed by
+/// `await` or `destruct` without a HIR-style `post`.
 ///
 /// This is a deliberately erased marker type: it carries no callee identity or return-type
 /// knowledge. The await dispatch channel only needs the "owned state reference" fact; typed
 /// value extraction is delegated to the state class's runtime descriptor callbacks, so no
 /// cross-instruction bookkeeping is required at the LIR level.
 ///
-/// Storage/lifecycle contract:
+/// LIR/C storage and lifecycle contract:
 /// - C storage is the engine pointer `godot_Object*` — the sole sanctioned exception to the
 ///   `gdcc_*` storage namespace, because the value genuinely wraps an engine object
 ///   reference. Slot init/destroy stay in the `gdcc_*` helper namespace

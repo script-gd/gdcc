@@ -3,12 +3,17 @@ package gd.script.gdcc.hir.codec;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.insn.AssertInsn;
 import gd.script.gdcc.insn.AssertObjectLiveInsn;
+import gd.script.gdcc.insn.AwaitCoroutineInsn;
+import gd.script.gdcc.insn.AwaitSignalInsn;
 import gd.script.gdcc.insn.BinaryOpInsn;
 import gd.script.gdcc.insn.BuiltinCastInsn;
+import gd.script.gdcc.insn.CopyValueInsn;
+import gd.script.gdcc.insn.DropValueInsn;
 import gd.script.gdcc.insn.GetClassNameInsn;
 import gd.script.gdcc.insn.GetVariantTypeInsn;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.HirOpcode;
 import gd.script.gdcc.insn.IsInstanceOfInsn;
 import gd.script.gdcc.insn.LineNumberInsn;
 import gd.script.gdcc.insn.LiteralBoolInsn;
@@ -33,6 +38,7 @@ import static gd.script.gdcc.hir.codec.HirInsnFields.*;
 import static gd.script.gdcc.hir.codec.HirInsnForms.ResultRule.*;
 import static gd.script.gdcc.hir.codec.HirInsnForms.field;
 import static gd.script.gdcc.hir.codec.HirInsnForms.fields;
+import static gd.script.gdcc.hir.codec.HirInsnForms.fieldsWithResults;
 import static java.util.Objects.requireNonNull;
 
 /// Wire forms for literals, value operations, block terminators and diagnostics.
@@ -97,6 +103,19 @@ final class HirInsnCoreForms {
         builder.add(GdInstruction.UNPACK_VARIANT, REQUIRED, insn -> insn instanceof UnpackVariantInsn<Hir> i ? i : null,
                 fields(field(USE, UnpackVariantInsn::variant),
                         UnpackVariantInsn<Hir>::new));
+
+        builder.add(HirOpcode.COPY_VALUE, REQUIRED, insn -> insn instanceof CopyValueInsn i ? i : null,
+                fields(field(USE, CopyValueInsn::value),
+                        (result, value) -> new CopyValueInsn(requireNonNull(result), value)));
+        builder.add(HirOpcode.DROP_VALUE, NONE, insn -> insn instanceof DropValueInsn i ? i : null,
+                fields(field(USE, DropValueInsn::value), (_, value) -> new DropValueInsn(value)));
+
+        builder.add(HirOpcode.AWAIT_SIGNAL, REQUIRED, insn -> insn instanceof AwaitSignalInsn i ? i : null,
+                fields(field(USE, AwaitSignalInsn::signal),
+                        (result, signal) -> new AwaitSignalInsn(requireNonNull(result), signal)));
+        builder.add(HirOpcode.AWAIT_COROUTINE, PAIR, insn -> insn instanceof AwaitCoroutineInsn i ? i : null,
+                fieldsWithResults(field(USE, AwaitCoroutineInsn::state),
+                        (results, state) -> new AwaitCoroutineInsn(results.getFirst(), results.getLast(), state)));
 
         builder.add(GdInstruction.GOTO, NONE, insn -> insn instanceof GotoInsn<Hir> i ? i : null,
                 fields(field(EDGE, GotoInsn::target),

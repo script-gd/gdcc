@@ -18,14 +18,14 @@ class SharedSeedInstructionTest {
     @Test
     void hirLiteralKeepsItsTypedDefinition() {
         var id = HirFunctionDomain.create().allocateValue();
-        var literal = new LiteralIntInsn<>(new HirDef(id, GdIntType.INT), 7L);
-        HirInstruction<Hir> instruction = literal;
+        HirInstruction<Hir> instruction =
+                new LiteralIntInsn<>(new HirDef(id, GdIntType.INT, HirOwnership.TRIVIAL), 7L);
 
         var result = assertInstanceOf(HirDef.class, instruction.result());
         assertSame(id, result.id());
         assertSame(GdIntType.INT, result.type());
         assertEquals(GdInstruction.LITERAL_INT, instruction.opcode());
-        assertEquals(7L, literal.value());
+        assertEquals(7L, assertInstanceOf(LiteralIntInsn.class, instruction).value());
     }
 
     @Test
@@ -82,6 +82,7 @@ class SharedSeedInstructionTest {
     }
 
     @Test
+    @SuppressWarnings("DataFlowIssue")
     void lirFactoriesDistinguishPermissiveFixedInputsFromAbsentSlots() {
         var branch = GoIfInsn.lir(null, null, "3");
         assertEquals(new LirSlot(null), branch.condition());

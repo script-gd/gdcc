@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Wait">
+  <class_def name="Runner" super="Object">
+    <functions>
+      <function name="run" is_static="true" is_coroutine="true">
+        <parameters>
+          <parameter name="payload" type="Variant" ownership="owned"/>
+          <parameter name="x" type="int" ownership="trivial"/>
+          <parameter name="isState" type="bool" ownership="trivial"/>
+          <parameter name="isSignal" type="bool" ownership="trivial"/>
+        </parameters>
+        <return_type type="Variant" ownership="owned"/>
+        <variables>
+          <variable id="v4" type="Callable[unknown, Variant, false]" ownership="owned"/>
+          <variable id="v5" type="Variant" ownership="owned"/>
+          <variable id="v6" type="Variant" ownership="owned"/>
+          <variable id="v7" type="Callable[unknown, Variant, false]" ownership="owned"/>
+          <variable id="v8" type="Variant" ownership="owned"/>
+          <variable id="v9" type="Variant" ownership="owned"/>
+          <variable id="v10" type="Variant" ownership="owned"/>
+          <variable id="v11" type="Variant" ownership="owned"/>
+          <variable id="v12" type="Signal[int]" ownership="owned"/>
+          <variable id="v13" type="int" ownership="trivial"/>
+          <variable id="v14" type="Variant" ownership="owned"/>
+          <variable id="v15" type="Variant" ownership="owned"/>
+          <variable id="v18" type="Callable[unknown, Variant, false]" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" type="Variant"/>
+              <parameter id="v1" type="int"/>
+              <parameter id="v2" type="bool"/>
+              <parameter id="v3" type="bool"/>
+            </parameters>
+            <instructions>
+              $v4 = construct_lambda "Runner" "forward" $v0;
+              $v5 = pack_variant $v1;
+              $v6, $v7 = call_method "call" $v4 $v5;
+              go_if $v2 b1() b2();
+            </instructions>
+          </basic_block>
+          <basic_block id="b1" name="state">
+            <parameters/>
+            <instructions>
+              $v8, $v9 = await_coroutine $v6;
+              $v10, $v11 = await_coroutine $v9;
+              goto b5($v10,$v11);
+            </instructions>
+          </basic_block>
+          <basic_block id="b2" name="classify">
+            <parameters/>
+            <instructions>go_if $v3 b3() b4();</instructions>
+          </basic_block>
+          <basic_block id="b3" name="signal">
+            <parameters/>
+            <instructions>
+              $v12 = unpack_variant $v6;
+              $v13 = await_signal $v12;
+              $v14 = pack_variant $v13;
+              $v15 = pack_variant $v12;
+              goto b5($v14,$v15);
+            </instructions>
+          </basic_block>
+          <basic_block id="b4" name="direct">
+            <parameters/>
+            <instructions>goto b5($v6,$v6);</instructions>
+          </basic_block>
+          <basic_block id="b5" name="join">
+            <parameters>
+              <parameter id="v16" type="Variant" ownership="owned"/>
+              <parameter id="v17" type="Variant" ownership="owned"/>
+            </parameters>
+            <instructions>
+              $v18 = call_method "call" $v7 $v17;
+              return $v16;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="forward" is_static="true" is_hidden="true" is_lambda="true">
+        <captures><capture name="payload" type="Variant" ownership="owned"/></captures>
+        <parameters><parameter name="arg" type="Variant" ownership="owned"/></parameters>
+        <return_type type="Variant" ownership="owned"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0">
+            <parameters>
+              <parameter id="v0" type="Variant"/>
+              <parameter id="v1" type="Variant"/>
+            </parameters>
+            <instructions>return $v0;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

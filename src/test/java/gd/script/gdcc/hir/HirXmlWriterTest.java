@@ -1,27 +1,22 @@
 package gd.script.gdcc.hir;
 
-import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.exception.InvalidHirModuleException;
 import gd.script.gdcc.hir.codec.HirXmlCodec;
-import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdObjectType;
-import gd.script.gdcc.type.GdType;
+import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 
-import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.externalFacts;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.function;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.hirClass;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.parameter;
@@ -37,16 +32,44 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HirXmlWriterTest implements HirXmlOpcodeCases {
     @Test
+    void writesTheCallAndTheThreeNormalWaitPathsWithDistinctPostResults() throws Exception {
+        var xml = writeXml(HirLambdaFixtures.awaitingClosure());
+        assertGolden("lambda-waits.xml", xml);
+    }
+
+    @Test
+    void writesNestedClosuresWithSeparateSignaturesAndOrderedCaptureLayouts() throws Exception {
+        var module = HirLambdaFixtures.nestedClosures();
+        var xml = writeXml(module);
+        assertGolden("lambda.xml", xml, "<captures/>", "$v2 = construct_lambda \"Counter\" \"bare\";",
+                "$v3 = construct_lambda \"Counter\" \"inner\" $v0 $v2 $v1;",
+                "call_site_context=\"return\\u0020&lt;&amp;\\t\\\\\\n\"");
+        var copy = HirXmlCodec.read(new ByteArrayInputStream(xml));
+        var owner = requireClass(copy, "Counter");
+        for (var original : requireClass(module, "Counter").functions()) {
+            var actual = requireFunction(owner, original.name());
+            assertEquals(original.lambda(), actual.lambda());
+            assertEquals(original.parameters(), actual.parameters());
+            assertEquals(original.isVararg(), actual.isVararg());
+            assertEquals(original.isCoroutine(), actual.isCoroutine());
+            assertEquals(original.captures().size(), actual.body().signature().captureCount());
+        }
+        assertArrayEquals(xml, writeXml(copy));
+    }
+
+    @Test
     void writesCanonicalDeclarationsAndControlFlow() throws Exception {
-        var facts = externalFacts();
-        var module = HirXmlWriterFixtures.moduleAndCfg(facts);
-        var xml = writeXml(module, facts);
+        var module = HirXmlWriterFixtures.moduleAndCfg();
+        var xml = writeXml(module);
         assertGolden("module-cfg.xml", xml,
                 "<hir version=\"1\" name=\"Demo\\u0020module\"",
                 "<class_def name=\"First\" super=\"Object\" is_tool=\"true\" "
@@ -55,26 +78,33 @@ class HirXmlWriterTest implements HirXmlOpcodeCases {
                 "<property name=\"seed\" type=\"int\" is_static=\"true\" init_func=\"_default_s_pick$a\"",
                 "<property name=\"count\" type=\"int\" init_func=\"initCount\" getter_func=\"readCount\" "
                         + "setter_func=\"writeCount\"",
-                "<parameter name=\"a\" type=\"int\" default_value_func=\"_default_s_pick$a\"",
-                "<parameter id=\"v3\" type=\"Object[Later]\" name=\"input\"",
-                "<variable id=\"v4\" type=\"int\" name=\"value\\u0020&lt;&amp;\"");
-        assertArrayEquals(xml, writeXml(module, facts));
+                "<parameter name=\"a\" type=\"int\" ownership=\"trivial\" default_value_func=\"_default_s_pick$a\"",
+                "<parameter id=\"v3\" type=\"Later\" name=\"input\"",
+                "<variable id=\"v4\" type=\"int\" ownership=\"trivial\" name=\"value\\u0020&lt;&amp;\"");
+        assertArrayEquals(xml, writeXml(module));
     }
 
     @Test
     void writesLosslessTypeAttributesAndCanonicalNonSingletonLeaves() throws Exception {
-        var facts = externalFacts();
-        assertGolden("types.xml", writeXml(HirXmlWriterFixtures.types(facts), facts),
-                "Object[ObjectAlias𐐀]");
+        assertGolden("types.xml", writeXml(HirXmlWriterFixtures.types()),
+                "type=\"ObjectAlias𐐀\"", "type=\"Object\"");
+    }
+
+    @Test
+    void rejectsObjectNamesThatCannotRoundTripAsObjects() {
+        for (var name : List.of("Vector2", "Array", "Callable", "Signal", "GdccCoroState")) {
+            var type = new GdCallableType();
+            type.returnType = new GdObjectType(name);
+            assertRejectedBeforeWriting(validationModule(type), name, "conflicts with a HIR type name");
+        }
     }
 
     @Test
     void writesAnEmptyModuleWithoutManagingTheCallerStream() throws Exception {
-        var facts = HirInstructionFacts.empty();
-        var module = new HirModuleBuilder("Only module").finish(facts);
+        var module = new HirModuleBuilder("Only module").finish();
         var output = new TrackingStream(() -> {
         });
-        HirXmlCodec.write(module, output, facts);
+        HirXmlCodec.write(module, output);
 
         var expected = """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -90,98 +120,86 @@ class HirXmlWriterTest implements HirXmlOpcodeCases {
 
     @Test
     void rejectsALateThawedBodyWithoutWritingOrChangingItsState() throws IOException {
-        var facts = externalFacts();
-        var module = validationModule(facts, new GdCallableType());
+        var module = validationModule(new GdCallableType());
         var early = requireBody(module, "Early");
         var late = requireBody(module, "Late");
-        var before = writeXml(module, facts);
+        var before = writeXml(module);
         late.thaw();
 
-        assertRejectedBeforeWriting(module, facts, "Writer validation", "Late", "tick", "frozen");
+        assertRejectedBeforeWriting(module, "Writer validation", "Late", "tick", "frozen");
         assertTrue(early.isFrozen());
         assertFalse(late.isFrozen());
-        late.freeze(facts);
-        assertArrayEquals(before, writeXml(module, facts));
+        late.freeze();
+        assertArrayEquals(before, writeXml(module));
     }
 
     @Test
-    void rechecksADeepDeclarationAgainstTheCurrentFacts() throws IOException {
-        var facts = externalFacts();
-        var knownDependency = new DependencyFacts(facts, () -> "Object");
-        var unknownDependency = new DependencyFacts(facts, () -> null);
-        var module = validationModule(knownDependency, dependencyType());
-        var before = writeXml(module, knownDependency);
-
-        assertRejectedBeforeWriting(module, unknownDependency, "Writer validation", "Late", "inspect", "XmlDependency");
+    void writesAndReadsAnUnknownObjectInADeepDeclaration() throws IOException {
+        var module = validationModule(dependencyType());
+        var xml = writeXml(module);
+        assertTrue(new String(xml, UTF_8).contains("Callable[unknown, Array[XmlDependency], false]"));
+        var read = HirXmlCodec.read(new ByteArrayInputStream(xml));
+        assertNull(read.findClass("XmlDependency"));
+        var inspect = requireFunction(requireClass(read, "Late"), "inspect");
+        var callable = assertInstanceOf(GdCallableType.class, inspect.parameters().getLast().type());
+        var array = assertInstanceOf(GdArrayType.class, callable.returnType);
+        assertEquals(new GdObjectType("XmlDependency"), array.getValueType());
+        assertArrayEquals(xml, writeXml(read));
         assertTrue(requireBody(module, "Early").isFrozen());
         assertTrue(requireBody(module, "Late").isFrozen());
-        assertArrayEquals(before, writeXml(module, knownDependency));
     }
 
     @Test
-    void rechecksAnAcyclicNestedTypedContainerAddedAfterPublication() throws IOException {
-        var facts = externalFacts();
+    void encodesANestedTypedContainerAddedAfterPublication() throws IOException {
         var mutableType = new GdCallableType();
         var validReturn = new GdArrayType(INT);
         mutableType.returnType = validReturn;
-        var module = validationModule(facts, mutableType);
-        var before = writeXml(module, facts);
+        var module = validationModule(mutableType);
+        var before = writeXml(module);
         mutableType.returnType = new GdArrayType(validReturn);
 
-        assertRejectedBeforeWriting(module, facts, "Writer validation", "Late", "inspect",
-                "parameter 'input' Callable return array element", "directly nested typed container is not allowed");
+        var nested = writeXml(module);
+        assertTrue(new String(nested, UTF_8).contains("Array[Array[int]]"));
+        assertArrayEquals(nested, writeXml(HirXmlCodec.read(new ByteArrayInputStream(nested))));
         assertTrue(requireBody(module, "Early").isFrozen());
         assertTrue(requireBody(module, "Late").isFrozen());
         mutableType.returnType = validReturn;
-        assertArrayEquals(before, writeXml(module, facts));
+        assertArrayEquals(before, writeXml(module));
     }
 
     @Test
-    void blocksAThawDuringFactChecksButReleasesBodiesBeforeCallingTheOutputStream() throws IOException {
-        var facts = externalFacts();
-        var knownDependency = new DependencyFacts(facts, () -> "Object");
+    void pinsBodiesDuringReadAndReleasesThemBeforeWritingToTheCallerStream() throws IOException {
         var type = dependencyType();
-        var module = validationModule(knownDependency, type);
+        var module = validationModule(type);
         var early = requireBody(module, "Early");
-        var before = writeXml(module, knownDependency);
-        var attempted = new AtomicBoolean();
-        var checkingFacts = new DependencyFacts(facts, () -> {
-            attempted.set(true);
+        var before = writeXml(module);
+        module.readValidated(pinned -> {
+            assertSame(module, pinned);
             assertThrows(IllegalStateException.class, early::thaw);
-            assertTrue(early.isFrozen());
-            try (var nestedOutput = new TrackingStream(() -> {
-            })) {
-                var failure = assertThrows(IllegalStateException.class,
-                        () -> HirXmlCodec.write(module, nestedOutput, knownDependency));
-                var message = failure.getMessage();
-                assertNotNull(message);
-                assertTrue(message.contains("already in a validated read"), message);
-                assertEquals(0, nestedOutput.writes);
-                nestedOutput.assertCallerOwned();
-            }
-            return "Object";
+            assertThrows(IllegalStateException.class, () -> pinned.readValidated(inner -> inner));
+            return null;
         });
         var output = new TrackingStream(() -> {
-            assertTrue(attempted.get(), "the late signature must be checked before any bytes reach the caller");
             early.thaw();
             type.returnType = VOID;
         });
 
-        HirXmlCodec.write(module, output, checkingFacts);
+        HirXmlCodec.write(module, output);
 
         assertFalse(early.isFrozen());
         assertTrue(requireBody(module, "Late").isFrozen());
         assertArrayEquals(before, output.bytes());
         output.assertCallerOwned();
-        early.freeze(facts);
-        assertFalse(Arrays.equals(before, writeXml(module, knownDependency)),
-                "a subsequent write must see the changed type");
+        early.freeze();
+        var rewritten = HirXmlCodec.read(new ByteArrayInputStream(writeXml(module)));
+        var inspect = requireFunction(requireClass(rewritten, "Late"), "inspect");
+        var callable = assertInstanceOf(GdCallableType.class, inspect.parameters().getLast().type());
+        assertInstanceOf(GdVoidType.class, callable.returnType);
     }
 
     @Test
     void reportsTheCallerStreamIoFailureSeparatelyFromModelRejection() {
-        var facts = HirInstructionFacts.empty();
-        var module = new HirModuleBuilder("Caller stream").finish(facts);
+        var module = new HirModuleBuilder("Caller stream").finish();
         var failure = new IOException("caller write failed");
         var flushed = new AtomicBoolean();
         var closed = new AtomicBoolean();
@@ -201,19 +219,19 @@ class HirXmlWriterTest implements HirXmlOpcodeCases {
                 closed.set(true);
             }
         }) {
-            var thrown = assertThrows(IOException.class, () -> HirXmlCodec.write(module, output, facts));
+            var thrown = assertThrows(IOException.class, () -> HirXmlCodec.write(module, output));
             assertTrue(thrown == failure || thrown.getCause() == failure, "the I/O error must not lose its cause");
             assertFalse(flushed.get(), "writer must not flush the caller stream after I/O failure");
             assertFalse(closed.get(), "writer must not close the caller stream after I/O failure");
         }
     }
 
-    private static HirModule validationModule(HirInstructionFacts facts, GdCallableType type) {
+    private static HirModule validationModule(GdCallableType type) {
         var tick = function("tick", true, false, false, false, VOID);
         var inspect = function("inspect", false, true, false, false, VOID,
                 receiver("Late"), parameter("input", type));
         return withSimpleBodies("Writer validation",
-                hirClass("Early", "Object", false, tick), hirClass("Late", "Object", true, tick, inspect)).finish(facts);
+                hirClass("Early", "Object", false, tick), hirClass("Late", "Node", true, tick, inspect)).finish();
     }
 
     private static GdCallableType dependencyType() {
@@ -228,18 +246,18 @@ class HirXmlWriterTest implements HirXmlOpcodeCases {
         return body;
     }
 
-    private static byte[] writeXml(HirModule module, HirInstructionFacts facts) throws IOException {
+    private static byte[] writeXml(HirModule module) throws IOException {
         var output = new ByteArrayOutputStream();
-        HirXmlCodec.write(module, output, facts);
+        HirXmlCodec.write(module, output);
         return output.toByteArray();
     }
 
-    private static void assertRejectedBeforeWriting(HirModule module, HirInstructionFacts facts,
+    private static void assertRejectedBeforeWriting(HirModule module,
                                                     String... diagnostics) {
         try (var output = new TrackingStream(() -> {
         })) {
             output.write(0x5a);
-            var failure = assertThrows(InvalidHirModuleException.class, () -> HirXmlCodec.write(module, output, facts));
+            var failure = assertThrows(InvalidHirModuleException.class, () -> HirXmlCodec.write(module, output));
             var message = failure.getMessage();
             assertNotNull(message);
             for (var diagnostic : diagnostics) {
@@ -249,54 +267,6 @@ class HirXmlWriterTest implements HirXmlOpcodeCases {
             assertEquals(1, output.writes);
             assertArrayEquals(new byte[]{0x5a}, output.bytes());
             output.assertCallerOwned();
-        }
-    }
-
-    /// Supplies one extra canonical object type without changing the other fixture facts.
-    ///
-    /// @param base                 the caller facts for the rest of the module
-    /// @param dependencySuperclass the fact, or null, to use for the added type
-    private record DependencyFacts(HirInstructionFacts base, Supplier<@Nullable String> dependencySuperclass)
-            implements HirInstructionFacts {
-        @Override
-        public @NotNull CanonicalNameStatus exactCanonicalNameStatus(@NotNull String name) {
-            return name.equals("XmlDependency") ? CanonicalNameStatus.OCCUPIED : base.exactCanonicalNameStatus(name);
-        }
-
-        @Override
-        public @Nullable List<AbstractMethodContract> findAbstractInstanceContracts(@NotNull String owner) {
-            return base.findAbstractInstanceContracts(owner);
-        }
-
-        @Override
-        public boolean isAmbiguousTypeName(@NotNull String name) {
-            return base.isAmbiguousTypeName(name);
-        }
-
-        @Override
-        public @Nullable ObjectClass findObjectClass(@NotNull String name) {
-            if (!name.equals("XmlDependency")) {
-                return base.findObjectClass(name);
-            }
-            var parent = dependencySuperclass.get();
-            return parent == null ? null : new ObjectClass(ScopeOwnerKind.GDCC, parent, false, true);
-        }
-
-        @Override
-        public @Nullable String findObjectSuperclass(@NotNull String name) {
-            return name.equals("XmlDependency") ? dependencySuperclass.get() : base.findObjectSuperclass(name);
-        }
-
-        @Override
-        public @Nullable GdType resolveUnaryOperatorReturnType(@NotNull GodotOperator operator,
-                                                               @NotNull GdType operand) {
-            return base.resolveUnaryOperatorReturnType(operator, operand);
-        }
-
-        @Override
-        public @Nullable GdType resolveBinaryOperatorReturnType(@NotNull GodotOperator operator,
-                                                                @NotNull GdType left, @NotNull GdType right) {
-            return base.resolveBinaryOperatorReturnType(operator, left, right);
         }
     }
 

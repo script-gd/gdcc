@@ -55,9 +55,15 @@ class SharedInstructionPhaseTypingTest {
             import gd.script.gdcc.hir.HirFunctionSignature;
             import gd.script.gdcc.insn.AssignInsn;
             import gd.script.gdcc.insn.AwaitInsn;
+            import gd.script.gdcc.insn.ConstructLambdaInsn;
             import gd.script.gdcc.insn.GotoInsn;
+            import gd.script.gdcc.insn.HirConstructLambdaInsn;
+            import gd.script.gdcc.insn.CopyValueInsn;
+            import gd.script.gdcc.insn.DropValueInsn;
             import gd.script.gdcc.insn.HirDef;
+            import gd.script.gdcc.insn.HirOwnership;
             import gd.script.gdcc.insn.HirEdge;
+            import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
             import gd.script.gdcc.insn.HirInstruction;
             import gd.script.gdcc.insn.HirTerminator;
             import gd.script.gdcc.insn.HirUse;
@@ -71,6 +77,7 @@ class SharedInstructionPhaseTypingTest {
             import gd.script.gdcc.insn.Phase.Hir;
             import gd.script.gdcc.insn.Phase.Lir;
             import gd.script.gdcc.insn.ReturnInsn;
+            import gd.script.gdcc.insn.WithPropertyInsn;
             import gd.script.gdcc.lir.LirBasicBlock;
             import gd.script.gdcc.lir.LirClassDef;
             import gd.script.gdcc.lir.LirFunctionDef;
@@ -84,12 +91,12 @@ class SharedInstructionPhaseTypingTest {
             final class PhaseProbe {
                 static void compileOnly(CBodyBuilder body, CGenHelper helper, LirClassDef clazz,
                                         CInsnGen<LiteralIntInsn<Lir>> generator) {
-                    var builder = new HirFunctionBuilder("hir", new HirFunctionSignature(List.of(), GdIntType.INT));
+                    var builder = new HirFunctionBuilder("hir", new HirFunctionSignature(List.of(), List.of(), GdIntType.INT, HirOwnership.TRIVIAL));
                     var hirEntry = builder.allocateBlock("entry");
                     var hirExit = builder.allocateBlock("exit");
-                    var hirDef = new HirDef(builder.allocateValue("result"), GdIntType.INT);
-                    var hirParam = new HirDef(builder.allocateValue("input"), GdIntType.INT);
-                    var hirAddedDef = new HirDef(builder.allocateValue("added"), GdIntType.INT);
+                    var hirDef = new HirDef(builder.allocateValue("result"), GdIntType.INT, HirOwnership.TRIVIAL);
+                    var hirParam = new HirDef(builder.allocateValue("input"), GdIntType.INT, HirOwnership.TRIVIAL);
+                    var hirAddedDef = new HirDef(builder.allocateValue("added"), GdIntType.INT, HirOwnership.TRIVIAL);
                     var hirUse = new HirUse(hirDef.id());
                     var hirReturnUse = new HirUse(hirParam.id());
                     var lirSlot = new LirSlot("$result");
@@ -160,6 +167,20 @@ class SharedInstructionPhaseTypingTest {
                     lirBlock.instructions().listIterator().add(lirLiteral); // lir-iterator-add
                 }
             
+                static void acceptValueUpdate(HirFunctionBuilder builder, BlockId block, LirBasicBlock lirBlock,
+                                              HirDef result, HirUse receiver, HirUse value) {
+                    var valueUpdate = new WithPropertyInsn(result, "x", receiver, value);
+                    builder.appendInstruction(block, valueUpdate); // with-property-placement
+                    var copy = new CopyValueInsn(result, value);
+                    var drop = new DropValueInsn(new HirUse(result.id(), HirUse.Mode.TAKE));
+                    builder.appendInstruction(block, copy); // hir-copy-placement
+                    builder.appendInstruction(block, drop); // hir-drop-placement
+                    var hirLambda = new HirConstructLambdaInsn(result, "First", "callback", List.of(value));
+                    var lirLambda = ConstructLambdaInsn.lir("closure", "callback", List.of());
+                    builder.appendInstruction(block, hirLambda); // hir-lambda-placement
+                    lirBlock.appendInstruction(lirLambda); // lir-lambda-placement
+                }
+
                 static void acceptGenerator(CInsnGen<LiteralIntInsn<Lir>> generator) {} // c-generator-bound
             }
             """.formatted(UNREGISTERED_MNEMONIC);
@@ -242,6 +263,9 @@ class SharedInstructionPhaseTypingTest {
                 mismatch("hir-block-read", "HirFunction.Block hirBlockRead = lir.iterator().next();"),
                 mismatch("lir-block-constructor", "LirBasicBlock lirBlock = new LirBasicBlock(\"entry\", wrongPhaseSeed);"),
                 mismatch("lir-append", "lirBlock.appendInstruction(hirLiteral);"),
+                mismatch("with-property-placement", "lirBlock.appendInstruction(valueUpdate);"),
+                mismatch("hir-lambda-placement", "lirBlock.appendInstruction(hirLambda);"),
+                mismatch("lir-lambda-placement", "builder.appendInstruction(block, lirLambda);"),
                 mismatch("hir-append", "builder.appendInstruction(hirEntry, lirLiteral);"),
                 mismatch("lir-iterator-add", "lirBlock.instructions().listIterator().add(hirLiteral);"),
                 mismatch("hir-iterator-add", "hirBlock.instructions().listIterator().add(lirLiteral);"),
@@ -267,6 +291,8 @@ class SharedInstructionPhaseTypingTest {
                 mismatch("c-generator-argument", "generator.generateCCode(helper, clazz, lir, lirBlock, 0, hirLiteral);"),
                 mismatch("assign-placement", "builder.appendInstruction(hirEntry, assign);"),
                 mismatch("await-placement", "builder.appendInstruction(hirEntry, await);"),
+                mismatch("hir-copy-placement", "lirBlock.appendInstruction(copy);"),
+                mismatch("hir-drop-placement", "lirBlock.appendInstruction(drop);"),
                 mismatch("enum-key", "registered.put(customOpcode, resultId);"),
                 Arguments.of("c-generator-bound", "static void acceptGenerator(CInsnGen<LiteralIntInsn<Hir>> generator) {}",
                         "compiler.err.not.within.bounds")

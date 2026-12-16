@@ -1,0 +1,62 @@
+<hir version="1" name="Lifetimes">
+  <class_def name="Probe" super="Object">
+    <functions>
+      <function name="choose" is_static="true" is_hidden="true" is_lambda="true">
+        <captures><capture name="payload" type="Variant" ownership="owned"/></captures>
+        <parameters>
+          <parameter name="flag" type="bool" ownership="trivial"/>
+          <parameter name="label" type="String" ownership="owned"/>
+        </parameters>
+        <return_type type="Variant" ownership="owned"/>
+        <variables>
+          <variable id="ok" type="bool" ownership="trivial"/>
+          <variable id="post" type="Variant" ownership="borrowed"/>
+          <variable id="first" type="Variant" ownership="owned"/>
+          <variable id="second" type="Variant" ownership="owned"/>
+          <variable id="saved" type="Variant" ownership="owned"/>
+          <variable id="cb" type="Callable[unknown, Variant, false]" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="start">
+          <basic_block id="take">
+            <parameters>
+              <parameter id="view" type="Variant" ownership="borrowed"/>
+              <parameter id="message" type="String" ownership="borrowed"/>
+              <parameter id="kept" type="Variant" ownership="owned"/>
+              <parameter id="other" type="Variant" ownership="owned"/>
+            </parameters>
+            <instructions>
+              $ok, $post = dyn_call_method "is_empty" consume{$view};
+              assert $ok consume{$message};
+              call_global "print" $post consume{$post};
+              drop_value take{$other};
+              goto done(take{$kept});
+            </instructions>
+          </basic_block>
+          <basic_block id="start">
+            <parameters>
+              <parameter id="data" type="Variant"/>
+              <parameter id="test" type="bool"/>
+              <parameter id="text" type="String"/>
+            </parameters>
+            <instructions>
+              $first = copy_value $data;
+              $second = copy_value $data;
+              $saved = copy_value $data;
+              $cb = construct_lambda "Probe" "choose" take{$saved};
+              drop_value take{$cb};
+              go_if consume{$test} take($data,$text,take{$first},take{$second}) take($data,$text,take{$second},take{$first});
+            </instructions>
+          </basic_block>
+          <basic_block id="done">
+            <parameters><parameter id="result" type="Variant" ownership="owned"/></parameters>
+            <instructions>
+              drop_value take{$data};
+              drop_value take{$text};
+              return take{$result};
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

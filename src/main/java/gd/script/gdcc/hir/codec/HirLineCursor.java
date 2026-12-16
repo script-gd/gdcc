@@ -6,7 +6,7 @@ import org.jetbrains.annotations.Nullable;
 /// Scans one physical instruction line without interpreting its opcode or fields.
 final class HirLineCursor {
     enum Kind {
-        BARE, QUOTED, DOLLAR_ID, EQUALS, OPEN_PAREN, CLOSE_PAREN, COMMA, SEMICOLON, END
+        BARE, QUOTED, DOLLAR_ID, EQUALS, OPEN_PAREN, CLOSE_PAREN, OPEN_BRACE, CLOSE_BRACE, COMMA, SEMICOLON, END
     }
 
     /// @param kind      lexical category
@@ -68,6 +68,8 @@ final class HirLineCursor {
             case '=' -> token(Kind.EQUALS, "=", start);
             case '(' -> token(Kind.OPEN_PAREN, "(", start);
             case ')' -> token(Kind.CLOSE_PAREN, ")", start);
+            case '{' -> token(Kind.OPEN_BRACE, "{", start);
+            case '}' -> token(Kind.CLOSE_BRACE, "}", start);
             case ',' -> token(Kind.COMMA, ",", start);
             case ';' -> token(Kind.SEMICOLON, ";", start);
             default -> scanBare(start);
@@ -141,7 +143,7 @@ final class HirLineCursor {
 
     private static boolean isDelimiter(char ch) {
         return switch (ch) {
-            case '=', '(', ')', ',', ';' -> true;
+            case '=', '(', ')', '{', '}', ',', ';' -> true;
             default -> isSpace(ch);
         };
     }

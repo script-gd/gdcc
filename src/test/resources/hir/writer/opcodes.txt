@@ -46,11 +46,11 @@ $v20 = construct_standalone_callable "utility" "" "absf";
 $v21 = call_global "absf" $v2;
 call_global "absf" $v1;
 call_global "print" $v8 $v7 $v8;
-$v22 = call_method "substr" $v5 $v4 $v4;
-call_method "substr" $v5 $v4 $v4;
-$v23 = call_static_method "Later" "choose" $v4 $v5;
+$v22, $v23 = call_method "substr" $v5 $v4 $v4;
+$v24 = call_method "substr" $v5 $v4 $v4;
+$v25 = call_static_method "Later" "choose" $v4 $v5;
 call_static_method "Later" "choose" $v4 $v5;
-$v24 = call_intrinsic "c_int_to_float" $v4;
+$v26 = call_intrinsic "c_int_to_float" $v4;
 return;
 
 [First.access/b0]
@@ -58,16 +58,19 @@ $v6 = variant_get $v0 $v3;
 $v7 = variant_get_keyed $v0 $v1;
 $v8 = variant_get_named $v0 $v2;
 $v9 = variant_get_indexed $v0 $v3;
-variant_set $v0 $v3 $v4;
-variant_set_keyed $v0 $v1 $v4;
-variant_set_named $v0 $v2 $v4;
-variant_set_indexed $v0 $v3 $v4;
+$v10 = variant_set $v0 $v3 $v4;
+$v11 = variant_set_keyed $v0 $v1 $v4;
+$v12 = variant_set_named $v0 $v2 $v4;
+$v13 = variant_set_indexed $v0 $v3 $v4;
 assert_object_live $v5;
-$v10 = load_property "name" $v5;
+$v14 = load_property "name" $v5;
 assert_object_live $v5;
 store_property "name" $v5 $v2;
-$v11 = load_static "Later" "slot";
+$v15 = load_static "Later" "slot";
 store_static "Later" "slot" $v3;
+$v16, $v17 = dyn_call_method "size" $v9;
+$v18 = dyn_call_method "erase" $v17 $v1;
+$v19 = variant_type_requires_writeback $v18;
 return;
 
 [First.route/b0]
@@ -78,6 +81,18 @@ goto b2($v3);
 
 [First.route/b2]
 return $v5;
+
+[First.waits/b0]
+$v2 = call_static_method "Worker" "start";
+$v3 = await_signal $v0;
+$v4, $v5 = await_coroutine $v2;
+$v6, $v7 = await_coroutine $v1;
+return $v7;
+
+[First.super_calls/b0]
+$v3 = call_super_method "Node2D" "get_child" $v0 $v1 $v2;
+call_super_method "First" "request_ready" $v0;
+return $v3;
 
 [Later.choose/b0]
 return $v0;

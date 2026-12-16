@@ -13,6 +13,10 @@ import gd.script.gdcc.insn.ConstructDictionaryInsn;
 import gd.script.gdcc.insn.ConstructObjectInsn;
 import gd.script.gdcc.insn.ConstructSignalInsn;
 import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.DynCallMethodInsn;
+import gd.script.gdcc.insn.HirCallSuperMethodInsn;
+import gd.script.gdcc.insn.HirConstructLambdaInsn;
+import gd.script.gdcc.insn.HirOpcode;
 import gd.script.gdcc.insn.LoadPropertyInsn;
 import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.Phase.Hir;
@@ -26,22 +30,25 @@ import gd.script.gdcc.insn.VariantSetIndexedInsn;
 import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.insn.VariantSetKeyedInsn;
 import gd.script.gdcc.insn.VariantSetNamedInsn;
+import gd.script.gdcc.insn.VariantTypeRequiresWritebackInsn;
+import gd.script.gdcc.insn.WithPropertyInsn;
 
 import static gd.script.gdcc.hir.codec.HirInsnFields.BINDING_OWNER;
 import static gd.script.gdcc.hir.codec.HirInsnFields.HINT_OR_DASH;
 import static gd.script.gdcc.hir.codec.HirInsnFields.KIND;
 import static gd.script.gdcc.hir.codec.HirInsnFields.OBJECT_TARGET;
-import static gd.script.gdcc.hir.codec.HirInsnFields.ONE_USE_TAIL;
 import static gd.script.gdcc.hir.codec.HirInsnFields.OPTIONAL_HINT;
 import static gd.script.gdcc.hir.codec.HirInsnFields.STATIC_OWNER;
 import static gd.script.gdcc.hir.codec.HirInsnFields.SYMBOL;
 import static gd.script.gdcc.hir.codec.HirInsnFields.USE;
 import static gd.script.gdcc.hir.codec.HirInsnFields.USE_TAIL;
+import static gd.script.gdcc.hir.codec.HirInsnForms.ResultRule.CALL;
 import static gd.script.gdcc.hir.codec.HirInsnForms.ResultRule.NONE;
 import static gd.script.gdcc.hir.codec.HirInsnForms.ResultRule.OPTIONAL;
 import static gd.script.gdcc.hir.codec.HirInsnForms.ResultRule.REQUIRED;
 import static gd.script.gdcc.hir.codec.HirInsnForms.field;
 import static gd.script.gdcc.hir.codec.HirInsnForms.fields;
+import static gd.script.gdcc.hir.codec.HirInsnForms.fieldsWithResults;
 
 /// Wire fields for construction, calls, Variant indexing, and member access.
 final class HirInsnMemberForms {
@@ -73,6 +80,12 @@ final class HirInsnMemberForms {
                 instruction -> instruction instanceof ConstructCallableInsn<Hir> insn ? insn : null,
                 fields(field(USE, ConstructCallableInsn::receiver), field(SYMBOL, ConstructCallableInsn::methodName),
                         ConstructCallableInsn<Hir>::new));
+        b.add(GdInstruction.CONSTRUCT_LAMBDA, REQUIRED,
+                instruction -> instruction instanceof HirConstructLambdaInsn insn ? insn : null,
+                fieldsWithResults(field(OBJECT_TARGET, HirConstructLambdaInsn::owner),
+                        field(SYMBOL, HirConstructLambdaInsn::target), field(USE_TAIL, HirConstructLambdaInsn::captures),
+                        (results, owner, target, captures) ->
+                                new HirConstructLambdaInsn(results.getFirst(), owner, target, captures)));
         b.add(GdInstruction.CONSTRUCT_STANDALONE_CALLABLE, REQUIRED,
                 instruction -> instruction instanceof ConstructStandaloneCallableInsn<Hir> insn ? insn : null,
                 fields(field(KIND, ConstructStandaloneCallableInsn::kind),
@@ -85,17 +98,30 @@ final class HirInsnMemberForms {
                 instruction -> instruction instanceof CallGlobalInsn<Hir> insn ? insn : null,
                 fields(field(SYMBOL, CallGlobalInsn::functionName), field(USE_TAIL, CallGlobalInsn::args),
                         CallGlobalInsn<Hir>::new));
-        b.add(GdInstruction.CALL_METHOD, OPTIONAL,
+        b.add(GdInstruction.CALL_METHOD, CALL,
                 instruction -> instruction instanceof CallMethodInsn<Hir> insn ? insn : null,
-                fields(field(SYMBOL, CallMethodInsn::methodName), field(USE, CallMethodInsn::object),
-                        field(USE_TAIL, CallMethodInsn::args), CallMethodInsn<Hir>::new));
+                fieldsWithResults(field(SYMBOL, CallMethodInsn::methodName), field(USE, CallMethodInsn::object),
+                        field(USE_TAIL, CallMethodInsn::args),
+                        (results, name, receiver, args) -> new CallMethodInsn<>(
+                                results.size() == 2 ? results.getFirst() : null, results.getLast(), name, receiver, args)));
+        b.add(HirOpcode.DYN_CALL_METHOD, CALL,
+                instruction -> instruction instanceof DynCallMethodInsn insn ? insn : null,
+                fieldsWithResults(field(SYMBOL, DynCallMethodInsn::methodName), field(USE, DynCallMethodInsn::receiver),
+                        field(USE_TAIL, DynCallMethodInsn::args),
+                        (results, name, receiver, args) -> new DynCallMethodInsn(
+                                results.size() == 2 ? results.getFirst() : null, results.getLast(), name, receiver, args)));
+        b.add(GdInstruction.CALL_SUPER_METHOD, OPTIONAL,
+                instruction -> instruction instanceof HirCallSuperMethodInsn insn ? insn : null,
+                fields(field(SYMBOL, HirCallSuperMethodInsn::lexicalClass), field(SYMBOL, HirCallSuperMethodInsn::methodName),
+                        field(USE, HirCallSuperMethodInsn::receiver), field(USE_TAIL, HirCallSuperMethodInsn::args),
+                        HirCallSuperMethodInsn::new));
         b.add(GdInstruction.CALL_STATIC_METHOD, OPTIONAL,
                 instruction -> instruction instanceof CallStaticMethodInsn<Hir> insn ? insn : null,
                 fields(field(STATIC_OWNER, CallStaticMethodInsn::className), field(SYMBOL, CallStaticMethodInsn::methodName),
                         field(USE_TAIL, CallStaticMethodInsn::args), CallStaticMethodInsn<Hir>::new));
-        b.add(GdInstruction.CALL_INTRINSIC, REQUIRED,
+        b.add(GdInstruction.CALL_INTRINSIC, OPTIONAL,
                 instruction -> instruction instanceof CallIntrinsicInsn<Hir> insn ? insn : null,
-                fields(field(SYMBOL, CallIntrinsicInsn::intrinsicName), field(ONE_USE_TAIL, CallIntrinsicInsn::args),
+                fields(field(SYMBOL, CallIntrinsicInsn::intrinsicName), field(USE_TAIL, CallIntrinsicInsn::args),
                         CallIntrinsicInsn<Hir>::new));
 
         b.add(GdInstruction.VARIANT_GET, REQUIRED,
@@ -113,31 +139,40 @@ final class HirInsnMemberForms {
                 instruction -> instruction instanceof VariantGetIndexedInsn<Hir> insn ? insn : null,
                 fields(field(USE, VariantGetIndexedInsn::variant), field(USE, VariantGetIndexedInsn::index),
                         VariantGetIndexedInsn<Hir>::new));
-        b.add(GdInstruction.VARIANT_SET, NONE,
+        b.add(GdInstruction.VARIANT_SET, REQUIRED,
                 instruction -> instruction instanceof VariantSetInsn<Hir> insn ? insn : null,
                 fields(field(USE, VariantSetInsn::variant), field(USE, VariantSetInsn::key),
                         field(USE, VariantSetInsn::value),
-                        (_, variant, key, value) -> new VariantSetInsn<>(variant, key, value)));
-        b.add(GdInstruction.VARIANT_SET_KEYED, NONE,
+                        VariantSetInsn<Hir>::new));
+        b.add(GdInstruction.VARIANT_SET_KEYED, REQUIRED,
                 instruction -> instruction instanceof VariantSetKeyedInsn<Hir> insn ? insn : null,
                 fields(field(USE, VariantSetKeyedInsn::keyedVariant), field(USE, VariantSetKeyedInsn::key),
                         field(USE, VariantSetKeyedInsn::value),
-                        (_, variant, key, value) -> new VariantSetKeyedInsn<>(variant, key, value)));
-        b.add(GdInstruction.VARIANT_SET_NAMED, NONE,
+                        VariantSetKeyedInsn<Hir>::new));
+        b.add(GdInstruction.VARIANT_SET_NAMED, REQUIRED,
                 instruction -> instruction instanceof VariantSetNamedInsn<Hir> insn ? insn : null,
                 fields(field(USE, VariantSetNamedInsn::namedVariant), field(USE, VariantSetNamedInsn::name),
                         field(USE, VariantSetNamedInsn::value),
-                        (_, variant, name, value) -> new VariantSetNamedInsn<>(variant, name, value)));
-        b.add(GdInstruction.VARIANT_SET_INDEXED, NONE,
+                        VariantSetNamedInsn<Hir>::new));
+        b.add(GdInstruction.VARIANT_SET_INDEXED, REQUIRED,
                 instruction -> instruction instanceof VariantSetIndexedInsn<Hir> insn ? insn : null,
                 fields(field(USE, VariantSetIndexedInsn::variant), field(USE, VariantSetIndexedInsn::index),
                         field(USE, VariantSetIndexedInsn::value),
-                        (_, variant, index, value) -> new VariantSetIndexedInsn<>(variant, index, value)));
+                        VariantSetIndexedInsn<Hir>::new));
+        b.add(HirOpcode.VARIANT_TYPE_REQUIRES_WRITEBACK, REQUIRED,
+                instruction -> instruction instanceof VariantTypeRequiresWritebackInsn insn ? insn : null,
+                fieldsWithResults(field(USE, VariantTypeRequiresWritebackInsn::receiver),
+                        (results, receiver) -> new VariantTypeRequiresWritebackInsn(results.getFirst(), receiver)));
 
         b.add(GdInstruction.LOAD_PROPERTY, REQUIRED,
                 instruction -> instruction instanceof LoadPropertyInsn<Hir> insn ? insn : null,
                 fields(field(SYMBOL, LoadPropertyInsn::propertyName), field(USE, LoadPropertyInsn::object),
                         LoadPropertyInsn<Hir>::new));
+        b.add(HirOpcode.WITH_PROPERTY, REQUIRED,
+                instruction -> instruction instanceof WithPropertyInsn insn ? insn : null,
+                fieldsWithResults(field(SYMBOL, WithPropertyInsn::propertyName), field(USE, WithPropertyInsn::receiver),
+                        field(USE, WithPropertyInsn::value),
+                        (results, name, receiver, value) -> new WithPropertyInsn(results.getFirst(), name, receiver, value)));
         b.add(GdInstruction.STORE_PROPERTY, NONE,
                 instruction -> instruction instanceof StorePropertyInsn<Hir> insn ? insn : null,
                 fields(field(SYMBOL, StorePropertyInsn::propertyName), field(USE, StorePropertyInsn::object),

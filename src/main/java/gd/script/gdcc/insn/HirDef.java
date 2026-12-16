@@ -11,9 +11,11 @@ import java.util.Objects;
 ///
 /// @param id   the identity of the value in its function
 /// @param type the type of the defined value
-public record HirDef(@NotNull ValueId id, @NotNull GdType type) implements Def<Hir> {
+/// @param ownership the resource responsibility of this SSA definition
+public record HirDef(@NotNull ValueId id, @NotNull GdType type, @NotNull HirOwnership ownership) implements Def<Hir> {
     public HirDef {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(ownership, "ownership");
     }
 }

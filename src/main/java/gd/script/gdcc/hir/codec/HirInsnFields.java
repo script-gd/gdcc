@@ -6,6 +6,7 @@ import gd.script.gdcc.hir.codec.HirInstructionCodec.IdProjection;
 import gd.script.gdcc.hir.codec.HirInstructionCodec.IdResolution;
 import gd.script.gdcc.hir.codec.HirLineCursor.Kind;
 import gd.script.gdcc.hir.codec.HirLineCursor.Token;
+import gd.script.gdcc.hir.verify.HirSymbolVerifier;
 import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
 import gd.script.gdcc.insn.Edge;
 import gd.script.gdcc.insn.HirDef;
@@ -67,7 +68,7 @@ final class HirInsnFields {
     static final FieldCodec<String> OBJECT_TARGET = SYMBOL;
     static final FieldCodec<String> STATIC_OWNER = SYMBOL;
     static final FieldCodec<String> TYPE_TARGET = codec((value, line, _) -> {
-        checkText(value, true);
+        HirSymbolVerifier.checkInstructionText(value, true);
         line.token(HirXmlLexemes.quoted(value));
     }, (cursor, _) -> readText(cursor, true, false, "a quoted type target"));
     static final FieldCodec<@Nullable String> OPTIONAL_HINT = codec((value, line, _) -> {
@@ -77,7 +78,7 @@ final class HirInsnFields {
     }, (cursor, _) -> atPayloadEnd(cursor) ? null : readText(cursor, false, false, "a quoted array hint"));
     static final FieldCodec<@Nullable String> HINT_OR_DASH = codec((value, line, _) -> {
         if (value != null) {
-            checkText(value, false);
+            HirSymbolVerifier.checkInstructionText(value, false);
         }
         line.token(HirXmlLexemes.dictionaryHint(value));
     }, (cursor, _) -> {
@@ -112,10 +113,10 @@ final class HirInsnFields {
             (value, line, _) -> line.token("".equals(value) ? HirXmlLexemes.quoted(value) : quotedSymbol(value)),
             (cursor, _) -> readText(cursor, false, true, "a quoted standalone callable owner"));
     static final FieldCodec<Use<Hir>> USE = codec((value, line, ids) -> {
-        if (!(value instanceof HirUse(var id))) {
+        if (!(value instanceof HirUse(var id, var mode))) {
             throw new IllegalArgumentException("Expected an SSA value use");
         }
-        line.use(ids.valueId(id));
+        line.token(HirLineWriter.use(ids.valueId(id), mode));
     }, HirInsnFields::readUse);
     static final FieldCodec<@Nullable Use<Hir>> OPTIONAL_USE = codec((value, line, ids) -> {
         if (value != null) {
@@ -124,10 +125,10 @@ final class HirInsnFields {
     }, (cursor, ids) -> atPayloadEnd(cursor) ? null : readUse(cursor, ids));
     static final FieldCodec<List<Operand<Hir>>> USE_TAIL = codec((values, line, ids) -> {
         for (var value : values) {
-            if (!(value instanceof HirUse(var id))) {
+            if (!(value instanceof HirUse(var id, var mode))) {
                 throw new IllegalArgumentException("Expected an SSA value use in the operand tail");
             }
-            line.use(ids.valueId(id));
+            line.token(HirLineWriter.use(ids.valueId(id), mode));
         }
     }, (cursor, ids) -> {
         var values = new ArrayList<Operand<Hir>>();
@@ -135,21 +136,6 @@ final class HirInsnFields {
             values.add(readUse(cursor, ids));
         }
         return List.copyOf(values);
-    });
-    static final FieldCodec<List<Operand<Hir>>> ONE_USE_TAIL = codec((values, line, ids) -> {
-        if (values.size() != 1) {
-            throw new IllegalArgumentException("Expected exactly one SSA argument");
-        }
-        USE_TAIL.write(values, line, ids);
-    }, (cursor, ids) -> {
-        if (atPayloadEnd(cursor)) {
-            throw cursor.error(cursor.peek().column(), "Expected exactly one SSA argument");
-        }
-        var value = readUse(cursor, ids);
-        if (!atPayloadEnd(cursor)) {
-            throw cursor.error(cursor.peek().column(), "Expected exactly one SSA argument");
-        }
-        return List.of(value);
     });
     static final FieldCodec<Edge<Hir>> EDGE = edge("goto edge");
     static final FieldCodec<Edge<Hir>> TRUE_EDGE = edge("true edge");
@@ -163,11 +149,11 @@ final class HirInsnFields {
         if (!(value instanceof HirEdge(var target, var args))) {
             throw new IllegalArgumentException("Expected an HIR edge");
         }
-        var argumentIds = new ArrayList<String>(args.size());
+        var arguments = new ArrayList<String>(args.size());
         for (var argument : args) {
-            argumentIds.add(ids.valueId(argument.id()));
+            arguments.add(HirLineWriter.use(ids.valueId(argument.id()), argument.mode()));
         }
-        line.edge(ids.blockId(target), argumentIds);
+        line.edge(ids.blockId(target), arguments);
     }
 
     private static HirEdge readEdge(HirLineCursor cursor, IdResolution ids, String role) {
@@ -181,8 +167,7 @@ final class HirInsnFields {
         if (cursor.peek().kind() != Kind.CLOSE_PAREN) {
             while (true) {
                 var argument = role + " argument " + (args.size() + 1);
-                var use = takeCompact(cursor, Kind.DOLLAR_ID, "an SSA use for " + argument);
-                args.add(new HirUse(ids.requireValue(use.text(), use.column(), argument)));
+                args.add(readUse(cursor, ids, argument));
                 if (cursor.peek().kind() != Kind.COMMA) {
                     break;
                 }
@@ -208,8 +193,25 @@ final class HirInsnFields {
     }
 
     private static HirUse readUse(HirLineCursor cursor, IdResolution ids) {
-        var token = takeField(cursor, Kind.DOLLAR_ID, "an SSA value use");
-        return new HirUse(ids.requireValue(token.text(), token.column(), "operand"));
+        return readUse(cursor, ids, null);
+    }
+
+    private static HirUse readUse(HirLineCursor cursor, IdResolution ids, @Nullable String argument) {
+        var expected = argument == null ? "an SSA value use" : "an SSA use for " + argument;
+        var first = cursor.peek();
+        var mode = first.kind() == Kind.BARE ? switch (first.text()) {
+            case "consume" -> HirUse.Mode.CONSUME;
+            case "take" -> HirUse.Mode.TAKE;
+            default -> HirUse.Mode.PLAIN;
+        } : HirUse.Mode.PLAIN;
+        var kind = mode == HirUse.Mode.PLAIN ? Kind.DOLLAR_ID : Kind.BARE;
+        var id = argument == null ? takeField(cursor, kind, expected) : takeCompact(cursor, kind, expected);
+        if (mode != HirUse.Mode.PLAIN) {
+            takeCompact(cursor, Kind.OPEN_BRACE, "'{' after " + first.text());
+            id = takeCompact(cursor, Kind.DOLLAR_ID, expected);
+            takeCompact(cursor, Kind.CLOSE_BRACE, "'}' after " + expected);
+        }
+        return new HirUse(ids.requireValue(id.text(), id.column(), argument == null ? "operand" : argument), mode);
     }
 
     private static Token takeField(HirLineCursor cursor, Kind kind, String expected) {
@@ -243,7 +245,7 @@ final class HirInsnFields {
         var token = takeField(cursor, Kind.QUOTED, expected);
         if (!allowEmpty || !token.text().isEmpty()) {
             try {
-                checkText(token.text(), allowTypeSpaces);
+                HirSymbolVerifier.checkInstructionText(token.text(), allowTypeSpaces);
             } catch (IllegalArgumentException ex) {
                 throw cursor.error(token.column(), "Invalid text for " + expected + ": " + ex.getMessage());
             }
@@ -304,28 +306,7 @@ final class HirInsnFields {
     }
 
     private static String quotedSymbol(String value) {
-        checkText(value, false);
+        HirSymbolVerifier.checkInstructionText(value, false);
         return HirXmlLexemes.quoted(value);
-    }
-
-    /// Checks raw symbolic text separately from freely escapable literal payloads.
-    private static void checkText(@Nullable String value, boolean allowTypeSpaces) {
-        if (value == null || value.isEmpty()) {
-            throw new IllegalArgumentException("Missing instruction symbol or type");
-        }
-        for (var index = 0; index < value.length(); ) {
-            var cp = value.codePointAt(index);
-            if (cp == ' ' && allowTypeSpaces) {
-                index++;
-                continue;
-            }
-            var isXmlCharacter = (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD)
-                    || (cp >= 0x10000 && cp <= 0x10FFFF);
-            if (!isXmlCharacter || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == 0x85) {
-                throw new IllegalArgumentException("Unrepresentable instruction symbol or type character U+"
-                        + Integer.toHexString(cp));
-            }
-            index += Character.charCount(cp);
-        }
     }
 }

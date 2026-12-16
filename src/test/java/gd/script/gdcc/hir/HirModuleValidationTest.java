@@ -1,4 +1,4 @@
 package gd.script.gdcc.hir;
 
-class HirModuleValidationTest implements HirModuleDeclarationCases, HirModuleLinkCases, HirModuleFunctionCases {
+class HirModuleValidationTest implements HirModuleDeclarationCases, HirModuleFunctionCases {
 }

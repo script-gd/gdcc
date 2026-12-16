@@ -17,10 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/// Anchors the frozen LIR contract for `construct_callable`.
-///
-/// Covers opcode shape, `(receiver, method_name)` operands, serialize/parse round-trip,
-/// and rejection of the old one-operand form.
+/// LIR `construct_callable` requires a receiver slot followed by a quoted method name.
 class ConstructCallableInsnContractTest {
 
     private static List<LirInstruction<Lir>> parse(String input) {

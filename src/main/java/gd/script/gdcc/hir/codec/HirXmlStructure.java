@@ -2,6 +2,7 @@ package gd.script.gdcc.hir.codec;
 
 import gd.script.gdcc.exception.InvalidHirModuleException;
 import gd.script.gdcc.hir.codec.HirXmlInput.Element;
+import gd.script.gdcc.insn.HirOwnership;
 
 import java.util.Arrays;
 
@@ -25,6 +26,16 @@ final class HirXmlStructure {
             throw invalid(element, "missing attribute '" + name + "'");
         }
         return value;
+    }
+
+    static HirOwnership readOwnership(Element element) {
+        var value = requireAttribute(element, "ownership");
+        return switch (value) {
+            case "trivial" -> HirOwnership.TRIVIAL;
+            case "owned" -> HirOwnership.OWNED;
+            case "borrowed" -> HirOwnership.BORROWED;
+            default -> throw invalid(element, "invalid ownership '" + value + "'");
+        };
     }
 
     /// Decodes a present free attribute without losing its XML position or the lexical failure.

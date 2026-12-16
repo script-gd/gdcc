@@ -4,6 +4,7 @@ import gd.script.gdcc.insn.AttributeOperand.IntValue;
 import gd.script.gdcc.insn.Def;
 import gd.script.gdcc.insn.Edge;
 import gd.script.gdcc.insn.HirDef;
+import gd.script.gdcc.insn.HirOwnership;
 import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirFunctionDomain;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
@@ -57,12 +58,11 @@ class SharedOperandRoleTest {
     @Test
     void lirSlotSharesReadAndWriteIdentityAndEdgeKeepsItsBareLabel() {
         var slot = new LirSlot(" 00 ");
-        Use<Lir> read = slot;
-        Def<Lir> write = slot;
         Edge<Lir> edge = new LirEdge(" 02 ");
 
-        assertSame(read, write);
-        assertEquals(" 00 ", assertInstanceOf(LirSlot.class, read).id());
+        assertSame(assertInstanceOf(Use.class, slot), assertInstanceOf(Def.class, slot));
+        assertEquals(" 00 ", LirSlot.useId(slot));
+        assertEquals(" 00 ", LirSlot.defId(slot));
         assertEquals(" 02 ", assertInstanceOf(LirEdge.class, edge).label());
     }
 
@@ -70,7 +70,7 @@ class SharedOperandRoleTest {
     void hirUseAndTypedDefinitionReferToTheSameValue() {
         var id = HirFunctionDomain.create().allocateValue();
         Use<Hir> use = new HirUse(id);
-        Def<Hir> def = new HirDef(id, GdIntType.INT);
+        Def<Hir> def = new HirDef(id, GdIntType.INT, HirOwnership.TRIVIAL);
 
         var read = assertInstanceOf(HirUse.class, use);
         var definition = assertInstanceOf(HirDef.class, def);
@@ -112,6 +112,7 @@ class SharedOperandRoleTest {
     }
 
     @Test
+    @SuppressWarnings("DataFlowIssue")
     void hirCarriersRejectNullComponentsAndArgumentElements() {
         var domain = HirFunctionDomain.create();
         var value = domain.allocateValue();
@@ -120,8 +121,10 @@ class SharedOperandRoleTest {
         argumentsWithNull.add(null);
 
         assertThrows(NullPointerException.class, () -> new HirUse(null));
-        assertThrows(NullPointerException.class, () -> new HirDef(null, GdIntType.INT));
-        assertThrows(NullPointerException.class, () -> new HirDef(value, null));
+        assertThrows(NullPointerException.class, () -> new HirUse(value, null));
+        assertThrows(NullPointerException.class, () -> new HirDef(value, GdIntType.INT, null));
+        assertThrows(NullPointerException.class, () -> new HirDef(null, GdIntType.INT, HirOwnership.TRIVIAL));
+        assertThrows(NullPointerException.class, () -> new HirDef(value, null, HirOwnership.TRIVIAL));
         assertThrows(NullPointerException.class, () -> new HirEdge(null, List.of()));
         assertThrows(NullPointerException.class, () -> new HirEdge(block, null));
         assertThrows(NullPointerException.class, () -> new HirEdge(block, argumentsWithNull));

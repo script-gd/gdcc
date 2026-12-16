@@ -1,8 +1,11 @@
 package gd.script.gdcc.hir.codec;
 
 import gd.script.gdcc.hir.HirAnnotation;
+import gd.script.gdcc.hir.HirCapture;
 import gd.script.gdcc.hir.HirClass;
 import gd.script.gdcc.hir.HirFunctionDecl;
+import gd.script.gdcc.hir.HirLambda;
+import gd.script.gdcc.hir.HirLambdaMeta;
 import gd.script.gdcc.hir.HirModuleBuilder;
 import gd.script.gdcc.hir.HirParameter;
 import gd.script.gdcc.hir.HirProperty;
@@ -11,6 +14,7 @@ import gd.script.gdcc.hir.HirSignalParameter;
 import gd.script.gdcc.hir.codec.HirXmlBodyReader.Shape;
 import gd.script.gdcc.hir.codec.HirXmlInput.Element;
 import gd.script.gdcc.type.GdType;
+import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -24,6 +28,7 @@ import static gd.script.gdcc.hir.codec.HirXmlStructure.checkAttributes;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.checkStructuralText;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.decodeFreeAttribute;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.invalid;
+import static gd.script.gdcc.hir.codec.HirXmlStructure.readOwnership;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.requireAttribute;
 
 /// Reads the ordered declaration tree and defers concrete bodies to checked module publication.
@@ -42,8 +47,8 @@ final class HirXmlDeclarations {
             builder.addClass(readClass(owner, position, shapes, bodies));
         }
         for (var body : bodies) {
-            builder.defineBody(body.owner(), body.function(),
-                    editor -> HirXmlBodyReader.read(editor, body.shape(), body.position()));
+            builder.defineBody(body.owner(), body.function().name(),
+                    editor -> HirXmlBodyReader.read(editor, body.shape(), body.function().entryOwnerships(), body.position()));
         }
         return builder;
     }
@@ -92,16 +97,18 @@ final class HirXmlDeclarations {
     }
 
     private static void checkFunction(Element function, Map<Element, Shape> shapes) {
-        checkElement(function, "name", "is_static", "is_abstract", "is_vararg", "is_hidden");
+        checkElement(function, "name", "is_static", "is_abstract", "is_vararg", "is_hidden", "is_coroutine", "is_lambda");
         readFlag(function, "is_static");
         var isAbstract = readFlag(function, "is_abstract");
         readFlag(function, "is_vararg");
         readFlag(function, "is_hidden");
-        checkChildren(function, "annotation", "parameters", "return_type", "variables", "basic_blocks");
+        readFlag(function, "is_coroutine");
+        checkChildren(function, "annotation", "captures", "meta", "parameters", "return_type", "variables", "basic_blocks");
+        checkLambda(function, readFlag(function, "is_lambda"));
         checkAnnotations(function);
         checkSignatureParameters(requireChild(function, "parameters"), true);
         var returnType = requireChild(function, "return_type");
-        checkElement(returnType, "type");
+        checkElement(returnType, "type", "ownership");
         checkTypeAttribute(returnType);
         checkChildren(returnType);
 
@@ -119,13 +126,36 @@ final class HirXmlDeclarations {
         shapes.put(function, HirXmlBodyReader.readShape(variables, blocks));
     }
 
+    private static void checkLambda(Element function, boolean isLambda) {
+        var captures = findChild(function, "captures");
+        var meta = findChild(function, "meta");
+        if (!isLambda && (captures != null || meta != null)) {
+            throw invalid(captures != null ? captures : meta, "only a lambda may declare captures or metadata");
+        }
+        if (captures != null) {
+            checkElement(captures);
+            checkChildren(captures, "capture");
+            for (var capture : captures.children()) {
+                checkElement(capture, "name", "type", "ownership");
+                requireAttribute(capture, "name");
+                checkTypeAttribute(capture);
+                checkChildren(capture);
+            }
+        }
+        if (meta != null) {
+            checkElement(meta, "source_identity_key", "call_site_context");
+            requireAttribute(meta, "source_identity_key");
+            checkChildren(meta);
+        }
+    }
+
     private static void checkSignatureParameters(Element parameters, boolean defaultsAllowed) {
         checkElement(parameters);
         checkChildren(parameters, "parameter");
         checkUniqueAttribute(parameters.children(), "name", "parameter");
         for (var parameter : parameters.children()) {
             if (defaultsAllowed) {
-                checkElement(parameter, "name", "type", "default_value_func");
+                checkElement(parameter, "name", "type", "ownership", "default_value_func");
             } else {
                 checkElement(parameter, "name", "type");
             }
@@ -206,14 +236,14 @@ final class HirXmlDeclarations {
         for (var parameter : requireChild(element, "parameters").children()) {
             var parameterName = requireAttribute(parameter, "name");
             parameters.add(new HirSignalParameter(parameterName,
-                    readType(parameter, position + ", parameter '" + parameterName + "'", false)));
+                    readType(parameter, position + ", parameter '" + parameterName + "'")));
         }
         return new HirSignal(name, readAnnotations(element), parameters);
     }
 
     private static HirProperty readProperty(Element element, String classPosition) {
         var name = requireAttribute(element, "name");
-        return new HirProperty(name, readType(element, classPosition + ", property '" + name + "'", false),
+        return new HirProperty(name, readType(element, classPosition + ", property '" + name + "'"),
                 readFlag(element, "is_static"), readAnnotations(element),
                 element.attributes().get("init_func"), element.attributes().get("getter_func"),
                 element.attributes().get("setter_func"));
@@ -228,21 +258,49 @@ final class HirXmlDeclarations {
         for (var parameter : requireChild(element, "parameters").children()) {
             var parameterName = requireAttribute(parameter, "name");
             parameters.add(new HirParameter(parameterName,
-                    readType(parameter, position + ", parameter '" + parameterName + "'", false),
-                    parameter.attributes().get("default_value_func")));
+                    readType(parameter, position + ", parameter '" + parameterName + "'"),
+                    readOwnership(parameter), parameter.attributes().get("default_value_func")));
         }
-        var returnType = readType(requireChild(element, "return_type"), position + " return type", true);
+        var result = requireChild(element, "return_type");
+        var returnType = readType(result, position + " return type");
+        if (returnType instanceof GdVoidType) {
+            checkAttributes(result, "type");
+        }
+        var declaration = new HirFunctionDecl(name, readFlag(element, "is_static"), isAbstract,
+                readFlag(element, "is_vararg"), readFlag(element, "is_hidden"), readFlag(element, "is_coroutine"),
+                readLambda(element, position), readAnnotations(element), parameters, returnType,
+                returnType instanceof GdVoidType ? null : readOwnership(result), null);
         if (shape != null) {
-            bodies.add(new DeferredBody(owner, name, shape, position));
+            bodies.add(new DeferredBody(owner, declaration, shape, position));
         }
-        return new HirFunctionDecl(name, readFlag(element, "is_static"), isAbstract,
-                readFlag(element, "is_vararg"), readFlag(element, "is_hidden"),
-                readAnnotations(element), parameters, returnType, null);
+        return declaration;
     }
 
-    private static GdType readType(Element element, String position, boolean allowVoid) {
+    private static @Nullable HirLambda readLambda(Element function, String position) {
+        if (!readFlag(function, "is_lambda")) {
+            return null;
+        }
+        var captures = new ArrayList<HirCapture>();
+        for (var capture : members(function, "captures")) {
+            var name = requireAttribute(capture, "name");
+            captures.add(new HirCapture(name, readType(capture, position + ", capture '" + name + "'"), readOwnership(capture)));
+        }
+        var meta = findChild(function, "meta");
+        if (meta == null) {
+            return new HirLambda(captures, null);
+        }
+        var key = decodeFreeAttribute(meta, "source_identity_key", requireAttribute(meta, "source_identity_key"));
+        var context = readOptionalFreeAttribute(meta, "call_site_context");
+        try {
+            return new HirLambda(captures, new HirLambdaMeta(key, context));
+        } catch (IllegalArgumentException ex) {
+            throw invalid(meta, ex.getMessage());
+        }
+    }
+
+    private static GdType readType(Element element, String position) {
         return HirXmlTypeCodec.decode(requireAttribute(element, "type"),
-                position + ", " + HirXmlStructure.position(element), allowVoid);
+                position + ", " + HirXmlStructure.position(element));
     }
 
     private static List<HirAnnotation> readAnnotations(Element parent) {
@@ -302,10 +360,10 @@ final class HirXmlDeclarations {
 
     /// An already checked XML body deferred until all declarations have been linked.
     ///
-    /// @param owner       the containing class name
-    /// @param function    the declared function name
-    /// @param shape       the checked result table, entry and ordered blocks
-    /// @param position    the containing model position for diagnostics
-    private record DeferredBody(String owner, String function, Shape shape, String position) {
+    /// @param owner    the containing class name
+    /// @param function the declaration supplying the entry roles
+    /// @param shape    the checked result table, entry and ordered blocks
+    /// @param position the containing model position for diagnostics
+    private record DeferredBody(String owner, HirFunctionDecl function, Shape shape, String position) {
     }
 }

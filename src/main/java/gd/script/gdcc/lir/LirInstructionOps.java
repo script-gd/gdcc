@@ -124,12 +124,12 @@ public final class LirInstructionOps {
             case VariantGetKeyedInsn(_, var variant, var key) -> List.of(variant, key);
             case VariantGetNamedInsn(_, var variant, var name) -> List.of(variant, name);
             case VariantGetIndexedInsn(_, var variant, var index) -> List.of(variant, index);
-            case VariantSetInsn(var variant, var key, var value) -> List.of(variant, key, value);
-            case VariantSetKeyedInsn(var variant, var key, var value) -> List.of(variant, key, value);
-            case VariantSetNamedInsn(var variant, var name, var value) -> List.of(variant, name, value);
-            case VariantSetIndexedInsn(var variant, var index, var value) -> List.of(variant, index, value);
+            case VariantSetInsn<Lir> set -> List.of(set.variant(), set.key(), set.value());
+            case VariantSetKeyedInsn<Lir> set -> List.of(set.keyedVariant(), set.key(), set.value());
+            case VariantSetNamedInsn<Lir> set -> List.of(set.namedVariant(), set.name(), set.value());
+            case VariantSetIndexedInsn<Lir> set -> List.of(set.variant(), set.index(), set.value());
             case CallGlobalInsn(_, var functionName, var args) -> appendTail(List.of(string(functionName)), args);
-            case CallMethodInsn(_, var methodName, var object, var args) ->
+            case CallMethodInsn(_, _, var methodName, var object, var args) ->
                     appendTail(List.of(string(methodName), object), args);
             case CallSuperMethodInsn(_, var methodName, var object, var args) ->
                     appendTail(List.of(string(methodName), object), args);

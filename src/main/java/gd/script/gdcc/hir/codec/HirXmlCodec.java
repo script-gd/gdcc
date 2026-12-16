@@ -1,7 +1,6 @@
 package gd.script.gdcc.hir.codec;
 
 import gd.script.gdcc.exception.InvalidHirModuleException;
-import gd.script.gdcc.hir.HirInstructionFacts;
 import gd.script.gdcc.hir.HirModule;
 import org.jetbrains.annotations.NotNull;
 
@@ -21,19 +20,17 @@ public final class HirXmlCodec {
 
     /// Reads and validates a complete module without closing the caller's stream.
     /// Reports invalid HIR through [InvalidHirModuleException] and stream failures through [IOException].
-    public static @NotNull HirModule read(@NotNull InputStream in, @NotNull HirInstructionFacts facts)
+    public static @NotNull HirModule read(@NotNull InputStream in)
             throws IOException {
         Objects.requireNonNull(in, "in");
-        Objects.requireNonNull(facts, "facts");
-        return HirXmlDeclarations.read(HirXmlInput.read(in)).finish(facts);
+        return HirXmlDeclarations.read(HirXmlInput.read(in)).finish();
     }
 
     /// Revalidates the module and encodes it completely before touching the caller's stream.
     /// Does not flush or close the stream. An I/O failure may leave a partial write.
-    public static void write(@NotNull HirModule module, @NotNull OutputStream out,
-                             @NotNull HirInstructionFacts facts) throws IOException {
+    public static void write(@NotNull HirModule module, @NotNull OutputStream out) throws IOException {
         Objects.requireNonNull(out, "out");
-        var bytes = module.readValidated(facts, HirXmlCodec::encode);
+        var bytes = module.readValidated(HirXmlCodec::encode);
         out.write(bytes);
     }
 

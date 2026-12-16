@@ -5,20 +5,20 @@
     <functions>
       <function name="pick" is_static="true">
         <parameters>
-          <parameter name="flag" type="bool"/>
-          <parameter name="a" type="int"/>
-          <parameter name="other" type="float"/>
-          <parameter name="later" type="Object[Later]"/>
+          <parameter name="flag" type="bool" ownership="trivial"/>
+          <parameter name="a" type="int" ownership="trivial"/>
+          <parameter name="other" type="float" ownership="trivial"/>
+          <parameter name="later" type="Later" ownership="owned"/>
         </parameters>
-        <return_type type="int"/>
-        <variables><variable id="seed" type="int"/></variables>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="seed" type="int" ownership="trivial"/></variables>
         <basic_blocks entry="entry">
           <basic_block id="entry">
             <parameters>
               <parameter id="flag" type="bool"/>
               <parameter id="a" type="int"/>
               <parameter id="other" type="float"/>
-              <parameter id="later" type="Object[Later]"/>
+              <parameter id="later" type="Later"/>
             </parameters>
             <instructions>
               $seed = load_static "Later" "seed";
@@ -26,7 +26,7 @@
             </instructions>
           </basic_block>
           <basic_block id="join">
-            <parameters><parameter id="x" type="int"/><parameter id="y" type="int"/></parameters>
+            <parameters><parameter id="x" type="int" ownership="trivial"/><parameter id="y" type="int" ownership="trivial"/></parameters>
             <instructions>return $x;</instructions>
           </basic_block>
         </basic_blocks>
@@ -40,9 +40,9 @@
     <properties><property name="seed" type="int" is_static="true"/></properties>
     <functions>
       <function name="pick" is_static="true">
-        <parameters><parameter name="a" type="int"/><parameter name="again" type="bool"/></parameters>
-        <return_type type="int"/>
-        <variables><variable id="one" type="int"/><variable id="next" type="int"/></variables>
+        <parameters><parameter name="a" type="int" ownership="trivial"/><parameter name="again" type="bool" ownership="trivial"/></parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="one" type="int" ownership="trivial"/><variable id="next" type="int" ownership="trivial"/></variables>
         <basic_blocks entry="entry">
           <basic_block id="entry">
             <parameters><parameter id="a" type="int"/><parameter id="again" type="bool"/></parameters>
@@ -52,7 +52,7 @@
             </instructions>
           </basic_block>
           <basic_block id="head">
-            <parameters><parameter id="i" type="int"/></parameters>
+            <parameters><parameter id="i" type="int" ownership="trivial"/></parameters>
             <instructions>go_if $again step() exit($i);</instructions>
           </basic_block>
           <basic_block id="step">
@@ -63,15 +63,15 @@
             </instructions>
           </basic_block>
           <basic_block id="exit">
-            <parameters><parameter id="r" type="int"/></parameters>
+            <parameters><parameter id="r" type="int" ownership="trivial"/></parameters>
             <instructions>return $r;</instructions>
           </basic_block>
         </basic_blocks>
       </function>
       <function name="inspect" is_abstract="true">
         <parameters>
-          <parameter name="receiver" type="Object[Later]"/>
-          <parameter name="payload" type="Callable[[], Dictionary[String, int], true]"/>
+          <parameter name="receiver" type="Later" ownership="owned"/>
+          <parameter name="payload" type="Callable[[], Dictionary[String, int], true]" ownership="owned"/>
         </parameters>
         <return_type type="void"/>
       </function>

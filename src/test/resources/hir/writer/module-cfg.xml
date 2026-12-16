@@ -7,20 +7,20 @@
       <function name="pick" is_static="true">
         <annotation key="method" value="first"/>
         <parameters>
-          <parameter name="flag" type="bool"/>
-          <parameter name="a" type="int"/>
-          <parameter name="other" type="float"/>
-          <parameter name="later" type="Object[Later]"/>
+          <parameter name="flag" type="bool" ownership="trivial"/>
+          <parameter name="a" type="int" ownership="trivial"/>
+          <parameter name="other" type="float" ownership="trivial"/>
+          <parameter name="later" type="Later" ownership="owned"/>
         </parameters>
-        <return_type type="int"/>
-        <variables><variable id="v4" type="int" name="value\u0020&lt;&amp;"/></variables>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="v4" type="int" ownership="trivial" name="value\u0020&lt;&amp;"/></variables>
         <basic_blocks entry="b0">
           <basic_block id="b0">
             <parameters>
               <parameter id="v0" type="bool"/>
               <parameter id="v1" type="int" name=""/>
               <parameter id="v2" type="float" name="input"/>
-              <parameter id="v3" type="Object[Later]" name="input"/>
+              <parameter id="v3" type="Later" name="input"/>
             </parameters>
             <instructions>
               $v4 = load_static "Later" "seed";
@@ -29,8 +29,8 @@
           </basic_block>
           <basic_block id="b1" name="">
             <parameters>
-              <parameter id="v5" type="int" name="item"/>
-              <parameter id="v6" type="int" name="item"/>
+              <parameter id="v5" type="int" ownership="trivial" name="item"/>
+              <parameter id="v6" type="int" ownership="trivial" name="item"/>
             </parameters>
             <instructions>return $v5;</instructions>
           </basic_block>
@@ -58,17 +58,17 @@
     <functions>
       <function name="pick" is_static="true">
         <parameters>
-          <parameter name="again" type="bool"/>
-          <parameter name="a" type="int" default_value_func="_default_s_pick$a"/>
+          <parameter name="again" type="bool" ownership="trivial"/>
+          <parameter name="a" type="int" ownership="trivial" default_value_func="_default_s_pick$a"/>
         </parameters>
-        <return_type type="int"/>
+        <return_type type="int" ownership="trivial"/>
         <variables>
-          <variable id="v3" type="int"/>
-          <variable id="v4" type="int" name=""/>
+          <variable id="v3" type="int" ownership="trivial"/>
+          <variable id="v4" type="int" ownership="trivial" name=""/>
         </variables>
         <basic_blocks entry="b1">
           <basic_block id="b0" name="loop\u0020head">
-            <parameters><parameter id="v0" type="int"/></parameters>
+            <parameters><parameter id="v0" type="int" ownership="trivial"/></parameters>
             <instructions>go_if $v1 b2() b3($v0);</instructions>
           </basic_block>
           <basic_block id="b1">
@@ -89,20 +89,20 @@
             </instructions>
           </basic_block>
           <basic_block id="b3">
-            <parameters><parameter id="v5" type="int"/></parameters>
+            <parameters><parameter id="v5" type="int" ownership="trivial"/></parameters>
             <instructions>return $v5;</instructions>
           </basic_block>
         </basic_blocks>
       </function>
       <function name="inspect" is_abstract="true" is_vararg="true">
         <annotation key="method" value="declaration"/>
-        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
+        <parameters><parameter name="receiver" type="Later" ownership="owned"/></parameters>
         <return_type type="void"/>
       </function>
       <function name="_default_s_pick$a" is_static="true" is_hidden="true">
         <parameters/>
-        <return_type type="int"/>
-        <variables><variable id="v0" type="int"/></variables>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="v0" type="int" ownership="trivial"/></variables>
         <basic_blocks entry="b0">
           <basic_block id="b0">
             <parameters/>
@@ -114,12 +114,12 @@
         </basic_blocks>
       </function>
       <function name="initCount" is_hidden="true">
-        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
-        <return_type type="int"/>
-        <variables><variable id="v1" type="int"/></variables>
+        <parameters><parameter name="receiver" type="Later" ownership="owned"/></parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="v1" type="int" ownership="trivial"/></variables>
         <basic_blocks entry="b0">
           <basic_block id="b0">
-            <parameters><parameter id="v0" type="Object[Later]"/></parameters>
+            <parameters><parameter id="v0" type="Later"/></parameters>
             <instructions>
               $v1 = literal_int 7;
               return $v1;
@@ -128,12 +128,12 @@
         </basic_blocks>
       </function>
       <function name="readCount">
-        <parameters><parameter name="receiver" type="Object[Later]"/></parameters>
-        <return_type type="int"/>
-        <variables><variable id="v1" type="int"/></variables>
+        <parameters><parameter name="receiver" type="Later" ownership="owned"/></parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="v1" type="int" ownership="trivial"/></variables>
         <basic_blocks entry="b0">
           <basic_block id="b0">
-            <parameters><parameter id="v0" type="Object[Later]"/></parameters>
+            <parameters><parameter id="v0" type="Later"/></parameters>
             <instructions>
               $v1 = literal_int 7;
               return $v1;
@@ -143,15 +143,15 @@
       </function>
       <function name="writeCount">
         <parameters>
-          <parameter name="receiver" type="Object[Later]"/>
-          <parameter name="value" type="int"/>
+          <parameter name="receiver" type="Later" ownership="owned"/>
+          <parameter name="value" type="int" ownership="trivial"/>
         </parameters>
         <return_type type="void"/>
         <variables/>
         <basic_blocks entry="b0">
           <basic_block id="b0">
             <parameters>
-              <parameter id="v0" type="Object[Later]"/>
+              <parameter id="v0" type="Later"/>
               <parameter id="v1" type="int"/>
             </parameters>
             <instructions>return;</instructions>

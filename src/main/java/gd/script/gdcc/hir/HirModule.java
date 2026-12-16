@@ -11,8 +11,9 @@ import java.util.function.Function;
 
 /// A module published after validation of its declarations and bodies.
 ///
-/// Declaration lists are read-only. Bodies keep their own lifecycle; consumers must
-/// check that a body is still frozen and that the facts used to validate it remain valid.
+/// Declaration lists and records are structurally immutable, not deep snapshots of
+/// their shared type expressions. A pinned read keeps the bodies frozen only for the
+/// duration of its callback; callers must keep shared types stable during the read.
 public final class HirModule {
     private final String name;
     private final List<HirClass> classes;
@@ -42,19 +43,15 @@ public final class HirModule {
         return classesByName.get(canonicalName);
     }
 
-    /// Revalidates this same module and runs a synchronous consumer while all bodies remain frozen.
-    /// Callers serialize access and keep the type graph and facts unchanged through the callback.
-    /// Recursive validated reads of this module are not allowed.
-    public <T> T readValidated(@NotNull HirInstructionFacts facts,
-                               @NotNull Function<? super HirModule, ? extends T> consumer) {
+    /// Checks structural consistency and pins every body during a synchronous, non-reentrant read.
+    public <T> T readValidated(@NotNull Function<? super HirModule, ? extends T> consumer) {
         if (readingValidated) {
             throw new IllegalStateException("Module '" + name + "' is already in a validated read");
         }
-        Objects.requireNonNull(facts, "facts");
         Objects.requireNonNull(consumer, "consumer");
         readingValidated = true;
         try {
-            return HirModuleBuilder.readValidated(this, facts, consumer);
+            return HirModuleBuilder.readValidated(this, consumer);
         } finally {
             readingValidated = false;
         }

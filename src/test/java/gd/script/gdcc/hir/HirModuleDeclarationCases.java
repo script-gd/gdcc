@@ -21,32 +21,31 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.*;
+import static gd.script.gdcc.insn.HirOwnership.OWNED;
 import static gd.script.gdcc.type.GdIntType.INT;
 import static gd.script.gdcc.type.GdVoidType.VOID;
-import static gd.script.gdcc.type.PrimitiveSize.SIZE_8;
 import static gd.script.gdcc.type.PrimitiveSize.SIZE_16;
 import static gd.script.gdcc.type.PrimitiveSize.SIZE_32;
 import static gd.script.gdcc.type.PrimitiveSize.SIZE_64;
+import static gd.script.gdcc.type.PrimitiveSize.SIZE_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 interface HirModuleDeclarationCases {
     @Test
-    default void publishesAnEmptyModuleAndKeepsAnEmptyClassSeparateFromItsName() throws IOException {
-        var facts = externalFacts();
+    default void publishesAnEmptyModuleAndKeepsAnEmptyClassSeparateFromItsName() {
         var freeName = "Logical module\0\\";
-        var empty = new HirModuleBuilder(freeName).finish(facts);
+        var empty = new HirModuleBuilder(freeName).finish();
         assertEquals(freeName, empty.name());
         assertTrue(empty.classes().isEmpty());
         assertNull(empty.findClass(freeName));
         assertThrows(InvalidHirModuleException.class,
-                () -> new HirModuleBuilder(" \t").finish(facts));
+                () -> new HirModuleBuilder(" \t").finish());
 
-        var bare = withSimpleBodies("Logical module", hirClass("Empty", "Node", false)).finish(facts);
+        var bare = withSimpleBodies("Logical module", hirClass("Empty", "Node", false)).finish();
         assertEquals(List.of("Empty"), bare.classes().stream().map(HirClass::name).toList());
         var owner = requireClass(bare, "Empty");
         assertSame(bare.classes().getFirst(), owner);
@@ -62,10 +61,7 @@ interface HirModuleDeclarationCases {
     }
 
     @Test
-    default void publishesForwardDeclarationsInInsertionOrderWithoutLosingMetadata() throws IOException {
-        var registry = externalRegistry();
-        registry.freeze();
-        var external = HirInstructionFacts.fromClassRegistry(registry);
+    default void publishesForwardDeclarationsInInsertionOrderWithoutLosingMetadata() {
         var later = new GdObjectType("Later");
         var signalAnnotations = new ArrayList<>(List.of(new HirAnnotation("signal&hint", "A\0\\B")));
         var signalParameters = new ArrayList<>(List.of(new HirSignalParameter("payload", later),
@@ -77,7 +73,7 @@ interface HirModuleDeclarationCases {
         var properties = new ArrayList<>(List.of(property, property("count", INT, false, null, null, null)));
         var declarations = new ArrayList<>(List.of(
                 new HirFunctionDecl("ready", true, false, true, false, List.of(new HirAnnotation("function&hint", "v")),
-                        List.of(parameter("payload", later), parameter("count", INT)), VOID, null),
+                        List.of(parameter("payload", later), parameter("count", INT)), VOID, null, null),
                 function("second", true, false, false, true, VOID)));
         var annotations = new ArrayList<>(List.of(new HirAnnotation("class<hint", ""), new HirAnnotation("class&hint", "\n")));
         var first = new HirClass("First", "Node", false, true, "logical dir/First\\name\0.gd", "", annotations,
@@ -92,7 +88,7 @@ interface HirModuleDeclarationCases {
         signalParameters.clear();
         properties.clear();
         declarations.clear();
-        var module = builder.finish(external);
+        var module = builder.finish();
         assertEquals(List.of("First", "SubLater", "Later"), module.classes().stream().map(HirClass::name).toList());
         assertEquals("Later", requireClass(module, "SubLater").superName());
         var saved = requireClass(module, "First");
@@ -135,17 +131,13 @@ interface HirModuleDeclarationCases {
         assertThrows(UnsupportedOperationException.class, () -> signal.parameters().clear());
         assertThrows(UnsupportedOperationException.class, () -> saved.annotations().clear());
         assertThrows(UnsupportedOperationException.class, () -> function.parameters().clear());
-        assertNull(external.findObjectClass("First"));
-        assertNull(external.findObjectClass("SubLater"));
-        assertNull(external.findObjectClass("Later"));
     }
 
     @Test
-    default void rejectsDuplicatesInEachDeclarationScope() throws IOException {
-        var facts = externalFacts();
+    default void rejectsDuplicatesInEachDeclarationScope() {
         var owner = new HirClass("Declarations", "Node", true, false, null, null, List.of(), List.of(),
                 List.of(), List.of());
-        rejectModule(withSimpleBodies("Duplicate class", owner, owner), facts, "Declarations");
+        rejectModule(withSimpleBodies("Duplicate class", owner, owner), "Declarations");
         var signal = new HirSignal("changed", List.of(), List.of());
         var property = property("item", INT, false, null, null, null);
         var method = function("read", false, true, false, false, VOID, receiver(owner.name()));
@@ -159,7 +151,7 @@ interface HirModuleDeclarationCases {
                         List.of(), List.of()),
                 withMembers(owner, List.of(), List.of(), List.of(), List.of(function("read", false, true, false,
                         false, VOID, receiver(owner.name()), parameter("item", INT), parameter("item", INT)))))) {
-            rejectModule(withSimpleBodies("Scoped declaration", duplicate), facts, owner.name(), "duplicate");
+            rejectModule(withSimpleBodies("Scoped declaration", duplicate), owner.name(), "duplicate");
         }
 
         var repeated = List.of(new HirAnnotation("tag", "one"), new HirAnnotation("tag", "two"));
@@ -169,22 +161,21 @@ interface HirModuleDeclarationCases {
                 withMembers(owner, List.of(), List.of(),
                         List.of(new HirProperty("item", INT, false, repeated, null, null, null)), List.of()),
                 withMembers(owner, List.of(), List.of(), List.of(), List.of(
-                        new HirFunctionDecl("read", false, true, false, false, repeated, method.parameters(), VOID, null))))) {
-            rejectModule(withSimpleBodies("Scoped declaration", duplicate), facts, owner.name(), "tag", "duplicate");
+                        new HirFunctionDecl("read", false, true, false, false, repeated, method.parameters(), VOID, null, null))))) {
+            rejectModule(withSimpleBodies("Scoped declaration", duplicate), owner.name(), "tag", "duplicate");
         }
     }
 
     @Test
-    default void rejectsBadSymbolsBeforeAnXmlWriterIsInvolved() throws IOException {
-        var facts = externalFacts();
+    default void rejectsBadSymbolsBeforeAnXmlWriterIsInvolved() {
         for (var bad : List.of("", "has space", "a\tb", "a\rb", "a\nb", "a\u0085b", "a\u00A0b", "a\0b", "a\1b",
                 "a\uD800b", "a\uDC00b", "a\uFFFEb", "a\uFFFFb")) {
             var owner = hirClass("SymbolOwner", "Node", true);
             rejectModule(withSimpleBodies("Declaration spelling", withMembers(owner, List.of(new HirAnnotation(bad, "value")),
-                    List.of(), List.of(), List.of())), facts, owner.name(), "annotation", "symbol");
+                    List.of(), List.of(), List.of())), owner.name(), "annotation", "symbol");
             rejectModule(withSimpleBodies("Declaration spelling",
                     hirClass("SymbolOwner", "Node", true, function("inspect", false, true, false, false, VOID,
-                            receiver("SymbolOwner"), parameter(bad, INT)))), facts, owner.name(), "inspect", "symbol");
+                            receiver("SymbolOwner"), parameter(bad, INT)))), owner.name(), "inspect", "symbol");
         }
         var owner = hirClass("SymbolOwner", "Node", true);
         for (var bad : List.of(
@@ -201,18 +192,17 @@ interface HirModuleDeclarationCases {
                         List.of()),
                 withMembers(owner, List.of(), List.of(),
                         List.of(property("item", INT, true, "bad\tHelper", null, null)), List.of()))) {
-            rejectModule(withSimpleBodies("Bad symbol", bad), facts);
+            rejectModule(withSimpleBodies("Bad symbol", bad));
         }
     }
 
     @Test
-    default void keepsAnEmptyAnnotationValueButRejectsAMissingValueAtItsDeclaration() throws IOException {
-        var facts = externalFacts();
+    default void keepsAnEmptyAnnotationValueButRejectsAMissingValueAtItsDeclaration() {
         var owner = hirClass("AnnotationOwner", "Node", false);
         var empty = new HirAnnotation("ui&hint", "");
         var valid = withMembers(owner, List.of(), List.of(new HirSignal("changed", List.of(empty), List.of())),
                 List.of(), List.of());
-        var module = withSimpleBodies("Signal metadata", valid).finish(facts);
+        var module = withSimpleBodies("Signal metadata", valid).finish();
         assertEquals(List.of(empty), requireClass(module, owner.name()).signals().getFirst().annotations());
 
         // Intentionally omit the value to test the module verifier, not the annotation carrier.
@@ -220,13 +210,12 @@ interface HirModuleDeclarationCases {
         var missing = new HirAnnotation(empty.key(), null);
         var invalid = withMembers(owner, List.of(), List.of(new HirSignal("changed", List.of(missing), List.of())),
                 List.of(), List.of());
-        rejectModule(withSimpleBodies("Signal metadata", invalid), facts, owner.name(), "changed", "annotation value",
+        rejectModule(withSimpleBodies("Signal metadata", invalid), owner.name(), "changed", "annotation value",
                 empty.key());
     }
 
     @Test
-    default void validatesDeclarationTypeGraphsEvenWithoutConcreteBodies() throws IOException {
-        var facts = externalFacts();
+    default void validatesDeclarationTypeGraphsEvenWithoutConcreteBodies() {
         var accepted = new ArrayList<GdType>();
         for (var dimension : List.of(2, 3, 4)) {
             accepted.add(new GdFloatVectorType(dimension));
@@ -241,6 +230,7 @@ interface HirModuleDeclarationCases {
         }
         accepted.add(new GdPackedVectorArrayType(new GdColorType()));
         accepted.add(new GdPackedStringArrayType());
+        accepted.add(new GdObjectType("MissingModuleType"));
         var shared = new GdArrayType(new GdObjectType("Node"));
         var signal = new GdSignalType(List.of(shared, shared));
         var unknownArguments = new GdCallableType();
@@ -255,9 +245,9 @@ interface HirModuleDeclarationCases {
         for (var i = 0; i < accepted.size(); i++) {
             parameters.add(parameter("item" + i, accepted.get(i)));
         }
-        var declaration = new HirFunctionDecl("accepts", false, true, false, false, List.of(), parameters, nested, null);
+        var declaration = new HirFunctionDecl("accepts", false, true, false, false, List.of(), parameters, nested, OWNED, null);
         var typeOwner = hirClass("Typed", "Node", true, declaration);
-        var saved = requireFunction(requireClass(withSimpleBodies("Type graph", typeOwner).finish(facts), "Typed"), "accepts");
+        var saved = requireFunction(requireClass(withSimpleBodies("Type graph", typeOwner).finish(), "Typed"), "accepts");
         var savedParameters = saved.parameters();
         assertEquals(parameters, savedParameters);
         var result = assertInstanceOf(GdSignalType.class, saved.returnType());
@@ -273,28 +263,20 @@ interface HirModuleDeclarationCases {
         assertTrue(zero.nativeCallable);
         assertNull(saved.body());
 
-        for (var bad : List.of(new GdFloatVectorType(5), new GdIntVectorType(5),
-                new GdPackedNumericArrayType(SIZE_16, new GdIntType()),
-                new GdPackedNumericArrayType(SIZE_8, new GdFloatType()),
-                new GdPackedVectorArrayType(new GdIntVectorType(3)))) {
-            rejectModule(withSimpleBodies("Invalid signature", hirClass("Typed", "Node", true,
-                            function("accepts", false, true, false, false, VOID, receiver("Typed"), parameter("item", bad)))),
-                    facts, "Typed", "accepts");
+        var impossible = List.of(new GdFloatVectorType(5), new GdPackedNumericArrayType(SIZE_16, INT),
+                new GdSignalType(List.of(VOID)), new GdArrayType(GdccForRangeIterType.FOR_RANGE_ITER));
+        for (var type : impossible) {
+            var owner = hirClass("Typed", "MissingParent", false, function("inspect", true, true, false, false,
+                    type, parameter("value", type)));
+            var savedType = withSimpleBodies("Unresolved", owner).finish().classes().getFirst()
+                    .functions().getFirst().parameters().getFirst().type();
+            assertSame(type, savedType);
         }
         var cycle = new GdCallableType();
         cycle.returnType = new GdArrayType(cycle);
-        var noMembers = hirClass("Typed", "Node", true);
-        for (var invalid : List.of(
-                withMembers(noMembers, List.of(), List.of(), List.of(property("item",
-                        new GdArrayType(GdccForRangeIterType.FOR_RANGE_ITER), false, null, null, null)), List.of()),
-                withMembers(noMembers, List.of(), List.of(new HirSignal("changed", List.of(),
-                        List.of(new HirSignalParameter("item", new GdSignalType(List.of(VOID)))))), List.of(), List.of()),
-                hirClass("Typed", "Node", true, function("accepts", false, true, false, false,
-                        new GdDictionaryType(new GdStringNameType(), new GdObjectType("MissingModuleType")), receiver("Typed"))),
-                hirClass("Typed", "Node", true, function("accepts", false, true, false, false, VOID,
-                        receiver("Typed"), parameter("item", cycle))))) {
-            rejectModule(withSimpleBodies("Invalid declaration type", invalid), facts, "Typed");
-        }
+        var cyclic = hirClass("Typed", "Node", true, function("inspect", true, true, false, false,
+                VOID, parameter("item", cycle)));
+        rejectModule(withSimpleBodies("Invalid declaration type", cyclic), "Typed", "cycle");
     }
 
     private static HirClass withMembers(HirClass owner, List<HirAnnotation> annotations, List<HirSignal> signals,

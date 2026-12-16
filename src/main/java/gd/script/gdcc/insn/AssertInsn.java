@@ -7,11 +7,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/// User-level condition assertion (`gdcc_low_ir.md` §Misc Instructions).
+/// User-level condition assertion shared by HIR and LIR.
 ///
 /// Contract summary:
-/// - No result (`ReturnKind.NONE`). A textual `$r = assert $c;` prefix is accepted by the
-///   generic parser and silently discarded here; `result()` is always `null`.
+/// - No result. Only the LIR parser accepts and discards a textual result prefix;
+///   HIR XML rejects it. HIR structural checks do not prove the input types below.
 /// - `condition` is required and must already be `bool`. Truthiness normalization is
 ///   frontend lowering's job; this instruction does not booleanize other types.
 /// - `message` is optional. When present it must be assignable to `String`.

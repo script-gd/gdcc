@@ -5,6 +5,7 @@ import gd.script.gdcc.hir.HirAnnotation;
 import gd.script.gdcc.hir.HirClass;
 import gd.script.gdcc.hir.HirFunction;
 import gd.script.gdcc.hir.HirFunctionDecl;
+import gd.script.gdcc.hir.HirLambda;
 import gd.script.gdcc.hir.HirModule;
 import gd.script.gdcc.hir.HirProperty;
 import gd.script.gdcc.hir.HirSignal;
@@ -12,6 +13,7 @@ import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
 import gd.script.gdcc.insn.HirInstruction;
+import gd.script.gdcc.insn.HirOwnership;
 import gd.script.gdcc.insn.Phase.Hir;
 import gd.script.gdcc.type.GdType;
 import org.jetbrains.annotations.Nullable;
@@ -91,7 +93,7 @@ final class HirXmlLayout {
         writeAnnotations(signal.annotations());
         if (startList("parameters", signal.parameters())) {
             for (var parameter : signal.parameters()) {
-                writeSignatureParameter(parameter.name(), parameter.type(), null, position);
+                writeSignatureParameter(parameter.name(), parameter.type(), null, null, position);
             }
             xml.writeEndElement();
         }
@@ -124,15 +126,24 @@ final class HirXmlLayout {
         writeFlag("is_abstract", function.isAbstract());
         writeFlag("is_vararg", function.isVararg());
         writeFlag("is_hidden", function.isHidden());
+        writeFlag("is_coroutine", function.isCoroutine());
+        writeFlag("is_lambda", function.isLambda());
         writeAnnotations(function.annotations());
+        if (function.lambda() != null) {
+            writeLambda(function.lambda(), position);
+        }
         if (startList("parameters", function.parameters())) {
             for (var parameter : function.parameters()) {
-                writeSignatureParameter(parameter.name(), parameter.type(), parameter.defaultValueFunc(), position);
+                writeSignatureParameter(parameter.name(), parameter.type(), parameter.ownership(),
+                        parameter.defaultValueFunc(), position);
             }
             xml.writeEndElement();
         }
         xml.writeEmptyElement("return_type");
         xml.writeAttribute("type", HirXmlTypeCodec.encode(function.returnType(), position + " return type"));
+        if (function.returnOwnership() != null) {
+            writeOwnership(function.returnOwnership());
+        }
         var body = function.body();
         if (body != null) {
             writeBody(body, position);
@@ -140,11 +151,33 @@ final class HirXmlLayout {
         xml.writeEndElement();
     }
 
-    private void writeSignatureParameter(String name, GdType type, @Nullable String defaultValueFunc,
+    private void writeLambda(HirLambda lambda, String position) throws XMLStreamException {
+        if (startList("captures", lambda.captures())) {
+            for (var capture : lambda.captures()) {
+                xml.writeEmptyElement("capture");
+                xml.writeAttribute("name", capture.name());
+                xml.writeAttribute("type", HirXmlTypeCodec.encode(capture.type(), position + ", capture '" + capture.name() + "'"));
+                writeOwnership(capture.ownership());
+            }
+            xml.writeEndElement();
+        }
+        var meta = lambda.meta();
+        if (meta != null) {
+            xml.writeEmptyElement("meta");
+            writeFreeAttribute("source_identity_key", meta.sourceIdentityKey());
+            writeFreeAttribute("call_site_context", meta.callSiteContext());
+        }
+    }
+
+    private void writeSignatureParameter(String name, GdType type, @Nullable HirOwnership ownership,
+                                         @Nullable String defaultValueFunc,
                                          String position) throws XMLStreamException {
         xml.writeEmptyElement("parameter");
         xml.writeAttribute("name", name);
         xml.writeAttribute("type", HirXmlTypeCodec.encode(type, position + ", parameter '" + name + "'"));
+        if (ownership != null) {
+            writeOwnership(ownership);
+        }
         writeOptionalAttribute("default_value_func", defaultValueFunc);
     }
 
@@ -161,7 +194,7 @@ final class HirXmlLayout {
         if (startList("variables", ids.results())) {
             for (var result : ids.results()) {
                 var at = position + ", block '" + ids.blockId(result.block()) + "', instruction #" + result.instructionNumber();
-                writeDefinition("variable", result.definition(), body, ids, at + " result");
+                writeDefinition("variable", result.definition(), body, ids, at + " result", false);
             }
             xml.writeEndElement();
         }
@@ -185,9 +218,14 @@ final class HirXmlLayout {
         xml.writeAttribute("id", blockId);
         writeFreeAttribute("name", body.blockName(block.id()));
         if (startList("parameters", block.parameters())) {
-            var number = 1;
-            for (var parameter : block.parameters()) {
-                writeDefinition("parameter", parameter, body, ids, at + ", parameter #" + number++);
+            var entry = block.id() == body.entryBlockId();
+            for (var i = 0; i < block.parameters().size(); i++) {
+                var parameter = block.parameters().get(i);
+                var location = at + ", parameter #" + (i + 1);
+                if (entry && parameter.ownership() != body.signature().parameterOwnerships().get(i)) {
+                    throw new InvalidHirModuleException(location + ": entry ownership does not match the signature");
+                }
+                writeDefinition("parameter", parameter, body, ids, location, entry);
             }
             xml.writeEndElement();
         }
@@ -206,11 +244,22 @@ final class HirXmlLayout {
         xml.writeEndElement();
     }
 
-    private void writeDefinition(String element, HirDef definition, HirFunction body, WireIds ids, String position)
+    private void writeOwnership(HirOwnership ownership) throws XMLStreamException {
+        xml.writeAttribute("ownership", switch (ownership) {
+            case TRIVIAL -> "trivial";
+            case OWNED -> "owned";
+            case BORROWED -> "borrowed";
+        });
+    }
+
+    private void writeDefinition(String element, HirDef definition, HirFunction body, WireIds ids, String position, boolean entry)
             throws XMLStreamException {
         xml.writeEmptyElement(element);
         xml.writeAttribute("id", ids.valueId(definition.id()));
-        xml.writeAttribute("type", HirXmlTypeCodec.encode(definition.type(), position));
+        xml.writeAttribute("type", HirXmlTypeCodec.encodeDefinition(definition.type(), position));
+        if (!entry) {
+            writeOwnership(definition.ownership());
+        }
         writeFreeAttribute("name", body.valueName(definition.id()));
     }
 
@@ -278,7 +327,8 @@ final class HirXmlLayout {
                 }
                 var number = 1;
                 for (var instruction : block.instructions()) {
-                    if (instruction.result() instanceof HirDef result) {
+                    for (var definition : instruction.results()) {
+                        var result = (HirDef) definition;
                         values.put(result.id(), "v" + values.size());
                         results.add(new Result(result, block.id(), number));
                     }

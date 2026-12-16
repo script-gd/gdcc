@@ -471,6 +471,11 @@ public class SimpleLirBlockInsnParserTest {
     }
 
     @Test
+    public void parse_rejectsHirOnlyWithProperty() {
+        assertParseError("$0 = with_property \"x\" $1 $2;", 1, 6, "Unknown opcode: with_property");
+    }
+
+    @Test
     public void parse_missingVariableIdReportsColumn() {
         var line = "$ = literal_int 5;";
         // column should point right after '$'

@@ -8,6 +8,7 @@ import gd.script.gdcc.insn.HirDef;
 import gd.script.gdcc.insn.HirFunctionDomain.BlockId;
 import gd.script.gdcc.insn.HirFunctionDomain.ValueId;
 import gd.script.gdcc.insn.HirInstruction;
+import gd.script.gdcc.insn.HirOwnership;
 import gd.script.gdcc.insn.HirTerminator;
 import gd.script.gdcc.insn.Phase.Hir;
 
@@ -24,6 +25,7 @@ import static gd.script.gdcc.hir.codec.HirXmlStructure.checkAttributes;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.checkStructuralText;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.decodeFreeAttribute;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.invalid;
+import static gd.script.gdcc.hir.codec.HirXmlStructure.readOwnership;
 import static gd.script.gdcc.hir.codec.HirXmlStructure.requireAttribute;
 
 /// Binds one concrete function's XML body in its fresh editor domain.
@@ -104,7 +106,7 @@ final class HirXmlBodyReader {
     }
 
     private static void checkDefinitionShape(Element element) {
-        checkAttributes(element, "id", "type", "name");
+        checkAttributes(element, "id", "type", "ownership", "name");
         checkStructuralText(element);
         if (!element.children().isEmpty()) {
             throw invalid(element.children().getFirst(), "unexpected child of <" + element.name() + ">");
@@ -113,15 +115,15 @@ final class HirXmlBodyReader {
         requireAttribute(element, "type");
     }
 
-    static void read(BodyEditor editor, Shape shape, String position) {
-        new HirXmlBodyReader(editor).read(shape, position);
+    static void read(BodyEditor editor, Shape shape, List<HirOwnership> entryOwnerships, String position) {
+        new HirXmlBodyReader(editor).read(shape, entryOwnerships, position);
     }
 
-    private void read(Shape shape, String position) {
+    private void read(Shape shape, List<HirOwnership> entryOwnerships, String position) {
         final BlockId entry;
         try {
             readResults(shape.variables());
-            entry = readBlocks(shape);
+            entry = readBlocks(shape, entryOwnerships);
         } catch (InvalidHirModuleException e) {
             throw new InvalidHirModuleException(position + ": " + e.getMessage(), e);
         }
@@ -143,23 +145,22 @@ final class HirXmlBodyReader {
             if (results.containsKey(wireId)) {
                 throw invalid(variable, "duplicate variable ID '" + wireId + "'");
             }
-            results.put(wireId, new Result(readDefinition(variable, wireId), variable));
+            results.put(wireId, new Result(readDefinition(variable, wireId, readOwnership(variable)), variable));
         }
     }
 
-    private BlockId readBlocks(Shape shape) {
+    private BlockId readBlocks(Shape shape, List<HirOwnership> entryOwnerships) {
         var entryId = requireWireId(shape.basicBlocks(), "entry");
-        for (var block : shape.blocks()) {
-            readBlock(block);
-        }
-        var entry = blocks.get(entryId);
-        if (entry == null) {
+        if (shape.blocks().stream().noneMatch(block -> entryId.equals(block.element().attributes().get("id")))) {
             throw invalid(shape.basicBlocks(), "unknown entry block ID '" + entryId + "'");
         }
-        return entry.id();
+        for (var block : shape.blocks()) {
+            readBlock(block, entryId, entryOwnerships);
+        }
+        return blocks.get(entryId).id();
     }
 
-    private void readBlock(BlockShape shape) {
+    private void readBlock(BlockShape shape, String entryId, List<HirOwnership> entryOwnerships) {
         var element = shape.element();
         var wireId = requireWireId(element, "id");
         if (blocks.containsKey(wireId)) {
@@ -171,7 +172,18 @@ final class HirXmlBodyReader {
             if (results.containsKey(valueWireId)) {
                 throw invalid(parameter, "block parameter '" + valueWireId + "' also appears in <variables>");
             }
-            defs.add(readDefinition(parameter, valueWireId));
+            HirOwnership ownership;
+            if (wireId.equals(entryId)) {
+                checkAttributes(parameter, "id", "type", "name");
+                if (defs.size() >= entryOwnerships.size()) {
+                    throw invalid(parameter, "expected " + entryOwnerships.size() + " entry block parameters, got "
+                            + shape.parameters().size());
+                }
+                ownership = entryOwnerships.get(defs.size());
+            } else {
+                ownership = readOwnership(parameter);
+            }
+            defs.add(readDefinition(parameter, valueWireId, ownership));
         }
         var name = element.attributes().get("name");
         var id = name == null ? editor.allocateBlock() : editor.allocateBlock(decodeFreeAttribute(element, "name", name));
@@ -179,16 +191,16 @@ final class HirXmlBodyReader {
         blocks.put(wireId, new Block(id, shape.instructions()));
     }
 
-    private HirDef readDefinition(Element element, String wireId) {
+    private HirDef readDefinition(Element element, String wireId, HirOwnership ownership) {
         if (values.containsKey(wireId)) {
             throw invalid(element, "duplicate value ID '" + wireId + "'");
         }
-        var type = HirXmlTypeCodec.decode(element.attributes().get("type"),
-                HirXmlStructure.position(element) + " @type", false);
+        var type = HirXmlTypeCodec.decodeDefinition(element.attributes().get("type"),
+                HirXmlStructure.position(element) + " @type");
         var name = element.attributes().get("name");
         var id = name == null ? editor.allocateValue() : editor.allocateValue(decodeFreeAttribute(element, "name", name));
         values.put(wireId, id);
-        return new HirDef(id, type);
+        return new HirDef(id, type, ownership);
     }
 
     private static void checkInstructionContent(Element instructions) {
@@ -251,25 +263,25 @@ final class HirXmlBodyReader {
                 + ": " + message);
     }
 
-    /// @param variables result declarations in document order
+    /// @param variables   result declarations in document order
     /// @param basicBlocks container holding the entry attribute and XML location
-    /// @param blocks checked block shapes in document order
+    /// @param blocks      checked block shapes in document order
     record Shape(List<Element> variables, Element basicBlocks, List<BlockShape> blocks) {
     }
 
-    /// @param element block attributes and XML location
-    /// @param parameters block parameter declarations in document order
+    /// @param element      block attributes and XML location
+    /// @param parameters   block parameter declarations in document order
     /// @param instructions original XML instruction text and position
     private record BlockShape(Element element, List<Element> parameters, Element instructions) {
     }
 
-    /// @param id allocated identity of the block
+    /// @param id           allocated identity of the block
     /// @param instructions original XML instruction text and position
     private record Block(BlockId id, Element instructions) {
     }
 
     /// @param definition the value identity and declared result type
-    /// @param element the variable declaration used for orphan diagnostics
+    /// @param element    the variable declaration used for orphan diagnostics
     private record Result(HirDef definition, Element element) {
     }
 

@@ -1,22 +1,27 @@
 package gd.script.gdcc.hir;
 
 import gd.script.gdcc.exception.InvalidHirModuleException;
-import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.ConstructObjectInsn;
 import gd.script.gdcc.insn.HirDef;
+import gd.script.gdcc.insn.HirOwnership;
 import gd.script.gdcc.insn.HirUse;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.ReturnInsn;
-import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.type.GdCallableType;
+import gd.script.gdcc.type.GdContainerType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdSignalType;
+import gd.script.gdcc.type.GdStringLikeType;
 import gd.script.gdcc.type.GdType;
+import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
+import gd.script.gdcc.type.GdccCoroStateType;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -27,14 +32,15 @@ final class HirModuleDeclarationFixtures {
     private HirModuleDeclarationFixtures() {
     }
 
-    static ClassRegistry externalRegistry() throws IOException {
-        return new ClassRegistry(ExtensionApiLoader.loadDefault());
-    }
 
-    static HirInstructionFacts externalFacts() throws IOException {
-        var registry = externalRegistry();
-        registry.freeze();
-        return HirInstructionFacts.fromClassRegistry(registry);
+    // These defaults describe test inputs only. HIR definitions carry explicit ownership.
+    static @Nullable HirOwnership ownership(GdType type) {
+        return switch (type) {
+            case GdVoidType _ -> null;
+            case GdObjectType _, GdStringLikeType _, GdContainerType _, GdCallableType _, GdSignalType _,
+                 GdVariantType _, GdccCoroStateType _ -> HirOwnership.OWNED;
+            default -> HirOwnership.TRIVIAL;
+        };
     }
 
     static HirClass hirClass(String name, String parent, boolean isAbstract, HirFunctionDecl... functions) {
@@ -45,11 +51,11 @@ final class HirModuleDeclarationFixtures {
     static HirFunctionDecl function(String name, boolean isStatic, boolean isAbstract, boolean isVararg,
                                     boolean isHidden, GdType result, HirParameter... parameters) {
         return new HirFunctionDecl(name, isStatic, isAbstract, isVararg, isHidden, List.of(), List.of(parameters),
-                result, null);
+                result, ownership(result), null);
     }
 
     static HirParameter parameter(String name, GdType type) {
-        return new HirParameter(name, type, null);
+        return new HirParameter(name, type, Objects.requireNonNull(ownership(type)), null);
     }
 
     static HirParameter receiver(String owner) {
@@ -86,8 +92,8 @@ final class HirModuleDeclarationFixtures {
         return owner.functions().stream().filter(function -> function.name().equals(name)).findFirst().orElseThrow();
     }
 
-    static void rejectModule(HirModuleBuilder builder, HirInstructionFacts facts, String... fragments) {
-        var error = assertThrows(InvalidHirModuleException.class, () -> builder.finish(facts));
+    static void rejectModule(HirModuleBuilder builder, String... fragments) {
+        var error = assertThrows(InvalidHirModuleException.class, builder::finish);
         var message = error.getMessage();
         assertNotNull(message);
         for (var fragment : fragments) {
@@ -99,11 +105,15 @@ final class HirModuleDeclarationFixtures {
     private static void writeSimpleBody(HirModuleBuilder.BodyEditor editor, HirFunctionDecl function) {
         var entry = editor.allocateBlock("entry");
         var parameters = new ArrayList<HirDef>();
+        for (var capture : function.captures()) {
+            parameters.add(new HirDef(editor.allocateValue(capture.name()), capture.type(), capture.ownership()));
+        }
         for (var parameter : function.parameters()) {
-            parameters.add(new HirDef(editor.allocateValue(parameter.name()), parameter.type()));
+            parameters.add(new HirDef(editor.allocateValue(parameter.name()), parameter.type(), parameter.ownership()));
         }
         var result = function.returnType();
-        var definition = result instanceof GdVoidType ? null : new HirDef(editor.allocateValue("result"), result);
+        var definition = result instanceof GdVoidType ? null :
+                new HirDef(editor.allocateValue("result"), result, Objects.requireNonNull(function.returnOwnership()));
         editor.addBlock(entry, parameters);
         editor.setEntryBlock(entry);
         if (definition == null) {

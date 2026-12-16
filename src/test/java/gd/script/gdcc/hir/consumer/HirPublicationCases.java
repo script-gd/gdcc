@@ -2,11 +2,9 @@ package gd.script.gdcc.hir.consumer;
 
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.exception.InvalidHirFunctionException;
-import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.hir.HirFunction;
 import gd.script.gdcc.hir.HirFunctionBuilder;
 import gd.script.gdcc.hir.HirFunctionSignature;
-import gd.script.gdcc.hir.HirInstructionFacts;
 import gd.script.gdcc.insn.BinaryOpInsn;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
@@ -18,7 +16,6 @@ import gd.script.gdcc.insn.HirUse;
 import gd.script.gdcc.insn.LineNumberInsn;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.ReturnInsn;
-import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdFloatType;
@@ -27,13 +24,14 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static gd.script.gdcc.insn.HirOwnership.OWNED;
+import static gd.script.gdcc.insn.HirOwnership.TRIVIAL;
 import static org.junit.jupiter.api.Assertions.*;
 
 /// Exercises validated publication from outside the HIR implementation package.
@@ -43,7 +41,8 @@ public interface HirPublicationCases {
         var diamond = diamond(DiamondUse.JOIN_PARAMETER);
         var function = diamond.builder().finish();
         assertEquals("choose", function.name());
-        assertEquals(new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT), function.signature());
+        assertEquals(new HirFunctionSignature(List.of(GdBoolType.BOOL),
+                List.of(TRIVIAL), GdIntType.INT, TRIVIAL), function.signature());
         assertSame(diamond.entry(), function.entryBlockId());
         assertEquals(List.of(diamond.no(), diamond.entry(), diamond.yes(), diamond.join()),
                 function.blocks().stream().map(HirFunction.Block::id).toList());
@@ -68,7 +67,7 @@ public interface HirPublicationCases {
 
     @Test
     default void publishesBothSameTargetBranchesWithTheirOwnArgumentOrder() {
-        var fixture = sameTarget(false);
+        var fixture = sameTarget();
         var function = fixture.builder().finish();
         var entry = function.blocks().getFirst();
         assertSame(fixture.entry(), function.entryBlockId());
@@ -82,11 +81,6 @@ public interface HirPublicationCases {
         assertEquals(List.of(fixture.b(), fixture.a()), no.args().stream().map(HirUse::id).toList());
     }
 
-    @Test
-    default void refusesPublicationWhenOnlySecondFalseEdgeArgumentHasWrongType() {
-        assertInvalidPublication(sameTarget(true).builder(), "'sameTarget'", "block 'entry'",
-                "go_if false edge", "block 'join'", "argument 2", "expected int", "got float");
-    }
 
     @Test
     default void publishesMinimalBackEdgeUsingHeaderParameter() {
@@ -113,9 +107,9 @@ public interface HirPublicationCases {
     }
 
     @Test
-    default void publishesCountingLoopWithAnAddOnItsBackEdge() throws IOException {
+    default void publishesCountingLoopWithAnAddOnItsBackEdge() {
         var builder = new HirFunctionBuilder("count",
-                new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdBoolType.BOOL), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = builder.allocateBlock("entry");
         var head = builder.allocateBlock("head");
         var step = builder.allocateBlock("step");
@@ -142,7 +136,7 @@ public interface HirPublicationCases {
         builder.addBlock(exit, List.of(r));
         builder.setTerminator(exit, returned);
 
-        var function = builder.finish(operatorFacts());
+        var function = builder.finish();
 
         assertTrue(function.isFrozen());
         assertSame(entry, function.entryBlockId());
@@ -153,7 +147,7 @@ public interface HirPublicationCases {
         assertEquals(new HirEdge(head, List.of(new HirUse(zero.id()))), gotoEdge(blocks.getFirst()));
         assertEquals(List.of(i), blocks.get(1).parameters());
         assertEquals(new GoIfInsn<>(new HirUse(again.id()),
-                new HirEdge(step, List.of()), new HirEdge(exit, List.of(new HirUse(i.id())))),
+                        new HirEdge(step, List.of()), new HirEdge(exit, List.of(new HirUse(i.id())))),
                 blocks.get(1).terminator());
         assertSame(add, blocks.get(2).instructions().getFirst());
         assertEquals(new HirEdge(head, List.of(new HirUse(next.id()))), gotoEdge(blocks.get(2)));
@@ -162,33 +156,25 @@ public interface HirPublicationCases {
     }
 
     @Test
-    default void refusesPublicationWhenAddReadsItsOwnResult() throws IOException {
+    default void refusesPublicationWhenAddReadsItsOwnResult() {
         refusesAddBeforeDefinition(true);
     }
 
     @Test
-    default void refusesPublicationWhenAddReadsALaterInstructionResult() throws IOException {
+    default void refusesPublicationWhenAddReadsALaterInstructionResult() {
         refusesAddBeforeDefinition(false);
     }
 
     @Test
-    default void diagnosesAddSelfUseBeforeALaterInvalidLineNumber() throws IOException {
-        var facts = operatorFacts();
-        var selfUseBeforeBadLine = addBeforeOptionalBadLine(true, true);
-        assertAddSelfUse(assertThrows(InvalidHirFunctionException.class, () -> selfUseBeforeBadLine.finish(facts)));
+    default void diagnosesAddSelfUseBeforeALaterInvalidLineNumber() {
+        var selfUseBeforeBadLine = addBeforeBadLine(true);
+        assertAddSelfUse(assertThrows(InvalidHirFunctionException.class, selfUseBeforeBadLine::finish));
 
-        var validAddBeforeBadLine = addBeforeOptionalBadLine(false, true);
-        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, () -> validAddBeforeBadLine.finish(facts)),
+        var validAddBeforeBadLine = addBeforeBadLine(false);
+        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, validAddBeforeBadLine::finish),
                 "block 'entry'", "instruction 2", "line_number", "positive line number", "got 0");
     }
 
-    @Test
-    default void diagnosesAddSelfUseBeforeMissingOperatorFacts() {
-        assertAddSelfUse(assertThrows(InvalidHirFunctionException.class, addBeforeOptionalBadLine(true, false)::finish));
-
-        assertInvalidPublication(addBeforeOptionalBadLine(false, false), "block 'entry'", "instruction 1", "binary_op",
-                "unsupported static signature", "ADD");
-    }
 
     @Test
     default void refusesPublicationWhenEntryUsesHeaderParameterBeforeItDominates() {
@@ -222,7 +208,8 @@ public interface HirPublicationCases {
     @Test
     default void finishIsolatesCallerListsAndRetiresBuilderEvenAfterThaw() {
         var signatureTypes = new ArrayList<GdType>(List.of(GdIntType.INT, GdBoolType.BOOL));
-        var builder = new HirFunctionBuilder("frozen", new HirFunctionSignature(signatureTypes, GdVoidType.VOID));
+        var builder = new HirFunctionBuilder("frozen", new HirFunctionSignature(signatureTypes,
+                List.of(TRIVIAL, TRIVIAL), GdVoidType.VOID, null));
         var entry = builder.allocateBlock("entry");
         var exit = builder.allocateBlock("exit");
         var unplaced = builder.allocateBlock("unplaced");
@@ -254,7 +241,8 @@ public interface HirPublicationCases {
         assertThrows(IllegalStateException.class, builder::takeEditableFunction);
 
         assertEquals("frozen", function.name());
-        assertEquals(new HirFunctionSignature(List.of(GdIntType.INT, GdBoolType.BOOL), GdVoidType.VOID),
+        assertEquals(new HirFunctionSignature(List.of(GdIntType.INT, GdBoolType.BOOL),
+                        List.of(TRIVIAL, TRIVIAL), GdVoidType.VOID, null),
                 function.signature());
         assertSame(entry, function.entryBlockId());
         var blocks = function.blocks();
@@ -288,7 +276,7 @@ public interface HirPublicationCases {
         assertThrows(IllegalStateException.class, () -> builder.addBlock(unplaced, List.of()));
         assertThrows(IllegalStateException.class, builder::finish);
         assertThrows(IllegalStateException.class, builder::takeEditableFunction);
-        var added = new LiteralIntInsn<>(new HirDef(undefined, GdIntType.INT), 23L);
+        var added = new LiteralIntInsn<>(new HirDef(undefined, GdIntType.INT, TRIVIAL), 23L);
         function.addBlock(unplaced, List.of());
         function.appendInstruction(unplaced, added);
         function.setTerminator(unplaced, new ReturnInsn<>(null));
@@ -305,7 +293,8 @@ public interface HirPublicationCases {
 
     @Test
     default void editsAndRefreezesTheSameFunctionWithStableBlockViews() {
-        var originalSignature = new HirFunctionSignature(List.of(GdIntType.INT, GdBoolType.BOOL), GdVoidType.VOID);
+        var originalSignature = new HirFunctionSignature(List.of(GdIntType.INT, GdBoolType.BOOL),
+                List.of(TRIVIAL, TRIVIAL), GdVoidType.VOID, null);
         var function = HirFunction.create("edit", originalSignature);
         assertFalse(function.isFrozen());
         assertNull(function.entryBlockId());
@@ -339,7 +328,7 @@ public interface HirPublicationCases {
         assertSame(entryBlock, blockIterator.next());
         var instructionIterator = instructions.listIterator();
         assertEquals(literal, instructionIterator.next());
-        var shortened = new HirFunctionSignature(List.of(GdIntType.INT), GdVoidType.VOID);
+        var shortened = new HirFunctionSignature(List.of(GdIntType.INT), List.of(TRIVIAL), GdVoidType.VOID, null);
         assertSame(function, function.freeze());
         assertSame(function, function.freeze());
         assertTrue(function.isFrozen());
@@ -416,7 +405,8 @@ public interface HirPublicationCases {
 
     @Test
     default void removingAReferencedDefinitionRequiresRepairBeforeRefreeze() {
-        var function = HirFunction.create("removeDefinition", new HirFunctionSignature(List.of(), GdIntType.INT));
+        var function = HirFunction.create("removeDefinition", new HirFunctionSignature(List.of(),
+                List.of(), GdIntType.INT, TRIVIAL));
         var entry = function.allocateBlock("entry");
         var result = definition(function, "result", GdIntType.INT);
         var literal = new LiteralIntInsn<>(result, 7L);
@@ -450,7 +440,7 @@ public interface HirPublicationCases {
     @Test
     default void removingTheEntryRetiresItsIdentityAndAllowsANewEntry() {
         var function = HirFunction.create("removeEntry",
-                new HirFunctionSignature(List.of(GdIntType.INT), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdIntType.INT), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = function.allocateBlock("entry");
         var oldParam = definition(function, "oldParam", GdIntType.INT);
         var oldResult = definition(function, "oldResult", GdIntType.INT);
@@ -513,7 +503,7 @@ public interface HirPublicationCases {
     @Test
     default void freezeRechecksDominanceAfterAddingABypassAndCanBeRepaired() {
         var function = HirFunction.create("reroute",
-                new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdBoolType.BOOL), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = function.allocateBlock("entry");
         var define = function.allocateBlock("define");
         var bridge = function.allocateBlock("bridge");
@@ -557,8 +547,8 @@ public interface HirPublicationCases {
     }
 
     @Test
-    default void freezeRechecksEdgeTypesAfterThawAndAllowsRepair() {
-        var fixture = sameTarget(false);
+    default void freezeAcceptsMismatchedEdgeTypesAfterThaw() {
+        var fixture = sameTarget();
         var function = fixture.builder().finish();
         var entry = function.blocks().getFirst();
         var initial = assertInstanceOf(GoIfInsn.class, entry.terminator());
@@ -571,11 +561,10 @@ public interface HirPublicationCases {
 
         function.thaw();
         function.setTerminator(fixture.entry(), wrong);
-        assertInvalidFreeze(function, "'sameTarget'", "block 'entry'", "go_if false edge",
-                "block 'join'", "argument 2", "expected int", "got float");
-        assertFalse(function.isFrozen());
+        assertSame(function, function.freeze());
         assertEquals(wrong, entry.terminator());
 
+        function.thaw();
         function.setTerminator(fixture.entry(), new GoIfInsn<>(condition, yes, no));
         assertSame(function, function.freeze());
         assertTrue(function.isFrozen());
@@ -584,7 +573,8 @@ public interface HirPublicationCases {
 
     @Test
     default void failedFinishKeepsBuilderEditableUntilItHandsOffTheSameIds() {
-        var builder = new HirFunctionBuilder("handoff", new HirFunctionSignature(List.of(), GdVoidType.VOID));
+        var builder = new HirFunctionBuilder("handoff", new HirFunctionSignature(List.of(),
+                List.of(), GdVoidType.VOID, null));
         var entry = builder.allocateBlock("entry");
         builder.addBlock(entry, List.of());
         builder.setEntryBlock(entry);
@@ -613,7 +603,8 @@ public interface HirPublicationCases {
 
     @Test
     default void parameterListCallbacksCannotFreezeDuringAnEdit() {
-        var function = HirFunction.create("copy", new HirFunctionSignature(List.of(GdIntType.INT), GdVoidType.VOID));
+        var function = HirFunction.create("copy", new HirFunctionSignature(List.of(GdIntType.INT),
+                List.of(TRIVIAL), GdVoidType.VOID, null));
         var entry = function.allocateBlock("entry");
         var spare = function.allocateBlock("spare");
         var existing = definition(function, "existing", GdIntType.INT);
@@ -649,9 +640,9 @@ public interface HirPublicationCases {
     default void validationCallbackCannotThawOrWriteAndFailedFreezeIsRepairable() {
         var callable = new GdCallableType();
         var function = HirFunction.create("reentrant",
-                new HirFunctionSignature(List.of(callable), GdVoidType.VOID));
+                new HirFunctionSignature(List.of(callable), List.of(OWNED), GdVoidType.VOID, null));
         var entry = function.allocateBlock("entry");
-        var parameter = definition(function, "callback", callable);
+        var parameter = new HirDef(function.allocateValue("callback"), callable, OWNED);
         var result = definition(function, "result", GdIntType.INT);
         var literal = new LiteralIntInsn<>(result, 7L);
         function.addBlock(entry, List.of(parameter));
@@ -681,7 +672,7 @@ public interface HirPublicationCases {
 
     @Test
     default void thawAndIdentityOwnershipAreIsolatedBetweenFunctions() {
-        var signature = new HirFunctionSignature(List.of(), GdIntType.INT);
+        var signature = new HirFunctionSignature(List.of(), List.of(), GdIntType.INT, TRIVIAL);
         var left = HirFunction.create("same", signature);
         var right = HirFunction.create("same", signature);
         var leftEntry = left.allocateBlock("entry");
@@ -733,7 +724,7 @@ public interface HirPublicationCases {
 
     private static Diamond diamond(DiamondUse use) {
         var builder = new HirFunctionBuilder("choose",
-                new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdBoolType.BOOL), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = builder.allocateBlock("entry");
         var yes = builder.allocateBlock("yes");
         var no = builder.allocateBlock("no");
@@ -760,9 +751,10 @@ public interface HirPublicationCases {
         return new Diamond(builder, entry, yes, no, join, flag, yesResult, noResult, joinResult);
     }
 
-    private static SameTarget sameTarget(boolean wrongFalseArgument) {
+    private static SameTarget sameTarget() {
         var signature = new HirFunctionSignature(
-                List.of(GdBoolType.BOOL, GdIntType.INT, GdIntType.INT, GdFloatType.FLOAT), GdVoidType.VOID);
+                List.of(GdBoolType.BOOL, GdIntType.INT, GdIntType.INT, GdFloatType.FLOAT),
+                List.of(TRIVIAL, TRIVIAL, TRIVIAL, TRIVIAL), GdVoidType.VOID, null);
         var builder = new HirFunctionBuilder("sameTarget", signature);
         var entry = builder.allocateBlock("entry");
         var join = builder.allocateBlock("join");
@@ -772,10 +764,9 @@ public interface HirPublicationCases {
         var floating = definition(builder, "floating", GdFloatType.FLOAT);
         builder.addBlock(entry, List.of(flag, a, b, floating));
         builder.setEntryBlock(entry);
-        var falseSecond = wrongFalseArgument ? floating.id() : a.id();
         builder.setTerminator(entry, new GoIfInsn<>(new HirUse(flag.id()),
                 new HirEdge(join, List.of(new HirUse(a.id()), new HirUse(b.id()))),
-                new HirEdge(join, List.of(new HirUse(b.id()), new HirUse(falseSecond)))));
+                new HirEdge(join, List.of(new HirUse(b.id()), new HirUse(a.id())))));
         builder.addBlock(join, List.of(definition(builder, "first", GdIntType.INT),
                 definition(builder, "second", GdIntType.INT)));
         builder.setTerminator(join, new ReturnInsn<>(null));
@@ -784,7 +775,7 @@ public interface HirPublicationCases {
 
     private static Loop loop(boolean useHeaderValueOnEntry) {
         var builder = new HirFunctionBuilder("repeat",
-                new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdBoolType.BOOL), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = builder.allocateBlock("entry");
         var head = builder.allocateBlock("head");
         var step = builder.allocateBlock("step");
@@ -809,7 +800,7 @@ public interface HirPublicationCases {
     }
 
     private static HirFunctionBuilder terminalUses(TerminatorUse invalidUse) {
-        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL), GdIntType.INT);
+        var signature = new HirFunctionSignature(List.of(GdBoolType.BOOL), List.of(TRIVIAL), GdIntType.INT, TRIVIAL);
         var builder = new HirFunctionBuilder("terminalUses", signature);
         var entry = builder.allocateBlock("entry");
         var yes = builder.allocateBlock("yes");
@@ -842,9 +833,9 @@ public interface HirPublicationCases {
         return builder;
     }
 
-    private static HirFunctionBuilder addBeforeOptionalBadLine(boolean selfUse, boolean badLine) {
+    private static HirFunctionBuilder addBeforeBadLine(boolean selfUse) {
         var builder = new HirFunctionBuilder("wrongOrder",
-                new HirFunctionSignature(List.of(GdIntType.INT), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdIntType.INT), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = builder.allocateBlock("entry");
         var one = definition(builder, "one", GdIntType.INT);
         var x = definition(builder, "x", GdIntType.INT);
@@ -852,9 +843,7 @@ public interface HirPublicationCases {
         builder.setEntryBlock(entry);
         builder.appendInstruction(entry, new BinaryOpInsn<>(x, GodotOperator.ADD,
                 new HirUse(selfUse ? x.id() : one.id()), new HirUse(one.id())));
-        if (badLine) {
-            builder.appendInstruction(entry, new LineNumberInsn<>(0));
-        }
+        builder.appendInstruction(entry, new LineNumberInsn<>(0));
         builder.setTerminator(entry, new ReturnInsn<>(new HirUse(x.id())));
         return builder;
     }
@@ -864,9 +853,9 @@ public interface HirPublicationCases {
                 "'x' must be defined before use", "instruction 1 result");
     }
 
-    private static void refusesAddBeforeDefinition(boolean selfUse) throws IOException {
+    private static void refusesAddBeforeDefinition(boolean selfUse) {
         var builder = new HirFunctionBuilder("wrongOrder",
-                new HirFunctionSignature(List.of(GdIntType.INT), GdIntType.INT));
+                new HirFunctionSignature(List.of(GdIntType.INT), List.of(TRIVIAL), GdIntType.INT, TRIVIAL));
         var entry = builder.allocateBlock("entry");
         var one = definition(builder, "one", GdIntType.INT);
         var x = definition(builder, "x", GdIntType.INT);
@@ -879,24 +868,20 @@ public interface HirPublicationCases {
             builder.appendInstruction(entry, new LiteralIntInsn<>(x, 1L));
         }
         builder.setTerminator(entry, new ReturnInsn<>(new HirUse(result.id())));
-        var facts = operatorFacts();
 
-        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, () -> builder.finish(facts)),
+        assertDiagnostic(assertThrows(InvalidHirFunctionException.class, builder::finish),
                 "'wrongOrder'", "block 'entry'", "instruction 1", "binary_op", "left operand",
                 "'x'", "defined before use",
                 "instruction " + (selfUse ? 1 : 2) + " result");
     }
 
-    private static HirInstructionFacts operatorFacts() throws IOException {
-        return HirInstructionFacts.fromClassRegistry(new ClassRegistry(ExtensionApiLoader.loadDefault()));
-    }
 
     private static HirDef definition(HirFunctionBuilder builder, String name, GdType type) {
-        return new HirDef(builder.allocateValue(name), type);
+        return new HirDef(builder.allocateValue(name), type, TRIVIAL);
     }
 
     private static HirDef definition(HirFunction function, String name, GdType type) {
-        return new HirDef(function.allocateValue(name), type);
+        return new HirDef(function.allocateValue(name), type, TRIVIAL);
     }
 
     private static <T> List<T> onRead(T value, Runnable callback) {
@@ -936,38 +921,38 @@ public interface HirPublicationCases {
         }
     }
 
-    enum DiamondUse { JOIN_PARAMETER, SIBLING_EDGE_ARGUMENT, FIRST_PREDECESSOR_RETURN }
+    enum DiamondUse {JOIN_PARAMETER, SIBLING_EDGE_ARGUMENT, FIRST_PREDECESSOR_RETURN}
 
-    enum TerminatorUse { VALID, CONDITION, RETURN }
+    enum TerminatorUse {VALID, CONDITION, RETURN}
 
-    /// @param builder the configured diamond
-    /// @param entry the explicitly selected entry, placed after the false block
-    /// @param yes the true block
-    /// @param no the false block
-    /// @param join the common successor
-    /// @param flag the branch condition
-    /// @param yesResult the true block's literal result
-    /// @param noResult the false block's literal result
+    /// @param builder    the configured diamond
+    /// @param entry      the explicitly selected entry, placed after the false block
+    /// @param yes        the true block
+    /// @param no         the false block
+    /// @param join       the common successor
+    /// @param flag       the branch condition
+    /// @param yesResult  the true block's literal result
+    /// @param noResult   the false block's literal result
     /// @param joinResult the join parameter returned in the valid case
     record Diamond(HirFunctionBuilder builder, BlockId entry, BlockId yes, BlockId no, BlockId join,
                    HirDef flag, HirDef yesResult, HirDef noResult, HirDef joinResult) {
     }
 
     /// @param builder the configured function with two edges to the same target
-    /// @param entry the sending block of both edges
-    /// @param join the receiving block of both edges
-    /// @param a the first true-edge argument
-    /// @param b the first false-edge argument
+    /// @param entry   the sending block of both edges
+    /// @param join    the receiving block of both edges
+    /// @param a       the first true-edge argument
+    /// @param b       the first false-edge argument
     record SameTarget(HirFunctionBuilder builder, BlockId entry, BlockId join, ValueId a, ValueId b) {
     }
 
-    /// @param builder the configured loop
-    /// @param entry the initial predecessor of the loop header
-    /// @param head the loop header
-    /// @param step the sending block of the back edge
-    /// @param exit the returning block
-    /// @param initial the literal result used to enter the loop in the valid case
-    /// @param index the header parameter used by the back edge
+    /// @param builder    the configured loop
+    /// @param entry      the initial predecessor of the loop header
+    /// @param head       the loop header
+    /// @param step       the sending block of the back edge
+    /// @param exit       the returning block
+    /// @param initial    the literal result used to enter the loop in the valid case
+    /// @param index      the header parameter used by the back edge
     /// @param exitResult the parameter returned by the exit
     record Loop(HirFunctionBuilder builder, BlockId entry, BlockId head, BlockId step, BlockId exit,
                 HirDef initial, HirDef index, HirDef exitResult) {

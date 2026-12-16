@@ -30,6 +30,8 @@ import java.util.List;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.function;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.parameter;
 import static gd.script.gdcc.hir.HirModuleDeclarationFixtures.receiver;
+import static gd.script.gdcc.insn.HirOwnership.OWNED;
+import static gd.script.gdcc.insn.HirOwnership.TRIVIAL;
 import static gd.script.gdcc.type.GdBoolType.BOOL;
 import static gd.script.gdcc.type.GdFloatType.FLOAT;
 import static gd.script.gdcc.type.GdIntType.INT;
@@ -45,20 +47,20 @@ final class HirXmlWriterFixtures {
     private HirXmlWriterFixtures() {
     }
 
-    static HirModule moduleAndCfg(HirInstructionFacts facts) {
+    static HirModule moduleAndCfg() {
         var laterType = new GdObjectType("Later");
         var firstPick = new HirFunctionDecl("pick", true, false, false, false,
                 List.of(new HirAnnotation("method", "first")),
                 List.of(parameter("flag", BOOL), parameter("a", INT),
-                        parameter("other", FLOAT), parameter("later", laterType)), INT, null);
+                        parameter("other", FLOAT), parameter("later", laterType)), INT, TRIVIAL, null);
         var first = new HirClass("First", "Object", false, true, "res://a b\\demo.gd", "",
                 List.of(new HirAnnotation("z", ""), new HirAnnotation("a<&𐐀", "a b\t\r\n<&\\\0" + (char) 0xd800)),
                 List.of(), List.of(), List.of(firstPick));
 
         var laterPick = function("pick", true, false, false, false, INT,
-                parameter("again", BOOL), new HirParameter("a", INT, "_default_s_pick$a"));
+                parameter("again", BOOL), new HirParameter("a", INT, TRIVIAL, "_default_s_pick$a"));
         var inspect = new HirFunctionDecl("inspect", false, true, true, false,
-                List.of(new HirAnnotation("method", "declaration")), List.of(receiver("Later")), VOID, null);
+                List.of(new HirAnnotation("method", "declaration")), List.of(receiver("Later")), VOID, null, null);
         var defaultValue = function("_default_s_pick$a", true, false, false, true, INT);
         var init = function("initCount", false, false, false, true, INT, receiver("Later"));
         var getter = function("readCount", false, false, false, false, INT, receiver("Later"));
@@ -85,19 +87,19 @@ final class HirXmlWriterFixtures {
         for (var helper : List.of(defaultValue, init, getter, setter)) {
             builder.defineBody(later.name(), helper.name(), editor -> writeHelperBody(editor, helper));
         }
-        return builder.finish(facts);
+        return builder.finish();
     }
 
     private static void writeSameTargetBody(HirModuleBuilder.BodyEditor editor, GdObjectType laterType) {
         var join = editor.allocateBlock("");
         var entry = editor.allocateBlock();
-        var right = new HirDef(editor.allocateValue("item"), INT);
-        var left = new HirDef(editor.allocateValue("item"), INT);
-        var seed = new HirDef(editor.allocateValue("value <&"), INT);
-        var later = new HirDef(editor.allocateValue("input"), laterType);
-        var other = new HirDef(editor.allocateValue("input"), FLOAT);
-        var amount = new HirDef(editor.allocateValue(""), INT);
-        var flag = new HirDef(editor.allocateValue(), BOOL);
+        var right = new HirDef(editor.allocateValue("item"), INT, TRIVIAL);
+        var left = new HirDef(editor.allocateValue("item"), INT, TRIVIAL);
+        var seed = new HirDef(editor.allocateValue("value <&"), INT, TRIVIAL);
+        var later = new HirDef(editor.allocateValue("input"), laterType, OWNED);
+        var other = new HirDef(editor.allocateValue("input"), FLOAT, TRIVIAL);
+        var amount = new HirDef(editor.allocateValue(""), INT, TRIVIAL);
+        var flag = new HirDef(editor.allocateValue(), BOOL, TRIVIAL);
         editor.addBlock(entry, List.of(flag, amount, other, later));
         editor.addBlock(join, List.of(left, right));
         editor.setEntryBlock(entry);
@@ -113,12 +115,12 @@ final class HirXmlWriterFixtures {
         var exit = editor.allocateBlock();
         var entry = editor.allocateBlock();
         var head = editor.allocateBlock("loop head");
-        var next = new HirDef(editor.allocateValue(""), INT);
-        var one = new HirDef(editor.allocateValue(), INT);
-        var r = new HirDef(editor.allocateValue(), INT);
-        var a = new HirDef(editor.allocateValue(), INT);
-        var again = new HirDef(editor.allocateValue(), BOOL);
-        var i = new HirDef(editor.allocateValue(), INT);
+        var next = new HirDef(editor.allocateValue(""), INT, TRIVIAL);
+        var one = new HirDef(editor.allocateValue(), INT, TRIVIAL);
+        var r = new HirDef(editor.allocateValue(), INT, TRIVIAL);
+        var a = new HirDef(editor.allocateValue(), INT, TRIVIAL);
+        var again = new HirDef(editor.allocateValue(), BOOL, TRIVIAL);
+        var i = new HirDef(editor.allocateValue(), INT, TRIVIAL);
         editor.addBlock(head, List.of(i));
         editor.addBlock(entry, List.of(again, a));
         editor.addBlock(step, List.of());
@@ -137,19 +139,20 @@ final class HirXmlWriterFixtures {
     private static void writeHelperBody(HirModuleBuilder.BodyEditor editor, HirFunctionDecl helper) {
         var entry = editor.allocateBlock();
         var parameters = helper.parameters().stream()
-                .map(parameter -> new HirDef(editor.allocateValue(), parameter.type())).toList();
+                .map(parameter -> new HirDef(editor.allocateValue(), parameter.type(), parameter.ownership()))
+                .toList();
         editor.addBlock(entry, parameters);
         editor.setEntryBlock(entry);
         if (helper.returnType() instanceof GdVoidType) {
             editor.setTerminator(entry, new ReturnInsn<>(null));
         } else {
-            var value = new HirDef(editor.allocateValue(), INT);
+            var value = new HirDef(editor.allocateValue(), INT, TRIVIAL);
             editor.appendInstruction(entry, new LiteralIntInsn<>(value, 7));
             editor.setTerminator(entry, new ReturnInsn<>(new HirUse(value.id())));
         }
     }
 
-    static HirModule types(HirInstructionFacts facts) {
+    static HirModule types() {
         var sharedArray = new GdArrayType(new GdObjectType("Typed"));
         var payload = new GdSignalType(List.of(sharedArray, sharedArray));
         var property = new HirProperty("payload", new GdDictionaryType(STRING, payload), false,
@@ -192,6 +195,6 @@ final class HirXmlWriterFixtures {
                 List.of(), List.of(property), List.of(signature)));
         builder.addClass(new HirClass("ObjectAlias𐐀", "Object", false, false, null, null, List.of(),
                 List.of(), List.of(), List.of()));
-        return builder.finish(facts);
+        return builder.finish();
     }
 }
