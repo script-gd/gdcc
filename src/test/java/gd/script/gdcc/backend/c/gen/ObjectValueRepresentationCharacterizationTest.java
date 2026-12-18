@@ -6,12 +6,12 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdNilType;
@@ -401,7 +401,7 @@ class ObjectValueRepresentationCharacterizationTest {
 
     private static void addEntryReturn(LirFunctionDef func) {
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
     }
@@ -411,7 +411,7 @@ class ObjectValueRepresentationCharacterizationTest {
         func.setReturnType(returnType);
         func.createAndAddVariable("result", returnType);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new ReturnInsn("result"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         classDef.addFunction(func);

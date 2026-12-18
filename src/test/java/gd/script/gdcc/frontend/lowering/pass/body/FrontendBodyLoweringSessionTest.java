@@ -16,12 +16,15 @@ import gd.script.gdcc.frontend.sema.FrontendReceiverKind;
 import gd.script.gdcc.frontend.sema.FrontendResolvedMember;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -48,6 +51,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -194,15 +198,15 @@ class FrontendBodyLoweringSessionTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var packedInsn = assertInstanceOf(PackVariantInsn.class, instructions.getFirst());
+        var packedInsn = assertLirType(PackVariantInsn.class, instructions.getFirst(), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         var packedVariable = session.targetFunction().getVariableById(materializedSlotId);
         assertNotNull(packedVariable);
 
         assertAll(
                 () -> assertEquals(1, instructions.size()),
                 () -> assertNotEquals("source_value", materializedSlotId),
-                () -> assertEquals(materializedSlotId, packedInsn.resultId()),
-                () -> assertEquals("source_value", packedInsn.valueId()),
+                () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(packedInsn)),
+                () -> assertEquals("source_value", LirSlot.useId(packedInsn.value())),
                 () -> assertEquals(GdVariantType.VARIANT, packedVariable.type())
         );
     }
@@ -222,15 +226,15 @@ class FrontendBodyLoweringSessionTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var unpackedInsn = assertInstanceOf(UnpackVariantInsn.class, instructions.getFirst());
+        var unpackedInsn = assertLirType(UnpackVariantInsn.class, instructions.getFirst(), typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction);
         var unpackedVariable = session.targetFunction().getVariableById(materializedSlotId);
         assertNotNull(unpackedVariable);
 
         assertAll(
                 () -> assertEquals(1, instructions.size()),
                 () -> assertNotEquals("source_variant", materializedSlotId),
-                () -> assertEquals(materializedSlotId, unpackedInsn.resultId()),
-                () -> assertEquals("source_variant", unpackedInsn.variantId()),
+                () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(unpackedInsn)),
+                () -> assertEquals("source_variant", LirSlot.useId(unpackedInsn.variant())),
                 () -> assertEquals(GdIntType.INT, unpackedVariable.type())
         );
     }
@@ -250,15 +254,15 @@ class FrontendBodyLoweringSessionTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var castInsn = assertInstanceOf(CallIntrinsicInsn.class, instructions.getFirst());
+        var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.getFirst(), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
         var castedVariable = session.targetFunction().getVariableById(materializedSlotId);
-        var castArgument = assertInstanceOf(LirInstruction.VariableOperand.class, castInsn.args().getFirst());
+        var castArgument = assertInstanceOf(LirSlot.class, castInsn.args().getFirst());
         assertNotNull(castedVariable);
 
         assertAll(
                 () -> assertEquals(1, instructions.size()),
                 () -> assertNotEquals("source_int", materializedSlotId),
-                () -> assertEquals(materializedSlotId, castInsn.resultId()),
+                () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(castInsn)),
                 () -> assertEquals("c_int_to_float", castInsn.intrinsicName()),
                 () -> assertEquals(1, castInsn.args().size()),
                 () -> assertEquals("source_int", castArgument.id()),
@@ -303,16 +307,16 @@ class FrontendBodyLoweringSessionTest {
             );
 
             var instructions = block.getNonTerminatorInstructions();
-            var castInsn = assertInstanceOf(CallIntrinsicInsn.class, instructions.getFirst());
+            var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.getFirst(), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
             var castedVariable = session.targetFunction().getVariableById(materializedSlotId);
-            var castArgument = assertInstanceOf(LirInstruction.VariableOperand.class, castInsn.args().getFirst());
+            var castArgument = assertInstanceOf(LirSlot.class, castInsn.args().getFirst());
             assertNotNull(castedVariable);
 
             assertAll(
                     testCase.intrinsicName(),
                     () -> assertEquals(1, instructions.size()),
                     () -> assertNotEquals(testCase.sourceSlotId(), materializedSlotId),
-                    () -> assertEquals(materializedSlotId, castInsn.resultId()),
+                    () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(castInsn)),
                     () -> assertEquals(testCase.intrinsicName(), castInsn.intrinsicName()),
                     () -> assertEquals(1, castInsn.args().size()),
                     () -> assertEquals(testCase.sourceSlotId(), castArgument.id()),
@@ -350,10 +354,10 @@ class FrontendBodyLoweringSessionTest {
             );
 
             var instructions = block.getNonTerminatorInstructions();
-            var constructInsn = assertInstanceOf(ConstructBuiltinInsn.class, instructions.getFirst());
+            var constructInsn = assertLirType(ConstructBuiltinInsn.class, instructions.getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
             var constructedVariable = session.targetFunction().getVariableById(materializedSlotId);
             var constructorArgument = assertInstanceOf(
-                    LirInstruction.VariableOperand.class,
+                    LirSlot.class,
                     constructInsn.args().getFirst()
             );
             assertNotNull(constructedVariable);
@@ -362,7 +366,7 @@ class FrontendBodyLoweringSessionTest {
                     testCase.sourceType().getTypeName() + " -> " + testCase.targetType().getTypeName(),
                     () -> assertEquals(1, instructions.size()),
                     () -> assertNotEquals(testCase.sourceSlotId(), materializedSlotId),
-                    () -> assertEquals(materializedSlotId, constructInsn.resultId()),
+                    () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(constructInsn)),
                     () -> assertEquals(1, constructInsn.args().size()),
                     () -> assertEquals(testCase.sourceSlotId(), constructorArgument.id()),
                     () -> assertEquals(testCase.targetType(), constructedVariable.type())
@@ -397,16 +401,16 @@ class FrontendBodyLoweringSessionTest {
                 "string_name_key_for_string_dictionary"
         );
 
-        var nameConstruct = assertInstanceOf(
+        var nameConstruct = assertLirType(
                 ConstructBuiltinInsn.class,
-                nameBlock.getNonTerminatorInstructions().getFirst()
+                nameBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction
         );
-        var textConstruct = assertInstanceOf(
+        var textConstruct = assertLirType(
                 ConstructBuiltinInsn.class,
-                textBlock.getNonTerminatorInstructions().getFirst()
+                textBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction
         );
-        var nameArgument = assertInstanceOf(LirInstruction.VariableOperand.class, nameConstruct.args().getFirst());
-        var textArgument = assertInstanceOf(LirInstruction.VariableOperand.class, textConstruct.args().getFirst());
+        var nameArgument = assertInstanceOf(LirSlot.class, nameConstruct.args().getFirst());
+        var textArgument = assertInstanceOf(LirSlot.class, textConstruct.args().getFirst());
         var nameVariable = session.targetFunction().getVariableById(nameKey.slotId());
         var textVariable = session.targetFunction().getVariableById(textKey.slotId());
         assertNotNull(nameVariable);
@@ -417,8 +421,8 @@ class FrontendBodyLoweringSessionTest {
                 () -> assertEquals(1, textBlock.getNonTerminatorInstructions().size()),
                 () -> assertEquals("source_text", nameArgument.id()),
                 () -> assertEquals("source_name", textArgument.id()),
-                () -> assertEquals(nameConstruct.resultId(), nameKey.slotId()),
-                () -> assertEquals(textConstruct.resultId(), textKey.slotId()),
+                () -> assertEquals(LirInstructionOps.resultId(nameConstruct), nameKey.slotId()),
+                () -> assertEquals(LirInstructionOps.resultId(textConstruct), textKey.slotId()),
                 () -> assertEquals(GdStringNameType.STRING_NAME, nameKey.type()),
                 () -> assertEquals(GdStringType.STRING, textKey.type()),
                 () -> assertEquals(GdStringNameType.STRING_NAME, nameVariable.type()),
@@ -531,14 +535,14 @@ class FrontendBodyLoweringSessionTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var literalNullInsn = assertInstanceOf(LiteralNullInsn.class, instructions.getFirst());
+        var literalNullInsn = assertLirType(LiteralNullInsn.class, instructions.getFirst(), typedInstruction -> (LiteralNullInsn<Lir>) typedInstruction);
         var nullVariable = session.targetFunction().getVariableById(materializedSlotId);
         assertNotNull(nullVariable);
 
         assertAll(
                 () -> assertEquals(1, instructions.size()),
                 () -> assertNotEquals("source_nil", materializedSlotId),
-                () -> assertEquals(materializedSlotId, literalNullInsn.resultId()),
+                () -> assertEquals(materializedSlotId, LirInstructionOps.resultId(literalNullInsn)),
                 () -> assertEquals(GdObjectType.OBJECT, nullVariable.type())
         );
     }
@@ -830,5 +834,12 @@ class FrontendBodyLoweringSessionTest {
     }
 
     private static final class DerivedTestNode extends TestNode {
+    }
+
+    private static <T extends LirInstruction<Lir>> T assertLirType(
+            Class<?> type, LirInstruction<Lir> instruction, Function<LirInstruction<Lir>, T> narrow
+    ) {
+        assertInstanceOf(type, instruction);
+        return narrow.apply(instruction);
     }
 }

@@ -14,28 +14,28 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -78,7 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class CCodegenTest {
     @Test
     void moduleDisplayNameIsEscapedInEntryMessages() throws Exception {
-        var module = new LirModule("My \"Game\" \\ \u6E38\u620F\n", List.of());
+        var module = new LirModule("My \"Game\" \\ 游戏\n", List.of());
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
@@ -101,7 +101,7 @@ public class CCodegenTest {
         func.createAndAddVariable("result", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new VariantGetInsn("result", "self", "key"));
+        entry.appendInstruction(VariantGetInsn.lir("result", "self", "key"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -139,7 +139,7 @@ public class CCodegenTest {
         func.createAndAddVariable("value", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new VariantSetInsn("self", "key", "value"));
+        entry.appendInstruction(VariantSetInsn.lir("self", "key", "value"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -176,7 +176,7 @@ public class CCodegenTest {
         func.createAndAddVariable("result", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new BinaryOpInsn("result", GodotOperator.ADD, "left", "right"));
+        entry.appendInstruction(BinaryOpInsn.lir("result", GodotOperator.ADD, "left", "right"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -269,7 +269,7 @@ public class CCodegenTest {
         helper.setHidden(true);
         helper.setReturnType(GdccForRangeIterType.FOR_RANGE_ITER);
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn(null));
+        entry.setTerminator(ReturnInsn.lir(null));
         helper.addBasicBlock(entry);
         helper.setEntryBlockId("entry");
         workerClass.addFunction(helper);
@@ -337,7 +337,7 @@ public class CCodegenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new ReturnInsn(null));
+        entryBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entryBlock);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -377,7 +377,7 @@ public class CCodegenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new ReturnInsn(null));
+        entryBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entryBlock);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -415,7 +415,7 @@ public class CCodegenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
         var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(new ReturnInsn(null));
+        entryBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entryBlock);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -522,26 +522,26 @@ public class CCodegenTest {
 
         var ping = newFunction("ping", GdVoidType.VOID);
         ping.addParameter(new LirParameterDef("self", new GdObjectType("EngineUsagePeer"), null, ping));
-        entry(ping).setTerminator(new ReturnInsn(null));
+        entry(ping).setTerminator(ReturnInsn.lir(null));
         peerClass.addFunction(ping);
 
         var queueFreeA = newFunction("call_queue_free_a", GdVoidType.VOID);
         queueFreeA.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, queueFreeA));
-        entry(queueFreeA).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
-        entry(queueFreeA).setTerminator(new ReturnInsn(null));
+        entry(queueFreeA).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
+        entry(queueFreeA).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(queueFreeA);
 
         var queueFreeB = newFunction("call_queue_free_b", GdVoidType.VOID);
         queueFreeB.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, queueFreeB));
-        entry(queueFreeB).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
-        entry(queueFreeB).setTerminator(new ReturnInsn(null));
+        entry(queueFreeB).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
+        entry(queueFreeB).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(queueFreeB);
 
         var staticMake = newFunction("call_static_make", GdVoidType.VOID);
         staticMake.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, staticMake));
         staticMake.createAndAddVariable("made", new GdObjectType("Node"));
-        entry(staticMake).appendInstruction(new CallMethodInsn("made", "make", "node", List.of()));
-        entry(staticMake).setTerminator(new ReturnInsn(null));
+        entry(staticMake).appendInstruction(CallMethodInsn.lir("made", "make", "node", List.of()));
+        entry(staticMake).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(staticMake);
 
         var varargCall = newFunction("call_vararg", GdVoidType.VOID);
@@ -549,26 +549,26 @@ public class CCodegenTest {
         varargCall.createAndAddVariable("dispatch", GdStringNameType.STRING_NAME);
         varargCall.createAndAddVariable("tail", GdVariantType.VARIANT);
         varargCall.createAndAddVariable("result", GdVariantType.VARIANT);
-        entry(varargCall).appendInstruction(new CallMethodInsn(
+        entry(varargCall).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "call",
                 "obj",
                 List.of(varOperand("dispatch"), varOperand("tail"))
         ));
-        entry(varargCall).setTerminator(new ReturnInsn(null));
+        entry(varargCall).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(varargCall);
 
         var builtinCall = newFunction("call_builtin", GdVoidType.VOID);
         builtinCall.createAndAddVariable("array", new GdArrayType(GdVariantType.VARIANT));
         builtinCall.createAndAddVariable("size", GdIntType.INT);
-        entry(builtinCall).appendInstruction(new CallMethodInsn("size", "size", "array", List.of()));
-        entry(builtinCall).setTerminator(new ReturnInsn(null));
+        entry(builtinCall).appendInstruction(CallMethodInsn.lir("size", "size", "array", List.of()));
+        entry(builtinCall).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(builtinCall);
 
         var gdccCall = newFunction("call_gdcc", GdVoidType.VOID);
         gdccCall.addParameter(new LirParameterDef("peer", new GdObjectType("EngineUsagePeer"), null, gdccCall));
-        entry(gdccCall).appendInstruction(new CallMethodInsn(null, "ping", "peer", List.of()));
-        entry(gdccCall).setTerminator(new ReturnInsn(null));
+        entry(gdccCall).appendInstruction(CallMethodInsn.lir(null, "ping", "peer", List.of()));
+        entry(gdccCall).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(gdccCall);
 
         var module = new LirModule("engine_helper_generation_module", List.of(workerClass, peerClass));
@@ -633,8 +633,8 @@ public class CCodegenTest {
         var workerClass = new LirClassDef("ConstructorUsageWorker", "RefCounted");
         var constructNode = newFunction("construct_node", GdVoidType.VOID);
         constructNode.createAndAddVariable("node", new GdObjectType("Node"));
-        entry(constructNode).appendInstruction(new ConstructObjectInsn("node", "Node"));
-        entry(constructNode).setTerminator(new ReturnInsn(null));
+        entry(constructNode).appendInstruction(ConstructObjectInsn.lir("node", "Node"));
+        entry(constructNode).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(constructNode);
 
         var module = new LirModule("engine_constructor_usage_module", List.of(workerClass));
@@ -676,20 +676,20 @@ public class CCodegenTest {
     public void generateShouldOnlyRegisterStrictEngineVirtualOverridesInVirtualDispatchTables() throws Exception {
         var validClass = new LirClassDef("ValidVirtualDispatch", "Node");
         var ready = newFunction("_ready", GdVoidType.VOID);
-        entry(ready).setTerminator(new ReturnInsn(null));
+        entry(ready).setTerminator(ReturnInsn.lir(null));
         validClass.addFunction(ready);
         var process = newFunction("_process", GdVoidType.VOID);
         process.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, process));
-        entry(process).setTerminator(new ReturnInsn(null));
+        entry(process).setTerminator(ReturnInsn.lir(null));
         validClass.addFunction(process);
 
         var invalidClass = new LirClassDef("InvalidVirtualDispatch", "Node");
         var invalidReady = newFunction("_ready", GdVoidType.VOID);
         invalidReady.setStatic(true);
-        entry(invalidReady).setTerminator(new ReturnInsn(null));
+        entry(invalidReady).setTerminator(ReturnInsn.lir(null));
         invalidClass.addFunction(invalidReady);
         var invalidProcess = newFunction("_process", GdVoidType.VOID);
-        entry(invalidProcess).setTerminator(new ReturnInsn(null));
+        entry(invalidProcess).setTerminator(ReturnInsn.lir(null));
         invalidClass.addFunction(invalidProcess);
 
         var module = new LirModule("virtual_dispatch_module", List.of(validClass, invalidClass));
@@ -746,14 +746,14 @@ public class CCodegenTest {
         var workerClass = new LirClassDef("FrameLoopGateWorker", "Node");
         var process = newFunction("_process", GdVoidType.VOID);
         process.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, process));
-        entry(process).setTerminator(new ReturnInsn(null));
+        entry(process).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(process);
         var physicsProcess = newFunction("_physics_process", GdVoidType.VOID);
         physicsProcess.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, physicsProcess));
-        entry(physicsProcess).setTerminator(new ReturnInsn(null));
+        entry(physicsProcess).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(physicsProcess);
         var ready = newFunction("_ready", GdVoidType.VOID);
-        entry(ready).setTerminator(new ReturnInsn(null));
+        entry(ready).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(ready);
 
         var module = new LirModule("frame_loop_gate_module", List.of(workerClass));
@@ -798,8 +798,8 @@ public class CCodegenTest {
         shell.addParameter(new LirParameterDef("self", new GdObjectType("FrameLoopGateDefault"), null, shell));
         var shellResult = shell.createAndAddTmpVariable(GdFloatType.FLOAT);
         var shellEntry = new LirBasicBlock("entry");
-        shellEntry.appendInstruction(new LiteralFloatInsn(shellResult.id(), 0.0));
-        shellEntry.setTerminator(new ReturnInsn(shellResult.id()));
+        shellEntry.appendInstruction(LiteralFloatInsn.lir(shellResult.id(), 0.0));
+        shellEntry.setTerminator(ReturnInsn.lir(shellResult.id()));
         shell.addBasicBlock(shellEntry);
         shell.setEntryBlockId("entry");
         workerClass.addFunction(shell);
@@ -809,7 +809,7 @@ public class CCodegenTest {
         process.addParameter(new LirParameterDef("self", new GdObjectType("FrameLoopGateDefault"), null, process));
         process.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, "_default__process$delta", process));
         var processEntry = new LirBasicBlock("entry");
-        processEntry.setTerminator(new ReturnInsn(null));
+        processEntry.setTerminator(ReturnInsn.lir(null));
         process.addBasicBlock(processEntry);
         process.setEntryBlockId("entry");
         workerClass.addFunction(process);
@@ -848,14 +848,14 @@ public class CCodegenTest {
         toolClass.setTool(true);
         var process = newFunction("_process", GdVoidType.VOID);
         process.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, process));
-        entry(process).setTerminator(new ReturnInsn(null));
+        entry(process).setTerminator(ReturnInsn.lir(null));
         toolClass.addFunction(process);
 
         var toolInnerClass = new LirClassDef("ToolFrameLoopWorker__sub__Inner", "Node");
         toolInnerClass.setTool(true);
         var innerPhysics = newFunction("_physics_process", GdVoidType.VOID);
         innerPhysics.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, innerPhysics));
-        entry(innerPhysics).setTerminator(new ReturnInsn(null));
+        entry(innerPhysics).setTerminator(ReturnInsn.lir(null));
         toolInnerClass.addFunction(innerPhysics);
 
         var module = new LirModule("tool_frame_loop_module", List.of(toolClass, toolInnerClass));
@@ -889,13 +889,13 @@ public class CCodegenTest {
     public void generateShouldForwardVirtualCallbacksToGdccParent() throws Exception {
         var parentClass = new LirClassDef("VirtualFwdParent", "Node");
         var parentReady = newFunction("_ready", GdVoidType.VOID);
-        entry(parentReady).setTerminator(new ReturnInsn(null));
+        entry(parentReady).setTerminator(ReturnInsn.lir(null));
         parentClass.addFunction(parentReady);
 
         var childClass = new LirClassDef("VirtualFwdChild", "VirtualFwdParent");
         var childProcess = newFunction("_process", GdVoidType.VOID);
         childProcess.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, null, childProcess));
-        entry(childProcess).setTerminator(new ReturnInsn(null));
+        entry(childProcess).setTerminator(ReturnInsn.lir(null));
         childClass.addFunction(childProcess);
 
         var module = new LirModule("virtual_forward_module", List.of(parentClass, childClass));
@@ -950,7 +950,7 @@ public class CCodegenTest {
     public void generateShouldForwardVirtualCallbacksForSubclassWithoutOwnOverrides() throws Exception {
         var parentClass = new LirClassDef("VirtualEmptyParent", "Node");
         var parentReady = newFunction("_ready", GdVoidType.VOID);
-        entry(parentReady).setTerminator(new ReturnInsn(null));
+        entry(parentReady).setTerminator(ReturnInsn.lir(null));
         parentClass.addFunction(parentReady);
 
         var childClass = new LirClassDef("VirtualEmptyChild", "VirtualEmptyParent");
@@ -991,7 +991,7 @@ public class CCodegenTest {
     public void generateShouldChainVirtualForwardingAcrossMultipleGdccLevels() throws Exception {
         var rootClass = new LirClassDef("VirtualChainRoot", "Node");
         var rootReady = newFunction("_ready", GdVoidType.VOID);
-        entry(rootReady).setTerminator(new ReturnInsn(null));
+        entry(rootReady).setTerminator(ReturnInsn.lir(null));
         rootClass.addFunction(rootReady);
 
         var midClass = new LirClassDef("VirtualChainMid", "VirtualChainRoot");
@@ -1047,8 +1047,8 @@ public class CCodegenTest {
         var workerClass = new LirClassDef("EngineUsageWorker", "RefCounted");
         var queueFree = newFunction("call_queue_free", GdVoidType.VOID);
         queueFree.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, queueFree));
-        entry(queueFree).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
-        entry(queueFree).setTerminator(new ReturnInsn(null));
+        entry(queueFree).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
+        entry(queueFree).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(queueFree);
 
         var module = new LirModule("engine_usage_render_dispatch_module", List.of(workerClass));
@@ -1089,7 +1089,7 @@ public class CCodegenTest {
     public void generateShouldKeepCoreFilesWhenModuleLocalGodotWrappersAreCollected() throws Exception {
         var workerClass = new LirClassDef("ModuleLocalWrapperWorker", "RefCounted");
         var useWrapper = newFunction("use_module_local_wrapper", GdVoidType.VOID);
-        entry(useWrapper).setTerminator(new ReturnInsn(null));
+        entry(useWrapper).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(useWrapper);
 
         var module = new LirModule("module_local_wrapper_generation_module", List.of(workerClass));
@@ -1132,10 +1132,10 @@ public class CCodegenTest {
     public void failedSessionBodyRenderShouldNotLeakModuleLocalGodotBindingUsageIntoTheModuleSession() throws Exception {
         var workerClass = new LirClassDef("ModuleLocalWrapperWorker", "RefCounted");
         var invalid = newFunction("record_module_local_then_fail", GdVoidType.VOID);
-        entry(invalid).setTerminator(new ReturnInsn(null));
+        entry(invalid).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(invalid);
         var valid = newFunction("record_module_local_valid", GdVoidType.VOID);
-        entry(valid).setTerminator(new ReturnInsn(null));
+        entry(valid).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(valid);
 
         var module = new LirModule("module_local_wrapper_failed_render_module", List.of(workerClass));
@@ -1182,8 +1182,8 @@ public class CCodegenTest {
 
         var valid = newFunction("call_queue_free_valid", GdVoidType.VOID);
         valid.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, valid));
-        entry(valid).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
-        entry(valid).setTerminator(new ReturnInsn(null));
+        entry(valid).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
+        entry(valid).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(valid);
 
         var invalid = newFunction("call_queue_free_invalid", GdVoidType.VOID);
@@ -1191,9 +1191,9 @@ public class CCodegenTest {
         invalid.createAndAddVariable("left", GdIntType.INT);
         invalid.createAndAddVariable("right", GdIntType.INT);
         invalid.createAndAddVariable("sum", GdIntType.INT);
-        entry(invalid).appendInstruction(new CallMethodInsn(null, "queue_free", "node", List.of()));
-        entry(invalid).appendInstruction(new BinaryOpInsn("sum", GodotOperator.ADD, "left", "right"));
-        entry(invalid).setTerminator(new ReturnInsn(null));
+        entry(invalid).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
+        entry(invalid).appendInstruction(BinaryOpInsn.lir("sum", GodotOperator.ADD, "left", "right"));
+        entry(invalid).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(invalid);
 
         var module = new LirModule("engine_usage_failed_render_module", List.of(workerClass));
@@ -1229,8 +1229,8 @@ public class CCodegenTest {
         acceptVariant.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, acceptVariant));
         var acceptResult = acceptVariant.createAndAddTmpVariable(GdIntType.INT);
         var acceptEntry = new LirBasicBlock("entry");
-        acceptEntry.appendInstruction(new LiteralIntInsn(acceptResult.id(), 1));
-        acceptEntry.setTerminator(new ReturnInsn(acceptResult.id()));
+        acceptEntry.appendInstruction(LiteralIntInsn.lir(acceptResult.id(), 1));
+        acceptEntry.setTerminator(ReturnInsn.lir(acceptResult.id()));
         acceptVariant.addBasicBlock(acceptEntry);
         acceptVariant.setEntryBlockId("entry");
         workerClass.addFunction(acceptVariant);
@@ -1240,7 +1240,7 @@ public class CCodegenTest {
         echoVariant.addParameter(new LirParameterDef("self", new GdObjectType("VariantAbiWorker"), null, echoVariant));
         echoVariant.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, echoVariant));
         var echoEntry = new LirBasicBlock("entry");
-        echoEntry.setTerminator(new ReturnInsn("value"));
+        echoEntry.setTerminator(ReturnInsn.lir("value"));
         echoVariant.addBasicBlock(echoEntry);
         echoVariant.setEntryBlockId("entry");
         workerClass.addFunction(echoVariant);
@@ -1250,7 +1250,7 @@ public class CCodegenTest {
         acceptInt.addParameter(new LirParameterDef("self", new GdObjectType("VariantAbiWorker"), null, acceptInt));
         acceptInt.addParameter(new LirParameterDef("value", GdIntType.INT, null, acceptInt));
         var acceptIntEntry = new LirBasicBlock("entry");
-        acceptIntEntry.setTerminator(new ReturnInsn("value"));
+        acceptIntEntry.setTerminator(ReturnInsn.lir("value"));
         acceptInt.addBasicBlock(acceptIntEntry);
         acceptInt.setEntryBlockId("entry");
         workerClass.addFunction(acceptInt);
@@ -1299,7 +1299,7 @@ public class CCodegenTest {
         echoNode.addParameter(new LirParameterDef("self", new GdObjectType("ObjectMetaWorker"), null, echoNode));
         echoNode.addParameter(new LirParameterDef("value", new GdObjectType("Node"), null, echoNode));
         var echoEntry = new LirBasicBlock("entry");
-        echoEntry.setTerminator(new ReturnInsn("value"));
+        echoEntry.setTerminator(ReturnInsn.lir("value"));
         echoNode.addBasicBlock(echoEntry);
         echoNode.setEntryBlockId("entry");
         workerClass.addFunction(echoNode);
@@ -1334,7 +1334,7 @@ public class CCodegenTest {
         takeFloat.addParameter(new LirParameterDef("self", new GdObjectType("InboundPrimitiveCallWorker"), null, takeFloat));
         takeFloat.addParameter(new LirParameterDef("value", GdFloatType.FLOAT, null, takeFloat));
         var takeFloatEntry = new LirBasicBlock("entry");
-        takeFloatEntry.setTerminator(new ReturnInsn("value"));
+        takeFloatEntry.setTerminator(ReturnInsn.lir("value"));
         takeFloat.addBasicBlock(takeFloatEntry);
         takeFloat.setEntryBlockId("entry");
         workerClass.addFunction(takeFloat);
@@ -1344,7 +1344,7 @@ public class CCodegenTest {
         takeInt.addParameter(new LirParameterDef("self", new GdObjectType("InboundPrimitiveCallWorker"), null, takeInt));
         takeInt.addParameter(new LirParameterDef("value", GdIntType.INT, null, takeInt));
         var takeIntEntry = new LirBasicBlock("entry");
-        takeIntEntry.setTerminator(new ReturnInsn("value"));
+        takeIntEntry.setTerminator(ReturnInsn.lir("value"));
         takeInt.addBasicBlock(takeIntEntry);
         takeInt.setEntryBlockId("entry");
         workerClass.addFunction(takeInt);
@@ -1354,7 +1354,7 @@ public class CCodegenTest {
         echoVariant.addParameter(new LirParameterDef("self", new GdObjectType("InboundPrimitiveCallWorker"), null, echoVariant));
         echoVariant.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, echoVariant));
         var echoVariantEntry = new LirBasicBlock("entry");
-        echoVariantEntry.setTerminator(new ReturnInsn("value"));
+        echoVariantEntry.setTerminator(ReturnInsn.lir("value"));
         echoVariant.addBasicBlock(echoVariantEntry);
         echoVariant.setEntryBlockId("entry");
         workerClass.addFunction(echoVariant);
@@ -1677,8 +1677,8 @@ public class CCodegenTest {
         acceptTypedPayload.addParameter(new LirParameterDef("payload", typedDictionaryType, null, acceptTypedPayload));
         var acceptTypedResult = acceptTypedPayload.createAndAddTmpVariable(GdIntType.INT);
         var acceptTypedEntry = new LirBasicBlock("entry");
-        acceptTypedEntry.appendInstruction(new LiteralIntInsn(acceptTypedResult.id(), 1));
-        acceptTypedEntry.setTerminator(new ReturnInsn(acceptTypedResult.id()));
+        acceptTypedEntry.appendInstruction(LiteralIntInsn.lir(acceptTypedResult.id(), 1));
+        acceptTypedEntry.setTerminator(ReturnInsn.lir(acceptTypedResult.id()));
         acceptTypedPayload.addBasicBlock(acceptTypedEntry);
         acceptTypedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptTypedPayload);
@@ -1688,7 +1688,7 @@ public class CCodegenTest {
         echoMixedPayload.addParameter(new LirParameterDef("self", new GdObjectType("TypedDictionaryAbiWorker"), null, echoMixedPayload));
         echoMixedPayload.addParameter(new LirParameterDef("payload", mixedDictionaryType, null, echoMixedPayload));
         var echoMixedEntry = new LirBasicBlock("entry");
-        echoMixedEntry.setTerminator(new ReturnInsn("payload"));
+        echoMixedEntry.setTerminator(ReturnInsn.lir("payload"));
         echoMixedPayload.addBasicBlock(echoMixedEntry);
         echoMixedPayload.setEntryBlockId("entry");
         workerClass.addFunction(echoMixedPayload);
@@ -1699,8 +1699,8 @@ public class CCodegenTest {
         acceptGenericPayload.addParameter(new LirParameterDef("payload", genericDictionaryType, null, acceptGenericPayload));
         var acceptGenericResult = acceptGenericPayload.createAndAddTmpVariable(GdBoolType.BOOL);
         var acceptGenericEntry = new LirBasicBlock("entry");
-        acceptGenericEntry.appendInstruction(new LiteralBoolInsn(acceptGenericResult.id(), true));
-        acceptGenericEntry.setTerminator(new ReturnInsn(acceptGenericResult.id()));
+        acceptGenericEntry.appendInstruction(LiteralBoolInsn.lir(acceptGenericResult.id(), true));
+        acceptGenericEntry.setTerminator(ReturnInsn.lir(acceptGenericResult.id()));
         acceptGenericPayload.addBasicBlock(acceptGenericEntry);
         acceptGenericPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptGenericPayload);
@@ -1845,8 +1845,8 @@ public class CCodegenTest {
         acceptTypedPayload.addParameter(new LirParameterDef("payload", typedStringArray, null, acceptTypedPayload));
         var acceptTypedResult = acceptTypedPayload.createAndAddTmpVariable(GdIntType.INT);
         var acceptTypedEntry = new LirBasicBlock("entry");
-        acceptTypedEntry.appendInstruction(new LiteralIntInsn(acceptTypedResult.id(), 1));
-        acceptTypedEntry.setTerminator(new ReturnInsn(acceptTypedResult.id()));
+        acceptTypedEntry.appendInstruction(LiteralIntInsn.lir(acceptTypedResult.id(), 1));
+        acceptTypedEntry.setTerminator(ReturnInsn.lir(acceptTypedResult.id()));
         acceptTypedPayload.addBasicBlock(acceptTypedEntry);
         acceptTypedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptTypedPayload);
@@ -1856,7 +1856,7 @@ public class CCodegenTest {
         echoPlainPayload.addParameter(new LirParameterDef("self", new GdObjectType("TypedArrayAbiWorker"), null, echoPlainPayload));
         echoPlainPayload.addParameter(new LirParameterDef("payload", typedPlainArray, null, echoPlainPayload));
         var echoPlainEntry = new LirBasicBlock("entry");
-        echoPlainEntry.setTerminator(new ReturnInsn("payload"));
+        echoPlainEntry.setTerminator(ReturnInsn.lir("payload"));
         echoPlainPayload.addBasicBlock(echoPlainEntry);
         echoPlainPayload.setEntryBlockId("entry");
         workerClass.addFunction(echoPlainPayload);
@@ -1867,8 +1867,8 @@ public class CCodegenTest {
         acceptGenericPayload.addParameter(new LirParameterDef("payload", genericArray, null, acceptGenericPayload));
         var acceptGenericResult = acceptGenericPayload.createAndAddTmpVariable(GdBoolType.BOOL);
         var acceptGenericEntry = new LirBasicBlock("entry");
-        acceptGenericEntry.appendInstruction(new LiteralBoolInsn(acceptGenericResult.id(), true));
-        acceptGenericEntry.setTerminator(new ReturnInsn(acceptGenericResult.id()));
+        acceptGenericEntry.appendInstruction(LiteralBoolInsn.lir(acceptGenericResult.id(), true));
+        acceptGenericEntry.setTerminator(ReturnInsn.lir(acceptGenericResult.id()));
         acceptGenericPayload.addBasicBlock(acceptGenericEntry);
         acceptGenericPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptGenericPayload);
@@ -2009,7 +2009,7 @@ public class CCodegenTest {
         echo.addParameter(new LirParameterDef("self", new GdObjectType("PackedWrapperWorker"), null, echo));
         echo.addParameter(new LirParameterDef("payload", GdPackedNumericArrayType.PACKED_INT32_ARRAY, null, echo));
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn("payload"));
+        entry.setTerminator(ReturnInsn.lir("payload"));
         echo.addBasicBlock(entry);
         echo.setEntryBlockId("entry");
         workerClass.addFunction(echo);
@@ -2094,15 +2094,15 @@ public class CCodegenTest {
         var callSet = newFunction("call_set_data", GdVoidType.VOID);
         callSet.addParameter(new LirParameterDef("peer", new GdObjectType("StreamPeerBuffer"), null, callSet));
         callSet.createAndAddVariable("bytes", GdPackedNumericArrayType.PACKED_BYTE_ARRAY);
-        entry(callSet).appendInstruction(new CallMethodInsn(null, "set_data_array", "peer", List.of(varOperand("bytes"))));
-        entry(callSet).setTerminator(new ReturnInsn(null));
+        entry(callSet).appendInstruction(CallMethodInsn.lir(null, "set_data_array", "peer", List.of(varOperand("bytes"))));
+        entry(callSet).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(callSet);
 
         var callGet = newFunction("call_get_data", GdVoidType.VOID);
         callGet.addParameter(new LirParameterDef("peer", new GdObjectType("StreamPeerBuffer"), null, callGet));
         callGet.createAndAddVariable("read_back", GdPackedNumericArrayType.PACKED_BYTE_ARRAY);
-        entry(callGet).appendInstruction(new CallMethodInsn("read_back", "get_data_array", "peer", List.of()));
-        entry(callGet).setTerminator(new ReturnInsn(null));
+        entry(callGet).appendInstruction(CallMethodInsn.lir("read_back", "get_data_array", "peer", List.of()));
+        entry(callGet).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(callGet);
 
         var module = new LirModule("engine_packed_boundary_module", List.of(workerClass));
@@ -2173,8 +2173,8 @@ public class CCodegenTest {
         ));
         var typedResult = acceptTypedPayload.createAndAddTmpVariable(GdIntType.INT);
         var typedEntry = new LirBasicBlock("entry");
-        typedEntry.appendInstruction(new LiteralIntInsn(typedResult.id(), 1));
-        typedEntry.setTerminator(new ReturnInsn(typedResult.id()));
+        typedEntry.appendInstruction(LiteralIntInsn.lir(typedResult.id(), 1));
+        typedEntry.setTerminator(ReturnInsn.lir(typedResult.id()));
         acceptTypedPayload.addBasicBlock(typedEntry);
         acceptTypedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptTypedPayload);
@@ -2190,8 +2190,8 @@ public class CCodegenTest {
         ));
         var packedResult = acceptPackedPayload.createAndAddTmpVariable(GdBoolType.BOOL);
         var packedEntry = new LirBasicBlock("entry");
-        packedEntry.appendInstruction(new LiteralBoolInsn(packedResult.id(), true));
-        packedEntry.setTerminator(new ReturnInsn(packedResult.id()));
+        packedEntry.appendInstruction(LiteralBoolInsn.lir(packedResult.id(), true));
+        packedEntry.setTerminator(ReturnInsn.lir(packedResult.id()));
         acceptPackedPayload.addBasicBlock(packedEntry);
         acceptPackedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptPackedPayload);
@@ -2207,8 +2207,8 @@ public class CCodegenTest {
         ));
         var genericResult = acceptGenericPayload.createAndAddTmpVariable(GdFloatType.FLOAT);
         var genericEntry = new LirBasicBlock("entry");
-        genericEntry.appendInstruction(new LiteralFloatInsn(genericResult.id(), 1.5));
-        genericEntry.setTerminator(new ReturnInsn(genericResult.id()));
+        genericEntry.appendInstruction(LiteralFloatInsn.lir(genericResult.id(), 1.5));
+        genericEntry.setTerminator(ReturnInsn.lir(genericResult.id()));
         acceptGenericPayload.addBasicBlock(genericEntry);
         acceptGenericPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptGenericPayload);
@@ -2298,8 +2298,8 @@ public class CCodegenTest {
         ));
         var typedResult = acceptTypedPayload.createAndAddTmpVariable(GdIntType.INT);
         var typedEntry = new LirBasicBlock("entry");
-        typedEntry.appendInstruction(new LiteralIntInsn(typedResult.id(), 1));
-        typedEntry.setTerminator(new ReturnInsn(typedResult.id()));
+        typedEntry.appendInstruction(LiteralIntInsn.lir(typedResult.id(), 1));
+        typedEntry.setTerminator(ReturnInsn.lir(typedResult.id()));
         acceptTypedPayload.addBasicBlock(typedEntry);
         acceptTypedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptTypedPayload);
@@ -2315,8 +2315,8 @@ public class CCodegenTest {
         ));
         var mixedResult = acceptMixedPayload.createAndAddTmpVariable(GdBoolType.BOOL);
         var mixedEntry = new LirBasicBlock("entry");
-        mixedEntry.appendInstruction(new LiteralBoolInsn(mixedResult.id(), true));
-        mixedEntry.setTerminator(new ReturnInsn(mixedResult.id()));
+        mixedEntry.appendInstruction(LiteralBoolInsn.lir(mixedResult.id(), true));
+        mixedEntry.setTerminator(ReturnInsn.lir(mixedResult.id()));
         acceptMixedPayload.addBasicBlock(mixedEntry);
         acceptMixedPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptMixedPayload);
@@ -2332,8 +2332,8 @@ public class CCodegenTest {
         ));
         var genericResult = acceptGenericPayload.createAndAddTmpVariable(GdFloatType.FLOAT);
         var genericEntry = new LirBasicBlock("entry");
-        genericEntry.appendInstruction(new LiteralFloatInsn(genericResult.id(), 1.5));
-        genericEntry.setTerminator(new ReturnInsn(genericResult.id()));
+        genericEntry.appendInstruction(LiteralFloatInsn.lir(genericResult.id(), 1.5));
+        genericEntry.setTerminator(ReturnInsn.lir(genericResult.id()));
         acceptGenericPayload.addBasicBlock(genericEntry);
         acceptGenericPayload.setEntryBlockId("entry");
         workerClass.addFunction(acceptGenericPayload);
@@ -2421,7 +2421,7 @@ public class CCodegenTest {
         echoString.addParameter(new LirParameterDef("self", new GdObjectType("CallWrapperCleanupWorker"), null, echoString));
         echoString.addParameter(new LirParameterDef("value", GdStringType.STRING, null, echoString));
         var echoStringEntry = new LirBasicBlock("entry");
-        echoStringEntry.setTerminator(new ReturnInsn("value"));
+        echoStringEntry.setTerminator(ReturnInsn.lir("value"));
         echoString.addBasicBlock(echoStringEntry);
         echoString.setEntryBlockId("entry");
         workerClass.addFunction(echoString);
@@ -2432,8 +2432,8 @@ public class CCodegenTest {
         arrayToBool.addParameter(new LirParameterDef("value", new GdArrayType(GdVariantType.VARIANT), null, arrayToBool));
         var boolResult = arrayToBool.createAndAddTmpVariable(GdBoolType.BOOL);
         var arrayToBoolEntry = new LirBasicBlock("entry");
-        arrayToBoolEntry.appendInstruction(new LiteralBoolInsn(boolResult.id(), true));
-        arrayToBoolEntry.setTerminator(new ReturnInsn(boolResult.id()));
+        arrayToBoolEntry.appendInstruction(LiteralBoolInsn.lir(boolResult.id(), true));
+        arrayToBoolEntry.setTerminator(ReturnInsn.lir(boolResult.id()));
         arrayToBool.addBasicBlock(arrayToBoolEntry);
         arrayToBool.setEntryBlockId("entry");
         workerClass.addFunction(arrayToBool);
@@ -2443,7 +2443,7 @@ public class CCodegenTest {
         echoVariant.addParameter(new LirParameterDef("self", new GdObjectType("CallWrapperCleanupWorker"), null, echoVariant));
         echoVariant.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, echoVariant));
         var echoVariantEntry = new LirBasicBlock("entry");
-        echoVariantEntry.setTerminator(new ReturnInsn("value"));
+        echoVariantEntry.setTerminator(ReturnInsn.lir("value"));
         echoVariant.addBasicBlock(echoVariantEntry);
         echoVariant.setEntryBlockId("entry");
         workerClass.addFunction(echoVariant);
@@ -2453,7 +2453,7 @@ public class CCodegenTest {
         consumeString.addParameter(new LirParameterDef("self", new GdObjectType("CallWrapperCleanupWorker"), null, consumeString));
         consumeString.addParameter(new LirParameterDef("value", GdStringType.STRING, null, consumeString));
         var consumeStringEntry = new LirBasicBlock("entry");
-        consumeStringEntry.setTerminator(new ReturnInsn(null));
+        consumeStringEntry.setTerminator(ReturnInsn.lir(null));
         consumeString.addBasicBlock(consumeStringEntry);
         consumeString.setEntryBlockId("entry");
         workerClass.addFunction(consumeString);
@@ -2494,7 +2494,7 @@ public class CCodegenTest {
         echoNode.addParameter(new LirParameterDef("self", new GdObjectType("CallWrapperCleanupNegativeWorker"), null, echoNode));
         echoNode.addParameter(new LirParameterDef("value", new GdObjectType("Node"), null, echoNode));
         var echoNodeEntry = new LirBasicBlock("entry");
-        echoNodeEntry.setTerminator(new ReturnInsn("value"));
+        echoNodeEntry.setTerminator(ReturnInsn.lir("value"));
         echoNode.addBasicBlock(echoNodeEntry);
         echoNode.setEntryBlockId("entry");
         workerClass.addFunction(echoNode);
@@ -2504,7 +2504,7 @@ public class CCodegenTest {
         echoInt.addParameter(new LirParameterDef("self", new GdObjectType("CallWrapperCleanupNegativeWorker"), null, echoInt));
         echoInt.addParameter(new LirParameterDef("value", GdIntType.INT, null, echoInt));
         var echoIntEntry = new LirBasicBlock("entry");
-        echoIntEntry.setTerminator(new ReturnInsn("value"));
+        echoIntEntry.setTerminator(ReturnInsn.lir("value"));
         echoInt.addBasicBlock(echoIntEntry);
         echoInt.setEntryBlockId("entry");
         workerClass.addFunction(echoInt);
@@ -2574,8 +2574,8 @@ public class CCodegenTest {
         initFunction.addParameter(new LirParameterDef("self", new GdObjectType("GDWorkerNode"), null, initFunction));
         var result = initFunction.createAndAddTmpVariable(GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralIntInsn(result.id(), 7));
-        entry.setTerminator(new ReturnInsn(result.id()));
+        entry.appendInstruction(LiteralIntInsn.lir(result.id(), 7));
+        entry.setTerminator(ReturnInsn.lir(result.id()));
         initFunction.addBasicBlock(entry);
         initFunction.setEntryBlockId("entry");
         workerClass.addFunction(initFunction);
@@ -2683,8 +2683,8 @@ public class CCodegenTest {
         initFunction.addParameter(new LirParameterDef("self", new GdObjectType("GDWorkerNode"), null, initFunction));
         var result = initFunction.createAndAddTmpVariable(GdIntType.INT);
         var initEntry = new LirBasicBlock("entry");
-        initEntry.appendInstruction(new LiteralIntInsn(result.id(), 7));
-        initEntry.setTerminator(new ReturnInsn(result.id()));
+        initEntry.appendInstruction(LiteralIntInsn.lir(result.id(), 7));
+        initEntry.setTerminator(ReturnInsn.lir(result.id()));
         initFunction.addBasicBlock(initEntry);
         initFunction.setEntryBlockId("entry");
         workerClass.addFunction(initFunction);
@@ -2694,7 +2694,7 @@ public class CCodegenTest {
         setter.addParameter(new LirParameterDef("self", new GdObjectType("GDWorkerNode"), null, setter));
         setter.addParameter(new LirParameterDef("value", GdIntType.INT, null, setter));
         var setterEntry = new LirBasicBlock("entry");
-        setterEntry.setTerminator(new ReturnInsn(null));
+        setterEntry.setTerminator(ReturnInsn.lir(null));
         setter.addBasicBlock(setterEntry);
         setter.setEntryBlockId("entry");
         workerClass.addFunction(setter);
@@ -2803,8 +2803,8 @@ public class CCodegenTest {
         invalidInit.addParameter(new LirParameterDef("value", GdIntType.INT, null, invalidInit));
         var entry = new LirBasicBlock("entry");
         var result = invalidInit.createAndAddTmpVariable(GdFloatType.FLOAT);
-        entry.appendInstruction(new LiteralFloatInsn(result.id(), 1.0));
-        entry.setTerminator(new ReturnInsn(result.id()));
+        entry.appendInstruction(LiteralFloatInsn.lir(result.id(), 1.0));
+        entry.setTerminator(ReturnInsn.lir(result.id()));
         invalidInit.addBasicBlock(entry);
         invalidInit.setEntryBlockId("entry");
         workerClass.addFunction(invalidInit);
@@ -2860,8 +2860,8 @@ public class CCodegenTest {
         sharedRead.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Shared"), null, sharedRead));
         var sharedEntry = new LirBasicBlock("entry");
         var sharedResult = sharedRead.createAndAddTmpVariable(GdIntType.INT);
-        sharedEntry.appendInstruction(new LiteralIntInsn(sharedResult.id(), 7));
-        sharedEntry.setTerminator(new ReturnInsn(sharedResult.id()));
+        sharedEntry.appendInstruction(LiteralIntInsn.lir(sharedResult.id(), 7));
+        sharedEntry.setTerminator(ReturnInsn.lir(sharedResult.id()));
         sharedRead.addBasicBlock(sharedEntry);
         sharedRead.setEntryBlockId("entry");
         sharedClass.addFunction(sharedRead);
@@ -2871,7 +2871,7 @@ public class CCodegenTest {
         leafPing.setReturnType(GdVoidType.VOID);
         leafPing.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Leaf"), null, leafPing));
         var leafEntry = new LirBasicBlock("entry");
-        leafEntry.setTerminator(new ReturnInsn(null));
+        leafEntry.setTerminator(ReturnInsn.lir(null));
         leafPing.addBasicBlock(leafEntry);
         leafPing.setEntryBlockId("entry");
         leafClass.addFunction(leafPing);
@@ -2948,10 +2948,10 @@ public class CCodegenTest {
         func.createAndAddVariable("string_result", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new BinaryOpInsn("tmp", GodotOperator.IN, "left", "right"));
-        entry.appendInstruction(new UnaryOpInsn("result", GodotOperator.NOT, "tmp"));
-        entry.appendInstruction(new BinaryOpInsn("string_result", GodotOperator.ADD, "left_string", "right_string"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(BinaryOpInsn.lir("tmp", GodotOperator.IN, "left", "right"));
+        entry.appendInstruction(UnaryOpInsn.lir("result", GodotOperator.NOT, "tmp"));
+        entry.appendInstruction(BinaryOpInsn.lir("string_result", GodotOperator.ADD, "left_string", "right_string"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -3005,9 +3005,9 @@ public class CCodegenTest {
         func.createAndAddVariable("typed_result", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new BinaryOpInsn("plain_result", GodotOperator.MODULE, "fmt", "args"));
-        entry.appendInstruction(new BinaryOpInsn("typed_result", GodotOperator.MODULE, "fmt", "typed_args"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(BinaryOpInsn.lir("plain_result", GodotOperator.MODULE, "fmt", "args"));
+        entry.appendInstruction(BinaryOpInsn.lir("typed_result", GodotOperator.MODULE, "fmt", "typed_args"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -3044,8 +3044,8 @@ public class CCodegenTest {
         func.createAndAddVariable("result", GdBoolType.BOOL);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new BinaryOpInsn("result", GodotOperator.GREATER, "left", "right"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(BinaryOpInsn.lir("result", GodotOperator.GREATER, "left", "right"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -3393,9 +3393,9 @@ public class CCodegenTest {
         clazz.addFunction(lambda);
         var user = newFunction("make", GdVoidType.VOID);
         user.createAndAddVariable("cb", new GdCallableType());
-        entry(user).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(user).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb", StandaloneCallableKind.UTILITY, "", "print"));
-        entry(user).appendInstruction(new ReturnInsn(null));
+        entry(user).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(user);
         var module = new LirModule("hrx_catalog_module", List.of(clazz));
 
@@ -3469,16 +3469,16 @@ public class CCodegenTest {
 
         var viaChild = newFunction("via_child", GdVoidType.VOID);
         viaChild.createAndAddVariable("cb", new GdCallableType());
-        entry(viaChild).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(viaChild).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb", StandaloneCallableKind.STATIC_GDCC, "WorkerChild", "build"));
-        entry(viaChild).appendInstruction(new ReturnInsn(null));
+        entry(viaChild).appendInstruction(ReturnInsn.lir(null));
         childClass.addFunction(viaChild);
 
         var viaParent = newFunction("via_parent", GdVoidType.VOID);
         viaParent.createAndAddVariable("cb", new GdCallableType());
-        entry(viaParent).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(viaParent).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb", StandaloneCallableKind.STATIC_GDCC, "Worker", "build"));
-        entry(viaParent).appendInstruction(new ReturnInsn(null));
+        entry(viaParent).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(viaParent);
 
         var module = new LirModule("hrx_canonical_module", List.of(parentClass, childClass));
@@ -3701,9 +3701,9 @@ public class CCodegenTest {
         clazz.addFunction(lambda);
         var user = newFunction("arm", GdVoidType.VOID);
         user.createAndAddVariable("cb", new GdCallableType());
-        entry(user).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(user).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb", StandaloneCallableKind.UTILITY, "", "print"));
-        entry(user).appendInstruction(new ReturnInsn(null));
+        entry(user).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(user);
         var module = new LirModule("hrx_ctx_module", List.of(clazz));
 
@@ -3822,7 +3822,7 @@ public class CCodegenTest {
         init.addParameter(new LirParameterDef("value", GdIntType.INT, null, init));
         var initEntry = new LirBasicBlock("entry");
         init.addBasicBlock(initEntry);
-        initEntry.setTerminator(new ReturnInsn(null));
+        initEntry.setTerminator(ReturnInsn.lir(null));
         init.setEntryBlockId("entry");
         workerClass.addFunction(init);
 
@@ -3832,7 +3832,7 @@ public class CCodegenTest {
         zeroArgInit.addParameter(new LirParameterDef("self", new GdObjectType("GDZeroArgNode"), null, zeroArgInit));
         var zeroArgEntry = new LirBasicBlock("entry");
         zeroArgInit.addBasicBlock(zeroArgEntry);
-        zeroArgEntry.setTerminator(new ReturnInsn(null));
+        zeroArgEntry.setTerminator(ReturnInsn.lir(null));
         zeroArgInit.setEntryBlockId("entry");
         zeroArgClass.addFunction(zeroArgInit);
 
@@ -3975,7 +3975,7 @@ public class CCodegenTest {
         func.addParameter(new LirParameterDef("self", new GdObjectType(className), null, func));
         func.addParameter(new LirParameterDef("value", type, null, func));
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn("value"));
+        entry.setTerminator(ReturnInsn.lir("value"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -4039,13 +4039,13 @@ public class CCodegenTest {
         var entry = new LirBasicBlock("entry");
         func.addBasicBlock(entry);
         if (type instanceof GdIntType) {
-            entry.appendNonTerminatorInstruction(new LiteralIntInsn(tmpVar.id(), 1));
+            entry.appendNonTerminatorInstruction(LiteralIntInsn.lir(tmpVar.id(), 1));
         } else if (type instanceof GdStringType) {
-            entry.appendNonTerminatorInstruction(new LiteralStringInsn(tmpVar.id(), "init"));
+            entry.appendNonTerminatorInstruction(LiteralStringInsn.lir(tmpVar.id(), "init"));
         } else {
             throw new IllegalArgumentException("unsupported fixture type: " + type.getTypeName());
         }
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         func.setEntryBlockId("entry");
         return func;
     }
@@ -4263,7 +4263,7 @@ public class CCodegenTest {
         coroutineFunc.setHidden(true);
         coroutineFunc.setCoroutine(true);
         var entry = new LirBasicBlock("entry");
-        entry.setTerminator(new ReturnInsn(null));
+        entry.setTerminator(ReturnInsn.lir(null));
         coroutineFunc.addBasicBlock(entry);
         coroutineFunc.setEntryBlockId("entry");
         workerClass.addFunction(coroutineFunc);
@@ -4332,8 +4332,8 @@ public class CCodegenTest {
         var tmpVar = initFunc.createAndAddTmpVariable(new GdObjectType("Worker"));
         var entry = new LirBasicBlock("entry");
         initFunc.addBasicBlock(entry);
-        entry.appendNonTerminatorInstruction(new ConstructObjectInsn(tmpVar.id(), "Worker"));
-        entry.setTerminator(new ReturnInsn(tmpVar.id()));
+        entry.appendNonTerminatorInstruction(ConstructObjectInsn.lir(tmpVar.id(), "Worker"));
+        entry.setTerminator(ReturnInsn.lir(tmpVar.id()));
         initFunc.setEntryBlockId("entry");
         workerClass.addFunction(initFunc);
         var module = new LirModule("static_object_module", List.of(workerClass));
@@ -4618,8 +4618,8 @@ public class CCodegenTest {
         shell.addParameter(new LirParameterDef("self", new GdObjectType("DefaultBindWorker"), null, shell));
         var shellResult = shell.createAndAddTmpVariable(GdIntType.INT);
         var shellEntry = new LirBasicBlock("entry");
-        shellEntry.appendInstruction(new LiteralIntInsn(shellResult.id(), 40));
-        shellEntry.setTerminator(new ReturnInsn(shellResult.id()));
+        shellEntry.appendInstruction(LiteralIntInsn.lir(shellResult.id(), 40));
+        shellEntry.setTerminator(ReturnInsn.lir(shellResult.id()));
         shell.addBasicBlock(shellEntry);
         shell.setEntryBlockId("entry");
         workerClass.addFunction(shell);
@@ -4630,7 +4630,7 @@ public class CCodegenTest {
         ping.addParameter(new LirParameterDef("base", GdIntType.INT, null, ping));
         ping.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_ping$count", ping));
         var pingEntry = new LirBasicBlock("entry");
-        pingEntry.setTerminator(new ReturnInsn("base"));
+        pingEntry.setTerminator(ReturnInsn.lir("base"));
         ping.addBasicBlock(pingEntry);
         ping.setEntryBlockId("entry");
         workerClass.addFunction(ping);
@@ -4677,8 +4677,8 @@ public class CCodegenTest {
         shellCount.addParameter(new LirParameterDef("self", new GdObjectType("DefaultWrapperWorker"), null, shellCount));
         var shellCountResult = shellCount.createAndAddTmpVariable(GdIntType.INT);
         var shellCountEntry = new LirBasicBlock("entry");
-        shellCountEntry.appendInstruction(new LiteralIntInsn(shellCountResult.id(), 40));
-        shellCountEntry.setTerminator(new ReturnInsn(shellCountResult.id()));
+        shellCountEntry.appendInstruction(LiteralIntInsn.lir(shellCountResult.id(), 40));
+        shellCountEntry.setTerminator(ReturnInsn.lir(shellCountResult.id()));
         shellCount.addBasicBlock(shellCountEntry);
         shellCount.setEntryBlockId("entry");
         workerClass.addFunction(shellCount);
@@ -4689,8 +4689,8 @@ public class CCodegenTest {
         shellLabel.addParameter(new LirParameterDef("self", new GdObjectType("DefaultWrapperWorker"), null, shellLabel));
         var shellLabelResult = shellLabel.createAndAddTmpVariable(GdStringType.STRING);
         var shellLabelEntry = new LirBasicBlock("entry");
-        shellLabelEntry.appendInstruction(new LiteralStringInsn(shellLabelResult.id(), "fallback"));
-        shellLabelEntry.setTerminator(new ReturnInsn(shellLabelResult.id()));
+        shellLabelEntry.appendInstruction(LiteralStringInsn.lir(shellLabelResult.id(), "fallback"));
+        shellLabelEntry.setTerminator(ReturnInsn.lir(shellLabelResult.id()));
         shellLabel.addBasicBlock(shellLabelEntry);
         shellLabel.setEntryBlockId("entry");
         workerClass.addFunction(shellLabel);
@@ -4702,8 +4702,8 @@ public class CCodegenTest {
         shellStatic.setReturnType(GdIntType.INT);
         var shellStaticResult = shellStatic.createAndAddTmpVariable(GdIntType.INT);
         var shellStaticEntry = new LirBasicBlock("entry");
-        shellStaticEntry.appendInstruction(new LiteralIntInsn(shellStaticResult.id(), 7));
-        shellStaticEntry.setTerminator(new ReturnInsn(shellStaticResult.id()));
+        shellStaticEntry.appendInstruction(LiteralIntInsn.lir(shellStaticResult.id(), 7));
+        shellStaticEntry.setTerminator(ReturnInsn.lir(shellStaticResult.id()));
         shellStatic.addBasicBlock(shellStaticEntry);
         shellStatic.setEntryBlockId("entry");
         workerClass.addFunction(shellStatic);
@@ -4715,7 +4715,7 @@ public class CCodegenTest {
         describe.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_describe$count", describe));
         describe.addParameter(new LirParameterDef("label", GdStringType.STRING, "_default_describe$label", describe));
         var describeEntry = new LirBasicBlock("entry");
-        describeEntry.setTerminator(new ReturnInsn("base"));
+        describeEntry.setTerminator(ReturnInsn.lir("base"));
         describe.addBasicBlock(describeEntry);
         describe.setEntryBlockId("entry");
         workerClass.addFunction(describe);
@@ -4725,7 +4725,7 @@ public class CCodegenTest {
         staticPing.setReturnType(GdIntType.INT);
         staticPing.addParameter(new LirParameterDef("count", GdIntType.INT, "_default_s_static_ping$count", staticPing));
         var staticPingEntry = new LirBasicBlock("entry");
-        staticPingEntry.setTerminator(new ReturnInsn("count"));
+        staticPingEntry.setTerminator(ReturnInsn.lir("count"));
         staticPing.addBasicBlock(staticPingEntry);
         staticPing.setEntryBlockId("entry");
         workerClass.addFunction(staticPing);
@@ -4736,7 +4736,7 @@ public class CCodegenTest {
         ping.addParameter(new LirParameterDef("self", new GdObjectType("DefaultWrapperWorker"), null, ping));
         ping.addParameter(new LirParameterDef("base", GdIntType.INT, null, ping));
         var pingEntry = new LirBasicBlock("entry");
-        pingEntry.setTerminator(new ReturnInsn("base"));
+        pingEntry.setTerminator(ReturnInsn.lir("base"));
         ping.addBasicBlock(pingEntry);
         ping.setEntryBlockId("entry");
         workerClass.addFunction(ping);
@@ -4854,8 +4854,8 @@ public class CCodegenTest {
         shell.addParameter(new LirParameterDef("self", new GdObjectType("VirtualDefaultDispatch"), null, shell));
         var shellResult = shell.createAndAddTmpVariable(GdFloatType.FLOAT);
         var shellEntry = new LirBasicBlock("entry");
-        shellEntry.appendInstruction(new LiteralFloatInsn(shellResult.id(), 0.0));
-        shellEntry.setTerminator(new ReturnInsn(shellResult.id()));
+        shellEntry.appendInstruction(LiteralFloatInsn.lir(shellResult.id(), 0.0));
+        shellEntry.setTerminator(ReturnInsn.lir(shellResult.id()));
         shell.addBasicBlock(shellEntry);
         shell.setEntryBlockId("entry");
         workerClass.addFunction(shell);
@@ -4865,7 +4865,7 @@ public class CCodegenTest {
         process.addParameter(new LirParameterDef("self", new GdObjectType("VirtualDefaultDispatch"), null, process));
         process.addParameter(new LirParameterDef("delta", GdFloatType.FLOAT, "_default__process$delta", process));
         var processEntry = new LirBasicBlock("entry");
-        processEntry.setTerminator(new ReturnInsn(null));
+        processEntry.setTerminator(ReturnInsn.lir(null));
         process.addBasicBlock(processEntry);
         process.setEntryBlockId("entry");
         workerClass.addFunction(process);
@@ -4913,8 +4913,8 @@ public class CCodegenTest {
         shell.addParameter(new LirParameterDef("self", new GdObjectType("CollisionWorker"), null, shell));
         var shellResult = shell.createAndAddTmpVariable(GdIntType.INT);
         var shellEntry = new LirBasicBlock("entry");
-        shellEntry.appendInstruction(new LiteralIntInsn(shellResult.id(), 1));
-        shellEntry.setTerminator(new ReturnInsn(shellResult.id()));
+        shellEntry.appendInstruction(LiteralIntInsn.lir(shellResult.id(), 1));
+        shellEntry.setTerminator(ReturnInsn.lir(shellResult.id()));
         shell.addBasicBlock(shellEntry);
         shell.setEntryBlockId("entry");
         workerClass.addFunction(shell);
@@ -4924,7 +4924,7 @@ public class CCodegenTest {
         foo.addParameter(new LirParameterDef("self", new GdObjectType("CollisionWorker"), null, foo));
         foo.addParameter(new LirParameterDef("a", GdIntType.INT, "_default_foo$a", foo));
         var fooEntry = new LirBasicBlock("entry");
-        fooEntry.setTerminator(new ReturnInsn(null));
+        fooEntry.setTerminator(ReturnInsn.lir(null));
         foo.addBasicBlock(fooEntry);
         foo.setEntryBlockId("entry");
         workerClass.addFunction(foo);
@@ -4935,7 +4935,7 @@ public class CCodegenTest {
         userFunction.setReturnType(GdVoidType.VOID);
         userFunction.addParameter(new LirParameterDef("self", new GdObjectType("CollisionWorker"), null, userFunction));
         var userEntry = new LirBasicBlock("entry");
-        userEntry.setTerminator(new ReturnInsn(null));
+        userEntry.setTerminator(ReturnInsn.lir(null));
         userFunction.addBasicBlock(userEntry);
         userFunction.setEntryBlockId("entry");
         workerClass.addFunction(userFunction);
@@ -4964,8 +4964,8 @@ public class CCodegenTest {
         shell.addParameter(new LirParameterDef("self", new GdObjectType("ObjectDefaultWorker"), null, shell));
         var shellResult = shell.createAndAddVariable("target", new GdObjectType("RefCounted"));
         var shellEntry = new LirBasicBlock("entry");
-        shellEntry.appendInstruction(new ConstructObjectInsn(shellResult.id(), "RefCounted"));
-        shellEntry.setTerminator(new ReturnInsn(shellResult.id()));
+        shellEntry.appendInstruction(ConstructObjectInsn.lir(shellResult.id(), "RefCounted"));
+        shellEntry.setTerminator(ReturnInsn.lir(shellResult.id()));
         shell.addBasicBlock(shellEntry);
         shell.setEntryBlockId("entry");
         workerClass.addFunction(shell);
@@ -4975,7 +4975,7 @@ public class CCodegenTest {
         take.addParameter(new LirParameterDef("self", new GdObjectType("ObjectDefaultWorker"), null, take));
         take.addParameter(new LirParameterDef("target", new GdObjectType("RefCounted"), "_default_take$target", take));
         var takeEntry = new LirBasicBlock("entry");
-        takeEntry.setTerminator(new ReturnInsn(null));
+        takeEntry.setTerminator(ReturnInsn.lir(null));
         take.addBasicBlock(takeEntry);
         take.setEntryBlockId("entry");
         workerClass.addFunction(take);
@@ -5019,8 +5019,8 @@ public class CCodegenTest {
         make.addParameter(new LirParameterDef("self", new GdObjectType("ObjectReturnWorker"), null, make));
         var makeResult = make.createAndAddVariable("result", new GdObjectType("RefCounted"));
         var makeEntry = new LirBasicBlock("entry");
-        makeEntry.appendInstruction(new ConstructObjectInsn(makeResult.id(), "RefCounted"));
-        makeEntry.setTerminator(new ReturnInsn(makeResult.id()));
+        makeEntry.appendInstruction(ConstructObjectInsn.lir(makeResult.id(), "RefCounted"));
+        makeEntry.setTerminator(ReturnInsn.lir(makeResult.id()));
         make.addBasicBlock(makeEntry);
         make.setEntryBlockId("entry");
         workerClass.addFunction(make);
@@ -5060,8 +5060,8 @@ public class CCodegenTest {
         lambda.setReturnType(new GdObjectType("RefCounted"));
         var lambdaResult = lambda.createAndAddVariable("result", new GdObjectType("RefCounted"));
         var lambdaEntry = new LirBasicBlock("entry");
-        lambdaEntry.appendInstruction(new ConstructObjectInsn(lambdaResult.id(), "RefCounted"));
-        lambdaEntry.setTerminator(new ReturnInsn(lambdaResult.id()));
+        lambdaEntry.appendInstruction(ConstructObjectInsn.lir(lambdaResult.id(), "RefCounted"));
+        lambdaEntry.setTerminator(ReturnInsn.lir(lambdaResult.id()));
         lambda.addBasicBlock(lambdaEntry);
         lambda.setEntryBlockId("entry");
         workerClass.addFunction(lambda);
@@ -5101,8 +5101,8 @@ public class CCodegenTest {
         return func.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varOperand(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varOperand(String id) {
+        return new LirSlot(id);
     }
 
     private static ModuleLocalGodotBinding moduleLocalConstantBinding() {

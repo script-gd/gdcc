@@ -4,8 +4,9 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
@@ -19,7 +20,9 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
-public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn> {
+import static gd.script.gdcc.insn.LirSlot.useId;
+
+public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.STORE_PROPERTY);
@@ -30,18 +33,18 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn> {
         var insn = bodyBuilder.getCurrentInsn(this);
         var func = bodyBuilder.func();
 
-        var objectVar = func.getVariableById(insn.objectId());
+        var objectVar = func.getVariableById(useId(insn.object()));
         if (objectVar == null) {
-            throw bodyBuilder.invalidInsn("Object variable ID " + insn.objectId() + " does not exist");
+            throw bodyBuilder.invalidInsn("Object variable ID " + useId(insn.object()) + " does not exist");
         }
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, objectVar, "property store receiver");
-        var valueVar = func.getVariableById(insn.valueId());
+        var valueVar = func.getVariableById(useId(insn.value()));
         if (valueVar == null) {
-            throw bodyBuilder.invalidInsn("Value variable ID " + insn.valueId() + " does not exist");
+            throw bodyBuilder.invalidInsn("Value variable ID " + useId(insn.value()) + " does not exist");
         }
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, valueVar, "property store value");
         if (objectVar.type() instanceof GdVoidType || objectVar.type() instanceof GdNilType) {
-            throw bodyBuilder.invalidInsn("Object variable ID " + insn.objectId() +
+            throw bodyBuilder.invalidInsn("Object variable ID " + useId(insn.object()) +
                     " is not a valid property target type, but " + objectVar.type().getTypeName());
         }
 

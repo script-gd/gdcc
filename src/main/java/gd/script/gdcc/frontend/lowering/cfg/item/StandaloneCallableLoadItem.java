@@ -1,7 +1,7 @@
 package gd.script.gdcc.frontend.lowering.cfg.item;
 
 import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.util.StringUtil;
 import dev.superice.gdparser.frontend.ast.Node;
 import org.jetbrains.annotations.NotNull;

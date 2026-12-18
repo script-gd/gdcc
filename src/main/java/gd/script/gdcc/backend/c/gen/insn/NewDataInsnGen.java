@@ -4,16 +4,17 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CFloatLiteralSupport;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNodePathInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.NewDataInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNodePathInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.NewDataInstruction;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
@@ -27,9 +28,10 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Objects;
 
-public final class NewDataInsnGen implements CInsnGen<NewDataInstruction> {
+import static gd.script.gdcc.insn.LirSlot.defId;
+
+public final class NewDataInsnGen implements CInsnGen<NewDataInstruction<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(
@@ -64,7 +66,7 @@ public final class NewDataInsnGen implements CInsnGen<NewDataInstruction> {
                     bodyBuilder.assignExpr(requireWritableTarget(bodyBuilder, resultVar), Boolean.toString(value), GdBoolType.BOOL);
             case LiteralIntInsn(_, var value) ->
                     bodyBuilder.assignExpr(requireWritableTarget(bodyBuilder, resultVar), Long.toString(value), GdIntType.INT);
-            case LiteralNullInsn _ -> {
+            case LiteralNullInsn<Lir> _ -> {
                 if (!(resultVar.type() instanceof GdObjectType objectType)) {
                     throw bodyBuilder.invalidInsn("literal_null requires an object result type, got '" +
                             resultVar.type().getTypeName() + "'");
@@ -75,8 +77,7 @@ public final class NewDataInsnGen implements CInsnGen<NewDataInstruction> {
                         resultVar.type()
                 );
             }
-            case LiteralNilInsn _ -> emitNilLiteral(bodyBuilder, resultVar);
-            default -> throw bodyBuilder.invalidInsn("Unsupported new-data instruction: " + insn.opcode().opcode());
+            case LiteralNilInsn<Lir> _ -> emitNilLiteral(bodyBuilder, resultVar);
         }
     }
 
@@ -166,64 +167,63 @@ public final class NewDataInsnGen implements CInsnGen<NewDataInstruction> {
     }
 
     private @NotNull LirVariable resolveResultVariable(@NotNull CBodyBuilder bodyBuilder,
-                                                       @NotNull NewDataInstruction instruction) {
-        if (instruction.resultId() == null) {
+                                                       @NotNull NewDataInstruction<Lir> instruction) {
+        var resultId = defId(instruction.result());
+        if (resultId == null) {
             throw bodyBuilder.invalidInsn("New data instruction missing result variable ID");
         }
-        var resultVariable = bodyBuilder.func().getVariableById(Objects.requireNonNull(instruction.resultId()));
+        var resultVariable = bodyBuilder.func().getVariableById(resultId);
         if (resultVariable == null) {
-            throw bodyBuilder.invalidInsn("Result variable ID " + instruction.resultId() + " does not exist");
+            throw bodyBuilder.invalidInsn("Result variable ID " + resultId + " does not exist");
         }
         validateResultType(bodyBuilder, instruction, resultVariable);
         return resultVariable;
     }
 
     private void validateResultType(@NotNull CBodyBuilder bodyBuilder,
-                                    @NotNull NewDataInstruction instruction,
+                                    @NotNull NewDataInstruction<Lir> instruction,
                                     @NotNull LirVariable resultVariable) {
         switch (instruction) {
-            case LiteralStringNameInsn _ -> {
+            case LiteralStringNameInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdStringNameType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of string name type");
                 }
             }
-            case LiteralStringInsn _ -> {
+            case LiteralStringInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdStringType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of string type");
                 }
             }
-            case LiteralNodePathInsn _ -> {
+            case LiteralNodePathInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdNodePathType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of node path type");
                 }
             }
-            case LiteralFloatInsn _ -> {
+            case LiteralFloatInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdFloatType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of float type");
                 }
             }
-            case LiteralBoolInsn _ -> {
+            case LiteralBoolInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdBoolType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of bool type");
                 }
             }
-            case LiteralIntInsn _ -> {
+            case LiteralIntInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdIntType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of int type");
                 }
             }
-            case LiteralNullInsn _ -> {
+            case LiteralNullInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdObjectType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of object type");
                 }
             }
-            case LiteralNilInsn _ -> {
+            case LiteralNilInsn<Lir> _ -> {
                 if (!(resultVariable.type() instanceof GdVariantType || resultVariable.type() instanceof GdNilType)) {
                     throw bodyBuilder.invalidInsn("Result variable ID " + resultVariable.id() + " is not of variant/nil type");
                 }
             }
-            default ->
-                    throw bodyBuilder.invalidInsn("Unsupported new-data instruction: " + instruction.opcode().opcode());
         }
     }
 

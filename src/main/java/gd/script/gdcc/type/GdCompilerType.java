@@ -6,8 +6,8 @@ import org.jetbrains.annotations.Nullable;
 /// Shared abstraction for all compiler-only storage types.
 ///
 /// These types represent backend/runtime internal C storage and are never part of the
-/// GDScript source-facing type system. They must only appear on LIR local variables and
-/// backend-owned intrinsic operands/results, never on public ABI surfaces.
+/// GDScript source-facing type system or public ABI. They appear in LIR local storage
+/// and backend-owned intrinsics. Storing such a type in HIR does not establish an ABI for it.
 ///
 /// Each concrete type provides its own LIR-only text, C storage type name, and C init/destroy
 /// helper names. The shared defaults encode the design invariants: no GDExtension metadata,

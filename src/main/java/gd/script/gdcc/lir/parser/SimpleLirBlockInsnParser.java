@@ -3,8 +3,16 @@ package gd.script.gdcc.lir.parser;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.exception.LirInsnParsingException;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.LirInstruction.*;
+import gd.script.gdcc.insn.AttributeOperand.BooleanValue;
+import gd.script.gdcc.insn.AttributeOperand.FloatValue;
+import gd.script.gdcc.insn.AttributeOperand.IntValue;
+import gd.script.gdcc.insn.AttributeOperand.OperatorValue;
+import gd.script.gdcc.insn.AttributeOperand.StringValue;
+import gd.script.gdcc.insn.LirEdge;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 
@@ -29,9 +37,9 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
     }
 
     @Override
-    public @NotNull List<LirInstruction> parse(@NotNull Reader reader) {
+    public @NotNull List<LirInstruction<Lir>> parse(@NotNull Reader reader) {
         try (var br = new BufferedReader(reader)) {
-            var out = new ArrayList<LirInstruction>();
+            var out = new ArrayList<LirInstruction<Lir>>();
             String line;
             int lineNo = 0;
             while ((line = br.readLine()) != null) {
@@ -53,7 +61,7 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
     }
 
     @NotNull
-    private static LirInstruction parseLine(@NotNull String line, int lineNo) {
+    private static LirInstruction<Lir> parseLine(@NotNull String line, int lineNo) {
         var tr = new Tokenizer(line, lineNo);
         tr.skipWhitespace();
 
@@ -108,7 +116,7 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
         }
 
         // map tokens to Operand
-        var outOperands = new ArrayList<Operand>();
+        var outOperands = new ArrayList<Operand<Lir>>();
         var pattern = instr.operandKinds();
         boolean hasVarargs = false;
         int fixedCount = pattern.size();
@@ -154,24 +162,24 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
         return parsed.toConcrete();
     }
 
-    private static Operand mapTokenToOperand(GdInstruction.OperandKind expected, Token token, int lineNo, String line) {
+    private static Operand<Lir> mapTokenToOperand(GdInstruction.OperandKind expected, Token token, int lineNo, String line) {
         try {
             switch (expected) {
                 case VARIABLE -> {
                     if (token.kind != TokenKind.VARIABLE) {
                         throw new LirInsnParsingException(lineNo, token.column, line, "Expected variable operand (e.g. $0)");
                     }
-                    return new VariableOperand(token.text);
+                    return new LirSlot(token.text);
                 }
                 case STRING -> {
                     if (token.kind != TokenKind.STRING) {
                         throw new LirInsnParsingException(lineNo, token.column, line, "Expected string operand (quoted)");
                     }
-                    return new StringOperand(token.text);
+                    return new StringValue<>(token.text);
                 }
                 case INT -> {
                     if (token.kind == TokenKind.INT) {
-                        return new IntOperand(Long.parseLong(token.text));
+                        return new IntValue<>(Long.parseLong(token.text));
                     }
                     throw new LirInsnParsingException(lineNo, token.column, line, "Expected integer operand");
                 }
@@ -179,12 +187,12 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
                     if (token.kind == TokenKind.FLOAT) {
                         // Keep full double precision: float payloads (including constant
                         // component literals) round-trip through Java `double` semantics.
-                        return new FloatOperand(Double.parseDouble(token.text));
+                        return new FloatValue<>(Double.parseDouble(token.text));
                     }
                     if (token.kind == TokenKind.INT) {
                         // Integer text feeding a float operand stays on the historical path;
                         // the double-precision widening only covers FLOAT tokens.
-                        return new FloatOperand(Float.parseFloat(token.text));
+                        return new FloatValue<>(Float.parseFloat(token.text));
                     }
                     throw new LirInsnParsingException(lineNo, token.column, line, "Expected float operand");
                 }
@@ -195,32 +203,32 @@ public final class SimpleLirBlockInsnParser implements LirBlockInsnParser {
                     var name = token.text;
                     try {
                         var op = GodotOperator.valueOf(name);
-                        return new GdOperatorOperand(op);
+                        return new OperatorValue<>(op);
                     } catch (IllegalArgumentException e) {
                         throw new LirInsnParsingException(lineNo, token.column, line, "Unknown operator: " + name);
                     }
                 }
                 case LABEL -> {
                     if (token.kind == TokenKind.IDENT || token.kind == TokenKind.INT) {
-                        return new BasicBlockOperand(token.text);
+                        return new LirEdge(token.text);
                     }
                     throw new LirInsnParsingException(lineNo, token.column, line, "Expected label identifier");
                 }
                 case BOOL -> {
                     if (token.kind == TokenKind.BOOL) {
-                        return new BooleanOperand(Boolean.parseBoolean(token.text));
+                        return new BooleanValue<>(Boolean.parseBoolean(token.text));
                     }
                     throw new LirInsnParsingException(lineNo, token.column, line, "Expected boolean literal 'true' or 'false'");
                 }
                 case GENERIC -> {
                     // accept several kinds; map based on token kind
                     return switch (token.kind) {
-                        case VARIABLE -> new VariableOperand(token.text);
-                        case STRING -> new StringOperand(token.text);
-                        case INT -> new IntOperand(Long.parseLong(token.text));
-                        case FLOAT -> new FloatOperand(Double.parseDouble(token.text));
-                        case BOOL -> new BooleanOperand(Boolean.parseBoolean(token.text));
-                        case IDENT -> new BasicBlockOperand(token.text);
+                        case VARIABLE -> new LirSlot(token.text);
+                        case STRING -> new StringValue<>(token.text);
+                        case INT -> new IntValue<>(Long.parseLong(token.text));
+                        case FLOAT -> new FloatValue<>(Double.parseDouble(token.text));
+                        case BOOL -> new BooleanValue<>(Boolean.parseBoolean(token.text));
+                        case IDENT -> new LirEdge(token.text);
                     };
                 }
                 default ->

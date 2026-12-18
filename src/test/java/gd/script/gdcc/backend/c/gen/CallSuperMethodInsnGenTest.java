@@ -7,14 +7,17 @@ import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.CallSuperMethodInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallSuperMethodInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -162,7 +165,7 @@ class CallSuperMethodInsnGenTest {
         var childClass = newClass("VtChild", "VtBase");
 
         var run = newSuperCallFunction("VtChild", "echo", null,
-                List.of(new LirInstruction.VariableOperand("text"), new LirInstruction.VariableOperand("extra")));
+                List.of(new LirSlot("text"), new LirSlot("extra")));
         run.createAndAddVariable("text", GdStringType.STRING);
         run.createAndAddVariable("extra", GdVariantType.VARIANT);
         childClass.addFunction(run);
@@ -170,6 +173,29 @@ class CallSuperMethodInsnGenTest {
         var body = generateBody(childClass, run, newApi(List.of(), List.of()), List.of(baseClass, childClass));
         assertTrue(body.contains("VtBase_echo(gdcc_VtChild_fat_ptr_upcast_to_VtBase($self), &$text, __gdcc_tmp_argv_"), body);
         assertTrue(body.contains(", (godot_int)1);"), body);
+    }
+
+    @Test
+    @DisplayName("CALL_SUPER_METHOD should reject a non-variable vararg in the C generator")
+    void superShouldRejectNonVariableOperand() {
+        var baseClass = newClass("VtBase");
+        var echo = newGdccMethod("VtBase", "echo");
+        echo.addParameter(new LirParameterDef("text", GdStringType.STRING, null, echo));
+        echo.setVararg(true);
+        baseClass.addFunction(echo);
+        var childClass = newClass("VtChild", "VtBase");
+
+        var run = newSuperCallFunction("VtChild", "echo", null,
+                List.of(new LirSlot("text"), new AttributeOperand.StringValue<>("not_a_var")));
+        run.createAndAddVariable("text", GdStringType.STRING);
+        childClass.addFunction(run);
+
+        var ex = assertThrows(
+                InvalidInsnException.class,
+                () -> generateBody(childClass, run, newApi(List.of(), List.of()), List.of(baseClass, childClass))
+        );
+        assertTrue(ex.getMessage().contains(
+                "Argument #2 of method 'echo' must be a variable operand"), ex.getMessage());
     }
 
     @Test
@@ -181,7 +207,7 @@ class CallSuperMethodInsnGenTest {
 
         var run = newFunction("run");
         run.createAndAddVariable("other", new GdObjectType("VtBase"));
-        entry(run).appendInstruction(new CallSuperMethodInsn(null, "greet", "other", List.of()));
+        entry(run).appendInstruction(CallSuperMethodInsn.lir(null, "greet", "other", List.of()));
         childClass.addFunction(run);
 
         var ex = assertThrows(
@@ -261,7 +287,7 @@ class CallSuperMethodInsnGenTest {
         var baseClass = newClass("VtBase");
         var make = newFunction("make");
         make.setStatic(true);
-        entry(make).appendInstruction(new ReturnInsn(null));
+        entry(make).appendInstruction(ReturnInsn.lir(null));
         baseClass.addFunction(make);
         var childClass = newClass("VtChild", "VtBase");
         var run = newSuperCallFunction("VtChild", "make", null);
@@ -330,7 +356,7 @@ class CallSuperMethodInsnGenTest {
     private LirFunctionDef newGdccMethod(String ownerClass, String name) {
         var method = newFunction(name);
         method.addParameter(new LirParameterDef("self", new GdObjectType(ownerClass), null, method));
-        entry(method).appendInstruction(new ReturnInsn(null));
+        entry(method).appendInstruction(ReturnInsn.lir(null));
         return method;
     }
 
@@ -342,10 +368,10 @@ class CallSuperMethodInsnGenTest {
     private LirFunctionDef newSuperCallFunction(String className,
                                                 String methodName,
                                                 String resultId,
-                                                List<LirInstruction.Operand> args) {
+                                                List<Operand<Phase.Lir>> args) {
         var run = newFunction("run");
         run.addParameter(new LirParameterDef("self", new GdObjectType(className), null, run));
-        entry(run).appendInstruction(new CallSuperMethodInsn(resultId, methodName, "self", args));
+        entry(run).appendInstruction(CallSuperMethodInsn.lir(resultId, methodName, "self", args));
         return run;
     }
 

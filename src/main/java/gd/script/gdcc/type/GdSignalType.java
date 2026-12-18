@@ -6,6 +6,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
 /// Immutable value-side representation of a GDScript signal binding.
 ///
@@ -29,9 +30,15 @@ public record GdSignalType(
 
     /// Builds a stable signal type view directly from signal metadata.
     public static @NotNull GdSignalType from(@NotNull SignalDef signal) {
+        return from(signal, ParameterDef::getType);
+    }
+
+    /// Projects the ordered parameter types using a caller-supplied metadata decoder.
+    public static @NotNull GdSignalType from(
+            @NotNull SignalDef signal, @NotNull Function<ParameterDef, GdType> readParameterType) {
         Objects.requireNonNull(signal, "signal");
         return new GdSignalType(signal.getParameters().stream()
-                .map(ParameterDef::getType)
+                .map(readParameterType)
                 .toList());
     }
 

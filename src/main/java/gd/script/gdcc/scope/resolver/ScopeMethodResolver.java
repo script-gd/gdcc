@@ -2,6 +2,8 @@ package gd.script.gdcc.scope.resolver;
 
 import gd.script.gdcc.exception.ScopeMethodResolutionException;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
+import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
+import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.FunctionDef;
@@ -9,13 +11,12 @@ import gd.script.gdcc.scope.ParameterDef;
 import gd.script.gdcc.scope.ScopeOwnerKind;
 import gd.script.gdcc.scope.ScopeTypeMeta;
 import gd.script.gdcc.scope.ScopeTypeMetaKind;
-import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
-import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
+import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -131,11 +132,6 @@ public final class ScopeMethodResolver {
     private sealed interface CandidateSelection permits CandidateSelected, CandidateAmbiguous, CandidateRejected {
     }
 
-    private enum MatchPreference {
-        BETTER,
-        WORSE,
-        EQUAL
-    }
 
     private record CandidateSelected(@NotNull MethodCandidate candidate) implements CandidateSelection {
         private CandidateSelected {
@@ -580,10 +576,9 @@ public final class ScopeMethodResolver {
             }
             var ownerKind = resolveOwnerKind(registry, current.getName());
             for (var function : current.getFunctions()) {
-                if (!function.getName().equals(methodName)) {
-                    continue;
+                if (function.getName().equals(methodName)) {
+                    out.add(new MethodCandidate(toResolvedMethod(registry, ownerKind, current, function, ownerDistance)));
                 }
-                out.add(new MethodCandidate(toResolvedMethod(registry, ownerKind, current, function, ownerDistance)));
             }
             var superCanonicalName = current.getSuperName();
             if (superCanonicalName.isBlank()) {
@@ -619,7 +614,7 @@ public final class ScopeMethodResolver {
             }
         }
         if (applicable.isEmpty()) {
-            var preferred = choosePreferredCandidate(candidates, preferInstanceOverStatic);
+            var preferred = preferredCandidatePool(candidates, preferInstanceOverStatic).getFirst();
             var mismatchReason = buildMismatchReason(preferred.resolved(), argTypes, parameterCompatibilityRank);
             return new CandidateRejected(
                     "No applicable overload for method '" + methodName + "' on type '" +
@@ -628,177 +623,29 @@ public final class ScopeMethodResolver {
             );
         }
 
-        var minOwnerDistance = applicable.stream().mapToInt(candidate -> candidate.resolved().ownerDistance()).min().orElse(0);
-        var ownerPool = applicable.stream()
-                .filter(candidate -> candidate.resolved().ownerDistance() == minOwnerDistance)
-                .toList();
-
-        var pool = ownerPool;
-        if (preferInstanceOverStatic) {
-            var nonStaticPool = ownerPool.stream().filter(candidate -> !candidate.resolved().isStatic()).toList();
-            pool = nonStaticPool.isEmpty() ? ownerPool : nonStaticPool;
-        }
-
-        var nonVarargPool = pool.stream().filter(candidate -> !candidate.resolved().isVararg()).toList();
-        pool = nonVarargPool.isEmpty() ? pool : nonVarargPool;
-
+        var pool = preferredCandidatePool(applicable, preferInstanceOverStatic);
         if (pool.size() == 1) {
             return new CandidateSelected(pool.getFirst());
         }
-        var mostSpecific = selectMostSpecificCandidate(
-                pool,
-                argTypes,
-                parameterCompatibilityRank,
-                candidateSpecificity
-        );
+        var mostSpecific = ScopeOverloadSelection.uniqueMostSpecific(pool, (candidate, baseline) ->
+                candidateSpecificity != null
+                        ? candidateSpecificity.isStrictlyMoreSpecific(candidate.resolved(), baseline.resolved())
+                        : ScopeOverloadSelection.isStrictlyMoreSpecific(argTypes,
+                        index -> parameterTypeAt(candidate.resolved(), index),
+                        index -> parameterTypeAt(baseline.resolved(), index),
+                        parameterCompatibilityRank));
         return mostSpecific == null
                 ? new CandidateAmbiguous(pool)
                 : new CandidateSelected(mostSpecific);
     }
 
-    private static @Nullable MethodCandidate selectMostSpecificCandidate(
-            @NotNull List<MethodCandidate> pool,
-            @NotNull List<GdType> argTypes,
-            @NotNull ParameterCompatibilityRank parameterCompatibilityRank,
-            @Nullable CandidateSpecificity candidateSpecificity
-    ) {
-        MethodCandidate selected = null;
-        for (var candidate : pool) {
-            var dominated = false;
-            for (var other : pool) {
-                if (candidate == other) {
-                    continue;
-                }
-                var otherMoreSpecific = candidateSpecificity != null
-                        ? candidateSpecificity.isStrictlyMoreSpecific(other.resolved(), candidate.resolved())
-                        : isStrictlyMoreSpecific(
-                        other.resolved(),
-                        candidate.resolved(),
-                        argTypes,
-                        parameterCompatibilityRank
-                );
-                if (otherMoreSpecific) {
-                    dominated = true;
-                    break;
-                }
-            }
-            if (dominated) {
-                continue;
-            }
-            if (selected != null) {
-                return null;
-            }
-            selected = candidate;
-        }
-        return selected;
-    }
-
-    /// Default specificity when no [CandidateSpecificity] is injected.
-    ///
-    /// Uses per-argument ranks from `ParameterCompatibilityRank`: higher min rank (worst) wins
-    /// first, then higher sum (total), then classic Pareto. Sum uses `long` so an empty-literal
-    /// encoded rank of `Integer.MAX_VALUE` cannot wrap when mixed with additional fixed arguments.
-    /// Frontend chain paths inject `CandidateSpecificity` instead so they share bare/ctor
-    /// `literalAggregateRank` / `compareCandidateRanks` (§5.4).
-    private static boolean isStrictlyMoreSpecific(
-            @NotNull ScopeResolvedMethod candidate,
-            @NotNull ScopeResolvedMethod baseline,
-            @NotNull List<GdType> argTypes,
-            @NotNull ParameterCompatibilityRank parameterCompatibilityRank
-    ) {
-        var candidateMin = Integer.MAX_VALUE;
-        var baselineMin = Integer.MAX_VALUE;
-        long candidateSum = 0L;
-        long baselineSum = 0L;
-        var strictlyBetter = false;
-        var strictlyWorse = false;
-        for (var index = 0; index < argTypes.size(); index++) {
-            var candidateTarget = parameterTypeAt(candidate, index);
-            var baselineTarget = parameterTypeAt(baseline, index);
-            var preference = compareArgumentSpecificity(
-                    index,
-                    argTypes.get(index),
-                    candidateTarget,
-                    baselineTarget,
-                    parameterCompatibilityRank
-            );
-            var candidateRank = rankAt(index, argTypes.get(index), candidateTarget, parameterCompatibilityRank);
-            var baselineRank = rankAt(index, argTypes.get(index), baselineTarget, parameterCompatibilityRank);
-            candidateMin = Math.min(candidateMin, candidateRank);
-            baselineMin = Math.min(baselineMin, baselineRank);
-            candidateSum += candidateRank;
-            baselineSum += baselineRank;
-            switch (preference) {
-                case WORSE -> strictlyWorse = true;
-                case BETTER -> strictlyBetter = true;
-                case EQUAL -> {
-                }
-            }
-        }
-        if (candidateMin != baselineMin) {
-            return candidateMin > baselineMin;
-        }
-        if (candidateSum != baselineSum) {
-            return candidateSum > baselineSum;
-        }
-        return strictlyBetter && !strictlyWorse;
-    }
-
-    private static int rankAt(
-            int argumentIndex,
-            @NotNull GdType sourceType,
-            @Nullable GdType targetType,
-            @NotNull ParameterCompatibilityRank parameterCompatibilityRank
-    ) {
-        if (targetType == null) {
-            return 0;
-        }
-        return parameterCompatibilityRank.rank(argumentIndex, sourceType, targetType);
-    }
-
-    private static @NotNull MatchPreference compareArgumentSpecificity(
-            int argumentIndex,
-            @NotNull GdType sourceType,
-            @Nullable GdType candidateTarget,
-            @Nullable GdType baselineTarget,
-            @NotNull ParameterCompatibilityRank parameterCompatibilityRank
-    ) {
-        if (candidateTarget == null && baselineTarget == null) {
-            return MatchPreference.EQUAL;
-        }
-        if (candidateTarget == null) {
-            return MatchPreference.WORSE;
-        }
-        if (baselineTarget == null) {
-            return MatchPreference.BETTER;
-        }
-        var candidateRank = parameterCompatibilityRank.rank(argumentIndex, sourceType, candidateTarget);
-        var baselineRank = parameterCompatibilityRank.rank(argumentIndex, sourceType, baselineTarget);
-        if (candidateRank > baselineRank) {
-            return MatchPreference.BETTER;
-        }
-        if (candidateRank < baselineRank) {
-            return MatchPreference.WORSE;
-        }
-        return MatchPreference.EQUAL;
-    }
-
-    private static @NotNull MethodCandidate choosePreferredCandidate(@NotNull List<MethodCandidate> candidates,
-                                                                     boolean preferInstanceOverStatic) {
-        var minOwnerDistance = candidates.stream().mapToInt(candidate -> candidate.resolved().ownerDistance()).min().orElse(0);
-        var ownerPool = candidates.stream()
-                .filter(candidate -> candidate.resolved().ownerDistance() == minOwnerDistance)
-                .toList();
-
-        var pool = ownerPool;
+    private static @NotNull List<MethodCandidate> preferredCandidatePool(
+            @NotNull List<MethodCandidate> candidates, boolean preferInstanceOverStatic) {
+        var pool = ScopeOverloadSelection.nearestOwner(candidates, candidate -> candidate.resolved().ownerDistance());
         if (preferInstanceOverStatic) {
-            var nonStaticPool = ownerPool.stream().filter(candidate -> !candidate.resolved().isStatic()).toList();
-            pool = nonStaticPool.isEmpty() ? ownerPool : nonStaticPool;
+            pool = ScopeOverloadSelection.prefer(pool, candidate -> !candidate.resolved().isStatic());
         }
-
-        var nonVarargPool = pool.stream().filter(candidate -> !candidate.resolved().isVararg()).toList();
-        pool = nonVarargPool.isEmpty() ? pool : nonVarargPool;
-        return pool.getFirst();
+        return ScopeOverloadSelection.prefer(pool, candidate -> !candidate.resolved().isVararg());
     }
 
     private static @NotNull String buildMismatchReason(@NotNull ScopeResolvedMethod candidate,
@@ -806,7 +653,7 @@ public final class ScopeMethodResolver {
                                                        @NotNull ParameterCompatibilityRank parameterCompatibilityRank) {
         var fixedCount = candidate.parameters().size();
         var providedCount = argTypes.size();
-        if (providedCount < fixedCount && !canOmitTrailingParameters(candidate.parameters(), providedCount)) {
+        if (providedCount < fixedCount && hasRequiredTrailingParameter(candidate.parameters(), providedCount)) {
             var missingParam = firstMissingRequiredParameter(candidate.parameters(), providedCount);
             return "Too few arguments for method '" + candidate.ownerClass().getName() + "." + candidate.methodName() +
                     "': missing required parameter #" + (missingParam + 1) + " ('" +
@@ -855,7 +702,7 @@ public final class ScopeMethodResolver {
                                             @NotNull ParameterCompatibilityRank parameterCompatibilityRank) {
         var fixedCount = candidate.parameters().size();
         var provided = argTypes.size();
-        if (provided < fixedCount && !canOmitTrailingParameters(candidate.parameters(), provided)) {
+        if (provided < fixedCount && hasRequiredTrailingParameter(candidate.parameters(), provided)) {
             return false;
         }
         if (!candidate.isVararg() && provided > fixedCount) {
@@ -869,9 +716,6 @@ public final class ScopeMethodResolver {
                 return false;
             }
         }
-        if (!candidate.isVararg()) {
-            return true;
-        }
         // Godot varargs are carried through Variant packing, so typed callers should not be forced
         // to prove a strict `T -> Variant` conversion for the tail.
         return true;
@@ -884,14 +728,14 @@ public final class ScopeMethodResolver {
         return null;
     }
 
-    private static boolean canOmitTrailingParameters(@NotNull List<ScopeMethodParameter> parameters,
-                                                     int providedCount) {
+    private static boolean hasRequiredTrailingParameter(@NotNull List<ScopeMethodParameter> parameters,
+                                                        int providedCount) {
         for (var i = providedCount; i < parameters.size(); i++) {
             if (!parameters.get(i).hasDefaultValue()) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private static int firstMissingRequiredParameter(@NotNull List<ScopeMethodParameter> parameters,
@@ -929,8 +773,7 @@ public final class ScopeMethodResolver {
         };
     }
 
-    private static @NotNull ScopeResolvedMethod toResolvedMethod(@NotNull ClassRegistry registry,
-                                                                 @NotNull ScopeOwnerKind ownerKind,
+    private static @NotNull ScopeResolvedMethod toResolvedMethod(@NotNull ClassRegistry registry, @NotNull ScopeOwnerKind ownerKind,
                                                                  @NotNull ClassDef ownerClass,
                                                                  @NotNull FunctionDef function,
                                                                  int ownerDistance) {
@@ -1014,14 +857,12 @@ public final class ScopeMethodResolver {
         return ScopeDefaultArgKind.NONE;
     }
 
-    private static @NotNull GdType resolveMethodParameterType(@NotNull ClassRegistry registry,
-                                                              @NotNull ClassDef ownerClass,
+    private static @NotNull GdType resolveMethodParameterType(@NotNull ClassRegistry registry, @NotNull ClassDef ownerClass,
                                                               @NotNull FunctionDef function,
                                                               @NotNull ParameterDef parameter,
                                                               int parameterIndexBaseOne) {
         if (parameter instanceof ExtensionFunctionArgument extensionArgument) {
-            return parseExtensionTypeWithScopeHelper(
-                    registry,
+            return parseExtensionTypeWithScopeHelper(registry,
                     extensionArgument.type(),
                     "method parameter #" + parameterIndexBaseOne + " of '" +
                             ownerClass.getName() + "." + function.getName() + "'"
@@ -1030,15 +871,15 @@ public final class ScopeMethodResolver {
         return parameter.getType();
     }
 
-    private static @NotNull GdType resolveMethodReturnType(@NotNull ClassRegistry registry,
-                                                           @NotNull ClassDef ownerClass,
-                                                           @NotNull FunctionDef function) {
+    private static @NotNull GdType resolveMethodReturnType(@NotNull ClassRegistry registry, @NotNull ClassDef ownerClass, @NotNull FunctionDef function) {
         if (function instanceof ExtensionBuiltinClass.ClassMethod builtinMethod) {
+            if (builtinMethod.returnValue() == null && builtinMethod.returnType() == null) {
+                return GdVoidType.VOID;
+            }
             var rawReturnType = builtinMethod.returnValue() != null
                     ? builtinMethod.returnValue().type()
                     : builtinMethod.returnType();
-            return parseExtensionTypeWithScopeHelper(
-                    registry,
+            return parseExtensionTypeWithScopeHelper(registry,
                     rawReturnType,
                     "return type of '" + ownerClass.getName() + "." + function.getName() + "'"
             );
@@ -1046,8 +887,7 @@ public final class ScopeMethodResolver {
         if (function instanceof ExtensionGdClass.ClassMethod gdMethod) {
             var returnInfo = gdMethod.returnValue();
             var rawReturnType = returnInfo == null ? "void" : returnInfo.type();
-            return parseExtensionTypeWithScopeHelper(
-                    registry,
+            return parseExtensionTypeWithScopeHelper(registry,
                     rawReturnType,
                     "return type of '" + ownerClass.getName() + "." + function.getName() + "'"
             );

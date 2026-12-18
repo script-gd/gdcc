@@ -9,17 +9,19 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -55,7 +57,7 @@ class CallGlobalInsnGenEngineTest {
     @Test
     @DisplayName("CALL_GLOBAL should call tan/fposmod/lerp/max/print in real engine")
     void callGlobalUtilitiesShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -110,7 +112,7 @@ class CallGlobalInsnGenEngineTest {
     @Test
     @DisplayName("CALL_GLOBAL should execute Variant writeback helper family matrix in real engine")
     void callGlobalVariantWritebackHelperShouldMatchRuntimeFamilyMatrix() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -178,14 +180,14 @@ class CallGlobalInsnGenEngineTest {
         assertFalse(combinedOutput.contains("check failed"), "No helper-matrix check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     @Test
     @DisplayName("CALL_GLOBAL should execute gdcc_len/gdcc_char/gdcc_ord semantics in real engine")
     void callGlobalGdScriptLanguageFunctionsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -246,22 +248,22 @@ class CallGlobalInsnGenEngineTest {
         var lenFunc = newMethod("probe_len", GdIntType.INT, selfType);
         lenFunc.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, lenFunc));
         lenFunc.createAndAddVariable("result", GdIntType.INT);
-        entry(lenFunc).appendInstruction(new CallGlobalInsn("result", "len", List.of(varRef("value"))));
-        entry(lenFunc).appendInstruction(new ReturnInsn("result"));
+        entry(lenFunc).appendInstruction(CallGlobalInsn.lir("result", "len", List.of(varRef("value"))));
+        entry(lenFunc).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(lenFunc);
 
         var charFunc = newMethod("probe_char", GdStringType.STRING, selfType);
         charFunc.addParameter(new LirParameterDef("code", GdIntType.INT, null, charFunc));
         charFunc.createAndAddVariable("result", GdStringType.STRING);
-        entry(charFunc).appendInstruction(new CallGlobalInsn("result", "char", List.of(varRef("code"))));
-        entry(charFunc).appendInstruction(new ReturnInsn("result"));
+        entry(charFunc).appendInstruction(CallGlobalInsn.lir("result", "char", List.of(varRef("code"))));
+        entry(charFunc).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(charFunc);
 
         var ordFunc = newMethod("probe_ord", GdIntType.INT, selfType);
         ordFunc.addParameter(new LirParameterDef("text", GdStringType.STRING, null, ordFunc));
         ordFunc.createAndAddVariable("result", GdIntType.INT);
-        entry(ordFunc).appendInstruction(new CallGlobalInsn("result", "ord", List.of(varRef("text"))));
-        entry(ordFunc).appendInstruction(new ReturnInsn("result"));
+        entry(ordFunc).appendInstruction(CallGlobalInsn.lir("result", "ord", List.of(varRef("text"))));
+        entry(ordFunc).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(ordFunc);
 
         return clazz;
@@ -340,7 +342,7 @@ class CallGlobalInsnGenEngineTest {
     @Test
     @DisplayName("CALL_GLOBAL should execute gdcc_range/gdcc_is_instance_of_global semantics in real engine")
     void callGlobalRangeAndIsInstanceOfShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -408,21 +410,21 @@ class CallGlobalInsnGenEngineTest {
 
         var range0 = newMethod("probe_range0", arrayType, selfType);
         range0.createAndAddVariable("result", arrayType);
-        entry(range0).appendInstruction(new CallGlobalInsn("result", "range", List.of()));
-        entry(range0).appendInstruction(new ReturnInsn("result"));
+        entry(range0).appendInstruction(CallGlobalInsn.lir("result", "range", List.of()));
+        entry(range0).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(range0);
 
         for (var arity : List.of(1, 2, 3)) {
             var func = newMethod("probe_range" + arity, arrayType, selfType);
-            var args = new java.util.ArrayList<LirInstruction.VariableOperand>();
+            var args = new java.util.ArrayList<Operand<Phase.Lir>>();
             for (var i = 0; i < arity; i++) {
                 var argName = "arg" + i;
                 func.addParameter(new LirParameterDef(argName, GdVariantType.VARIANT, null, func));
                 args.add(varRef(argName));
             }
             func.createAndAddVariable("result", arrayType);
-            entry(func).appendInstruction(new CallGlobalInsn("result", "range", List.copyOf(args)));
-            entry(func).appendInstruction(new ReturnInsn("result"));
+            entry(func).appendInstruction(CallGlobalInsn.lir("result", "range", List.copyOf(args)));
+            entry(func).appendInstruction(ReturnInsn.lir("result"));
             clazz.addFunction(func);
         }
 
@@ -430,12 +432,12 @@ class CallGlobalInsnGenEngineTest {
         isInstanceOf.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, isInstanceOf));
         isInstanceOf.addParameter(new LirParameterDef("type", GdVariantType.VARIANT, null, isInstanceOf));
         isInstanceOf.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(isInstanceOf).appendInstruction(new CallGlobalInsn(
+        entry(isInstanceOf).appendInstruction(CallGlobalInsn.lir(
                 "result",
                 "is_instance_of",
                 List.of(varRef("value"), varRef("type"))
         ));
-        entry(isInstanceOf).appendInstruction(new ReturnInsn("result"));
+        entry(isInstanceOf).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(isInstanceOf);
 
         return clazz;
@@ -642,12 +644,12 @@ class CallGlobalInsnGenEngineTest {
         func.addParameter(new LirParameterDef("angleRad", GdFloatType.FLOAT, null, func));
         func.createAndAddVariable("result", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "result",
                 "tan",
                 List.of(varRef("angleRad"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -657,12 +659,12 @@ class CallGlobalInsnGenEngineTest {
         func.addParameter(new LirParameterDef("y", GdFloatType.FLOAT, null, func));
         func.createAndAddVariable("result", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "result",
                 "fposmod",
                 List.of(varRef("x"), varRef("y"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -678,16 +680,16 @@ class CallGlobalInsnGenEngineTest {
         func.createAndAddVariable("resultVariant", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new PackVariantInsn("fromVariant", "from"));
-        entry(func).appendInstruction(new PackVariantInsn("toVariant", "to"));
-        entry(func).appendInstruction(new PackVariantInsn("weightVariant", "weight"));
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(PackVariantInsn.lir("fromVariant", "from"));
+        entry(func).appendInstruction(PackVariantInsn.lir("toVariant", "to"));
+        entry(func).appendInstruction(PackVariantInsn.lir("weightVariant", "weight"));
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "resultVariant",
                 "lerp",
                 List.of(varRef("fromVariant"), varRef("toVariant"), varRef("weightVariant"))
         ));
-        entry(func).appendInstruction(new UnpackVariantInsn("result", "resultVariant"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(UnpackVariantInsn.lir("result", "resultVariant"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -703,16 +705,16 @@ class CallGlobalInsnGenEngineTest {
         func.createAndAddVariable("resultVariant", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new PackVariantInsn("aVariant", "a"));
-        entry(func).appendInstruction(new PackVariantInsn("bVariant", "b"));
-        entry(func).appendInstruction(new PackVariantInsn("cVariant", "c"));
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(PackVariantInsn.lir("aVariant", "a"));
+        entry(func).appendInstruction(PackVariantInsn.lir("bVariant", "b"));
+        entry(func).appendInstruction(PackVariantInsn.lir("cVariant", "c"));
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "resultVariant",
                 "max",
                 List.of(varRef("aVariant"), varRef("bVariant"), varRef("cVariant"))
         ));
-        entry(func).appendInstruction(new UnpackVariantInsn("result", "resultVariant"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(UnpackVariantInsn.lir("result", "resultVariant"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -721,14 +723,14 @@ class CallGlobalInsnGenEngineTest {
         func.createAndAddVariable("messageText", GdStringType.STRING);
         func.createAndAddVariable("messageVariant", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new LiteralStringInsn("messageText", "[engine] call_print from extension"));
-        entry(func).appendInstruction(new PackVariantInsn("messageVariant", "messageText"));
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(LiteralStringInsn.lir("messageText", "[engine] call_print from extension"));
+        entry(func).appendInstruction(PackVariantInsn.lir("messageVariant", "messageText"));
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 null,
                 "print",
                 List.of(varRef("messageVariant"))
         ));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         return func;
     }
 
@@ -742,13 +744,13 @@ class CallGlobalInsnGenEngineTest {
         func.createAndAddVariable("carrier", GdVariantType.VARIANT);
         func.createAndAddVariable("requiresWriteback", GdBoolType.BOOL);
 
-        entry(func).appendInstruction(new PackVariantInsn("carrier", "value"));
-        entry(func).appendInstruction(new CallGlobalInsn(
+        entry(func).appendInstruction(PackVariantInsn.lir("carrier", "value"));
+        entry(func).appendInstruction(CallGlobalInsn.lir(
                 "requiresWriteback",
                 "gdcc_variant_requires_writeback",
                 List.of(varRef("carrier"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("requiresWriteback"));
+        entry(func).appendInstruction(ReturnInsn.lir("requiresWriteback"));
         return func;
     }
 
@@ -765,8 +767,8 @@ class CallGlobalInsnGenEngineTest {
         return functionDef.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varRef(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varRef(String id) {
+        return new LirSlot(id);
     }
 
     private static String testScript() {

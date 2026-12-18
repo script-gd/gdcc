@@ -14,18 +14,21 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNodePathInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNodePathInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.lir.parser.DomLirParser;
 import gd.script.gdcc.lir.parser.DomLirSerializer;
 import gd.script.gdcc.lir.parser.SimpleLirBlockInsnParser;
@@ -59,6 +62,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -89,22 +93,22 @@ class FrontendConstantMaterializationTest {
         session.materializeConstantValue(block, new GdConstantValue.StringValue("payload"), "out_string");
 
         var insns = block.getNonTerminatorInstructions();
-        var boolInsn = assertInstanceOf(LiteralBoolInsn.class, insns.get(0));
-        var intInsn = assertInstanceOf(LiteralIntInsn.class, insns.get(1));
-        var floatInsn = assertInstanceOf(LiteralFloatInsn.class, insns.get(2));
-        var stringInsn = assertInstanceOf(LiteralStringInsn.class, insns.get(3));
+        var boolInsn = assertLirType(LiteralBoolInsn.class, insns.get(0), typedInstruction -> (LiteralBoolInsn<Lir>) typedInstruction);
+        var intInsn = assertLirType(LiteralIntInsn.class, insns.get(1), typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
+        var floatInsn = assertLirType(LiteralFloatInsn.class, insns.get(2), typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction);
+        var stringInsn = assertLirType(LiteralStringInsn.class, insns.get(3), typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals(4, insns.size()),
-                () -> assertEquals("out_bool", boolInsn.resultId()),
+                () -> assertEquals("out_bool", LirInstructionOps.resultId(boolInsn)),
                 () -> assertTrue(boolInsn.value()),
-                () -> assertEquals("out_int", intInsn.resultId()),
+                () -> assertEquals("out_int", LirInstructionOps.resultId(intInsn)),
                 () -> assertEquals(-42L, intInsn.value()),
-                () -> assertEquals("out_float", floatInsn.resultId()),
+                () -> assertEquals("out_float", LirInstructionOps.resultId(floatInsn)),
                 // Full double precision survives into the literal — no float32 narrowing on
                 // scalar float payloads.
                 () -> assertEquals(0.30000000000000004, floatInsn.value()),
-                () -> assertEquals("out_string", stringInsn.resultId()),
+                () -> assertEquals("out_string", LirInstructionOps.resultId(stringInsn)),
                 () -> assertEquals("payload", stringInsn.value())
         );
     }
@@ -119,9 +123,9 @@ class FrontendConstantMaterializationTest {
 
         assertEquals(
                 List.of(
-                        new LiteralNilInsn("nil_out"),
-                        new LiteralStringNameInsn("name_out", "name'"),
-                        new LiteralNodePathInsn("path_out", "Node/Child")
+                        LiteralNilInsn.lir("nil_out"),
+                        LiteralStringNameInsn.lir("name_out", "name'"),
+                        LiteralNodePathInsn.lir("path_out", "Node/Child")
                 ),
                 block.getNonTerminatorInstructions()
         );
@@ -246,8 +250,8 @@ class FrontendConstantMaterializationTest {
             var leafCount = vectorCase.leaves().length;
             assertEquals(leafCount + 1, insns.size(), vectorCase.type().getTypeName());
             for (var i = 0; i < leafCount; i++) {
-                var leafInsn = assertInstanceOf(LiteralFloatInsn.class, insns.get(i));
-                var leafVariable = session.targetFunction().getVariableById(leafInsn.resultId());
+                var leafInsn = assertLirType(LiteralFloatInsn.class, insns.get(i), typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction);
+                var leafVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(leafInsn));
                 assertNotNull(leafVariable);
                 var leafIndex = i;
                 assertAll(
@@ -258,18 +262,18 @@ class FrontendConstantMaterializationTest {
                 );
             }
 
-            var constructInsn = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(leafCount));
+            var constructInsn = assertLirType(ConstructBuiltinInsn.class, insns.get(leafCount), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
             assertAll(
                     vectorCase.type().getTypeName() + " construct",
-                    () -> assertEquals(resultSlot, constructInsn.resultId()),
+                    () -> assertEquals(resultSlot, LirInstructionOps.resultId(constructInsn)),
                     () -> assertEquals(leafCount, constructInsn.args().size()),
                     () -> assertTrue(constructInsn.args().stream()
-                            .allMatch(LirInstruction.VariableOperand.class::isInstance)),
+                            .allMatch(LirSlot.class::isInstance)),
                     () -> {
                         for (var i = 0; i < leafCount; i++) {
-                            var operand = (LirInstruction.VariableOperand) constructInsn.args().get(i);
-                            var literal = (LiteralFloatInsn) insns.get(i);
-                            assertEquals(literal.resultId(), operand.id(), "operand[" + i + "]");
+                            var operand = (LirSlot) constructInsn.args().get(i);
+                            var literal = (LiteralFloatInsn<Lir>) insns.get(i);
+                            assertEquals(LirInstructionOps.resultId(literal), operand.id(), "operand[" + i + "]");
                         }
                     },
                     () -> assertEquals(vectorCase.type(),
@@ -293,8 +297,8 @@ class FrontendConstantMaterializationTest {
         assertEquals(4, insns.size());
         var expectedLeaves = List.of(-1L, 0L, (long) Integer.MAX_VALUE);
         for (var i = 0; i < 3; i++) {
-            var leafInsn = assertInstanceOf(LiteralIntInsn.class, insns.get(i));
-            var leafVariable = session.targetFunction().getVariableById(leafInsn.resultId());
+            var leafInsn = assertLirType(LiteralIntInsn.class, insns.get(i), typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction);
+            var leafVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(leafInsn));
             assertNotNull(leafVariable);
             var index = i;
             assertAll(
@@ -305,10 +309,10 @@ class FrontendConstantMaterializationTest {
                     () -> assertEquals(GdIntType.INT, leafVariable.type())
             );
         }
-        var constructInsn = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(3));
-        assertEquals("out_vector3i", constructInsn.resultId());
+        var constructInsn = assertLirType(ConstructBuiltinInsn.class, insns.get(3), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        assertEquals("out_vector3i", LirInstructionOps.resultId(constructInsn));
         assertTrue(constructInsn.args().stream()
-                .allMatch(LirInstruction.VariableOperand.class::isInstance));
+                .allMatch(LirSlot.class::isInstance));
     }
 
     // --- composite recipes ---
@@ -328,15 +332,15 @@ class FrontendConstantMaterializationTest {
         // construct consuming them — lit,lit,Vector2, lit,lit,Vector2, Rect2.
         var insns = block.getNonTerminatorInstructions();
         assertEquals(7, insns.size());
-        var positionConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(2));
-        var sizeConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(5));
-        var rectConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(6));
+        var positionConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(2), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var sizeConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(5), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var rectConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(6), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
 
         var positionArgs = variableOperandIds(positionConstruct);
         var sizeArgs = variableOperandIds(sizeConstruct);
         var rectArgs = variableOperandIds(rectConstruct);
-        var positionVariable = session.targetFunction().getVariableById(positionConstruct.resultId());
-        var sizeVariable = session.targetFunction().getVariableById(sizeConstruct.resultId());
+        var positionVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(positionConstruct));
+        var sizeVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(sizeConstruct));
         assertNotNull(positionVariable);
         assertNotNull(sizeVariable);
 
@@ -345,11 +349,11 @@ class FrontendConstantMaterializationTest {
                         positionArgs),
                 () -> assertEquals(List.of(literalResultId(insns.get(3)), literalResultId(insns.get(4))),
                         sizeArgs),
-                () -> assertEquals(List.of(positionConstruct.resultId(), sizeConstruct.resultId()),
+                () -> assertEquals(List.of(LirInstructionOps.resultId(positionConstruct), LirInstructionOps.resultId(sizeConstruct)),
                         rectArgs),
                 () -> assertEquals(GdFloatVectorType.VECTOR2, positionVariable.type()),
                 () -> assertEquals(GdFloatVectorType.VECTOR2, sizeVariable.type()),
-                () -> assertEquals("out_rect2", rectConstruct.resultId())
+                () -> assertEquals("out_rect2", LirInstructionOps.resultId(rectConstruct))
         );
     }
 
@@ -372,10 +376,10 @@ class FrontendConstantMaterializationTest {
         var insns = block.getNonTerminatorInstructions();
         // Depth-first per column vector: lit,lit,lit,Vector3 x3, then Basis(x, y, z).
         assertEquals(13, insns.size());
-        var xConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(3));
-        var yConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(7));
-        var zConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(11));
-        var basisConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(12));
+        var xConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(3), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var yConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(7), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var zConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(11), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var basisConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(12), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
 
         // The emitted literal payloads themselves must keep the flat leaf order — a swapped
         // column slice could not produce these literal values in this sequence.
@@ -384,7 +388,7 @@ class FrontendConstantMaterializationTest {
                         List.of(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0),
                         insns.stream()
                                 .filter(LiteralFloatInsn.class::isInstance)
-                                .map(LiteralFloatInsn.class::cast)
+                                .map(typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction)
                                 .map(LiteralFloatInsn::value)
                                 .toList()),
                 () -> assertEquals(
@@ -397,9 +401,9 @@ class FrontendConstantMaterializationTest {
                         List.of(literalResultId(insns.get(8)), literalResultId(insns.get(9)), literalResultId(insns.get(10))),
                         variableOperandIds(zConstruct)),
                 () -> assertEquals(
-                        List.of(xConstruct.resultId(), yConstruct.resultId(), zConstruct.resultId()),
+                        List.of(LirInstructionOps.resultId(xConstruct), LirInstructionOps.resultId(yConstruct), LirInstructionOps.resultId(zConstruct)),
                         variableOperandIds(basisConstruct)),
-                () -> assertEquals("out_basis", basisConstruct.resultId())
+                () -> assertEquals("out_basis", LirInstructionOps.resultId(basisConstruct))
         );
     }
 
@@ -422,12 +426,12 @@ class FrontendConstantMaterializationTest {
         // [basis, origin].
         var insns = block.getNonTerminatorInstructions();
         assertEquals(18, insns.size());
-        var basisConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(12));
-        var originConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(16));
-        var transformConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(17));
+        var basisConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(12), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var originConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(16), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var transformConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(17), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
 
-        var basisVariable = session.targetFunction().getVariableById(basisConstruct.resultId());
-        var originVariable = session.targetFunction().getVariableById(originConstruct.resultId());
+        var basisVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(basisConstruct));
+        var originVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(originConstruct));
         assertNotNull(basisVariable);
         assertNotNull(originVariable);
 
@@ -438,7 +442,7 @@ class FrontendConstantMaterializationTest {
                         List.of(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0),
                         insns.stream()
                                 .filter(LiteralFloatInsn.class::isInstance)
-                                .map(LiteralFloatInsn.class::cast)
+                                .map(typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction)
                                 .map(LiteralFloatInsn::value)
                                 .toList()),
                 () -> assertEquals(GdBasisType.BASIS, basisVariable.type()),
@@ -446,14 +450,14 @@ class FrontendConstantMaterializationTest {
                 () -> assertEquals(
                         List.of(literalResultId(insns.getFirst()), literalResultId(insns.get(1)), literalResultId(insns.get(2))),
                         variableOperandIds(
-                                assertInstanceOf(ConstructBuiltinInsn.class, insns.get(3)))),
+                                assertLirType(ConstructBuiltinInsn.class, insns.get(3), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction))),
                 () -> assertEquals(
                         List.of(literalResultId(insns.get(13)), literalResultId(insns.get(14)), literalResultId(insns.get(15))),
                         variableOperandIds(originConstruct)),
                 () -> assertEquals(
-                        List.of(basisConstruct.resultId(), originConstruct.resultId()),
+                        List.of(LirInstructionOps.resultId(basisConstruct), LirInstructionOps.resultId(originConstruct)),
                         variableOperandIds(transformConstruct)),
-                () -> assertEquals("out_transform3d", transformConstruct.resultId())
+                () -> assertEquals("out_transform3d", LirInstructionOps.resultId(transformConstruct))
         );
     }
 
@@ -477,15 +481,15 @@ class FrontendConstantMaterializationTest {
         assertEquals(21, insns.size());
         var columnResults = new ArrayList<String>(4);
         for (var column = 0; column < 4; column++) {
-            var columnConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(column * 5 + 4));
-            columnResults.add(columnConstruct.resultId());
+            var columnConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(column * 5 + 4), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+            columnResults.add(LirInstructionOps.resultId(columnConstruct));
             var expectedLeafIds = new ArrayList<String>(4);
             for (var leaf = 0; leaf < 4; leaf++) {
                 expectedLeafIds.add(literalResultId(insns.get(column * 5 + leaf)));
             }
             assertEquals(expectedLeafIds, variableOperandIds(columnConstruct), "column " + column);
         }
-        var projectionConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(20));
+        var projectionConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(20), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
         // Literal payloads keep the flat leaf order — a permuted column recipe would still
         // satisfy the wiring checks but not this value sequence.
         assertAll(
@@ -495,11 +499,11 @@ class FrontendConstantMaterializationTest {
                                 .toList(),
                         insns.stream()
                                 .filter(LiteralFloatInsn.class::isInstance)
-                                .map(LiteralFloatInsn.class::cast)
+                                .map(typedInstruction -> (LiteralFloatInsn<Lir>) typedInstruction)
                                 .map(LiteralFloatInsn::value)
                                 .toList()),
                 () -> assertEquals(columnResults, variableOperandIds(projectionConstruct)),
-                () -> assertEquals("out_projection", projectionConstruct.resultId())
+                () -> assertEquals("out_projection", LirInstructionOps.resultId(projectionConstruct))
         );
     }
 
@@ -520,13 +524,13 @@ class FrontendConstantMaterializationTest {
         for (var i : new int[]{0, 1, 3, 4}) {
             assertInstanceOf(LiteralIntInsn.class, insns.get(i));
         }
-        var positionConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(2));
-        var rectConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.get(6));
-        var positionVariable = session.targetFunction().getVariableById(positionConstruct.resultId());
+        var positionConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(2), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var rectConstruct = assertLirType(ConstructBuiltinInsn.class, insns.get(6), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var positionVariable = session.targetFunction().getVariableById(LirInstructionOps.resultId(positionConstruct));
         assertNotNull(positionVariable);
         assertAll(
                 () -> assertEquals(GdIntVectorType.VECTOR2I, positionVariable.type()),
-                () -> assertEquals("out_rect2i", rectConstruct.resultId())
+                () -> assertEquals("out_rect2i", LirInstructionOps.resultId(rectConstruct))
         );
     }
 
@@ -561,13 +565,13 @@ class FrontendConstantMaterializationTest {
             var literalInsnCount = insns.stream()
                     .filter(LiteralFloatInsn.class::isInstance)
                     .count();
-            var parentConstruct = assertInstanceOf(ConstructBuiltinInsn.class, insns.getLast());
+            var parentConstruct = assertLirType(ConstructBuiltinInsn.class, insns.getLast(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
             assertAll(
                     recipeCase.type().getTypeName(),
                     () -> assertEquals(recipeCase.totalInsnCount(), insns.size()),
                     () -> assertEquals(recipeCase.literalCount(), literalInsnCount),
                     () -> assertTrue(parentConstruct.args().stream()
-                            .allMatch(LirInstruction.VariableOperand.class::isInstance))
+                            .allMatch(LirSlot.class::isInstance))
             );
         }
     }
@@ -583,12 +587,12 @@ class FrontendConstantMaterializationTest {
                 GdConstantValue.BuiltinValue.ofFloats(GdFloatVectorType.VECTOR2, 1.0, 2.0),
                 "scratch_vector"
         );
-        block.appendNonTerminatorInstruction(new PackVariantInsn("variant_slot", "scratch_vector"));
+        block.appendNonTerminatorInstruction(PackVariantInsn.lir("variant_slot", "scratch_vector"));
 
-        var packInsn = assertInstanceOf(PackVariantInsn.class, block.getNonTerminatorInstructions().getLast());
+        var packInsn = assertLirType(PackVariantInsn.class, block.getNonTerminatorInstructions().getLast(), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertEquals("variant_slot", packInsn.resultId()),
-                () -> assertEquals("scratch_vector", packInsn.valueId()),
+                () -> assertEquals("variant_slot", LirInstructionOps.resultId(packInsn)),
+                () -> assertEquals("scratch_vector", LirSlot.useId(packInsn.value())),
                 () -> assertFalse(session.targetFunction().getVariableById("scratch_vector").ref())
         );
     }
@@ -610,13 +614,13 @@ class FrontendConstantMaterializationTest {
         );
         session.materializeConstantValue(block, new GdConstantValue.FloatValue(-0.0), "out_neg_zero");
         session.materializeConstantValue(block, new GdConstantValue.IntValue(Long.MIN_VALUE), "out_min_int");
-        block.appendNonTerminatorInstruction(new AssignInsn("alias_out", "out_vector2"));
+        block.appendNonTerminatorInstruction(AssignInsn.lir("alias_out", "out_vector2"));
 
         var reparsed = simpleRoundTrip(block.getNonTerminatorInstructions());
         assertEquals(block.getNonTerminatorInstructions().size(), reparsed.size());
         for (var i = 0; i < reparsed.size(); i++) {
             var expected = block.getNonTerminatorInstructions().get(i);
-            assertTrue(expected.checkEquals(reparsed.get(i)),
+            assertTrue(LirInstructionOps.checkEquals(expected, reparsed.get(i)),
                     "instruction " + i + ": " + expected);
         }
     }
@@ -638,7 +642,7 @@ class FrontendConstantMaterializationTest {
         assertEquals(block.getNonTerminatorInstructions().size(), reparsed.size());
         for (var i = 0; i < reparsed.size(); i++) {
             var expected = block.getNonTerminatorInstructions().get(i);
-            assertTrue(expected.checkEquals(reparsed.get(i)),
+            assertTrue(LirInstructionOps.checkEquals(expected, reparsed.get(i)),
                     "instruction " + i + ": " + expected);
         }
     }
@@ -658,37 +662,37 @@ class FrontendConstantMaterializationTest {
         // simple→parse and DOM→parse must yield byte-identical payloads.
         assertEquals(simpleParsed.size(), domParsed.size());
         for (var i = 0; i < domParsed.size(); i++) {
-            var domLiteral = assertInstanceOf(LiteralStringInsn.class, domParsed.get(i));
-            var simpleLiteral = assertInstanceOf(LiteralStringInsn.class, simpleParsed.get(i));
+            var domLiteral = assertLirType(LiteralStringInsn.class, domParsed.get(i), typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
+            var simpleLiteral = assertLirType(LiteralStringInsn.class, simpleParsed.get(i), typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
             assertEquals(simpleLiteral.value(), domLiteral.value());
         }
 
-        var nulLiteral = (LiteralStringInsn) domParsed.getFirst();
+        var nulLiteral = (LiteralStringInsn<Lir>) domParsed.getFirst();
         assertEquals("a\0b", nulLiteral.value());
         assertEquals(3, nulLiteral.value().length());
         assertEquals('b', nulLiteral.value().charAt(2));
         // A literal `\u0000` text payload round-trips as text, never confused with real NUL.
-        assertEquals("a\\u0000b", ((LiteralStringInsn) domParsed.get(2)).value());
+        assertEquals("a\\u0000b", ((LiteralStringInsn<Lir>) domParsed.get(2)).value());
     }
 
     // --- helpers ---
 
-    private static @NotNull List<String> variableOperandIds(@NotNull ConstructBuiltinInsn insn) {
+    private static @NotNull List<String> variableOperandIds(@NotNull ConstructBuiltinInsn<Lir> insn) {
         var ids = new ArrayList<String>(insn.args().size());
         for (var operand : insn.args()) {
-            ids.add(assertInstanceOf(LirInstruction.VariableOperand.class, operand).id());
+            ids.add(assertInstanceOf(LirSlot.class, operand).id());
         }
         return ids;
     }
 
-    private static @NotNull String literalResultId(@NotNull LirInstruction insn) {
-        var resultId = insn.resultId();
+    private static @NotNull String literalResultId(@NotNull LirInstruction<Lir> insn) {
+        var resultId = LirInstructionOps.resultId(insn);
         assertNotNull(resultId);
         return resultId;
     }
 
-    private static @NotNull List<LirInstruction> simpleRoundTrip(
-            @NotNull List<LirInstruction> insns
+    private static @NotNull List<LirInstruction<Lir>> simpleRoundTrip(
+            @NotNull List<LirInstruction<Lir>> insns
     ) throws Exception {
         var out = new StringWriter();
         new SimpleLirBlockInsnSerializer().serialize(insns, out);
@@ -697,8 +701,8 @@ class FrontendConstantMaterializationTest {
 
     /// Serializes the emitted instructions inside a well-formed module — every referenced slot
     /// is re-declared on a fresh function — then parses the XML back through the DOM parser.
-    private static @NotNull List<LirInstruction> domRoundTrip(
-            @NotNull List<LirInstruction> insns,
+    private static @NotNull List<LirInstruction<Lir>> domRoundTrip(
+            @NotNull List<LirInstruction<Lir>> insns,
             @NotNull FrontendBodyLoweringSession session
     ) throws Exception {
         var function = new LirFunctionDef("const_sink", "entry");
@@ -722,13 +726,13 @@ class FrontendConstantMaterializationTest {
                 .getBasicBlock("entry").getNonTerminatorInstructions();
     }
 
-    private static @NotNull List<String> referencedVariableIds(@NotNull LirInstruction insn) {
+    private static @NotNull List<String> referencedVariableIds(@NotNull LirInstruction<Lir> insn) {
         var ids = new ArrayList<String>();
-        if (insn.resultId() != null) {
-            ids.add(insn.resultId());
+        if (LirInstructionOps.resultId(insn) != null) {
+            ids.add(LirInstructionOps.resultId(insn));
         }
-        for (var operand : insn.operands()) {
-            if (operand instanceof LirInstruction.VariableOperand(var id)) {
+        for (var operand : LirInstructionOps.operands(insn)) {
+            if (operand instanceof LirSlot(var id)) {
                 ids.add(id);
             }
         }
@@ -778,5 +782,12 @@ class FrontendConstantMaterializationTest {
     }
 
     private record VectorCase(@NotNull GdType type, double @NotNull [] leaves) {
+    }
+
+    private static <T extends LirInstruction<Lir>> T assertLirType(
+            Class<?> type, LirInstruction<Lir> instruction, Function<LirInstruction<Lir>, T> narrow
+    ) {
+        assertInstanceOf(type, instruction);
+        return narrow.apply(instruction);
     }
 }

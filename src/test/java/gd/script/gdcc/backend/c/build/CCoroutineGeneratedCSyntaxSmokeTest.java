@@ -6,20 +6,20 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdIntType;
@@ -93,7 +93,7 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         lambda.addCapture(new LirCaptureDef("self", new GdObjectType("SyntaxWorker"), lambda));
         lambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, lambda));
         var lambdaEntry = new LirBasicBlock("entry");
-        lambdaEntry.appendInstruction(new ReturnInsn(null));
+        lambdaEntry.appendInstruction(ReturnInsn.lir(null));
         lambda.addBasicBlock(lambdaEntry);
         workerClass.addFunction(lambda);
 
@@ -105,10 +105,10 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         schedule.addParameter(new LirParameterDef("seed", GdIntType.INT, null, schedule));
         schedule.createAndAddVariable("cb", new GdCallableType());
         var scheduleEntry = new LirBasicBlock("entry");
-        scheduleEntry.appendInstruction(new ConstructLambdaInsn(
+        scheduleEntry.appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
-                List.of(new LirInstruction.VariableOperand("self"), new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("self"), new LirSlot("label"))
         ));
 
         // Coroutine lambda: captures + an in-body await compile-verify the
@@ -128,24 +128,24 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         coroLambda.createAndAddVariable("dyn", GdVariantType.VARIANT);
         coroLambda.createAndAddVariable("await_res", GdVariantType.VARIANT);
         var coroLambdaEntry = new LirBasicBlock("entry");
-        coroLambdaEntry.appendInstruction(new AwaitInsn("await_res", "dyn"));
-        coroLambdaEntry.setTerminator(new ReturnInsn("seed"));
+        coroLambdaEntry.appendInstruction(AwaitInsn.lir("await_res", "dyn"));
+        coroLambdaEntry.setTerminator(ReturnInsn.lir("seed"));
         coroLambda.addBasicBlock(coroLambdaEntry);
         workerClass.addFunction(coroLambda);
 
         // Construct the coroutine lambda from the coroutine frame parameters (capture sources
         // render as frame fields through the frame-aware copy path).
         schedule.createAndAddVariable("cb2", new GdCallableType());
-        scheduleEntry.appendInstruction(new ConstructLambdaInsn(
+        scheduleEntry.appendInstruction(ConstructLambdaInsn.lir(
                 "cb2",
                 "_lambda_1",
                 List.of(
-                        new LirInstruction.VariableOperand("self"),
-                        new LirInstruction.VariableOperand("seed"),
-                        new LirInstruction.VariableOperand("label")
+                        new LirSlot("self"),
+                        new LirSlot("seed"),
+                        new LirSlot("label")
                 )
         ));
-        scheduleEntry.setTerminator(new ReturnInsn(null));
+        scheduleEntry.setTerminator(ReturnInsn.lir(null));
         schedule.addBasicBlock(scheduleEntry);
         schedule.setEntryBlockId("entry");
         workerClass.addFunction(schedule);
@@ -169,31 +169,31 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         runAll.createAndAddVariable("__coro_state_9", GdccCoroStateType.CORO_STATE);
         runAll.createAndAddVariable("__coro_state_10", GdccCoroStateType.CORO_STATE);
         var runAllEntry = new LirBasicBlock("entry");
-        runAllEntry.appendInstruction(new AwaitInsn("res_v", "sig"));
-        runAllEntry.appendInstruction(new CallMethodInsn("state_fetch", "fetch", "self", List.of()));
-        runAllEntry.appendInstruction(new AwaitInsn("res_v", "state_fetch"));
-        runAllEntry.appendInstruction(new CallMethodInsn(
+        runAllEntry.appendInstruction(AwaitInsn.lir("res_v", "sig"));
+        runAllEntry.appendInstruction(CallMethodInsn.lir("state_fetch", "fetch", "self", List.of()));
+        runAllEntry.appendInstruction(AwaitInsn.lir("res_v", "state_fetch"));
+        runAllEntry.appendInstruction(CallMethodInsn.lir(
                 "state_sum",
                 "sum_to",
                 "self",
-                List.of(new LirInstruction.VariableOperand("count"), new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("count"), new LirSlot("label"))
         ));
-        runAllEntry.appendInstruction(new AwaitInsn("res_i", "state_sum"));
+        runAllEntry.appendInstruction(AwaitInsn.lir("res_i", "state_sum"));
         // Static coroutine call surface: awaited typed result and statement-position
         // fire-and-forget detach, both receiver-free.
-        runAllEntry.appendInstruction(new CallStaticMethodInsn(
+        runAllEntry.appendInstruction(CallStaticMethodInsn.lir(
                 "state_static_sum",
                 "SyntaxWorker",
                 "static_sum",
-                List.of(new LirInstruction.VariableOperand("count"))
+                List.of(new LirSlot("count"))
         ));
-        runAllEntry.appendInstruction(new AwaitInsn("res_i", "state_static_sum"));
-        runAllEntry.appendInstruction(new AwaitInsn("res_v", "dyn"));
-        runAllEntry.appendInstruction(new CallMethodInsn("__coro_state_9", "fetch", "self", List.of()));
-        runAllEntry.appendInstruction(new DestructInsn("__coro_state_9", LifecycleProvenance.INTERNAL));
-        runAllEntry.appendInstruction(new CallStaticMethodInsn("__coro_state_10", "SyntaxWorker", "static_fetch", List.of()));
-        runAllEntry.appendInstruction(new DestructInsn("__coro_state_10", LifecycleProvenance.INTERNAL));
-        runAllEntry.setTerminator(new ReturnInsn(null));
+        runAllEntry.appendInstruction(AwaitInsn.lir("res_i", "state_static_sum"));
+        runAllEntry.appendInstruction(AwaitInsn.lir("res_v", "dyn"));
+        runAllEntry.appendInstruction(CallMethodInsn.lir("__coro_state_9", "fetch", "self", List.of()));
+        runAllEntry.appendInstruction(DestructInsn.lir("__coro_state_9", LifecycleProvenance.INTERNAL));
+        runAllEntry.appendInstruction(CallStaticMethodInsn.lir("__coro_state_10", "SyntaxWorker", "static_fetch", List.of()));
+        runAllEntry.appendInstruction(DestructInsn.lir("__coro_state_10", LifecycleProvenance.INTERNAL));
+        runAllEntry.setTerminator(ReturnInsn.lir(null));
         runAll.addBasicBlock(runAllEntry);
         runAll.setEntryBlockId("entry");
         workerClass.addFunction(runAll);
@@ -276,12 +276,12 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         }
         var entry = new LirBasicBlock("entry");
         if (returnType instanceof GdVoidType) {
-            entry.setTerminator(new ReturnInsn(null));
+            entry.setTerminator(ReturnInsn.lir(null));
         } else if (returnedVariableId != null) {
-            entry.setTerminator(new ReturnInsn(returnedVariableId));
+            entry.setTerminator(ReturnInsn.lir(returnedVariableId));
         } else {
             func.createAndAddVariable("v", GdVariantType.VARIANT);
-            entry.setTerminator(new ReturnInsn("v"));
+            entry.setTerminator(ReturnInsn.lir("v"));
         }
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
@@ -301,12 +301,12 @@ class CCoroutineGeneratedCSyntaxSmokeTest {
         }
         var entry = new LirBasicBlock("entry");
         if (returnType instanceof GdVoidType) {
-            entry.setTerminator(new ReturnInsn(null));
+            entry.setTerminator(ReturnInsn.lir(null));
         } else if (returnedVariableId != null) {
-            entry.setTerminator(new ReturnInsn(returnedVariableId));
+            entry.setTerminator(ReturnInsn.lir(returnedVariableId));
         } else {
             func.createAndAddVariable("v", GdVariantType.VARIANT);
-            entry.setTerminator(new ReturnInsn("v"));
+            entry.setTerminator(ReturnInsn.lir("v"));
         }
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");

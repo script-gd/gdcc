@@ -68,14 +68,14 @@ public final class ExplicitCastSupport {
         }
 
         // Object targets: same inheritance chain only (Godot reduce_cast object rule).
-        if (target instanceof GdObjectType) {
-            return classifyObjectTarget(registry, source, (GdObjectType) target);
+        if (target instanceof GdObjectType objectTarget) {
+            return classifyObjectTarget(registry, source, objectTarget);
         }
 
         // Variant / DYNAMIC-open sources stay runtime-open for every non-Object hard target.
         // DYNAMIC is not a GdType; callers pass Variant for runtime-open expression status.
         if (source instanceof GdVariantType) {
-            return isRuntimeBuiltinTarget(target)
+            return isRuntimeBuiltinTarget(extensionTypeForCast(target))
                     ? ExplicitCastDecision.BUILTIN_RUNTIME_CAST
                     : ExplicitCastDecision.INVALID;
         }
@@ -133,8 +133,7 @@ public final class ExplicitCastSupport {
                 && targetDictionary.isGenericDictionary();
     }
 
-    private static boolean isRuntimeBuiltinTarget(@NotNull GdType target) {
-        var extension = extensionTypeForCast(target);
+    private static boolean isRuntimeBuiltinTarget(@Nullable GdExtensionTypeEnum extension) {
         return extension != null && extension != GdExtensionTypeEnum.OBJECT && extension != GdExtensionTypeEnum.NIL;
     }
 
@@ -187,14 +186,13 @@ public final class ExplicitCastSupport {
             case VECTOR3I -> from == GdExtensionTypeEnum.VECTOR3;
             case VECTOR4 -> from == GdExtensionTypeEnum.VECTOR4I;
             case VECTOR4I -> from == GdExtensionTypeEnum.VECTOR4;
-            case TRANSFORM2D -> from == GdExtensionTypeEnum.TRANSFORM3D;
+            case TRANSFORM2D, PROJECTION -> from == GdExtensionTypeEnum.TRANSFORM3D;
             case QUATERNION -> from == GdExtensionTypeEnum.BASIS;
             case BASIS -> from == GdExtensionTypeEnum.QUATERNION;
             case TRANSFORM3D -> from == GdExtensionTypeEnum.TRANSFORM2D
                     || from == GdExtensionTypeEnum.QUATERNION
                     || from == GdExtensionTypeEnum.BASIS
                     || from == GdExtensionTypeEnum.PROJECTION;
-            case PROJECTION -> from == GdExtensionTypeEnum.TRANSFORM3D;
             case COLOR -> from == GdExtensionTypeEnum.STRING || from == GdExtensionTypeEnum.INT;
             case RID -> from == GdExtensionTypeEnum.OBJECT;
             case STRING_NAME, NODE_PATH -> from == GdExtensionTypeEnum.STRING;

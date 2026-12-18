@@ -12,10 +12,13 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallSuperMethodInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallSuperMethodInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
@@ -24,6 +27,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,19 +58,19 @@ class FrontendSuperCallLoweringTest {
                 "probe"
         );
 
-        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class);
-        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class));
+        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class, CallSuperMethodInsn.class::cast);
+        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class, typedInstruction -> typedInstruction));
         var superCall = superCalls.getFirst();
         assertEquals("greet", superCall.methodName());
         // Chain form: receiver is the materialized `super` leaf, i.e. a temp aliasing `self`.
-        var selfAlias = allInstructions(lowered, AssignInsn.class).stream()
-                .filter(assign -> assign.sourceId().equals("self"))
-                .filter(assign -> assign.resultId().equals(superCall.objectId()))
+        var selfAlias = allInstructions(lowered, AssignInsn.class, AssignInsn.class::cast).stream()
+                .filter(assign -> LirSlot.useId(assign.source()).equals("self"))
+                .filter(assign -> LirInstructionOps.resultId(assign).equals(LirSlot.useId(superCall.object())))
                 .findFirst()
                 .orElse(null);
-        assertNotNull(selfAlias, () -> "super receiver must be an alias of self: " + allInstructions(lowered, LirInstruction.class));
+        assertNotNull(selfAlias, () -> "super receiver must be an alias of self: " + allInstructions(lowered, LirInstruction.class, typedInstruction -> typedInstruction));
         assertTrue(
-                allInstructions(lowered, CallMethodInsn.class).stream()
+                allInstructions(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction).stream()
                         .noneMatch(call -> call.methodName().equals("greet")),
                 "super call must not lower to ordinary call_method"
         );
@@ -74,9 +78,9 @@ class FrontendSuperCallLoweringTest {
         // invariant (`receiver type == bodyBuilder.clazz()`) holds.
         assertEquals(
                 "SuperLow__sub__Child",
-                lowered.getVariableById(superCall.objectId()).type().getTypeName()
+                lowered.getVariableById(LirSlot.useId(superCall.object())).type().getTypeName()
         );
-        assertNotNull(superCall.resultId(), "non-void super call must publish a result slot");
+        assertNotNull(LirInstructionOps.resultId(superCall), "non-void super call must publish a result slot");
     }
 
     @Test
@@ -97,15 +101,15 @@ class FrontendSuperCallLoweringTest {
                 "greet"
         );
 
-        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class);
-        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class));
+        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class, CallSuperMethodInsn.class::cast);
+        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class, typedInstruction -> typedInstruction));
         var superCall = superCalls.getFirst();
         assertEquals("greet", superCall.methodName());
         // Bare form: the implicit receiver is the canonical self slot directly.
-        assertEquals("self", superCall.objectId());
+        assertEquals("self", LirSlot.useId(superCall.object()));
         assertEquals(1, superCall.args().size());
         assertTrue(
-                allInstructions(lowered, CallMethodInsn.class).stream()
+                allInstructions(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction).stream()
                         .noneMatch(call -> call.methodName().equals("greet")),
                 "super call must not lower to ordinary call_method"
         );
@@ -124,17 +128,17 @@ class FrontendSuperCallLoweringTest {
                 "_ready"
         );
 
-        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class);
-        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class));
+        var superCalls = allInstructions(lowered, CallSuperMethodInsn.class, CallSuperMethodInsn.class::cast);
+        assertEquals(1, superCalls.size(), () -> "expected exactly one call_super_method in " + allInstructions(lowered, LirInstruction.class, typedInstruction -> typedInstruction));
         var superCall = superCalls.getFirst();
         assertEquals("_ready", superCall.methodName());
         // Chain form (`super._ready()`): receiver materializes as a self-alias temp.
-        var selfAlias = allInstructions(lowered, AssignInsn.class).stream()
-                .filter(assign -> assign.sourceId().equals("self"))
-                .filter(assign -> assign.resultId().equals(superCall.objectId()))
+        var selfAlias = allInstructions(lowered, AssignInsn.class, AssignInsn.class::cast).stream()
+                .filter(assign -> LirSlot.useId(assign.source()).equals("self"))
+                .filter(assign -> LirInstructionOps.resultId(assign).equals(LirSlot.useId(superCall.object())))
                 .findFirst()
                 .orElse(null);
-        assertNotNull(selfAlias, () -> "super receiver must be an alias of self: " + allInstructions(lowered, LirInstruction.class));
+        assertNotNull(selfAlias, () -> "super receiver must be an alias of self: " + allInstructions(lowered, LirInstruction.class, typedInstruction -> typedInstruction));
     }
 
     private static @NotNull LirFunctionDef lowerFunction(
@@ -170,20 +174,20 @@ class FrontendSuperCallLoweringTest {
                 .filter(candidate -> candidate.targetFunction().getName().equals(functionName))
                 // Inner-class fixtures share method names across Base/Child; the super call probe
                 // lives in the class that declares the override (or the only declaration).
-                .reduce((first, second) -> second)
+                .reduce((_, second) -> second)
                 .orElseThrow(() -> new AssertionError("Missing executable body context for " + functionName))
                 .targetFunction();
     }
 
-    private static <T extends LirInstruction> @NotNull List<T> allInstructions(
+    private static <T extends LirInstruction<Lir>> @NotNull List<T> allInstructions(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> type
+            @NotNull Class<?> type, Function<LirInstruction<Lir>, T> narrow
     ) {
         var matches = new ArrayList<T>();
         for (var block : function) {
             for (var instruction : block.getInstructions()) {
                 if (type.isInstance(instruction)) {
-                    matches.add(type.cast(instruction));
+                    matches.add(narrow.apply(instruction));
                 }
             }
         }

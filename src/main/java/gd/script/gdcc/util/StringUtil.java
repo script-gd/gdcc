@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 public final class StringUtil {
@@ -49,9 +50,26 @@ public final class StringUtil {
         return sb.toString();
     }
 
+    public static boolean isUnicodeWhitespace(int codePoint) {
+        return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) || codePoint == 0x85;
+    }
+
+    public static boolean isUnicodeBlank(@NotNull String value) {
+        return value.codePoints().allMatch(StringUtil::isUnicodeWhitespace);
+    }
+
+    public static @NotNull String requireUnicodeNonBlank(@Nullable String value, @NotNull String fieldName) {
+        return requireNonBlank(value, fieldName, StringUtil::isUnicodeBlank);
+    }
+
     public static @NotNull String requireNonBlank(@Nullable String value, @NotNull String fieldName) {
+        return requireNonBlank(value, fieldName, String::isBlank);
+    }
+
+    private static @NotNull String requireNonBlank(@Nullable String value, @NotNull String fieldName,
+                                                   Predicate<String> isBlank) {
         var text = Objects.requireNonNull(value, fieldName + " must not be null");
-        if (text.isBlank()) {
+        if (isBlank.test(text)) {
             throw new IllegalArgumentException(fieldName + " must not be blank");
         }
         return text;

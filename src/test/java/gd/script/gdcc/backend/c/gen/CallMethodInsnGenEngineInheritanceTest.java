@@ -9,15 +9,15 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -40,7 +40,7 @@ class CallMethodInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("CALL_METHOD inheritance should preserve safe GDCC conversion and variant packing in real engine")
     void callMethodInheritanceShouldUseSafeConversionsAndRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -117,14 +117,14 @@ class CallMethodInsnGenEngineInheritanceTest {
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     @Test
     @DisplayName("CALL_METHOD polymorphic dispatch should route through the vtable and devirtualize correctly in real Godot")
     void callMethodPolymorphicVtableDispatchShouldWorkInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -259,8 +259,8 @@ class CallMethodInsnGenEngineInheritanceTest {
         var func = newMethod(name, GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef(paramName, new GdObjectType(paramTypeName), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
-        entry(func).appendInstruction(new CallMethodInsn("result", targetMethod, paramName, List.of()));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(CallMethodInsn.lir("result", targetMethod, paramName, List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -271,8 +271,8 @@ class CallMethodInsnGenEngineInheritanceTest {
         var selfType = new GdObjectType(name);
         var func = newMethod(methodName, GdIntType.INT, selfType);
         func.createAndAddVariable("result", GdIntType.INT);
-        entry(func).appendInstruction(new LiteralIntInsn("result", value));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(LiteralIntInsn.lir("result", value));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(func);
         return clazz;
     }
@@ -376,13 +376,13 @@ class CallMethodInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("child", new GdObjectType("GDInheritanceChildWorker"), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "base_value",
                 "child",
                 List.of()
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -392,13 +392,13 @@ class CallMethodInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("peer", new GdObjectType("GDInheritancePeerWorker"), null, func));
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "child_only_consume_peer",
                 "baseRef",
                 List.of(varRef("peer"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -406,8 +406,8 @@ class CallMethodInsnGenEngineInheritanceTest {
         var func = newMethod("base_value", GdIntType.INT, selfType);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralIntInsn("result", 41));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(LiteralIntInsn.lir("result", 41));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -417,21 +417,21 @@ class CallMethodInsnGenEngineInheritanceTest {
         func.createAndAddVariable("seed", GdIntType.INT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new LiteralIntInsn("seed", 101));
-        entry(func).appendInstruction(new CallMethodInsn(
+        entry(func).appendInstruction(LiteralIntInsn.lir("seed", 101));
+        entry(func).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "echo_value",
                 "peer",
                 List.of(varRef("seed"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
     private static LirFunctionDef newPeerEchoFunction(GdObjectType selfType) {
         var func = newMethod("echo_value", GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
-        entry(func).appendInstruction(new ReturnInsn("value"));
+        entry(func).appendInstruction(ReturnInsn.lir("value"));
         return func;
     }
 
@@ -448,8 +448,8 @@ class CallMethodInsnGenEngineInheritanceTest {
         return functionDef.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varRef(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varRef(String id) {
+        return new LirSlot(id);
     }
 
     private static String inheritanceEngineTestScript() {

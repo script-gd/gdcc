@@ -16,52 +16,54 @@ import gd.script.gdcc.frontend.sema.FrontendClassSkeletonBuilder;
 import gd.script.gdcc.frontend.sema.FrontendModuleSkeleton;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendScopeAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.BuiltinCastInsn;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.CallSuperMethodInsn;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructCallableInsn;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.GetClassNameInsn;
+import gd.script.gdcc.insn.GetVariantTypeInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralBoolInsn;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.ObjectCastInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
+import gd.script.gdcc.insn.StoreStaticInsn;
+import gd.script.gdcc.insn.UnaryOpInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.BuiltinCastInsn;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.CallSuperMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructArrayInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
-import gd.script.gdcc.lir.insn.ConstructDictionaryInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.GetClassNameInsn;
-import gd.script.gdcc.lir.insn.GetVariantTypeInsn;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
-import gd.script.gdcc.lir.insn.LiteralBoolInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.ObjectCastInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
-import gd.script.gdcc.lir.insn.StoreStaticInsn;
-import gd.script.gdcc.lir.insn.UnaryOpInsn;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.GdScriptClassConstant;
 import gd.script.gdcc.scope.ResolveRestriction;
@@ -110,7 +112,7 @@ public class GdccConstRuntimeSmokeTest {
     /// Instructions that would replay source-level semantics instead of materializing a frozen
     /// payload. Their absence — not an allowlist — is asserted so new boundary instructions
     /// (packing, ownership, lifecycle) cannot silently turn a const read into a runtime replay.
-    private static final Set<Class<? extends LirInstruction>> REPLAY_INSTRUCTIONS = Set.of(
+    private static final Set<Class<?>> REPLAY_INSTRUCTIONS = Set.of(
             UnaryOpInsn.class,
             BinaryOpInsn.class,
             CallGlobalInsn.class,
@@ -273,21 +275,24 @@ public class GdccConstRuntimeSmokeTest {
         }
 
         var pureInt = requireFunction(classDef, "pure_int");
-        var intLiteral = requireSingleInstruction(pureInt, LiteralIntInsn.class);
+        var intLiteral = (LiteralIntInsn<Phase.Lir>) requireSingleInstruction(pureInt, LiteralIntInsn.class);
         var intReturn = requireSingleReturn(pureInt);
         assertAll(
                 () -> assertEquals(42L, intLiteral.value()),
-                () -> assertEquals(intLiteral.resultId(), intReturn.returnValueId())
+                () -> assertEquals(LirSlot.defId(intLiteral.result()), LirSlot.useId(intReturn.returnValue()))
         );
 
         var pureFloat = requireFunction(classDef, "pure_float");
-        assertEquals(1.5, requireSingleInstruction(pureFloat, LiteralFloatInsn.class).value(), 1e-9);
+        var floatLiteral = (LiteralFloatInsn<Phase.Lir>) requireSingleInstruction(pureFloat, LiteralFloatInsn.class);
+        assertEquals(1.5, floatLiteral.value(), 1e-9);
 
         var pureBool = requireFunction(classDef, "pure_bool");
-        assertTrue(requireSingleInstruction(pureBool, LiteralBoolInsn.class).value());
+        var boolLiteral = (LiteralBoolInsn<Phase.Lir>) requireSingleInstruction(pureBool, LiteralBoolInsn.class);
+        assertTrue(boolLiteral.value());
 
         var pureString = requireFunction(classDef, "pure_string");
-        assertEquals("pure", requireSingleInstruction(pureString, LiteralStringInsn.class).value());
+        var stringLiteral = (LiteralStringInsn<Phase.Lir>) requireSingleInstruction(pureString, LiteralStringInsn.class);
+        assertEquals("pure", stringLiteral.value());
 
         // Geometry payloads flatten to exact-typed leaf literals; every `construct_builtin`
         // operand must be a variable — never a source AST fragment or immediate argument.
@@ -298,8 +303,9 @@ public class GdccConstRuntimeSmokeTest {
                     () -> assertFalse(constructs.isEmpty(), "expected construct_builtin in " + functionName),
                     () -> assertTrue(
                             constructs.stream()
+                                    .map(insn -> (ConstructBuiltinInsn<Phase.Lir>) insn)
                                     .flatMap(construct -> construct.args().stream())
-                                    .allMatch(LirInstruction.VariableOperand.class::isInstance),
+                                    .allMatch(LirSlot.class::isInstance),
                             "construct_builtin operands must be variable operands in " + functionName
                     ),
                     () -> assertFalse(
@@ -312,7 +318,7 @@ public class GdccConstRuntimeSmokeTest {
         // A local const allocates no mutable slot: its name never enters the variable table
         // and nothing assigns into such a slot.
         var localConstOnly = requireFunction(classDef, "local_const_only");
-        var localLiteral = requireSingleInstruction(localConstOnly, LiteralIntInsn.class);
+        var localLiteral = (LiteralIntInsn<Phase.Lir>) requireSingleInstruction(localConstOnly, LiteralIntInsn.class);
         assertAll(
                 () -> assertFalse(
                         localConstOnly.getVariables().containsKey("K"),
@@ -873,8 +879,8 @@ public class GdccConstRuntimeSmokeTest {
                 .orElseThrow(() -> new AssertionError("Function not found: " + classDef.getName() + "." + name));
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Phase.Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Phase.Lir>>();
         for (LirBasicBlock block : function) {
             instructions.addAll(block.getNonTerminatorInstructions());
             if (block.getTerminator() != null) {
@@ -884,19 +890,18 @@ public class GdccConstRuntimeSmokeTest {
         return instructions;
     }
 
-    private static <T extends LirInstruction> @NotNull List<T> instructionsOfType(
+    private static @NotNull List<LirInstruction<Phase.Lir>> instructionsOfType(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> instructionType
+            @NotNull Class<?> instructionType
     ) {
         return allInstructions(function).stream()
                 .filter(instructionType::isInstance)
-                .map(instructionType::cast)
                 .toList();
     }
 
-    private static <T extends LirInstruction> @NotNull T requireSingleInstruction(
+    private static @NotNull LirInstruction<Phase.Lir> requireSingleInstruction(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> instructionType
+            @NotNull Class<?> instructionType
     ) {
         var matches = instructionsOfType(function, instructionType);
         assertEquals(1, matches.size(), () -> "Expected exactly one " + instructionType.getSimpleName()
@@ -904,10 +909,10 @@ public class GdccConstRuntimeSmokeTest {
         return matches.getFirst();
     }
 
-    private static @NotNull ReturnInsn requireSingleReturn(@NotNull LirFunctionDef function) {
-        var matches = new ArrayList<ReturnInsn>();
-        for (LirBasicBlock block : function) {
-            if (block.getTerminator() instanceof ReturnInsn returnInsn) {
+    private static @NotNull ReturnInsn<Phase.Lir> requireSingleReturn(@NotNull LirFunctionDef function) {
+        var matches = new ArrayList<ReturnInsn<Phase.Lir>>();
+        for (var block : function) {
+            if (block.getTerminator() instanceof ReturnInsn<Phase.Lir> returnInsn) {
                 matches.add(returnInsn);
             }
         }

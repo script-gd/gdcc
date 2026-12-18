@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Example">
+  <class_def name="Adder" super="RefCounted">
+    <functions>
+      <function name="make" is_static="true" is_lambda="false">
+        <parameters><parameter name="offset" type="int" ownership="trivial"/></parameters>
+        <return_type type="Callable[[int], int, false]" ownership="owned"/>
+        <variables>
+          <variable id="empty" type="Callable[[], void, false]" ownership="owned"/>
+          <variable id="result" type="Callable[[int], int, false]" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="start">
+          <basic_block id="start">
+            <parameters><parameter id="base" name="source" type="int"/></parameters>
+            <instructions>
+              $empty = construct_lambda "Adder" "bare";
+              $result = construct_lambda "Adder" "add" $base;
+              return $result;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="bare" is_static="true" is_hidden="true" is_lambda="true">
+        <parameters/>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="first">
+          <basic_block id="first">
+            <parameters/>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="add" is_static="true" is_hidden="true" is_lambda="true">
+        <captures><capture name="offset" type="int" ownership="trivial"/></captures>
+        <meta source_identity_key="Adder::make#1" call_site_context="return\u0020&lt;&amp;\n"/>
+        <parameters><parameter name="x" type="int" ownership="trivial"/></parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="sum" type="int" ownership="trivial"/></variables>
+        <basic_blocks entry="body">
+          <basic_block id="body">
+            <parameters>
+              <parameter id="saved" name="base" type="int"/>
+              <parameter id="input" name="x" type="int"/>
+            </parameters>
+            <instructions>
+              $sum = binary_op "ADD" $saved $input;
+              return $sum;
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

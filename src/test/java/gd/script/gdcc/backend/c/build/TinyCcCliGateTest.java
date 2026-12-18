@@ -4,14 +4,14 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringType;
@@ -226,8 +226,8 @@ class TinyCcCliGateTest {
         describeFunc.createAndAddVariable("0", GdStringType.STRING);
         var entry = new LirBasicBlock("entry");
         // A non-ASCII literal forces the u8"..." + byte-level octal escape path into the TU.
-        entry.appendInstruction(new LiteralStringInsn("0", "café 中文"));
-        entry.appendInstruction(new ReturnInsn("0"));
+        entry.appendInstruction(LiteralStringInsn.lir("0", "café 中文"));
+        entry.appendInstruction(ReturnInsn.lir("0"));
         describeFunc.addBasicBlock(entry);
         probeClass.addFunction(describeFunc);
 

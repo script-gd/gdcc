@@ -3,12 +3,13 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.IndexingInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.IndexingInstruction;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdStringNameType;
@@ -19,12 +20,15 @@ import org.jetbrains.annotations.Nullable;
 import java.util.EnumSet;
 import java.util.List;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// C code generator for indexing load instructions:
 /// - variant_get
 /// - variant_get_keyed
 /// - variant_get_named
 /// - variant_get_indexed
-public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction> {
+public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(
@@ -39,19 +43,19 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction> {
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var instruction = bodyBuilder.getCurrentInsn(this);
         switch (instruction) {
-            case VariantGetInsn insn -> emitVariantGet(bodyBuilder, insn);
-            case VariantGetKeyedInsn insn -> emitVariantGetKeyed(bodyBuilder, insn);
-            case VariantGetNamedInsn insn -> emitVariantGetNamed(bodyBuilder, insn);
-            case VariantGetIndexedInsn insn -> emitVariantGetIndexed(bodyBuilder, insn);
+            case VariantGetInsn<Lir> insn -> emitVariantGet(bodyBuilder, insn);
+            case VariantGetKeyedInsn<Lir> insn -> emitVariantGetKeyed(bodyBuilder, insn);
+            case VariantGetNamedInsn<Lir> insn -> emitVariantGetNamed(bodyBuilder, insn);
+            case VariantGetIndexedInsn<Lir> insn -> emitVariantGetIndexed(bodyBuilder, insn);
             default -> throw bodyBuilder.invalidInsn("Unsupported index load instruction: " +
                     instruction.getClass().getSimpleName());
         }
     }
 
-    private void emitVariantGet(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetInsn insn) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, insn.resultId());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.variantId(), "self");
-        var keyVar = resolveOperandVariable(bodyBuilder, insn.keyId(), "key");
+    private void emitVariantGet(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetInsn<Lir> insn) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(insn.result()));
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.variant()), "self");
+        var keyVar = resolveOperandVariable(bodyBuilder, useId(insn.key()), "key");
 
         emitVariantGetByVariantKey(
                 bodyBuilder,
@@ -63,10 +67,10 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction> {
         );
     }
 
-    private void emitVariantGetKeyed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetKeyedInsn insn) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, insn.resultId());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.keyedVariantId(), "self");
-        var keyVar = resolveOperandVariable(bodyBuilder, insn.keyId(), "key");
+    private void emitVariantGetKeyed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetKeyedInsn<Lir> insn) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(insn.result()));
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.keyedVariant()), "self");
+        var keyVar = resolveOperandVariable(bodyBuilder, useId(insn.key()), "key");
 
         emitVariantGetByVariantKey(
                 bodyBuilder,
@@ -129,10 +133,10 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction> {
         }
     }
 
-    private void emitVariantGetNamed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetNamedInsn insn) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, insn.resultId());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.namedVariantId(), "self");
-        var nameVar = resolveStringNameOperandVariable(bodyBuilder, insn.nameId());
+    private void emitVariantGetNamed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetNamedInsn<Lir> insn) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(insn.result()));
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.namedVariant()), "self");
+        var nameVar = resolveStringNameOperandVariable(bodyBuilder, useId(insn.name()));
         var selfOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, selfVar, "idx_self_variant");
         var selfArgCode = InsnGenSupport.renderArgumentCode(bodyBuilder, selfOperand.variantValue(), "index load instruction");
         var retTemp = bodyBuilder.newTempVariable("idx_ret", GdVariantType.VARIANT);
@@ -170,10 +174,10 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction> {
         }
     }
 
-    private void emitVariantGetIndexed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetIndexedInsn insn) {
-        var resultVar = resolveRequiredResultVariable(bodyBuilder, insn.resultId());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.variantId(), "self");
-        var indexVar = resolveIndexedOperandVariable(bodyBuilder, insn.indexId());
+    private void emitVariantGetIndexed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantGetIndexedInsn<Lir> insn) {
+        var resultVar = resolveRequiredResultVariable(bodyBuilder, defId(insn.result()));
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.variant()), "self");
+        var indexVar = resolveIndexedOperandVariable(bodyBuilder, useId(insn.index()));
         var selfOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, selfVar, "idx_self_variant");
         var selfArgCode = InsnGenSupport.renderArgumentCode(bodyBuilder, selfOperand.variantValue(), "index load instruction");
         var indexArgCode = InsnGenSupport.renderArgumentCode(bodyBuilder, bodyBuilder.valueOfVar(indexVar), "index load instruction");

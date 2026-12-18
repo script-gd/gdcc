@@ -6,19 +6,27 @@ import gd.script.gdcc.backend.c.gen.insn.IndexLoadInsnGen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
+import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
+import gd.script.gdcc.type.GdColorType;
 import gd.script.gdcc.type.GdDictionaryType;
+import gd.script.gdcc.type.GdExtensionTypeEnum;
+import gd.script.gdcc.type.GdFloatVectorType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdIntType;
+import gd.script.gdcc.type.GdIntVectorType;
+import gd.script.gdcc.type.GdPackedVectorArrayType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
@@ -30,9 +38,12 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,7 +52,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get with Variant self/key/result should avoid operand pack and use variant copy back")
     void variantGetVariantKeyVariantResult() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -59,7 +70,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should pack non-Variant self operand")
     void variantGetNonVariantSelfPack() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -75,7 +86,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should pack non-Variant key operand")
     void variantGetNonVariantKeyPack() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -91,7 +102,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should unpack to non-Variant result type")
     void variantGetNonVariantResultUnpack() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -103,12 +114,54 @@ class IndexLoadInsnGenTest {
     }
 
     @Test
+    void variantGetIndexedUnpacksPackedColorRegardlessOfElementIdentity() {
+        var canonical = GdPackedVectorArrayType.PACKED_COLOR_ARRAY;
+        var fresh = new GdPackedVectorArrayType(new GdColorType());
+        assertNotEquals(canonical, fresh);
+
+        var canonicalBody = generatePackedColorIndexBody(canonical);
+        var freshBody = generatePackedColorIndexBody(fresh);
+
+        assertEquals(canonicalBody, freshBody);
+        assertEquals(GdExtensionTypeEnum.PACKED_COLOR_ARRAY, canonical.getGdExtensionType());
+        assertEquals(canonical.getGdExtensionType(), fresh.getGdExtensionType());
+        var getter = Pattern.compile(
+                "godot_variant_get_indexed\\([^,]+,\\s*\\(GDExtensionInt\\)\\$idx,\\s*&([A-Za-z_]\\w*),"
+                        + "\\s*&[A-Za-z_]\\w*,\\s*&[A-Za-z_]\\w*\\);").matcher(freshBody);
+        assertTrue(getter.find(), freshBody);
+        var variant = getter.group(1);
+
+        var unpack = Pattern.compile(
+                "\\b([A-Za-z_]\\w*)\\s*=\\s*godot_new_Array_with_Variant\\(&%s\\);".formatted(variant))
+                .matcher(freshBody);
+        assertTrue(unpack.find(), freshBody);
+        assertInOrder(freshBody, getter.group(),
+                "if (gdcc_packed_ref_is(&%s, GDEXTENSION_VARIANT_TYPE_PACKED_COLOR_ARRAY))".formatted(variant),
+                "godot_new_Variant_with_Variant(&%s)".formatted(variant),
+                unpack.group(),
+                "$result = gdcc_packed_color_array_new_from_array(&%s);".formatted(unpack.group(1)));
+    }
+
+    @Test
+    void packedVectorExtensionTypesKeepTheirExistingFamilyBoundary() {
+        assertEquals(GdExtensionTypeEnum.PACKED_VECTOR2_ARRAY,
+                new GdPackedVectorArrayType(new GdFloatVectorType(2)).getGdExtensionType());
+        assertEquals(GdExtensionTypeEnum.PACKED_VECTOR3_ARRAY,
+                new GdPackedVectorArrayType(new GdFloatVectorType(3)).getGdExtensionType());
+        assertEquals(GdExtensionTypeEnum.PACKED_VECTOR4_ARRAY,
+                new GdPackedVectorArrayType(new GdFloatVectorType(4)).getGdExtensionType());
+        assertThrows(IllegalStateException.class,
+                () -> new GdPackedVectorArrayType(new GdIntVectorType(2)).getGdExtensionType());
+        assertThrows(IllegalArgumentException.class, () -> new GdPackedVectorArrayType(new GdFloatVectorType(5)));
+    }
+
+    @Test
     @DisplayName("variant_get should reject compiler-only result target")
     void variantGetCompilerOnlyResultFails() {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetInsn("result", "self", "key"),
+                        VariantGetInsn.lir("result", "self", "key"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -127,7 +180,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetInsn(null, "self", "key"),
+                        VariantGetInsn.lir(null, "self", "key"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false)
@@ -145,7 +198,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetInsn("result", "self", "key"),
+                        VariantGetInsn.lir("result", "self", "key"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -164,7 +217,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetInsn("result", "missing_self", "key"),
+                        VariantGetInsn.lir("result", "missing_self", "key"),
                         List.of(
                                 new VariableSpec("key", GdVariantType.VARIANT, false),
                                 new VariableSpec("result", GdVariantType.VARIANT, false)
@@ -182,7 +235,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetInsn("result", "self", "missing_key"),
+                        VariantGetInsn.lir("result", "self", "missing_key"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("result", GdVariantType.VARIANT, false)
@@ -198,7 +251,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_keyed should emit godot_variant_get_keyed call")
     void variantGetKeyedBasic() {
         var body = generateBody(
-                new VariantGetKeyedInsn("result", "self", "key"),
+                VariantGetKeyedInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -213,7 +266,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_keyed should support ref key variable without extra address-of")
     void variantGetKeyedRefKeyVar() {
         var body = generateBody(
-                new VariantGetKeyedInsn("result", "self", "key_ref"),
+                VariantGetKeyedInsn.lir("result", "self", "key_ref"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key_ref", GdVariantType.VARIANT, true),
@@ -229,7 +282,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_named should emit StringName variable call")
     void variantGetNamedBasic() {
         var body = generateBody(
-                new VariantGetNamedInsn("result", "self", "name"),
+                VariantGetNamedInsn.lir("result", "self", "name"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -245,7 +298,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_named should emit r_valid check and runtime error branch")
     void variantGetNamedEmitsValidCheck() {
         var body = generateBody(
-                new VariantGetNamedInsn("result", "self", "name"),
+                VariantGetNamedInsn.lir("result", "self", "name"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -264,7 +317,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_named should support ref StringName variable without extra address-of")
     void variantGetNamedRefNameVar() {
         var body = generateBody(
-                new VariantGetNamedInsn("result", "self", "name_ref"),
+                VariantGetNamedInsn.lir("result", "self", "name_ref"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("name_ref", GdStringNameType.STRING_NAME, true),
@@ -279,7 +332,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_named should pack non-Variant self and unpack non-Variant result")
     void variantGetNamedNonVariantSelf() {
         var body = generateBody(
-                new VariantGetNamedInsn("result", "self", "name"),
+                VariantGetNamedInsn.lir("result", "self", "name"),
                 List.of(
                         new VariableSpec("self", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT), false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -295,7 +348,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_named invalid branch should destroy return then self temp")
     void variantGetNamedInvalidBranchDestroyOrder() {
         var body = generateBody(
-                new VariantGetNamedInsn("result", "self", "name"),
+                VariantGetNamedInsn.lir("result", "self", "name"),
                 List.of(
                         new VariableSpec("self", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT), false),
                         new VariableSpec("name", GdStringNameType.STRING_NAME, false),
@@ -318,7 +371,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetNamedInsn("result", "self", "name"),
+                        VariantGetNamedInsn.lir("result", "self", "name"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("name", GdVariantType.VARIANT, false),
@@ -335,7 +388,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_indexed should emit indexed call and oob check")
     void variantGetIndexedBasic() {
         var body = generateBody(
-                new VariantGetIndexedInsn("result", "self", "idx"),
+                VariantGetIndexedInsn.lir("result", "self", "idx"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -351,7 +404,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_indexed should accept ref int index")
     void variantGetIndexedRefIntIndex() {
         var body = generateBody(
-                new VariantGetIndexedInsn("result", "self", "idx_ref"),
+                VariantGetIndexedInsn.lir("result", "self", "idx_ref"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx_ref", GdIntType.INT, true),
@@ -366,7 +419,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_indexed should pack non-Variant self and unpack non-Variant result")
     void variantGetIndexedNonVariantSelf() {
         var body = generateBody(
-                new VariantGetIndexedInsn("result", "self", "idx"),
+                VariantGetIndexedInsn.lir("result", "self", "idx"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -382,7 +435,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should emit r_valid check and runtime error branch")
     void variantGetEmitsValidCheck() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -399,7 +452,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get invalid branch should destroy temps in reverse init order")
     void variantGetInvalidBranchDestroyOrder() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -421,7 +474,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_indexed should emit r_oob check and runtime error branch")
     void variantGetIndexedEmitsOobCheck() {
         var body = generateBody(
-                new VariantGetIndexedInsn("result", "self", "idx"),
+                VariantGetIndexedInsn.lir("result", "self", "idx"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -437,7 +490,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get_indexed oob branch should destroy return then self temp")
     void variantGetIndexedOobDestroyOrder() {
         var body = generateBody(
-                new VariantGetIndexedInsn("result", "self", "idx"),
+                VariantGetIndexedInsn.lir("result", "self", "idx"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("idx", GdIntType.INT, false),
@@ -460,7 +513,7 @@ class IndexLoadInsnGenTest {
         var ex = assertThrows(
                 InvalidInsnException.class,
                 () -> generateBody(
-                        new VariantGetIndexedInsn("result", "self", "idx"),
+                        VariantGetIndexedInsn.lir("result", "self", "idx"),
                         List.of(
                                 new VariableSpec("self", GdVariantType.VARIANT, false),
                                 new VariableSpec("idx", GdVariantType.VARIANT, false),
@@ -477,7 +530,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should destroy temporary packed operands")
     void variantGetDestroysTempPackVars() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
                         new VariableSpec("key", GdIntType.INT, false),
@@ -493,7 +546,7 @@ class IndexLoadInsnGenTest {
     @DisplayName("variant_get should destroy temporary return variant")
     void variantGetDestroysRetVariant() {
         var body = generateBody(
-                new VariantGetInsn("result", "self", "key"),
+                VariantGetInsn.lir("result", "self", "key"),
                 List.of(
                         new VariableSpec("self", GdVariantType.VARIANT, false),
                         new VariableSpec("key", GdVariantType.VARIANT, false),
@@ -504,16 +557,28 @@ class IndexLoadInsnGenTest {
         assertTrue(body.contains("godot_Variant_destroy(&__gdcc_tmp_idx_ret_"), body);
     }
 
-    private @NotNull String generateBody(@NotNull LirInstruction instruction,
-                                         @NotNull List<VariableSpec> variableSpecs) {
-        return generateBody(instruction, variableSpecs, GdVoidType.VOID);
+    private @NotNull String generatePackedColorIndexBody(GdPackedVectorArrayType resultType) {
+        var workerClass = newTestClass();
+        var func = newVoidFunction("packed_color_index_load");
+        func.createAndAddVariable("self", new GdArrayType(GdPackedVectorArrayType.PACKED_COLOR_ARRAY));
+        func.createAndAddVariable("idx", GdIntType.INT);
+        func.createAndAddVariable("result", resultType);
+        var entry = entry(func);
+        entry.appendInstruction(VariantGetIndexedInsn.lir("result", "self", "idx"));
+        entry.appendInstruction(ReturnInsn.lir(null));
+        workerClass.addFunction(func);
+
+        var registry = new ClassRegistry(emptyApi());
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {};
+        var codegen = new CCodegen();
+        codegen.prepare(new CodegenContext(projectInfo, registry), new LirModule("index_load_test", List.of(workerClass)));
+        return codegen.generateFuncBody(workerClass, func);
     }
 
-    private @NotNull String generateBody(@NotNull LirInstruction instruction,
-                                         @NotNull List<VariableSpec> variableSpecs,
-                                         @NotNull GdType returnType) {
+    private @NotNull String generateBody(@NotNull LirInstruction<Phase.Lir> instruction,
+                                         @NotNull List<VariableSpec> variableSpecs) {
         var workerClass = newTestClass();
-        var func = newFunction("index_load_test", returnType);
+        var func = newVoidFunction("index_load_test");
         for (var variableSpec : variableSpecs) {
             if (variableSpec.ref()) {
                 func.createAndAddRefVariable(variableSpec.id(), variableSpec.type());
@@ -537,9 +602,9 @@ class IndexLoadInsnGenTest {
         return new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
     }
 
-    private @NotNull LirFunctionDef newFunction(@NotNull String name, @NotNull GdType returnType) {
+    private @NotNull LirFunctionDef newVoidFunction(@NotNull String name) {
         var func = new LirFunctionDef(name);
-        func.setReturnType(returnType);
+        func.setReturnType(GdVoidType.VOID);
         return func;
     }
 

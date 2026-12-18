@@ -1,7 +1,7 @@
 package gd.script.gdcc.backend.c.gen;
 
 import gd.script.gdcc.gdextension.ExtensionGdClass;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.FunctionDef;

@@ -15,24 +15,29 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
-import gd.script.gdcc.lir.insn.StoreStaticInsn;
-import gd.script.gdcc.lir.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantGetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
+import gd.script.gdcc.insn.LirEdge;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
+import gd.script.gdcc.insn.StoreStaticInsn;
+import gd.script.gdcc.insn.VariantGetKeyedInsn;
+import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.scope.ClassRegistry;
@@ -55,6 +60,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,14 +113,14 @@ class FrontendWritableRouteSupportTest {
 
         var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
         var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.getFirst());
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.getFirst(), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("leaf_result", slotId),
                 () -> assertEquals(1, instructions.size()),
-                () -> assertEquals("leaf_result", loadInsn.resultId()),
+                () -> assertEquals("leaf_result", LirInstructionOps.resultId(loadInsn)),
                 () -> assertEquals("payload", loadInsn.propertyName()),
-                () -> assertEquals("self", loadInsn.objectId())
+                () -> assertEquals("self", LirSlot.useId(loadInsn.object()))
         );
     }
 
@@ -171,21 +177,21 @@ class FrontendWritableRouteSupportTest {
 
         var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
         var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertInstanceOf(PackVariantInsn.class, instructions.get(0));
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(1));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(2));
-        var getIndexedInsn = assertInstanceOf(VariantGetIndexedInsn.class, instructions.get(3));
+        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("leaf_result", slotId),
                 () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("receiver_slot", packInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
                 () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(packInsn.resultId(), getNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), getNamedInsn.nameId()),
-                () -> assertEquals("leaf_result", getIndexedInsn.resultId()),
-                () -> assertEquals(getNamedInsn.resultId(), getIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", getIndexedInsn.indexId())
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
+                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(getIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
         );
     }
 
@@ -223,17 +229,17 @@ class FrontendWritableRouteSupportTest {
 
         var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
         var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(0));
-        var getIndexedInsn = assertInstanceOf(VariantGetIndexedInsn.class, instructions.get(1));
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("leaf_result", slotId),
                 () -> assertEquals(2, instructions.size()),
                 () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", loadInsn.objectId()),
-                () -> assertEquals("leaf_result", getIndexedInsn.resultId()),
-                () -> assertEquals(loadInsn.resultId(), getIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", getIndexedInsn.indexId())
+                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
+                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(getIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
         );
     }
 
@@ -269,21 +275,21 @@ class FrontendWritableRouteSupportTest {
 
         var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
         var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertInstanceOf(PackVariantInsn.class, instructions.get(0));
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(1));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(2));
-        var getIndexedInsn = assertInstanceOf(VariantGetIndexedInsn.class, instructions.get(3));
+        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("leaf_result", slotId),
                 () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("receiver_slot", packInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
                 () -> assertEquals("items", nameInsn.value()),
-                () -> assertEquals(packInsn.resultId(), getNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), getNamedInsn.nameId()),
-                () -> assertEquals("leaf_result", getIndexedInsn.resultId()),
-                () -> assertEquals(getNamedInsn.resultId(), getIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", getIndexedInsn.indexId())
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
+                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(getIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
         );
     }
 
@@ -319,26 +325,26 @@ class FrontendWritableRouteSupportTest {
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
         var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertInstanceOf(PackVariantInsn.class, instructions.get(0));
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(1));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(2));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(3));
-        var setNamedInsn = assertInstanceOf(VariantSetNamedInsn.class, instructions.get(4));
+        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(4), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("receiver_slot", carrierSlotId),
                 () -> assertEquals(5, instructions.size()),
-                () -> assertEquals("receiver_slot", packInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
                 () -> assertEquals("items", nameInsn.value()),
-                () -> assertEquals(packInsn.resultId(), getNamedInsn.namedVariantId()),
-                () -> assertEquals(getNamedInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("rhs_slot", setIndexedInsn.valueId()),
-                () -> assertEquals(packInsn.resultId(), setNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), setNamedInsn.nameId()),
-                () -> assertEquals(getNamedInsn.resultId(), setNamedInsn.valueId()),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof LoadPropertyInsn
-                        || instruction instanceof StorePropertyInsn))
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value())),
+                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof LoadPropertyInsn<Lir>
+                        || instruction instanceof StorePropertyInsn<Lir>))
         );
     }
 
@@ -373,9 +379,9 @@ class FrontendWritableRouteSupportTest {
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
         var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(0));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(1));
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, instructions.get(2));
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         // The typed route always writes the whole container back through StorePropertyInsn, even
         // for reference carriers: it must not assume in-place mutation visibility through the
@@ -384,15 +390,15 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("receiver_slot", carrierSlotId),
                 () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", loadInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("rhs_slot", setIndexedInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
                 () -> assertEquals("items", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", storeInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), storeInsn.valueId()),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn
-                        || instruction instanceof VariantSetNamedInsn))
+                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value())),
+                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
+                        || instruction instanceof VariantSetNamedInsn<Lir>))
         );
     }
 
@@ -427,9 +433,9 @@ class FrontendWritableRouteSupportTest {
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
         var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(0));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(1));
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, instructions.get(2));
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         // String is value-semantic: the writeback is mandatory regardless of the carrier family,
         // and the typed route always writes the whole container back through StorePropertyInsn.
@@ -437,12 +443,12 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("receiver_slot", carrierSlotId),
                 () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("label", loadInsn.propertyName()),
-                () -> assertEquals(loadInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("rhs_slot", setIndexedInsn.valueId()),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
                 () -> assertEquals("label", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", storeInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), storeInsn.valueId())
+                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value()))
         );
     }
 
@@ -478,9 +484,9 @@ class FrontendWritableRouteSupportTest {
 
         var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
         var instructions = block.getNonTerminatorInstructions();
-        var castInsn = assertInstanceOf(CallIntrinsicInsn.class, instructions.get(0));
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(1));
-        var getKeyedInsn = assertInstanceOf(VariantGetKeyedInsn.class, instructions.get(2));
+        var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.get(0), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(1), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
 
         // The int key converts to the dictionary's float key type and the access family is KEYED,
         // exactly like a plain subscript on the same typed container.
@@ -490,10 +496,10 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("c_int_to_float", castInsn.intrinsicName()),
                 () -> assertEquals("key_slot", onlyVariableOperandId(castInsn.args())),
                 () -> assertEquals("table", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", loadInsn.objectId()),
-                () -> assertEquals("leaf_result", getKeyedInsn.resultId()),
-                () -> assertEquals(loadInsn.resultId(), getKeyedInsn.keyedVariantId()),
-                () -> assertEquals(castInsn.resultId(), getKeyedInsn.keyId())
+                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
+                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getKeyedInsn)),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(getKeyedInsn.keyedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(castInsn), LirSlot.useId(getKeyedInsn.key()))
         );
     }
 
@@ -536,10 +542,10 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ALWAYS_APPLY
         );
         var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(0));
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(1));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(2));
-        var commitStoreInsn = assertInstanceOf(StorePropertyInsn.class, instructions.get(3));
+        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(1), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(2), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var commitStoreInsn = assertLirType(StorePropertyInsn.class, instructions.get(3), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         // The mutated element commits back into the typed container reloaded through
         // LoadPropertyInsn, and the whole container always writes back through StorePropertyInsn
@@ -549,18 +555,18 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("element_slot", carrierSlotId),
                 () -> assertEquals(4, instructions.size()),
                 () -> assertEquals("value", leafStore.propertyName()),
-                () -> assertEquals("element_slot", leafStore.objectId()),
-                () -> assertEquals("rhs_slot", leafStore.valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
                 () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", loadInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("element_slot", setIndexedInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("element_slot", LirSlot.useId(setIndexedInsn.value())),
                 () -> assertEquals("items", commitStoreInsn.propertyName()),
-                () -> assertEquals("receiver_slot", commitStoreInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), commitStoreInsn.valueId()),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn
-                        || instruction instanceof VariantSetNamedInsn)),
+                () -> assertEquals("receiver_slot", LirSlot.useId(commitStoreInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(commitStoreInsn.value())),
+                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
+                        || instruction instanceof VariantSetNamedInsn<Lir>)),
                 () -> assertEquals(2, instructions.stream().filter(StorePropertyInsn.class::isInstance).count())
         );
     }
@@ -598,22 +604,22 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ALWAYS_APPLY
         );
         var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertInstanceOf(LoadPropertyInsn.class, instructions.get(0));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(1));
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, instructions.get(2));
+        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         // The typed route writes the whole container back through StorePropertyInsn for every
         // carrier family; reverse commit reloads the container and applies the indexed store first.
         assertAll(
                 () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("label", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", loadInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("carrier_slot", setIndexedInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("carrier_slot", LirSlot.useId(setIndexedInsn.value())),
                 () -> assertEquals("label", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", storeInsn.objectId()),
-                () -> assertEquals(loadInsn.resultId(), storeInsn.valueId())
+                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
+                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value()))
         );
     }
 
@@ -644,21 +650,21 @@ class FrontendWritableRouteSupportTest {
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
         var instructions = block.getNonTerminatorInstructions();
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(0));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(1));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(2));
-        var setNamedInsn = assertInstanceOf(VariantSetNamedInsn.class, instructions.get(3));
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(0), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(1), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(2), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(3), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("receiver_slot", carrierSlotId),
                 () -> assertEquals(4, instructions.size()),
                 () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals("receiver_slot", getNamedInsn.namedVariantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("rhs_slot", setIndexedInsn.valueId()),
-                () -> assertEquals("receiver_slot", setNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), setNamedInsn.nameId()),
-                () -> assertEquals(getNamedInsn.resultId(), setNamedInsn.valueId())
+                () -> assertEquals("receiver_slot", LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
+                () -> assertEquals("receiver_slot", LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
         );
     }
 
@@ -690,23 +696,23 @@ class FrontendWritableRouteSupportTest {
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
         var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertInstanceOf(PackVariantInsn.class, instructions.get(0));
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(1));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(2));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(3));
-        var setNamedInsn = assertInstanceOf(VariantSetNamedInsn.class, instructions.get(4));
+        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(4), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("receiver_slot", carrierSlotId),
                 () -> assertEquals(5, instructions.size()),
-                () -> assertEquals("receiver_slot", packInsn.valueId()),
+                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
                 () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(packInsn.resultId(), getNamedInsn.namedVariantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("rhs_slot", setIndexedInsn.valueId()),
-                () -> assertEquals(packInsn.resultId(), setNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), setNamedInsn.nameId()),
-                () -> assertEquals(getNamedInsn.resultId(), setNamedInsn.valueId())
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
         );
     }
 
@@ -749,29 +755,29 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ALWAYS_APPLY
         );
         var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(0));
-        var packInsn = assertInstanceOf(PackVariantInsn.class, instructions.get(1));
-        var nameInsn = assertInstanceOf(LiteralStringNameInsn.class, instructions.get(2));
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(3));
-        var setIndexedInsn = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(4));
-        var setNamedInsn = assertInstanceOf(VariantSetNamedInsn.class, instructions.get(5));
+        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
+        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(1), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
+        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(2), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(3), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(4), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(5), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("element_slot", carrierSlotId),
                 () -> assertEquals(6, instructions.size()),
                 () -> assertEquals("value", leafStore.propertyName()),
-                () -> assertEquals("element_slot", leafStore.objectId()),
-                () -> assertEquals("rhs_slot", leafStore.valueId()),
-                () -> assertEquals("receiver_slot", packInsn.valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
+                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
                 () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(packInsn.resultId(), getNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), getNamedInsn.nameId()),
-                () -> assertEquals(getNamedInsn.resultId(), setIndexedInsn.variantId()),
-                () -> assertEquals("key_slot", setIndexedInsn.indexId()),
-                () -> assertEquals("element_slot", setIndexedInsn.valueId()),
-                () -> assertEquals(packInsn.resultId(), setNamedInsn.namedVariantId()),
-                () -> assertEquals(nameInsn.resultId(), setNamedInsn.nameId()),
-                () -> assertEquals(getNamedInsn.resultId(), setNamedInsn.valueId())
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setIndexedInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
+                () -> assertEquals("element_slot", LirSlot.useId(setIndexedInsn.value())),
+                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
         );
     }
 
@@ -817,20 +823,20 @@ class FrontendWritableRouteSupportTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var castInsn = assertInstanceOf(CallIntrinsicInsn.class, instructions.getFirst());
-        var getKeyedInsn = assertInstanceOf(VariantGetKeyedInsn.class, instructions.get(1));
-        var setKeyedInsn = assertInstanceOf(VariantSetKeyedInsn.class, instructions.get(2));
+        var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.getFirst(), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
+        var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(1), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
+        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("c_int_to_float", castInsn.intrinsicName()),
                 () -> assertEquals("key_slot", onlyVariableOperandId(castInsn.args())),
                 () -> assertEquals("leaf_result", leafSlotId),
-                () -> assertEquals(castInsn.resultId(), getKeyedInsn.keyId()),
-                () -> assertEquals(castInsn.resultId(), setKeyedInsn.keyId()),
-                () -> assertEquals("box_slot", getKeyedInsn.keyedVariantId()),
-                () -> assertEquals("box_slot", setKeyedInsn.keyedVariantId()),
-                () -> assertEquals("leaf_result", setKeyedInsn.valueId())
+                () -> assertEquals(LirInstructionOps.resultId(castInsn), LirSlot.useId(getKeyedInsn.key())),
+                () -> assertEquals(LirInstructionOps.resultId(castInsn), LirSlot.useId(setKeyedInsn.key())),
+                () -> assertEquals("box_slot", LirSlot.useId(getKeyedInsn.keyedVariant())),
+                () -> assertEquals("box_slot", LirSlot.useId(setKeyedInsn.keyedVariant())),
+                () -> assertEquals("leaf_result", LirSlot.useId(setKeyedInsn.value()))
         );
     }
 
@@ -877,10 +883,10 @@ class FrontendWritableRouteSupportTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var constructInsn = assertInstanceOf(ConstructBuiltinInsn.class, instructions.getFirst());
-        var getNamedInsn = assertInstanceOf(VariantGetNamedInsn.class, instructions.get(1));
-        var setNamedInsn = assertInstanceOf(VariantSetNamedInsn.class, instructions.get(2));
-        var constructedKey = session.targetFunction().getVariableById(constructInsn.resultId());
+        var constructInsn = assertLirType(ConstructBuiltinInsn.class, instructions.getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(1), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
+        var constructedKey = session.targetFunction().getVariableById(LirInstructionOps.resultId(constructInsn));
         assertNotNull(constructedKey);
 
         assertAll(
@@ -888,11 +894,11 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("key_slot", onlyVariableOperandId(constructInsn.args())),
                 () -> assertEquals(GdStringNameType.STRING_NAME, constructedKey.type()),
                 () -> assertEquals("leaf_result", leafSlotId),
-                () -> assertEquals(constructInsn.resultId(), getNamedInsn.nameId()),
-                () -> assertEquals(constructInsn.resultId(), setNamedInsn.nameId()),
-                () -> assertEquals("box_slot", getNamedInsn.namedVariantId()),
-                () -> assertEquals("box_slot", setNamedInsn.namedVariantId()),
-                () -> assertEquals("leaf_result", setNamedInsn.valueId()),
+                () -> assertEquals(LirInstructionOps.resultId(constructInsn), LirSlot.useId(getNamedInsn.name())),
+                () -> assertEquals(LirInstructionOps.resultId(constructInsn), LirSlot.useId(setNamedInsn.name())),
+                () -> assertEquals("box_slot", LirSlot.useId(getNamedInsn.namedVariant())),
+                () -> assertEquals("box_slot", LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals("leaf_result", LirSlot.useId(setNamedInsn.value())),
                 () -> assertFalse(instructions.stream().anyMatch(VariantGetKeyedInsn.class::isInstance)),
                 () -> assertFalse(instructions.stream().anyMatch(VariantSetKeyedInsn.class::isInstance))
         );
@@ -941,10 +947,10 @@ class FrontendWritableRouteSupportTest {
         );
 
         var instructions = block.getNonTerminatorInstructions();
-        var constructInsn = assertInstanceOf(ConstructBuiltinInsn.class, instructions.getFirst());
-        var getKeyedInsn = assertInstanceOf(VariantGetKeyedInsn.class, instructions.get(1));
-        var setKeyedInsn = assertInstanceOf(VariantSetKeyedInsn.class, instructions.get(2));
-        var constructedKey = session.targetFunction().getVariableById(constructInsn.resultId());
+        var constructInsn = assertLirType(ConstructBuiltinInsn.class, instructions.getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
+        var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(1), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
+        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
+        var constructedKey = session.targetFunction().getVariableById(LirInstructionOps.resultId(constructInsn));
         assertNotNull(constructedKey);
 
         assertAll(
@@ -952,11 +958,11 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("key_slot", onlyVariableOperandId(constructInsn.args())),
                 () -> assertEquals(GdStringType.STRING, constructedKey.type()),
                 () -> assertEquals("leaf_result", leafSlotId),
-                () -> assertEquals(constructInsn.resultId(), getKeyedInsn.keyId()),
-                () -> assertEquals(constructInsn.resultId(), setKeyedInsn.keyId()),
-                () -> assertEquals("box_slot", getKeyedInsn.keyedVariantId()),
-                () -> assertEquals("box_slot", setKeyedInsn.keyedVariantId()),
-                () -> assertEquals("leaf_result", setKeyedInsn.valueId()),
+                () -> assertEquals(LirInstructionOps.resultId(constructInsn), LirSlot.useId(getKeyedInsn.key())),
+                () -> assertEquals(LirInstructionOps.resultId(constructInsn), LirSlot.useId(setKeyedInsn.key())),
+                () -> assertEquals("box_slot", LirSlot.useId(getKeyedInsn.keyedVariant())),
+                () -> assertEquals("box_slot", LirSlot.useId(setKeyedInsn.keyedVariant())),
+                () -> assertEquals("leaf_result", LirSlot.useId(setKeyedInsn.value())),
                 () -> assertFalse(instructions.stream().anyMatch(VariantGetNamedInsn.class::isInstance)),
                 () -> assertFalse(instructions.stream().anyMatch(VariantSetNamedInsn.class::isInstance))
         );
@@ -996,14 +1002,14 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ALWAYS_APPLY
         );
         var appliedInstructions = block.getNonTerminatorInstructions();
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, appliedInstructions.getLast());
+        var storeInsn = assertLirType(StorePropertyInsn.class, appliedInstructions.getLast(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("payload_slot", carrierSlotId),
                 () -> assertEquals(2, appliedInstructions.size()),
                 () -> assertEquals("payloads", storeInsn.propertyName()),
-                () -> assertEquals("self", storeInsn.objectId()),
-                () -> assertEquals("payload_slot", storeInsn.valueId())
+                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
+                () -> assertEquals("payload_slot", LirSlot.useId(storeInsn.value()))
         );
 
         var gatedBlock = new LirBasicBlock("gated");
@@ -1050,22 +1056,22 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ALWAYS_APPLY
         );
         var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(0));
-        var indexedStore = assertInstanceOf(VariantSetIndexedInsn.class, instructions.get(1));
-        var outerStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(2));
+        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
+        var indexedStore = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var outerStore = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("element_slot", carrierSlotId),
                 () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("x", leafStore.propertyName()),
-                () -> assertEquals("element_slot", leafStore.objectId()),
-                () -> assertEquals("rhs_slot", leafStore.valueId()),
-                () -> assertEquals("items_slot", indexedStore.variantId()),
-                () -> assertEquals("key_slot", indexedStore.indexId()),
-                () -> assertEquals("element_slot", indexedStore.valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
+                () -> assertEquals("items_slot", LirSlot.useId(indexedStore.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(indexedStore.index())),
+                () -> assertEquals("element_slot", LirSlot.useId(indexedStore.value())),
                 () -> assertEquals("items", outerStore.propertyName()),
-                () -> assertEquals("self", outerStore.objectId()),
-                () -> assertEquals("items_slot", outerStore.valueId())
+                () -> assertEquals("self", LirSlot.useId(outerStore.object())),
+                () -> assertEquals("items_slot", LirSlot.useId(outerStore.value()))
         );
     }
 
@@ -1109,8 +1115,8 @@ class FrontendWritableRouteSupportTest {
                 }
         );
         var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(0));
-        var outerStore = assertInstanceOf(StorePropertyInsn.class, instructions.get(1));
+        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
+        var outerStore = assertLirType(StorePropertyInsn.class, instructions.get(1), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals(List.of("element_slot", "items_slot"), observedCarriers),
@@ -1118,11 +1124,11 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals(2, instructions.size()),
                 () -> assertFalse(instructions.stream().anyMatch(VariantSetIndexedInsn.class::isInstance)),
                 () -> assertEquals("x", leafStore.propertyName()),
-                () -> assertEquals("element_slot", leafStore.objectId()),
-                () -> assertEquals("rhs_slot", leafStore.valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
                 () -> assertEquals("items", outerStore.propertyName()),
-                () -> assertEquals("self", outerStore.objectId()),
-                () -> assertEquals("items_slot", outerStore.valueId())
+                () -> assertEquals("self", LirSlot.useId(outerStore.object())),
+                () -> assertEquals("items_slot", LirSlot.useId(outerStore.value()))
         );
     }
 
@@ -1159,16 +1165,16 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
         var instructions = block.getNonTerminatorInstructions();
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, instructions.getFirst());
+        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertSame(block, continuationBlock),
                 () -> assertEquals(List.of(), emitterCalls),
                 () -> assertFalse(block.hasTerminator()),
                 () -> assertEquals(1, instructions.size()),
-                () -> assertEquals("self", storeInsn.objectId()),
+                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
                 () -> assertEquals("values", storeInsn.propertyName()),
-                () -> assertEquals("packed_slot", storeInsn.valueId())
+                () -> assertEquals("packed_slot", LirSlot.useId(storeInsn.value()))
         );
     }
 
@@ -1246,43 +1252,43 @@ class FrontendWritableRouteSupportTest {
                 (innerSession, innerBlock, _, currentCarrierSlotId) -> {
                     emittedRuntimeGateCarriers.add(currentCarrierSlotId);
                     var gateSlotId = innerSession.allocateWritableRouteTemp("variant_requires_writeback", GdBoolType.BOOL);
-                    innerBlock.appendNonTerminatorInstruction(new CallGlobalInsn(
+                    innerBlock.appendNonTerminatorInstruction(CallGlobalInsn.lir(
                             gateSlotId,
                             "gdcc_variant_requires_writeback",
-                            List.of(new LirInstruction.VariableOperand(currentCarrierSlotId))
+                            List.of(new LirSlot(currentCarrierSlotId))
                     ));
                     return gateSlotId;
                 },
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
         var entryInstructions = block.getNonTerminatorInstructions();
-        var gateCallInsn = assertInstanceOf(CallGlobalInsn.class, entryInstructions.getFirst());
-        var entryTerminator = assertInstanceOf(GoIfInsn.class, block.getTerminator());
-        var applyBlock = session.requireBlock(entryTerminator.trueBbId());
-        var skipBlock = session.requireBlock(entryTerminator.falseBbId());
-        var continueBlock = session.requireBlock(assertInstanceOf(GotoInsn.class, applyBlock.getTerminator()).targetBbId());
+        var gateCallInsn = assertLirType(CallGlobalInsn.class, entryInstructions.getFirst(), typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction);
+        var entryTerminator = assertLirType(GoIfInsn.class, block.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
+        var applyBlock = session.requireBlock(LirEdge.labelOf(entryTerminator.yes()));
+        var skipBlock = session.requireBlock(LirEdge.labelOf(entryTerminator.no()));
+        var continueBlock = session.requireBlock(LirEdge.labelOf(assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target()));
         var applyInstructions = applyBlock.getNonTerminatorInstructions();
-        var indexedStoreInsn = assertInstanceOf(VariantSetIndexedInsn.class, applyInstructions.getFirst());
-        var skipTerminator = assertInstanceOf(GotoInsn.class, skipBlock.getTerminator());
+        var indexedStoreInsn = assertLirType(VariantSetIndexedInsn.class, applyInstructions.getFirst(), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
+        var skipTerminator = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
         var outerInstructions = continueBlock.getNonTerminatorInstructions();
-        var outerStoreInsn = assertInstanceOf(StorePropertyInsn.class, outerInstructions.getFirst());
+        var outerStoreInsn = assertLirType(StorePropertyInsn.class, outerInstructions.getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertSame(continueBlock, continuationBlock),
                 () -> assertEquals(List.of("element_slot"), emittedRuntimeGateCarriers),
                 () -> assertEquals(blocksBefore + 3, session.targetFunction().getBasicBlockCount()),
                 () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
-                () -> assertEquals("element_slot", ((LirInstruction.VariableOperand) gateCallInsn.args().getFirst()).id()),
-                () -> assertEquals(gateCallInsn.resultId(), entryTerminator.conditionVarId()),
+                () -> assertEquals("element_slot", ((LirSlot) gateCallInsn.args().getFirst()).id()),
+                () -> assertEquals(LirInstructionOps.resultId(gateCallInsn), LirSlot.useId(entryTerminator.condition())),
                 () -> assertEquals(1, applyInstructions.size()),
-                () -> assertEquals("items_slot", indexedStoreInsn.variantId()),
-                () -> assertEquals("key_slot", indexedStoreInsn.indexId()),
-                () -> assertEquals("element_slot", indexedStoreInsn.valueId()),
-                () -> assertEquals(assertInstanceOf(GotoInsn.class, applyBlock.getTerminator()).targetBbId(), skipTerminator.targetBbId()),
+                () -> assertEquals("items_slot", LirSlot.useId(indexedStoreInsn.variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(indexedStoreInsn.index())),
+                () -> assertEquals("element_slot", LirSlot.useId(indexedStoreInsn.value())),
+                () -> assertEquals(LirEdge.labelOf(assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target()), LirEdge.labelOf(skipTerminator.target())),
                 () -> assertEquals(1, outerInstructions.size()),
-                () -> assertEquals("self", outerStoreInsn.objectId()),
+                () -> assertEquals("self", LirSlot.useId(outerStoreInsn.object())),
                 () -> assertEquals("items", outerStoreInsn.propertyName()),
-                () -> assertEquals("items_slot", outerStoreInsn.valueId())
+                () -> assertEquals("items_slot", LirSlot.useId(outerStoreInsn.value()))
         );
     }
 
@@ -1349,11 +1355,11 @@ class FrontendWritableRouteSupportTest {
                 FrontendWritableRouteSupport.createStaticCarrierWritebackGate(session)
         );
 
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, block.getNonTerminatorInstructions().getFirst());
+        var storeInsn = assertLirType(StorePropertyInsn.class, block.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertEquals("self", storeInsn.objectId()),
+                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
                 () -> assertEquals("payloads", storeInsn.propertyName()),
-                () -> assertEquals("packed_slot", storeInsn.valueId())
+                () -> assertEquals("packed_slot", LirSlot.useId(storeInsn.value()))
         );
     }
 
@@ -1428,18 +1434,18 @@ class FrontendWritableRouteSupportTest {
                 block,
                 chain,
                 "packed_slot",
-                (_, _, _, currentCarrierSlotId) -> {
+                (_, _, _, _) -> {
                     throw new IllegalStateException("statically packed carrier must never reach the runtime emitter");
                 },
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
         );
 
-        var storeInsn = assertInstanceOf(StorePropertyInsn.class, block.getNonTerminatorInstructions().getFirst());
+        var storeInsn = assertLirType(StorePropertyInsn.class, block.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertSame(block, continuationBlock),
-                () -> assertEquals("self", storeInsn.objectId()),
+                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
                 () -> assertEquals("polygon", storeInsn.propertyName()),
-                () -> assertEquals("packed_slot", storeInsn.valueId())
+                () -> assertEquals("packed_slot", LirSlot.useId(storeInsn.value()))
         );
     }
 
@@ -1482,11 +1488,11 @@ class FrontendWritableRouteSupportTest {
         var instructions = block.getNonTerminatorInstructions();
         var propertyStores = instructions.stream()
                 .filter(StorePropertyInsn.class::isInstance)
-                .map(StorePropertyInsn.class::cast)
+                .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                 .toList();
         var indexedStores = instructions.stream()
                 .filter(VariantSetIndexedInsn.class::isInstance)
-                .map(VariantSetIndexedInsn.class::cast)
+                .map(typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction)
                 .toList();
 
         assertAll(
@@ -1494,12 +1500,12 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals(2, instructions.size()),
                 () -> assertEquals(1, propertyStores.size()),
                 () -> assertEquals("x", propertyStores.getFirst().propertyName()),
-                () -> assertEquals("element_slot", propertyStores.getFirst().objectId()),
-                () -> assertEquals("rhs_slot", propertyStores.getFirst().valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(propertyStores.getFirst().object())),
+                () -> assertEquals("rhs_slot", LirSlot.useId(propertyStores.getFirst().value())),
                 () -> assertEquals(1, indexedStores.size()),
-                () -> assertEquals("items_slot", indexedStores.getFirst().variantId()),
-                () -> assertEquals("key_slot", indexedStores.getFirst().indexId()),
-                () -> assertEquals("element_slot", indexedStores.getFirst().valueId())
+                () -> assertEquals("items_slot", LirSlot.useId(indexedStores.getFirst().variant())),
+                () -> assertEquals("key_slot", LirSlot.useId(indexedStores.getFirst().index())),
+                () -> assertEquals("element_slot", LirSlot.useId(indexedStores.getFirst().value()))
         );
     }
 
@@ -1542,42 +1548,42 @@ class FrontendWritableRouteSupportTest {
         var instructions = block.getNonTerminatorInstructions();
         var staticLoads = instructions.stream()
                 .filter(LoadStaticInsn.class::isInstance)
-                .map(LoadStaticInsn.class::cast)
+                .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
                 .toList();
         var staticStores = instructions.stream()
                 .filter(StoreStaticInsn.class::isInstance)
-                .map(StoreStaticInsn.class::cast)
+                .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
                 .toList();
         var keyedStores = instructions.stream()
                 .filter(VariantSetKeyedInsn.class::isInstance)
-                .map(VariantSetKeyedInsn.class::cast)
+                .map(typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction)
                 .toList();
         assertAll(
                 () -> assertEquals(1, staticLoads.size()),
                 () -> assertEquals("RuntimeWritableRouteHelper", staticLoads.getFirst().className()),
                 () -> assertEquals("vectors", staticLoads.getFirst().staticName()),
                 () -> assertEquals(1, keyedStores.size()),
-                () -> assertEquals(staticLoads.getFirst().resultId(), keyedStores.getFirst().keyedVariantId()),
-                () -> assertNotEquals("key_slot", keyedStores.getFirst().keyId(),
+                () -> assertEquals(LirInstructionOps.resultId(staticLoads.getFirst()), LirSlot.useId(keyedStores.getFirst().keyedVariant())),
+                () -> assertNotEquals("key_slot", LirSlot.useId(keyedStores.getFirst().key()),
                         "float-keyed container must materialize a converted key slot"),
-                () -> assertEquals("element_slot", keyedStores.getFirst().valueId()),
+                () -> assertEquals("element_slot", LirSlot.useId(keyedStores.getFirst().value())),
                 () -> assertEquals(1, staticStores.size()),
                 () -> assertEquals("RuntimeWritableRouteHelper", staticStores.getFirst().className()),
                 () -> assertEquals("vectors", staticStores.getFirst().staticName()),
-                () -> assertEquals(staticLoads.getFirst().resultId(), staticStores.getFirst().valueId()),
+                () -> assertEquals(LirInstructionOps.resultId(staticLoads.getFirst()), LirSlot.useId(staticStores.getFirst().value())),
                 // The reverse-commit scratch must carry the declared container type, never
                 // Variant, or the backend static load/store assignability checks reject it.
                 () -> assertEquals(
                         containerType,
-                        fixture.function().getVariableById(staticLoads.getFirst().resultId()).type()
+                        fixture.function().getVariableById(LirInstructionOps.resultId(staticLoads.getFirst())).type()
                 ),
                 () -> assertEquals(
                         containerType,
-                        fixture.function().getVariableById(staticStores.getFirst().valueId()).type()
+                        fixture.function().getVariableById(LirSlot.useId(staticStores.getFirst().value())).type()
                 ),
                 () -> assertTrue(instructions.stream()
-                        .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn
-                                || instruction instanceof VariantSetNamedInsn))
+                        .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
+                                || instruction instanceof VariantSetNamedInsn<Lir>))
         );
     }
 
@@ -1860,9 +1866,9 @@ class FrontendWritableRouteSupportTest {
         return new IdentifierExpression(name, SYNTHETIC_RANGE);
     }
 
-    private static @NotNull String onlyVariableOperandId(@NotNull List<LirInstruction.Operand> operands) {
+    private static @NotNull String onlyVariableOperandId(@NotNull List<Operand<Lir>> operands) {
         assertEquals(1, operands.size(), "Expected exactly one variable operand");
-        return assertInstanceOf(LirInstruction.VariableOperand.class, operands.getFirst()).id();
+        return assertInstanceOf(LirSlot.class, operands.getFirst()).id();
     }
 
     private record SourceFixture(
@@ -1875,5 +1881,12 @@ class FrontendWritableRouteSupportTest {
             @NotNull FrontendBodyLoweringSession session,
             @NotNull CallItem callItem
     ) {
+    }
+
+    private static <T extends LirInstruction<Lir>> T assertLirType(
+            Class<?> type, LirInstruction<Lir> instruction, Function<LirInstruction<Lir>, T> narrow
+    ) {
+        assertInstanceOf(type, instruction);
+        return narrow.apply(instruction);
     }
 }

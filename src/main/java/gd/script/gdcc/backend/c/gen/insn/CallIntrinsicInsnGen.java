@@ -3,19 +3,22 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+
 /// C code generator for backend-owned `call_intrinsic` instructions.
 ///
 /// The generator owns the common LIR plumbing: white-list lookup plus result/argument slot
 /// resolution. Each intrinsic implementation keeps its own narrow signature checks.
-public final class CallIntrinsicInsnGen implements CInsnGen<CallIntrinsicInsn> {
+public final class CallIntrinsicInsnGen implements CInsnGen<CallIntrinsicInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.CALL_INTRINSIC);
@@ -30,7 +33,7 @@ public final class CallIntrinsicInsnGen implements CInsnGen<CallIntrinsicInsn> {
         }
 
         var func = bodyBuilder.func();
-        var resultId = insn.resultId();
+        var resultId = defId(insn.result());
         LirVariable resultVar = null;
         if (resultId != null) {
             resultVar = func.getVariableById(resultId);
@@ -43,7 +46,7 @@ public final class CallIntrinsicInsnGen implements CInsnGen<CallIntrinsicInsn> {
         var argVars = new ArrayList<LirVariable>(operands.size());
         for (var i = 0; i < operands.size(); i++) {
             var operand = operands.get(i);
-            if (!(operand instanceof LirInstruction.VariableOperand(var argId))) {
+            if (!(operand instanceof LirSlot(var argId))) {
                 throw bodyBuilder.invalidInsn("Argument #" + (i + 1) + " of intrinsic '" +
                         insn.intrinsicName() + "' must be a variable operand");
             }

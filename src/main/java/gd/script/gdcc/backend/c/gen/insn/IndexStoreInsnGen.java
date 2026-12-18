@@ -3,12 +3,13 @@ package gd.script.gdcc.backend.c.gen.insn;
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
+import gd.script.gdcc.insn.IndexingInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
+import gd.script.gdcc.insn.VariantSetKeyedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.IndexingInstruction;
-import gd.script.gdcc.lir.insn.VariantSetIndexedInsn;
-import gd.script.gdcc.lir.insn.VariantSetInsn;
-import gd.script.gdcc.lir.insn.VariantSetKeyedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -32,12 +33,14 @@ import org.jetbrains.annotations.Nullable;
 import java.util.EnumSet;
 import java.util.Objects;
 
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// C code generator for indexing store instructions:
 /// - variant_set
 /// - variant_set_keyed
 /// - variant_set_named
 /// - variant_set_indexed
-public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
+public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(
@@ -52,20 +55,19 @@ public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
     public void generateCCode(@NotNull CBodyBuilder bodyBuilder) {
         var instruction = bodyBuilder.getCurrentInsn(this);
         switch (instruction) {
-            case VariantSetInsn insn -> emitVariantSet(bodyBuilder, insn);
-            case VariantSetKeyedInsn insn -> emitVariantSetKeyed(bodyBuilder, insn);
-            case VariantSetNamedInsn insn -> emitVariantSetNamed(bodyBuilder, insn);
-            case VariantSetIndexedInsn insn -> emitVariantSetIndexed(bodyBuilder, insn);
+            case VariantSetInsn<Lir> insn -> emitVariantSet(bodyBuilder, insn);
+            case VariantSetKeyedInsn<Lir> insn -> emitVariantSetKeyed(bodyBuilder, insn);
+            case VariantSetNamedInsn<Lir> insn -> emitVariantSetNamed(bodyBuilder, insn);
+            case VariantSetIndexedInsn<Lir> insn -> emitVariantSetIndexed(bodyBuilder, insn);
             default -> throw bodyBuilder.invalidInsn("Unsupported index store instruction: " +
                     instruction.getClass().getSimpleName());
         }
     }
 
-    private void emitVariantSet(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetInsn insn) {
-        ensureNoResultVariable(bodyBuilder, insn.resultId(), insn.opcode().opcode());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.variantId(), "self");
-        var keyVar = resolveOperandVariable(bodyBuilder, insn.keyId(), "key");
-        var valueVar = resolveOperandVariable(bodyBuilder, insn.valueId(), "value");
+    private void emitVariantSet(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetInsn<Lir> insn) {
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.variant()), "self");
+        var keyVar = resolveOperandVariable(bodyBuilder, useId(insn.key()), "key");
+        var valueVar = resolveOperandVariable(bodyBuilder, useId(insn.value()), "value");
 
         var selfOperand = materializeSelfOperand(bodyBuilder, selfVar, SelfMode.VARIANT_SET);
         var keyOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, keyVar, "idx_key_variant");
@@ -84,11 +86,10 @@ public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
         );
     }
 
-    private void emitVariantSetKeyed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetKeyedInsn insn) {
-        ensureNoResultVariable(bodyBuilder, insn.resultId(), insn.opcode().opcode());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.keyedVariantId(), "self");
-        var keyVar = resolveOperandVariable(bodyBuilder, insn.keyId(), "key");
-        var valueVar = resolveOperandVariable(bodyBuilder, insn.valueId(), "value");
+    private void emitVariantSetKeyed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetKeyedInsn<Lir> insn) {
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.keyedVariant()), "self");
+        var keyVar = resolveOperandVariable(bodyBuilder, useId(insn.key()), "key");
+        var valueVar = resolveOperandVariable(bodyBuilder, useId(insn.value()), "value");
 
         var selfOperand = materializeSelfOperand(bodyBuilder, selfVar, SelfMode.VARIANT_SET_KEYED);
         var keyOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, keyVar, "idx_key_variant");
@@ -155,11 +156,10 @@ public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
         }
     }
 
-    private void emitVariantSetNamed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetNamedInsn insn) {
-        ensureNoResultVariable(bodyBuilder, insn.resultId(), insn.opcode().opcode());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.namedVariantId(), "self");
-        var nameVar = resolveStringNameOperandVariable(bodyBuilder, insn.nameId());
-        var valueVar = resolveOperandVariable(bodyBuilder, insn.valueId(), "value");
+    private void emitVariantSetNamed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetNamedInsn<Lir> insn) {
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.namedVariant()), "self");
+        var nameVar = resolveStringNameOperandVariable(bodyBuilder, useId(insn.name()));
+        var valueVar = resolveOperandVariable(bodyBuilder, useId(insn.value()), "value");
 
         var selfOperand = materializeSelfOperand(bodyBuilder, selfVar, SelfMode.VARIANT_SET_NAMED);
         var valueOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, valueVar, "idx_val_variant");
@@ -198,11 +198,10 @@ public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
         }
     }
 
-    private void emitVariantSetIndexed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetIndexedInsn insn) {
-        ensureNoResultVariable(bodyBuilder, insn.resultId(), insn.opcode().opcode());
-        var selfVar = resolveOperandVariable(bodyBuilder, insn.variantId(), "self");
-        var indexVar = resolveIndexedOperandVariable(bodyBuilder, insn.indexId());
-        var valueVar = resolveOperandVariable(bodyBuilder, insn.valueId(), "value");
+    private void emitVariantSetIndexed(@NotNull CBodyBuilder bodyBuilder, @NotNull VariantSetIndexedInsn<Lir> insn) {
+        var selfVar = resolveOperandVariable(bodyBuilder, useId(insn.variant()), "self");
+        var indexVar = resolveIndexedOperandVariable(bodyBuilder, useId(insn.index()));
+        var valueVar = resolveOperandVariable(bodyBuilder, useId(insn.value()), "value");
 
         var selfOperand = materializeSelfOperand(bodyBuilder, selfVar, SelfMode.VARIANT_SET_INDEXED);
         var valueOperand = InsnGenSupport.materializeVariantOperand(bodyBuilder, valueVar, "idx_val_variant");
@@ -396,16 +395,6 @@ public final class IndexStoreInsnGen implements CInsnGen<IndexingInstruction> {
                 temp.setInitialized(true);
             }
         }
-    }
-
-    private void ensureNoResultVariable(@NotNull CBodyBuilder bodyBuilder,
-                                        @Nullable String resultId,
-                                        @NotNull String insnName) {
-        if (resultId == null || resultId.isBlank()) {
-            return;
-        }
-        throw bodyBuilder.invalidInsn("Index store instruction '" + insnName +
-                "' must not have result variable ID, but got '" + resultId + "'");
     }
 
     private @NotNull LirVariable resolveOperandVariable(@NotNull CBodyBuilder bodyBuilder,

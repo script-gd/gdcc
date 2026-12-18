@@ -4,16 +4,17 @@ import gd.script.gdcc.backend.c.gen.CGenHelper;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.exception.InvalidInsnException;
+import gd.script.gdcc.insn.LineNumberInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
 import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.EnumSet;
 
-public final class LineNumberInsnGen implements CInsnGen<LineNumberInsn> {
+public final class LineNumberInsnGen implements CInsnGen<LineNumberInsn<Lir>> {
     @Override
     public @NotNull EnumSet<GdInstruction> getInsnOpcodes() {
         return EnumSet.of(GdInstruction.LINE_NUMBER);
@@ -25,7 +26,7 @@ public final class LineNumberInsnGen implements CInsnGen<LineNumberInsn> {
                                          @NotNull LirFunctionDef func,
                                          @NotNull LirBasicBlock block,
                                          int insnIndex,
-                                         @NotNull LineNumberInsn instruction) {
+                                         @NotNull LineNumberInsn<Lir> instruction) {
         if (instruction.lineNumber() <= 0) {
             throw new InvalidInsnException(func.getName(), block.id(), insnIndex, instruction.toString(),
                     "Line number must be positive, got " + instruction.lineNumber());

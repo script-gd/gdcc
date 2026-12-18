@@ -10,15 +10,15 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdType;
@@ -43,7 +43,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("LOAD_PROPERTY should run ENGINE child receiver -> ENGINE parent property path in real engine")
     void loadPropertyEngineChildReceiverShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -80,7 +80,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("STORE_PROPERTY should run ENGINE child receiver -> ENGINE parent property path in real engine")
     void storePropertyEngineChildReceiverShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -117,7 +117,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("LOAD_PROPERTY should run GDCC receiver -> ENGINE owner property path in real engine")
     void loadPropertyGdccReceiverToEngineOwnerShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -155,7 +155,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("STORE_PROPERTY should run GDCC receiver -> ENGINE owner property path in real engine")
     void storePropertyGdccReceiverToEngineOwnerShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -193,7 +193,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("getter-self on engine-inherited class should run in real engine with correct object lifecycle order")
     void getterSelfOnEngineInheritedClassShouldRunWithObjectLifecycleOrder() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -256,7 +256,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("setter-self on engine-inherited class should run in real engine with correct object lifecycle order")
     void setterSelfOnEngineInheritedClassShouldRunWithObjectLifecycleOrder() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -306,8 +306,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         assertFalse(output.contains("check failed"), "No check should fail.\nOutput:\n" + output);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigUnavailable() {
+        return ZigUtil.findZig() == null;
     }
 
     private static CBuildResult buildProject(@NotNull Path tempDir,
@@ -354,8 +354,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("control", new GdObjectType("Control"), null, func));
         func.createAndAddVariable("mode", GdIntType.INT);
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("mode", "process_mode", "control"));
-        entry.appendInstruction(new ReturnInsn("mode"));
+        entry.appendInstruction(LoadPropertyInsn.lir("mode", "process_mode", "control"));
+        entry.appendInstruction(ReturnInsn.lir("mode"));
         clazz.addFunction(func);
         return clazz;
     }
@@ -368,8 +368,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("control", new GdObjectType("Control"), null, func));
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new StorePropertyInsn("process_mode", "control", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(StorePropertyInsn.lir("process_mode", "control", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
         return clazz;
     }
@@ -382,8 +382,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("obj", new GdObjectType("GDGdccEnginePropertyBridgeChild"), null, func));
         func.createAndAddVariable("mode", GdIntType.INT);
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("mode", "process_mode", "obj"));
-        entry.appendInstruction(new ReturnInsn("mode"));
+        entry.appendInstruction(LoadPropertyInsn.lir("mode", "process_mode", "obj"));
+        entry.appendInstruction(ReturnInsn.lir("mode"));
         clazz.addFunction(func);
         return clazz;
     }
@@ -396,8 +396,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         func.addParameter(new LirParameterDef("obj", new GdObjectType("GDGdccEnginePropertyBridgeChild"), null, func));
         func.addParameter(new LirParameterDef("value", GdIntType.INT, null, func));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new StorePropertyInsn("process_mode", "obj", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(StorePropertyInsn.lir("process_mode", "obj", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
         return clazz;
     }
@@ -429,9 +429,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var func = newLirMethod(owner, "_field_getter_obj", new GdObjectType("RefCounted"));
         func.createAndAddVariable("tmp", new GdObjectType("RefCounted"));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "obj", "self"));
-        entry.appendInstruction(new LoadPropertyInsn("tmp", "obj", "self"));
-        entry.appendInstruction(new ReturnInsn("tmp"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self"));
+        entry.appendInstruction(ReturnInsn.lir("tmp"));
         return func;
     }
 
@@ -439,8 +439,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var func = newLirMethod(owner, "_field_setter_obj", GdVoidType.VOID);
         func.addParameter(new LirParameterDef("value", new GdObjectType("RefCounted"), null, func));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(new StorePropertyInsn("obj", "self", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         return func;
     }
 

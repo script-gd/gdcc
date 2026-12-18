@@ -1,18 +1,16 @@
 package gd.script.gdcc.frontend.sema.analyzer.support;
 
 import gd.script.gdcc.enums.GodotOperator;
-import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
-import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
-import gd.script.gdcc.util.StringUtil;
+import gd.script.gdcc.util.type.BuiltinOperatorMetadata;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -38,23 +36,7 @@ final class FrontendBuiltinOperatorSupport {
             @NotNull GodotOperator operator,
             @NotNull GdType operandType
     ) {
-        var builtinClass = findOperatorOwnerClass(classRegistry, operandType);
-        if (builtinClass == null) {
-            return null;
-        }
-        for (var classOperator : builtinClass.operators()) {
-            if (classOperator == null || classOperator.operator() != operator) {
-                continue;
-            }
-            if (!StringUtil.trimToEmpty(classOperator.rightType()).isEmpty()) {
-                continue;
-            }
-            var returnType = parseOperatorReturnType(classRegistry, classOperator);
-            if (returnType != null) {
-                return returnType;
-            }
-        }
-        return null;
+        return resolveExactReturnType(classRegistry, operator, operandType, null);
     }
 
     /// Source-level special pairs that win over the builtin metadata lookup: `and`/`or` always
@@ -96,25 +78,7 @@ final class FrontendBuiltinOperatorSupport {
             @NotNull GdType leftType,
             @NotNull GdType rightType
     ) {
-        var builtinClass = findOperatorOwnerClass(classRegistry, leftType);
-        if (builtinClass == null) {
-            return null;
-        }
-        var normalizedRightType = StringUtil.trimToEmpty(operatorOperandTypeName(rightType));
-        for (var classOperator : builtinClass.operators()) {
-            if (classOperator == null || classOperator.operator() != operator) {
-                continue;
-            }
-            var metadataRightType = StringUtil.trimToEmpty(classOperator.rightType());
-            if (metadataRightType.isEmpty() || !metadataRightType.equals(normalizedRightType)) {
-                continue;
-            }
-            var returnType = parseOperatorReturnType(classRegistry, classOperator);
-            if (returnType != null) {
-                return returnType;
-            }
-        }
-        return null;
+        return resolveExactReturnType(classRegistry, operator, leftType, rightType);
     }
 
     /// Godot metadata exposes mixed int/float operator entries, but this frontend boundary does
@@ -139,35 +103,11 @@ final class FrontendBuiltinOperatorSupport {
         return leftType instanceof GdObjectType && rightType instanceof GdObjectType;
     }
 
-    private static @Nullable ExtensionBuiltinClass findOperatorOwnerClass(
-            @NotNull ClassRegistry classRegistry,
-            @NotNull GdType operandType
-    ) {
-        return Objects.requireNonNull(classRegistry, "classRegistry must not be null")
-                .findBuiltinClass(operatorOperandTypeName(operandType));
-    }
-
-    /// Typed containers keep richer source-level names such as `Array[int]`, but operator
-    /// metadata is owned by the raw builtin classes and uses raw operand names for matching.
-    private static @NotNull String operatorOperandTypeName(@NotNull GdType operandType) {
-        if (operandType instanceof GdArrayType) {
-            return "Array";
-        }
-        if (operandType instanceof GdDictionaryType) {
-            return "Dictionary";
-        }
-        return operandType.getTypeName();
-    }
-
-    private static @Nullable GdType parseOperatorReturnType(
-            @NotNull ClassRegistry classRegistry,
-            @NotNull ExtensionBuiltinClass.ClassOperator classOperator
-    ) {
-        var returnTypeName = StringUtil.trimToEmpty(classOperator.returnType());
-        if (returnTypeName.isEmpty()) {
-            return null;
-        }
-        return Objects.requireNonNull(classRegistry, "classRegistry must not be null")
-                .tryResolveDeclaredType(returnTypeName);
+    private static @Nullable GdType resolveExactReturnType(
+            @NotNull ClassRegistry classRegistry, @NotNull GodotOperator operator,
+            @NotNull GdType left, @Nullable GdType right) {
+        var registry = Objects.requireNonNull(classRegistry, "classRegistry must not be null");
+        var owner = registry.findBuiltinClass(BuiltinOperatorMetadata.operandName(left));
+        return BuiltinOperatorMetadata.resolveFirstReturnType(owner, operator, right, registry::tryResolveDeclaredType);
     }
 }

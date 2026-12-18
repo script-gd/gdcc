@@ -10,12 +10,12 @@ import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.resolver.ScopeMethodResolver;
 import gd.script.gdcc.type.GdArrayType;
@@ -46,7 +46,7 @@ class MethodResolverParityTest {
         var workerClass = newClass("Worker", "RefCounted");
         var ping = newFunction("ping");
         ping.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(ping);
 
         var bodyBuilder = newBodyBuilder(emptyApi(), List.of(workerClass));
@@ -348,7 +348,7 @@ class MethodResolverParityTest {
         var parentClass = newClass("RuntimeOuter__sub__Shared", "RefCounted");
         var ping = newFunction("ping");
         ping.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Shared"), null, ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(ping);
 
         var childClass = newClass("RuntimeOuter__sub__Leaf", "RuntimeOuter__sub__Shared");
@@ -384,7 +384,7 @@ class MethodResolverParityTest {
         var parentClass = newClass("RuntimeOuter__sub__Shared", "RefCounted");
         var ping = newFunction("ping");
         ping.addParameter(new LirParameterDef("self", new GdObjectType("RuntimeOuter__sub__Shared"), null, ping));
-        entry(ping).appendInstruction(new ReturnInsn(null));
+        entry(ping).appendInstruction(ReturnInsn.lir(null));
         parentClass.addFunction(ping);
 
         var childClass = newClass("RuntimeOuter__sub__Leaf", "RuntimeOuter__sub__Shared");
@@ -419,7 +419,7 @@ class MethodResolverParityTest {
         var init = newFunction("_init");
         init.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, init));
         init.addParameter(new LirParameterDef("value", GdIntType.INT, null, init));
-        entry(init).appendInstruction(new ReturnInsn(null));
+        entry(init).appendInstruction(ReturnInsn.lir(null));
         workerClass.addFunction(init);
 
         var bodyBuilder = newBodyBuilder(emptyApi(), List.of(workerClass));

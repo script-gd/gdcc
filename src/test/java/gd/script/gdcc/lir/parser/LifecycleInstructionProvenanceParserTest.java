@@ -1,9 +1,9 @@
 package gd.script.gdcc.lir.parser;
 
 import gd.script.gdcc.enums.LifecycleProvenance;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.TryOwnObjectInsn;
-import gd.script.gdcc.lir.insn.TryReleaseObjectInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.TryOwnObjectInsn;
+import gd.script.gdcc.insn.TryReleaseObjectInsn;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;

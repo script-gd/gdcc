@@ -1,9 +1,9 @@
 package gd.script.gdcc.lir.parser;
 
 import gd.script.gdcc.enums.LifecycleProvenance;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.*;
-import gd.script.gdcc.lir.insn.*;
+import gd.script.gdcc.insn.*;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
@@ -15,14 +15,14 @@ import static org.junit.jupiter.api.Assertions.*;
 public class SimpleLirBlockInsnSerializerTest {
     @Test
     public void serialize_basicSequence_matchesExpectedLines() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new LineNumberInsn(9),
-                new LiteralStringInsn("0", "Camera init"),
-                new PackVariantInsn("1", "0"),
-                new CallGlobalInsn(null, "print", List.of(new LirInstruction.VariableOperand("1"))),
-                new DestructInsn("1"),
-                new DestructInsn("0"),
-                new ReturnInsn(null)
+        var insnList = List.<LirInstruction<Lir>>of(
+                LineNumberInsn.lir(9),
+                LiteralStringInsn.lir("0", "Camera init"),
+                PackVariantInsn.lir("1", "0"),
+                CallGlobalInsn.lir(null, "print", List.of(new LirSlot("1"))),
+                DestructInsn.lir("1"),
+                DestructInsn.lir("0"),
+                ReturnInsn.lir(null)
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -41,8 +41,25 @@ public class SimpleLirBlockInsnSerializerTest {
     }
 
     @Test
+    public void serialize_returnTreatsNullSlotIdAsAbsentButKeepsLiteralNullId() throws Exception {
+        var wrappedNull = new ReturnInsn<>(new LirSlot(null));
+        var absent = ReturnInsn.lir(null);
+        var literalNull = ReturnInsn.lir("null");
+        var writer = new StringWriter();
+        new SimpleLirBlockInsnSerializer().serialize(List.of(wrappedNull, absent, literalNull), writer);
+        var text = writer.toString();
+
+        assertEquals(List.of(), LirInstructionOps.operands(wrappedNull));
+        assertEquals(List.of(new LirSlot("null")), LirInstructionOps.operands(literalNull));
+        assertTrue(LirInstructionOps.checkEquals(wrappedNull, absent));
+        assertFalse(LirInstructionOps.checkEquals(wrappedNull, literalNull));
+        assertEquals("return;\nreturn;\nreturn $null;\n", text);
+        assertEquals(List.of(absent, absent, literalNull), new SimpleLirBlockInsnParser().parse(text));
+    }
+
+    @Test
     public void serialize_objectIsNullKeepsResultAndOperand() throws Exception {
-        var insnList = List.<LirInstruction>of(new ObjectIsNullInsn("result", "obj"));
+        var insnList = List.<LirInstruction<Lir>>of(ObjectIsNullInsn.lir("result", "obj"));
 
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
@@ -53,7 +70,7 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_assertObjectLiveHasNoResultAndNoProvenance() throws Exception {
-        var insnList = List.<LirInstruction>of(new AssertObjectLiveInsn("obj"));
+        var insnList = List.<LirInstruction<Lir>>of(AssertObjectLiveInsn.lir("obj"));
 
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
@@ -66,7 +83,7 @@ public class SimpleLirBlockInsnSerializerTest {
     public void serialize_assertConditionOnlyHasNoResultAndNoProvenance() throws Exception {
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
-        serializer.serialize(List.of(new AssertInsn("cond", null)), sw);
+        serializer.serialize(List.of(AssertInsn.lir("cond", null)), sw);
         assertEquals("assert $cond;\n", sw.toString());
     }
 
@@ -74,17 +91,35 @@ public class SimpleLirBlockInsnSerializerTest {
     public void serialize_assertConditionAndMessageHasNoResultAndNoProvenance() throws Exception {
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
-        serializer.serialize(List.of(new AssertInsn("cond", "msg")), sw);
+        serializer.serialize(List.of(AssertInsn.lir("cond", "msg")), sw);
         assertEquals("assert $cond $msg;\n", sw.toString());
     }
 
     @Test
+    public void serialize_assertTreatsNullMessageSlotIdAsAbsentButKeepsLiteralNullId() throws Exception {
+        var condition = new LirSlot("cond");
+        var wrappedNull = new AssertInsn<>(condition, new LirSlot(null));
+        var absent = AssertInsn.lir("cond", null);
+        var literalNull = AssertInsn.lir("cond", "null");
+        var writer = new StringWriter();
+        new SimpleLirBlockInsnSerializer().serialize(List.of(wrappedNull, absent, literalNull), writer);
+        var text = writer.toString();
+
+        assertEquals(List.of(condition), LirInstructionOps.operands(wrappedNull));
+        assertEquals(List.of(condition, new LirSlot("null")), LirInstructionOps.operands(literalNull));
+        assertTrue(LirInstructionOps.checkEquals(wrappedNull, absent));
+        assertFalse(LirInstructionOps.checkEquals(wrappedNull, literalNull));
+        assertEquals("assert $cond;\nassert $cond;\nassert $cond $null;\n", text);
+        assertEquals(List.of(absent, absent, literalNull), new SimpleLirBlockInsnParser().parse(text));
+    }
+
+    @Test
     public void serialize_lifecycleInstructionWithProvenance_appendsEnumToken() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new DestructInsn("0", LifecycleProvenance.AUTO_GENERATED),
-                new TryOwnObjectInsn("obj", LifecycleProvenance.INTERNAL),
-                new TryReleaseObjectInsn("obj", LifecycleProvenance.USER_EXPLICIT),
-                new DestructInsn("1")
+        var insnList = List.<LirInstruction<Lir>>of(
+                DestructInsn.lir("0", LifecycleProvenance.AUTO_GENERATED),
+                TryOwnObjectInsn.lir("obj", LifecycleProvenance.INTERNAL),
+                TryReleaseObjectInsn.lir("obj", LifecycleProvenance.USER_EXPLICIT),
+                DestructInsn.lir("1")
         );
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
@@ -100,9 +135,9 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_indexedInstructionsUseVariableIndexOperand() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new VariantGetIndexedInsn("result", "arr", "idx"),
-                new VariantSetIndexedInsn("arr", "idx", "value")
+        var insnList = List.<LirInstruction<Lir>>of(
+                VariantGetIndexedInsn.lir("result", "arr", "idx"),
+                VariantSetIndexedInsn.lir("arr", "idx", "value")
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -116,9 +151,9 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_namedInstructionsUseStringNameVariableOperand() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new VariantGetNamedInsn("result", "obj", "name"),
-                new VariantSetNamedInsn("obj", "name", "value")
+        var insnList = List.<LirInstruction<Lir>>of(
+                VariantGetNamedInsn.lir("result", "obj", "name"),
+                VariantSetNamedInsn.lir("obj", "name", "value")
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -132,8 +167,8 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_callIntrinsicInstruction() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new CallIntrinsicInsn("f", "c_int_to_float", List.of(new LirInstruction.VariableOperand("i")))
+        var insnList = List.<LirInstruction<Lir>>of(
+                CallIntrinsicInsn.lir("f", "c_int_to_float", List.of(new LirSlot("i")))
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -146,8 +181,8 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_callIntrinsicVectorInstructionMatchesTextShape() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new CallIntrinsicInsn("v", "c_vector3i_to_vector3", List.of(new LirInstruction.VariableOperand("vi")))
+        var insnList = List.<LirInstruction<Lir>>of(
+                CallIntrinsicInsn.lir("v", "c_vector3i_to_vector3", List.of(new LirSlot("vi")))
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -159,11 +194,11 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_callIntrinsicRangeIteratorInstructionMatchesTextShape() throws Exception {
-        var insnList = List.<LirInstruction>of(
-                new CallIntrinsicInsn("iter", "gdcc.for_range_iter.init", List.of(
-                        new LirInstruction.VariableOperand("start"),
-                        new LirInstruction.VariableOperand("end"),
-                        new LirInstruction.VariableOperand("step")
+        var insnList = List.<LirInstruction<Lir>>of(
+                CallIntrinsicInsn.lir("iter", "gdcc.for_range_iter.init", List.of(
+                        new LirSlot("start"),
+                        new LirSlot("end"),
+                        new LirSlot("step")
                 ))
         );
 
@@ -176,7 +211,7 @@ public class SimpleLirBlockInsnSerializerTest {
 
     @Test
     public void serialize_assignInstruction() throws Exception {
-        var insnList = List.<LirInstruction>of(new AssignInsn("a", "b"));
+        var insnList = List.<LirInstruction<Lir>>of(AssignInsn.lir("a", "b"));
 
         var serializer = new SimpleLirBlockInsnSerializer();
         var sw = new StringWriter();
@@ -191,13 +226,13 @@ public class SimpleLirBlockInsnSerializerTest {
         // Canonical output is Java `Double.toString`: integral doubles keep the float marker
         // (`1.0`, never `1`), signed zero keeps its sign, and non-finite values use exactly the
         // spellings the parser recognizes as FLOAT tokens.
-        var insnList = List.<LirInstruction>of(
-                new LiteralFloatInsn("integral", 1.0),
-                new LiteralFloatInsn("neg_zero", -0.0),
-                new LiteralFloatInsn("nan", Double.NaN),
-                new LiteralFloatInsn("inf", Double.POSITIVE_INFINITY),
-                new LiteralFloatInsn("neg_inf", Double.NEGATIVE_INFINITY),
-                new LiteralFloatInsn("precise", 0.30000000000000004)
+        var insnList = List.<LirInstruction<Lir>>of(
+                LiteralFloatInsn.lir("integral", 1.0),
+                LiteralFloatInsn.lir("neg_zero", -0.0),
+                LiteralFloatInsn.lir("nan", Double.NaN),
+                LiteralFloatInsn.lir("inf", Double.POSITIVE_INFINITY),
+                LiteralFloatInsn.lir("neg_inf", Double.NEGATIVE_INFINITY),
+                LiteralFloatInsn.lir("precise", 0.30000000000000004)
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -219,16 +254,16 @@ public class SimpleLirBlockInsnSerializerTest {
     public void serialize_literalAndConstructChainRoundTripsExactly() throws Exception {
         // The constant materialization chain shape: scalar leaf literals feeding a
         // construct_builtin of variable-only operands, then an assign of the result.
-        var insnList = List.<LirInstruction>of(
-                new LiteralFloatInsn("cfg_const_leaf_0", 1.0),
-                new LiteralFloatInsn("cfg_const_leaf_1", -0.5),
-                new ConstructBuiltinInsn("out_vector2", List.of(
-                        new LirInstruction.VariableOperand("cfg_const_leaf_0"),
-                        new LirInstruction.VariableOperand("cfg_const_leaf_1")
+        var insnList = List.<LirInstruction<Lir>>of(
+                LiteralFloatInsn.lir("cfg_const_leaf_0", 1.0),
+                LiteralFloatInsn.lir("cfg_const_leaf_1", -0.5),
+                ConstructBuiltinInsn.lir("out_vector2", List.of(
+                        new LirSlot("cfg_const_leaf_0"),
+                        new LirSlot("cfg_const_leaf_1")
                 )),
-                new LiteralIntInsn("cfg_const_leaf_2", Long.MIN_VALUE),
-                new LiteralStringInsn("cfg_const_leaf_3", "payload"),
-                new AssignInsn("alias_out", "out_vector2")
+                LiteralIntInsn.lir("cfg_const_leaf_2", Long.MIN_VALUE),
+                LiteralStringInsn.lir("cfg_const_leaf_3", "payload"),
+                AssignInsn.lir("alias_out", "out_vector2")
         );
 
         var serializer = new SimpleLirBlockInsnSerializer();
@@ -240,7 +275,7 @@ public class SimpleLirBlockInsnSerializerTest {
         for (var i = 0; i < insnList.size(); i++) {
             var expected = insnList.get(i);
             var index = i;
-            assertTrue(expected.checkEquals(reparsed.get(i)),
+            assertTrue(LirInstructionOps.checkEquals(expected, reparsed.get(i)),
                     () -> "instruction " + index + ": " + expected);
         }
     }
@@ -250,13 +285,13 @@ public class SimpleLirBlockInsnSerializerTest {
         // The serialized text must stay inside the XML 1.0 character set so DOM embedding
         // never sees a real NUL/control char, while the five named escapes keep their
         // historical short spellings.
-        var insnList = List.<LirInstruction>of(
-                new LiteralStringInsn("with_nul", "a\0b"),
-                new LiteralStringInsn("with_controls", "\u0001\u001F\u007F"),
-                new LiteralStringInsn("lone_surrogate", "\uD800"),
-                new LiteralStringInsn("noncharacter", "\uFFFE"),
-                new LiteralStringInsn("backslash_u", "a\\u0000b"),
-                new LiteralStringInsn("kept_raw", "中文\uD83D\uDE00")
+        var insnList = List.<LirInstruction<Lir>>of(
+                LiteralStringInsn.lir("with_nul", "a\0b"),
+                LiteralStringInsn.lir("with_controls", "\u0001\u001F\u007F"),
+                LiteralStringInsn.lir("lone_surrogate", "\uD800"),
+                LiteralStringInsn.lir("noncharacter", "\uFFFE"),
+                LiteralStringInsn.lir("backslash_u", "a\\u0000b"),
+                LiteralStringInsn.lir("kept_raw", "中文\uD83D\uDE00")
         );
         var sw = new StringWriter();
         new SimpleLirBlockInsnSerializer().serialize(insnList, sw);
@@ -279,7 +314,7 @@ public class SimpleLirBlockInsnSerializerTest {
         var payloads = List.of("plain", "a\0b", "\u0001\u001F\u007F\u0085", "\uFFFE",
                 "中文\uD83D\uDE00", "a\\u0000b", "a\0" + "1", "\uD800", "line\nand\ttab");
         var insnList = payloads.stream()
-                .<LirInstruction>map(payload -> new LiteralStringInsn("s", payload))
+                .<LirInstruction<Lir>>map(payload -> LiteralStringInsn.lir("s", payload))
                 .toList();
 
         var sw = new StringWriter();
@@ -288,7 +323,8 @@ public class SimpleLirBlockInsnSerializerTest {
 
         assertEquals(payloads.size(), reparsed.size());
         for (var i = 0; i < payloads.size(); i++) {
-            var literal = assertInstanceOf(LiteralStringInsn.class, reparsed.get(i));
+            assertInstanceOf(LiteralStringInsn.class, reparsed.get(i));
+            var literal = (LiteralStringInsn<Lir>) reparsed.get(i);
             var index = i;
             assertEquals(payloads.get(i), literal.value(), () -> "payload " + index);
         }

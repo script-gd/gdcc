@@ -6,18 +6,20 @@ import gd.script.gdcc.backend.c.gen.CHrxIdentityCatalog;
 import gd.script.gdcc.backend.c.gen.StandaloneCallableSpecSupport;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.ConstructCallableInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.ConstructionInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.ConstructArrayInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructDictionaryInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.ConstructCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructionInstruction;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.FunctionDef;
 import gd.script.gdcc.scope.RefCountedStatus;
@@ -39,6 +41,9 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
 /// C code generator for construct instructions:
 /// - construct_builtin
 /// - construct_array
@@ -48,7 +53,7 @@ import java.util.List;
 /// - construct_callable
 /// - construct_standalone_callable
 /// - construct_lambda
-public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction> {
+public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction<Lir>> {
     private record ObjectConstructTarget(
             @NotNull GdObjectType constructedType,
             @NotNull ClassDef classDef,
@@ -121,17 +126,14 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
                             )
                     );
                 }
-                case ConstructSignalInsn(_, var receiverVarId, var signalName) -> {
+                case ConstructSignalInsn(_, var receiver, var signalName) -> {
+                    var receiverVarId = useId(receiver);
                     if (!(resultVar.type() instanceof GdSignalType)) {
                         throw bodyBuilder.invalidInsn(
                                 "Result variable ID '" + resultVar.id() + "' must be Signal type for construct_signal"
                         );
                     }
-                    var receiverVar = resolveObjectReceiverVariable(
-                            bodyBuilder,
-                            receiverVarId,
-                            "construct_signal"
-                    );
+                    var receiverVar = resolveSignalReceiverVariable(bodyBuilder, receiverVarId);
                     var livePtr = bodyBuilder.renderLiveGodotObjectPtr(
                             bodyBuilder.valueOfVar(receiverVar).generateCode(),
                             (GdObjectType) receiverVar.type()
@@ -149,7 +151,8 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
                             )
                     );
                 }
-                case ConstructCallableInsn(_, var receiverVarId, var methodName) -> {
+                case ConstructCallableInsn(_, var receiver, var methodName) -> {
+                var receiverVarId = useId(receiver);
                     if (!(resultVar.type() instanceof GdCallableType)) {
                         throw bodyBuilder.invalidInsn(
                                 "Result variable ID '" + resultVar.id() + "' must be Callable type for construct_callable"
@@ -185,8 +188,8 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
     }
 
     private @NotNull LirVariable resolveResultVariable(@NotNull CBodyBuilder bodyBuilder,
-                                                       @NotNull ConstructionInstruction instruction) {
-        var resultId = instruction.resultId();
+                                                       @NotNull ConstructionInstruction<Lir> instruction) {
+        var resultId = defId(instruction.result());
         if (resultId == null) {
             throw bodyBuilder.invalidInsn("Construction instruction missing result variable ID");
         }
@@ -200,19 +203,18 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
         return resultVar;
     }
 
-    private @NotNull LirVariable resolveObjectReceiverVariable(
+    private @NotNull LirVariable resolveSignalReceiverVariable(
             @NotNull CBodyBuilder bodyBuilder,
-            @NotNull String receiverVarId,
-            @NotNull String opcodeName
+            @NotNull String receiverVarId
     ) {
-        var actualReceiverId = StringUtil.requireTrimmedNonBlank(receiverVarId, opcodeName + " receiver");
+        var actualReceiverId = StringUtil.requireTrimmedNonBlank(receiverVarId, "construct_signal receiver");
         var receiverVar = bodyBuilder.func().getVariableById(actualReceiverId);
         if (receiverVar == null) {
-            throw bodyBuilder.invalidInsn(opcodeName + " receiver variable ID '" + actualReceiverId + "' not found");
+            throw bodyBuilder.invalidInsn("construct_signal receiver variable ID '" + actualReceiverId + "' not found");
         }
         if (!(receiverVar.type() instanceof GdObjectType)) {
             throw bodyBuilder.invalidInsn(
-                    opcodeName + " receiver variable ID '" + actualReceiverId + "' must be Object type"
+                    "construct_signal receiver variable ID '" + actualReceiverId + "' must be Object type"
             );
         }
         return receiverVar;
@@ -338,7 +340,7 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
             @NotNull CBodyBuilder.TargetRef target,
             @NotNull LirVariable resultVar,
             @NotNull String lambdaName,
-            @NotNull List<LirInstruction.Operand> captures
+            @NotNull List<Operand<Lir>> captures
     ) {
         var lambda = resolveLambdaFunction(bodyBuilder, lambdaName);
         var expectedCaptures = List.copyOf(lambda.getCaptures().values());
@@ -351,7 +353,7 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
         }
         for (var i = 0; i < expectedCaptures.size(); i++) {
             var expected = expectedCaptures.get(i);
-            if (!(captures.get(i) instanceof LirInstruction.VariableOperand(var captureId))) {
+            if (!(captures.get(i) instanceof LirSlot(var captureId))) {
                 throw bodyBuilder.invalidInsn(
                         "construct_lambda '" + lambdaName + "' capture #" + (i + 1)
                                 + " must be a variable operand"
@@ -483,11 +485,11 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction>
     }
 
     private @NotNull List<CBodyBuilder.ValueRef> resolveConstructorArguments(@NotNull CBodyBuilder bodyBuilder,
-                                                                             @NotNull List<LirInstruction.Operand> operands) {
+                                                                             @NotNull List<Operand<Lir>> operands) {
         var args = new ArrayList<CBodyBuilder.ValueRef>(operands.size());
         for (var i = 0; i < operands.size(); i++) {
             var operand = operands.get(i);
-            if (!(operand instanceof LirInstruction.VariableOperand(var variableId))) {
+            if (!(operand instanceof LirSlot(var variableId))) {
                 throw bodyBuilder.invalidInsn("construct_builtin argument #" + (i + 1) + " must be a variable operand");
             }
             var variable = bodyBuilder.func().getVariableById(variableId);

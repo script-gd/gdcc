@@ -1,9 +1,9 @@
 package gd.script.gdcc.backend.c.gen.insn;
 
+import gd.script.gdcc.insn.LineNumberInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,7 +19,7 @@ class LineNumberInsnGenTest {
         var clazz = new LirClassDef("GDFoo", "RefCounted");
         clazz.setSourceFile("café中文.gd");
         var code = gen.generateCCode(null, clazz, new LirFunctionDef("f", "entry"),
-                new LirBasicBlock("entry"), 0, new LineNumberInsn(12));
+                new LirBasicBlock("entry"), 0, LineNumberInsn.lir(12));
         assertEquals("#line 12 \"café中文.gd\"", code);
     }
 
@@ -28,7 +28,7 @@ class LineNumberInsnGenTest {
         var clazz = new LirClassDef("GDFoo", "RefCounted");
         clazz.setSourceFile("a\tb.gd");
         var code = gen.generateCCode(null, clazz, new LirFunctionDef("f", "entry"),
-                new LirBasicBlock("entry"), 0, new LineNumberInsn(4));
+                new LirBasicBlock("entry"), 0, LineNumberInsn.lir(4));
         assertEquals("#line 4 \"a\tb.gd\"", code);
     }
 
@@ -36,7 +36,7 @@ class LineNumberInsnGenTest {
     void fallsBackToClassNameAndEscapesStructuralChars() {
         var clazz = new LirClassDef("GD\"Quoted\"", "RefCounted");
         var code = gen.generateCCode(null, clazz, new LirFunctionDef("f", "entry"),
-                new LirBasicBlock("entry"), 0, new LineNumberInsn(3));
+                new LirBasicBlock("entry"), 0, LineNumberInsn.lir(3));
         assertEquals("#line 3 \"GD\\\"Quoted\\\"\"", code);
     }
 }

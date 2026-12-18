@@ -1,10 +1,11 @@
 package gd.script.gdcc.backend.c.gen;
 
 import gd.script.gdcc.backend.CodegenContext;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
@@ -196,7 +197,7 @@ public final class CHrxIdentityCatalog {
     ) {
         for (var block : function) {
             for (var insn : block.getInstructions()) {
-                if (!(insn instanceof ConstructStandaloneCallableInsn standaloneInsn)) {
+                if (!(insn instanceof ConstructStandaloneCallableInsn<Lir> standaloneInsn)) {
                     continue;
                 }
                 var kind = standaloneInsn.kind();

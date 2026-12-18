@@ -2,16 +2,16 @@ package gd.script.gdcc.frontend.lowering.pass.body;
 
 import gd.script.gdcc.frontend.lowering.FrontendWritableTypeWritebackSupport;
 import gd.script.gdcc.lir.LirBasicBlock;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.GoIfInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
-import gd.script.gdcc.lir.insn.StoreStaticInsn;
-import gd.script.gdcc.lir.insn.VariantGetNamedInsn;
-import gd.script.gdcc.lir.insn.VariantSetNamedInsn;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
+import gd.script.gdcc.insn.StoreStaticInsn;
+import gd.script.gdcc.insn.VariantGetNamedInsn;
+import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdType;
@@ -123,7 +123,7 @@ final class FrontendWritableRouteSupport {
             case DirectSlotLeaf leaf -> leaf.slotId();
             case InstancePropertyLeaf leaf -> {
                 session.emitAssertObjectLiveIfNeeded(block, leaf.receiverSlotId());
-                block.appendNonTerminatorInstruction(new LoadPropertyInsn(
+                block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
                         actualResultSlotId,
                         leaf.propertyName(),
                         leaf.receiverSlotId()
@@ -139,7 +139,7 @@ final class FrontendWritableRouteSupport {
                         leaf.propertyName(),
                         "dynamic_leaf_read"
                 );
-                block.appendNonTerminatorInstruction(new VariantGetNamedInsn(
+                block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
                         actualResultSlotId,
                         scratch.receiverVariantSlotId(),
                         scratch.nameSlotId()
@@ -147,7 +147,7 @@ final class FrontendWritableRouteSupport {
                 yield actualResultSlotId;
             }
             case StaticPropertyLeaf leaf -> {
-                block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                         actualResultSlotId,
                         leaf.receiverTypeName(),
                         leaf.propertyName()
@@ -177,12 +177,12 @@ final class FrontendWritableRouteSupport {
         var actualWrittenValueSlotId = StringUtil.requireNonBlank(writtenValueSlotId, "writtenValueSlotId");
         return switch (actualChain.leaf()) {
             case DirectSlotLeaf leaf -> {
-                block.appendNonTerminatorInstruction(new AssignInsn(leaf.slotId(), actualWrittenValueSlotId));
+                block.appendNonTerminatorInstruction(AssignInsn.lir(leaf.slotId(), actualWrittenValueSlotId));
                 yield leaf.slotId();
             }
             case InstancePropertyLeaf leaf -> {
                 session.emitAssertObjectLiveIfNeeded(block, leaf.receiverSlotId());
-                block.appendNonTerminatorInstruction(new StorePropertyInsn(
+                block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                         leaf.propertyName(),
                         leaf.receiverSlotId(),
                         actualWrittenValueSlotId
@@ -198,7 +198,7 @@ final class FrontendWritableRouteSupport {
                         leaf.propertyName(),
                         "dynamic_leaf_write"
                 );
-                block.appendNonTerminatorInstruction(new VariantSetNamedInsn(
+                block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
                         scratch.receiverVariantSlotId(),
                         scratch.nameSlotId(),
                         actualWrittenValueSlotId
@@ -206,7 +206,7 @@ final class FrontendWritableRouteSupport {
                 yield leaf.receiverSlotId();
             }
             case StaticPropertyLeaf leaf -> {
-                block.appendNonTerminatorInstruction(new StoreStaticInsn(
+                block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                         leaf.receiverTypeName(),
                         leaf.propertyName(),
                         actualWrittenValueSlotId
@@ -324,7 +324,7 @@ final class FrontendWritableRouteSupport {
             var applyBlock = session.createWritableRouteBlock("reverse_commit_apply");
             var skipBlock = session.createWritableRouteBlock("reverse_commit_skip");
             var continueBlock = session.createWritableRouteBlock("reverse_commit_continue");
-            currentBlock.setTerminator(new GoIfInsn(gateConditionSlotId, applyBlock.id(), skipBlock.id()));
+            currentBlock.setTerminator(GoIfInsn.lir(gateConditionSlotId, applyBlock.id(), skipBlock.id()));
             var nextCarrierSlotId = nextOuterCarrierSlotId(step, currentCarrierSlotId, terminalStep);
             var appliedCarrierSlotId = appendReverseCommitStep(
                     session,
@@ -345,8 +345,8 @@ final class FrontendWritableRouteSupport {
                                 + "'"
                 );
             }
-            applyBlock.setTerminator(new GotoInsn(continueBlock.id()));
-            skipBlock.setTerminator(new GotoInsn(continueBlock.id()));
+            applyBlock.setTerminator(GotoInsn.lir(continueBlock.id()));
+            skipBlock.setTerminator(GotoInsn.lir(continueBlock.id()));
             currentBlock = continueBlock;
             currentCarrierSlotId = nextCarrierSlotId;
         }
@@ -482,12 +482,12 @@ final class FrontendWritableRouteSupport {
                 // The direct slot owns no outer owner, so the writeback is always terminal:
                 // `$local = mutated_temp` shares the already-detached value-semantic buffer
                 // (refcount churn only) and reference carriers are filtered out by the gate.
-                block.appendNonTerminatorInstruction(new AssignInsn(slotStep.slotId(), writtenBackValueSlotId));
+                block.appendNonTerminatorInstruction(AssignInsn.lir(slotStep.slotId(), writtenBackValueSlotId));
                 yield nextOuterCarrierSlotId(slotStep, writtenBackValueSlotId, terminalStep);
             }
             case InstancePropertyCommitStep propertyStep -> {
                 session.emitAssertObjectLiveIfNeeded(block, propertyStep.receiverSlotId());
-                block.appendNonTerminatorInstruction(new StorePropertyInsn(
+                block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                         propertyStep.propertyName(),
                         propertyStep.receiverSlotId(),
                         writtenBackValueSlotId
@@ -503,7 +503,7 @@ final class FrontendWritableRouteSupport {
                         propertyStep.propertyName(),
                         "dynamic_reverse_commit"
                 );
-                block.appendNonTerminatorInstruction(new VariantSetNamedInsn(
+                block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
                         scratch.receiverVariantSlotId(),
                         scratch.nameSlotId(),
                         writtenBackValueSlotId
@@ -516,7 +516,7 @@ final class FrontendWritableRouteSupport {
                             "StaticPropertyCommitStep must be terminal in reverse commit, but outer steps still remain"
                     );
                 }
-                block.appendNonTerminatorInstruction(new StoreStaticInsn(
+                block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                         propertyStep.receiverTypeName(),
                         propertyStep.propertyName(),
                         writtenBackValueSlotId
@@ -545,7 +545,7 @@ final class FrontendWritableRouteSupport {
                         "reverse_commit_named_base",
                         subscriptStep.containerType()
                 );
-                block.appendNonTerminatorInstruction(new LoadPropertyInsn(
+                block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
                         namedBaseSlotId,
                         subscriptStep.propertyName(),
                         subscriptStep.receiverSlotId()
@@ -557,7 +557,7 @@ final class FrontendWritableRouteSupport {
                         writtenBackValueSlotId,
                         key.accessKind()
                 );
-                block.appendNonTerminatorInstruction(new StorePropertyInsn(
+                block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                         subscriptStep.propertyName(),
                         subscriptStep.receiverSlotId(),
                         namedBaseSlotId
@@ -601,7 +601,7 @@ final class FrontendWritableRouteSupport {
                         "reverse_commit_named_base",
                         GdVariantType.VARIANT
                 );
-                block.appendNonTerminatorInstruction(new VariantGetNamedInsn(
+                block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
                         namedBaseSlotId,
                         scratch.receiverVariantSlotId(),
                         scratch.nameSlotId()
@@ -613,7 +613,7 @@ final class FrontendWritableRouteSupport {
                         writtenBackValueSlotId,
                         key.accessKind()
                 );
-                block.appendNonTerminatorInstruction(new VariantSetNamedInsn(
+                block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
                         scratch.receiverVariantSlotId(),
                         scratch.nameSlotId(),
                         namedBaseSlotId
@@ -645,7 +645,7 @@ final class FrontendWritableRouteSupport {
                         "reverse_commit_named_base",
                         subscriptStep.containerType()
                 );
-                block.appendNonTerminatorInstruction(new LoadStaticInsn(
+                block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                         namedBaseSlotId,
                         subscriptStep.staticOwnerName(),
                         subscriptStep.propertyName()
@@ -657,7 +657,7 @@ final class FrontendWritableRouteSupport {
                         writtenBackValueSlotId,
                         key.accessKind()
                 );
-                block.appendNonTerminatorInstruction(new StoreStaticInsn(
+                block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                         subscriptStep.staticOwnerName(),
                         subscriptStep.propertyName(),
                         namedBaseSlotId
@@ -761,7 +761,7 @@ final class FrontendWritableRouteSupport {
             var namedBaseSlotId = session.allocateWritableRouteTemp(
                     actualPurpose + "_named_base", containerSourceType
             );
-            block.appendNonTerminatorInstruction(new LoadStaticInsn(
+            block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                     namedBaseSlotId,
                     staticContainerOwnerNameOrNull,
                     memberName
@@ -781,7 +781,7 @@ final class FrontendWritableRouteSupport {
             var namedBaseSlotId = session.allocateWritableRouteTemp(
                     actualPurpose + "_named_base", containerSourceType
             );
-            block.appendNonTerminatorInstruction(new LoadPropertyInsn(
+            block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
                     namedBaseSlotId,
                     memberName,
                     receiverSlotId
@@ -801,7 +801,7 @@ final class FrontendWritableRouteSupport {
                 memberName,
                 actualPurpose + "_named"
         );
-        block.appendNonTerminatorInstruction(new VariantGetNamedInsn(
+        block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
                 namedBaseSlotId,
                 scratch.receiverVariantSlotId(),
                 scratch.nameSlotId()
@@ -825,19 +825,19 @@ final class FrontendWritableRouteSupport {
     ) {
         switch (scratch) {
             case NamedMemberScratch.StaticContainer staticContainer ->
-                    block.appendNonTerminatorInstruction(new StoreStaticInsn(
+                    block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                             staticContainer.staticOwnerName(),
                             staticContainer.staticPropertyName(),
                             staticContainer.namedBaseSlotId()
                     ));
             case NamedMemberScratch.InstanceProperty instanceProperty ->
-                    block.appendNonTerminatorInstruction(new StorePropertyInsn(
+                    block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                             instanceProperty.propertyName(),
                             instanceProperty.receiverSlotId(),
                             instanceProperty.namedBaseSlotId()
                     ));
             case NamedMemberScratch.VariantRoute variantRoute ->
-                    block.appendNonTerminatorInstruction(new VariantSetNamedInsn(
+                    block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
                             variantRoute.receiverVariantSlotId(),
                             variantRoute.nameSlotId(),
                             variantRoute.namedBaseSlotId()
@@ -873,7 +873,7 @@ final class FrontendWritableRouteSupport {
                 purpose + "_receiver"
         );
         var nameSlotId = session.allocateWritableRouteTemp(purpose + "_name", GdStringNameType.STRING_NAME);
-        block.appendNonTerminatorInstruction(new LiteralStringNameInsn(
+        block.appendNonTerminatorInstruction(LiteralStringNameInsn.lir(
                 nameSlotId,
                 StringUtil.requireNonBlank(memberName, "memberName")
         ));

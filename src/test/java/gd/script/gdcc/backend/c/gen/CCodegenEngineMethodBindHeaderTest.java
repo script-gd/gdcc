@@ -8,16 +8,16 @@ import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -48,66 +48,66 @@ class CCodegenEngineMethodBindHeaderTest {
 
         var gdccPing = newVoidFunction("ping");
         gdccPing.createAndAddVariable("self", new GdObjectType("Worker"));
-        entry(gdccPing).setTerminator(new ReturnInsn(null));
+        entry(gdccPing).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(gdccPing);
 
         var instanceCall = newVoidFunction("call_instance");
         instanceCall.createAndAddVariable("probe", new GdObjectType("Probe"));
-        entry(instanceCall).appendInstruction(new CallMethodInsn(null, "touch", "probe", List.of()));
-        entry(instanceCall).setTerminator(new ReturnInsn(null));
+        entry(instanceCall).appendInstruction(CallMethodInsn.lir(null, "touch", "probe", List.of()));
+        entry(instanceCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(instanceCall);
 
         var staticCall = newVoidFunction("call_static");
         staticCall.createAndAddVariable("probe", new GdObjectType("Probe"));
         staticCall.createAndAddVariable("label", GdStringType.STRING);
-        entry(staticCall).appendInstruction(new CallMethodInsn(
+        entry(staticCall).appendInstruction(CallMethodInsn.lir(
                 null,
                 "touch",
                 "probe",
-                List.of(new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("label"))
         ));
-        entry(staticCall).setTerminator(new ReturnInsn(null));
+        entry(staticCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(staticCall);
 
         var varargCall = newVoidFunction("call_vararg");
         varargCall.createAndAddVariable("probe", new GdObjectType("Probe"));
         varargCall.createAndAddVariable("head", GdIntType.INT);
         varargCall.createAndAddVariable("tail", GdVariantType.VARIANT);
-        entry(varargCall).appendInstruction(new CallMethodInsn(
+        entry(varargCall).appendInstruction(CallMethodInsn.lir(
                 null,
                 "touch",
                 "probe",
                 List.of(
-                        new LirInstruction.VariableOperand("head"),
-                        new LirInstruction.VariableOperand("tail")
+                        new LirSlot("head"),
+                        new LirSlot("tail")
                 )
         ));
-        entry(varargCall).setTerminator(new ReturnInsn(null));
+        entry(varargCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(varargCall);
 
         var compatCall = newVoidFunction("call_count");
         compatCall.createAndAddVariable("probe", new GdObjectType("Probe"));
         compatCall.createAndAddVariable("count", GdIntType.INT);
-        entry(compatCall).appendInstruction(new CallMethodInsn("count", "count", "probe", List.of()));
-        entry(compatCall).setTerminator(new ReturnInsn(null));
+        entry(compatCall).appendInstruction(CallMethodInsn.lir("count", "count", "probe", List.of()));
+        entry(compatCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(compatCall);
 
         var builtinCall = newVoidFunction("call_builtin");
         builtinCall.createAndAddVariable("array", new GdArrayType(GdVariantType.VARIANT));
-        entry(builtinCall).appendInstruction(new CallMethodInsn(null, "size", "array", List.of()));
-        entry(builtinCall).setTerminator(new ReturnInsn(null));
+        entry(builtinCall).appendInstruction(CallMethodInsn.lir(null, "size", "array", List.of()));
+        entry(builtinCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(builtinCall);
 
         var dynamicCall = newVoidFunction("call_dynamic");
         dynamicCall.createAndAddVariable("value", GdVariantType.VARIANT);
-        entry(dynamicCall).appendInstruction(new CallMethodInsn(null, "callv", "value", List.of()));
-        entry(dynamicCall).setTerminator(new ReturnInsn(null));
+        entry(dynamicCall).appendInstruction(CallMethodInsn.lir(null, "callv", "value", List.of()));
+        entry(dynamicCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(dynamicCall);
 
         var gdccCall = newVoidFunction("call_gdcc");
         gdccCall.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(gdccCall).appendInstruction(new CallMethodInsn(null, "ping", "worker", List.of()));
-        entry(gdccCall).setTerminator(new ReturnInsn(null));
+        entry(gdccCall).appendInstruction(CallMethodInsn.lir(null, "ping", "worker", List.of()));
+        entry(gdccCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(gdccCall);
 
         var module = new LirModule("engine_bind_header_module", List.of(hostClass));
@@ -180,11 +180,11 @@ class CCodegenEngineMethodBindHeaderTest {
         accessProperties.createAndAddVariable("title", GdStringType.STRING);
         accessProperties.createAndAddVariable("flag", GdBoolType.BOOL);
         accessProperties.createAndAddVariable("flag_value", GdBoolType.BOOL);
-        entry(accessProperties).appendInstruction(new LoadPropertyInsn("title", "window_title", "window"));
-        entry(accessProperties).appendInstruction(new StorePropertyInsn("window_title", "window", "title"));
-        entry(accessProperties).appendInstruction(new LoadPropertyInsn("flag", "unresizable", "window"));
-        entry(accessProperties).appendInstruction(new StorePropertyInsn("unresizable", "window", "flag_value"));
-        entry(accessProperties).setTerminator(new ReturnInsn(null));
+        entry(accessProperties).appendInstruction(LoadPropertyInsn.lir("title", "window_title", "window"));
+        entry(accessProperties).appendInstruction(StorePropertyInsn.lir("window_title", "window", "title"));
+        entry(accessProperties).appendInstruction(LoadPropertyInsn.lir("flag", "unresizable", "window"));
+        entry(accessProperties).appendInstruction(StorePropertyInsn.lir("unresizable", "window", "flag_value"));
+        entry(accessProperties).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(accessProperties);
 
         var module = new LirModule("engine_property_bind_header_module", List.of(hostClass));
@@ -230,8 +230,8 @@ class CCodegenEngineMethodBindHeaderTest {
         var callCount = newVoidFunction("call_count");
         callCount.createAndAddVariable("probe", new GdObjectType("Probe"));
         callCount.createAndAddVariable("count", GdIntType.INT);
-        entry(callCount).appendInstruction(new CallMethodInsn("count", "count", "probe", List.of()));
-        entry(callCount).setTerminator(new ReturnInsn(null));
+        entry(callCount).appendInstruction(CallMethodInsn.lir("count", "count", "probe", List.of()));
+        entry(callCount).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callCount);
 
         var module = new LirModule("engine_bind_hash_stability_module", List.of(hostClass));
@@ -291,25 +291,25 @@ class CCodegenEngineMethodBindHeaderTest {
 
         var gdccPing = newVoidFunction("ping");
         gdccPing.createAndAddVariable("self", new GdObjectType("Worker"));
-        entry(gdccPing).setTerminator(new ReturnInsn(null));
+        entry(gdccPing).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(gdccPing);
 
         var builtinCall = newVoidFunction("call_builtin");
         builtinCall.createAndAddVariable("array", new GdArrayType(GdVariantType.VARIANT));
-        entry(builtinCall).appendInstruction(new CallMethodInsn(null, "size", "array", List.of()));
-        entry(builtinCall).setTerminator(new ReturnInsn(null));
+        entry(builtinCall).appendInstruction(CallMethodInsn.lir(null, "size", "array", List.of()));
+        entry(builtinCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(builtinCall);
 
         var dynamicCall = newVoidFunction("call_dynamic");
         dynamicCall.createAndAddVariable("value", GdVariantType.VARIANT);
-        entry(dynamicCall).appendInstruction(new CallMethodInsn(null, "callv", "value", List.of()));
-        entry(dynamicCall).setTerminator(new ReturnInsn(null));
+        entry(dynamicCall).appendInstruction(CallMethodInsn.lir(null, "callv", "value", List.of()));
+        entry(dynamicCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(dynamicCall);
 
         var gdccCall = newVoidFunction("call_gdcc");
         gdccCall.createAndAddVariable("worker", new GdObjectType("Worker"));
-        entry(gdccCall).appendInstruction(new CallMethodInsn(null, "ping", "worker", List.of()));
-        entry(gdccCall).setTerminator(new ReturnInsn(null));
+        entry(gdccCall).appendInstruction(CallMethodInsn.lir(null, "ping", "worker", List.of()));
+        entry(gdccCall).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(gdccCall);
 
         var module = new LirModule("empty_engine_bind_header_module", List.of(hostClass));
@@ -338,8 +338,8 @@ class CCodegenEngineMethodBindHeaderTest {
 
         var constructNode = newVoidFunction("construct_node");
         constructNode.createAndAddVariable("node", new GdObjectType("Node"));
-        entry(constructNode).appendInstruction(new ConstructObjectInsn("node", "Node"));
-        entry(constructNode).setTerminator(new ReturnInsn(null));
+        entry(constructNode).appendInstruction(ConstructObjectInsn.lir("node", "Node"));
+        entry(constructNode).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(constructNode);
 
         var module = new LirModule("engine_constructor_bind_header_module", List.of(hostClass));
@@ -385,25 +385,25 @@ class CCodegenEngineMethodBindHeaderTest {
         callLink.createAndAddVariable("label", GdStringType.STRING);
         callLink.createAndAddVariable("count", GdIntType.INT);
         callLink.createAndAddVariable("result", GdIntType.INT);
-        entry(callLink).appendInstruction(new CallMethodInsn(
+        entry(callLink).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "link",
                 "probe",
                 List.of(varOperand("peer"), varOperand("label"), varOperand("count"))
         ));
-        entry(callLink).setTerminator(new ReturnInsn(null));
+        entry(callLink).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callLink);
 
         var callSpawn = newVoidFunction("call_spawn");
         callSpawn.createAndAddVariable("probe", new GdObjectType("Probe"));
         callSpawn.createAndAddVariable("label", GdStringType.STRING);
-        entry(callSpawn).appendInstruction(new CallMethodInsn(
+        entry(callSpawn).appendInstruction(CallMethodInsn.lir(
                 null,
                 "spawn",
                 "probe",
                 List.of(varOperand("label"))
         ));
-        entry(callSpawn).setTerminator(new ReturnInsn(null));
+        entry(callSpawn).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callSpawn);
 
         var module = new LirModule("engine_bind_ptrcall_helper_module", List.of(hostClass));
@@ -482,13 +482,13 @@ class CCodegenEngineMethodBindHeaderTest {
         callConfigure.createAndAddVariable("mode", GdIntType.INT);
         callConfigure.createAndAddVariable("flags", GdIntType.INT);
         callConfigure.createAndAddVariable("label", GdStringType.STRING);
-        entry(callConfigure).appendInstruction(new CallMethodInsn(
+        entry(callConfigure).appendInstruction(CallMethodInsn.lir(
                 null,
                 "configure",
                 "probe",
                 List.of(varOperand("mode"), varOperand("flags"), varOperand("label"))
         ));
-        entry(callConfigure).setTerminator(new ReturnInsn(null));
+        entry(callConfigure).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callConfigure);
 
         var module = new LirModule("engine_bind_slot_helper_module", List.of(hostClass));
@@ -538,8 +538,8 @@ class CCodegenEngineMethodBindHeaderTest {
         var callName = newVoidFunction("call_name");
         callName.createAndAddVariable("probe", new GdObjectType("Probe"));
         callName.createAndAddVariable("name", GdStringType.STRING);
-        entry(callName).appendInstruction(new CallMethodInsn("name", "name", "probe", List.of()));
-        entry(callName).setTerminator(new ReturnInsn(null));
+        entry(callName).appendInstruction(CallMethodInsn.lir("name", "name", "probe", List.of()));
+        entry(callName).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callName);
 
         var module = new LirModule("engine_bind_destroyable_return_module", List.of(hostClass));
@@ -572,26 +572,26 @@ class CCodegenEngineMethodBindHeaderTest {
         callMix.createAndAddVariable("label", GdStringType.STRING);
         callMix.createAndAddVariable("tail", GdVariantType.VARIANT);
         callMix.createAndAddVariable("result", GdStringType.STRING);
-        entry(callMix).appendInstruction(new CallMethodInsn(
+        entry(callMix).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "mix",
                 "probe",
                 List.of(varOperand("head"), varOperand("label"), varOperand("tail"))
         ));
-        entry(callMix).setTerminator(new ReturnInsn(null));
+        entry(callMix).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callMix);
 
         var callBroadcast = newVoidFunction("call_broadcast");
         callBroadcast.createAndAddVariable("probe", new GdObjectType("Probe"));
         callBroadcast.createAndAddVariable("prefix", GdIntType.INT);
         callBroadcast.createAndAddVariable("tail", GdVariantType.VARIANT);
-        entry(callBroadcast).appendInstruction(new CallMethodInsn(
+        entry(callBroadcast).appendInstruction(CallMethodInsn.lir(
                 null,
                 "broadcast",
                 "probe",
                 List.of(varOperand("prefix"), varOperand("tail"))
         ));
-        entry(callBroadcast).setTerminator(new ReturnInsn(null));
+        entry(callBroadcast).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callBroadcast);
 
         var module = new LirModule("engine_bind_vararg_helper_module", List.of(hostClass));
@@ -707,13 +707,13 @@ class CCodegenEngineMethodBindHeaderTest {
         callMake.createAndAddVariable("label", GdStringType.STRING);
         callMake.createAndAddVariable("extra", GdVariantType.VARIANT);
         callMake.createAndAddVariable("result", new GdObjectType("RefCounted"));
-        entry(callMake).appendInstruction(new CallMethodInsn(
+        entry(callMake).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "make_ref",
                 "probe",
                 List.of(varOperand("label"), varOperand("extra"))
         ));
-        entry(callMake).setTerminator(new ReturnInsn(null));
+        entry(callMake).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callMake);
 
         var module = new LirModule("engine_bind_vararg_object_return_module", List.of(hostClass));
@@ -756,7 +756,7 @@ class CCodegenEngineMethodBindHeaderTest {
         callDispatch.createAndAddVariable("label", GdStringType.STRING);
         callDispatch.createAndAddVariable("tail", GdVariantType.VARIANT);
         callDispatch.createAndAddVariable("result", GdIntType.INT);
-        entry(callDispatch).appendInstruction(new CallMethodInsn(
+        entry(callDispatch).appendInstruction(CallMethodInsn.lir(
                 "result",
                 "dispatch",
                 "probe",
@@ -768,7 +768,7 @@ class CCodegenEngineMethodBindHeaderTest {
                         varOperand("tail")
                 )
         ));
-        entry(callDispatch).setTerminator(new ReturnInsn(null));
+        entry(callDispatch).setTerminator(ReturnInsn.lir(null));
         hostClass.addFunction(callDispatch);
 
         var module = new LirModule("engine_bind_vararg_mixed_prefix_module", List.of(hostClass));
@@ -947,8 +947,8 @@ class CCodegenEngineMethodBindHeaderTest {
         return Objects.requireNonNull(functionDef.getBasicBlock("entry"));
     }
 
-    private static @NotNull LirInstruction.VariableOperand varOperand(@NotNull String name) {
-        return new LirInstruction.VariableOperand(name);
+    private static @NotNull LirSlot varOperand(@NotNull String name) {
+        return new LirSlot(name);
     }
 
     private static @NotNull ExtensionBuiltinClass arrayBuiltinWithSize() {

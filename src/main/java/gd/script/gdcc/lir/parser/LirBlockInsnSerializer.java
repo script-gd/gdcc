@@ -1,6 +1,7 @@
 package gd.script.gdcc.lir.parser;
 
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -9,5 +10,5 @@ import java.util.List;
 
 /// Interface for serializing LIR block instructions.
 public interface LirBlockInsnSerializer {
-    void serialize(@NotNull List<LirInstruction> insnList, @NotNull Writer writer) throws IOException;
+    void serialize(@NotNull List<LirInstruction<Lir>> insnList, @NotNull Writer writer) throws IOException;
 }

@@ -6,13 +6,15 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.TypeInstruction;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -80,9 +82,9 @@ public class CPackUnpackVariantInsnGenTest {
 
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(packDirection
-                ? new PackVariantInsn("variant", "packed")
-                : new UnpackVariantInsn("packed", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+                ? PackVariantInsn.lir("variant", "packed")
+                : UnpackVariantInsn.lir("packed", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -102,8 +104,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -126,8 +128,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -149,8 +151,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -197,8 +199,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -222,8 +224,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("value", new GdObjectType("TargetClass"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new PackVariantInsn("result", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(PackVariantInsn.lir("result", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -247,8 +249,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("value", new GdArrayType(GdStringNameType.STRING_NAME));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new PackVariantInsn("result", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(PackVariantInsn.lir("result", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -271,8 +273,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -286,6 +288,38 @@ public class CPackUnpackVariantInsnGenTest {
     }
 
     @Test
+    @DisplayName("pack_variant without a result should report the missing result slot")
+    void packVariantShouldRejectMissingResult() {
+        var ex = assertInvalidVariantResult(PackVariantInsn.lir(null, "value"));
+        assertTrue(ex.getMessage().contains("Instruction does not have a result variable ID"), ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("unpack_variant should report an unknown result before an unknown source")
+    void unpackVariantShouldRejectUnknownResultBeforeSource() {
+        var ex = assertInvalidVariantResult(UnpackVariantInsn.lir("unknown_result", "unknown_variant"));
+        assertTrue(ex.getMessage().contains("Result variable ID 'unknown_result' not found in function"), ex.getMessage());
+    }
+
+    private InvalidInsnException assertInvalidVariantResult(TypeInstruction<Phase.Lir> instruction) {
+        var workerClass = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
+        var func = new LirFunctionDef("invalid_variant_result");
+        func.setReturnType(GdVoidType.VOID);
+        func.createAndAddVariable("value", GdIntType.INT);
+
+        var entry = new LirBasicBlock("entry");
+        entry.appendInstruction(instruction);
+        entry.appendInstruction(ReturnInsn.lir(null));
+        func.addBasicBlock(entry);
+        func.setEntryBlockId("entry");
+        workerClass.addFunction(func);
+
+        var module = new LirModule("test_module", List.of(workerClass));
+        var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
+        return assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
+    }
+
+    @Test
     @DisplayName("pack_variant should reject compiler-only source")
     void packVariantShouldRejectCompilerOnlySource() {
         var workerClass = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
@@ -295,8 +329,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("value", GdccForRangeIterType.FOR_RANGE_ITER);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new PackVariantInsn("result", "value"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(PackVariantInsn.lir("result", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -319,8 +353,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("result", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("result", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -344,8 +378,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new PackVariantInsn("result", "state"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(PackVariantInsn.lir("result", "state"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -368,8 +402,8 @@ public class CPackUnpackVariantInsnGenTest {
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new UnpackVariantInsn("state", "variant"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(UnpackVariantInsn.lir("state", "variant"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);

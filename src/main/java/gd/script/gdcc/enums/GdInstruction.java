@@ -1,5 +1,7 @@
 package gd.script.gdcc.enums;
 
+import gd.script.gdcc.insn.Opcode;
+
 import java.util.List;
 
 /// Enum describing Low IR instruction kinds and their metadata.
@@ -7,7 +9,7 @@ import java.util.List;
 /// produces a result (NONE / OPTIONAL / REQUIRED), the expected operand
 /// kinds (a pattern: fixed operands followed by VARARGS if present), and
 /// the minimum/maximum operand counts.
-public enum GdInstruction {
+public enum GdInstruction implements Opcode {
     // New Data
     LITERAL_BOOL("literal_bool", ReturnKind.REQUIRED, List.of(OperandKind.BOOL), 1, 1),
     LITERAL_INT("literal_int", ReturnKind.REQUIRED, List.of(OperandKind.INT), 1, 1),
@@ -116,6 +118,11 @@ public enum GdInstruction {
 
     public String opcode() {
         return opcode;
+    }
+
+    @Override
+    public String opcodeName() {
+        return opcode();
     }
 
     public ReturnKind returnKind() {

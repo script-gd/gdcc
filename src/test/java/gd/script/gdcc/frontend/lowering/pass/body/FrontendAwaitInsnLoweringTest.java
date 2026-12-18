@@ -21,14 +21,17 @@ import gd.script.gdcc.frontend.sema.FrontendExpressionType;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.LiteralNullInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.LiteralNullInsn;
 import gd.script.gdcc.lir.parser.DomLirParser;
 import gd.script.gdcc.lir.parser.DomLirSerializer;
 import gd.script.gdcc.lir.validation.ControlFlowIntegrityValidator;
@@ -45,11 +48,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -76,14 +81,14 @@ class FrontendAwaitInsnLoweringTest {
                     var result = await pinged
                 """);
         var run = requireFunction(context, "run");
-        var signalLoad = requireOnly(run, ConstructSignalInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var signalLoad = requireOnly(run, ConstructSignalInsn.class, typedInstruction -> (ConstructSignalInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine(), "signal await must mark the enclosing function"),
-                () -> assertEquals(signalLoad.resultId(), awaitInsn.operandId(),
+                () -> assertEquals(LirInstructionOps.resultId(signalLoad), LirSlot.useId(awaitInsn.operand()),
                         "await must consume the materialized signal value"),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, awaitInsn.resultId()),
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn)),
                         "0-param signal await resumes with Variant"),
                 () -> assertOrdered(run, signalLoad, awaitInsn)
         );
@@ -101,11 +106,11 @@ class FrontendAwaitInsnLoweringTest {
                     var count = await pinged
                 """);
         var run = requireFunction(context, "run");
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine()),
-                () -> assertEquals(GdIntType.INT, requireVariableType(run, awaitInsn.resultId()),
+                () -> assertEquals(GdIntType.INT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn)),
                         "1-param signal await resumes with the declared parameter type")
         );
     }
@@ -127,21 +132,21 @@ class FrontendAwaitInsnLoweringTest {
                 """);
         var run = requireFunction(context, "run");
         var inner = requireFunction(context, "inner");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(inner.isCoroutine(), "callee containing await must be marked"),
                 () -> assertTrue(run.isCoroutine(), "awaiting a coroutine call must mark the caller"),
-                () -> assertNotNull(call.resultId(), "coroutine call must carry a result slot"),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call), "coroutine call must carry a result slot"),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
                 () -> assertEquals(
                         GdccCoroStateType.CORO_STATE,
-                        requireVariableType(run, call.resultId()),
+                        requireVariableType(run, LirInstructionOps.resultId(call)),
                         "coroutine call result slot carries the OWNED state reference"
                 ),
-                () -> assertEquals(call.resultId(), awaitInsn.operandId()),
-                () -> assertEquals(GdIntType.INT, requireVariableType(run, awaitInsn.resultId()),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(awaitInsn.operand())),
+                () -> assertEquals(GdIntType.INT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn)),
                         "await result keeps the callee declared return type"),
                 () -> assertEquals(0, count(run, DestructInsn.class),
                         "awaited state reference moves into the await; no detach destruct"),
@@ -166,7 +171,7 @@ class FrontendAwaitInsnLoweringTest {
                 """);
         var lambdaShell = requireLambdaFunction(context, "_lambda_0");
         var watch = requireFunction(context, "watch");
-        var awaitInsn = requireOnly(lambdaShell, AwaitInsn.class);
+        var awaitInsn = requireOnly(lambdaShell, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(lambdaShell.isLambda()),
@@ -176,7 +181,7 @@ class FrontendAwaitInsnLoweringTest {
                         "the enclosing named function is not the suspend owner"),
                 () -> assertNotNull(lambdaShell.getCapture("seed"),
                         "the capture plan survives coroutine marking; backend maps it to a frame field"),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lambdaShell, awaitInsn.resultId()),
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lambdaShell, LirInstructionOps.resultId(awaitInsn)),
                         "0-param signal await resumes with Variant")
         );
     }
@@ -228,11 +233,11 @@ class FrontendAwaitInsnLoweringTest {
                     var result = await inner()
                 """);
         var run = requireFunction(context, "run");
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine()),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, awaitInsn.resultId()),
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn)),
                         "void coroutine resumes with nil, published as Variant")
         );
     }
@@ -251,12 +256,12 @@ class FrontendAwaitInsnLoweringTest {
                     var result = await other.pinged
                 """);
         var run = requireFunction(context, "run");
-        var signalLoad = requireOnly(run, ConstructSignalInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var signalLoad = requireOnly(run, ConstructSignalInsn.class, typedInstruction -> (ConstructSignalInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine()),
-                () -> assertEquals(signalLoad.resultId(), awaitInsn.operandId()),
+                () -> assertEquals(LirInstructionOps.resultId(signalLoad), LirSlot.useId(awaitInsn.operand())),
                 () -> assertOrdered(run, signalLoad, awaitInsn)
         );
     }
@@ -271,12 +276,12 @@ class FrontendAwaitInsnLoweringTest {
                     var result = await target
                 """);
         var run = requireFunction(context, "run");
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine(), "dynamic await must mark the enclosing function"),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, awaitInsn.operandId())),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, awaitInsn.resultId()))
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, LirSlot.useId(awaitInsn.operand()))),
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn)))
         );
     }
 
@@ -293,23 +298,23 @@ class FrontendAwaitInsnLoweringTest {
                     var result: int = await inner()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(run.isCoroutine(), "redundant await must not mark the caller"),
                 () -> assertEquals(0, count(run, AwaitInsn.class), "redundant await emits no AwaitInsn"),
-                () -> assertNotNull(call.resultId()),
-                () -> assertTrue(call.resultId().startsWith("cfg_tmp_"), call.resultId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call)),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("cfg_tmp_"), LirInstructionOps.resultId(call)),
                 () -> {
                     // The passthrough assign copies the call result into the await result slot;
                     // the later local-init assign (`result = ...`) is ordinary variable behavior.
                     var passthrough = allInstructions(run).stream()
                             .filter(AssignInsn.class::isInstance)
                             .map(AssignInsn.class::cast)
-                            .filter(insn -> insn.sourceId().equals(call.resultId()))
+                            .filter(insn -> LirSlot.useId(insn.source()).equals(LirInstructionOps.resultId(call)))
                             .toList();
                     assertEquals(1, passthrough.size(), () -> "Missing passthrough assign in " + allInstructions(run));
-                    assertEquals(GdIntType.INT, requireVariableType(run, passthrough.getFirst().resultId()));
+                    assertEquals(GdIntType.INT, requireVariableType(run, LirInstructionOps.resultId(passthrough.getFirst())));
                 },
                 () -> assertTrue(
                         context.requireAnalysisData().diagnostics().asList().stream().anyMatch(
@@ -333,16 +338,16 @@ class FrontendAwaitInsnLoweringTest {
                     var result = await inner()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var nullLiteral = requireOnly(run, LiteralNullInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var nullLiteral = requireOnly(run, LiteralNullInsn.class, typedInstruction -> (LiteralNullInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(run.isCoroutine()),
                 () -> assertEquals(0, count(run, AwaitInsn.class)),
-                () -> assertNull(call.resultId(), "void call keeps the no-result shape"),
+                () -> assertNull(LirInstructionOps.resultId(call), "void call keeps the no-result shape"),
                 () -> assertEquals(
                         GdVariantType.VARIANT,
-                        requireVariableType(run, nullLiteral.resultId()),
+                        requireVariableType(run, LirInstructionOps.resultId(nullLiteral)),
                         "void-callee redundant await resumes with nil Variant"
                 )
         );
@@ -364,15 +369,15 @@ class FrontendAwaitInsnLoweringTest {
                     inner()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var destruct = requireOnly(run, DestructInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var destruct = requireOnly(run, DestructInsn.class, DestructInsn.class::cast);
 
         assertAll(
                 () -> assertFalse(run.isCoroutine(), "fire-and-forget must not mark the caller"),
                 () -> assertEquals(0, count(run, AwaitInsn.class)),
-                () -> assertNotNull(call.resultId(), "statement-position coroutine call keeps a state result slot"),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
-                () -> assertEquals(call.resultId(), destruct.variableId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call), "statement-position coroutine call keeps a state result slot"),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(destruct.variable())),
                 () -> assertEquals(LifecycleProvenance.INTERNAL, destruct.provenance()),
                 () -> assertOrdered(run, call, destruct)
         );
@@ -395,18 +400,18 @@ class FrontendAwaitInsnLoweringTest {
                     fire()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var destruct = requireOnly(run, DestructInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var destruct = requireOnly(run, DestructInsn.class, DestructInsn.class::cast);
 
         assertAll(
                 () -> assertFalse(run.isCoroutine()),
-                () -> assertNotNull(call.resultId(), "void coroutine call still yields the state reference"),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call), "void coroutine call still yields the state reference"),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
                 () -> assertEquals(
                         GdccCoroStateType.CORO_STATE,
-                        requireVariableType(run, call.resultId())
+                        requireVariableType(run, LirInstructionOps.resultId(call))
                 ),
-                () -> assertEquals(call.resultId(), destruct.variableId()),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(destruct.variable())),
                 () -> assertOrdered(run, call, destruct)
         );
     }
@@ -466,14 +471,14 @@ class FrontendAwaitInsnLoweringTest {
                     var result: Variant = await copy_signal()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine(), "signal-returning await must mark the caller"),
-                () -> assertEquals(call.resultId(), awaitInsn.operandId()),
-                () -> assertInstanceOf(GdSignalType.class, requireVariableType(run, call.resultId())),
-                () -> assertEquals("Variant", requireVariableType(run, awaitInsn.resultId()).getTypeName()),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(awaitInsn.operand())),
+                () -> assertInstanceOf(GdSignalType.class, requireVariableType(run, LirInstructionOps.resultId(call))),
+                () -> assertEquals("Variant", requireVariableType(run, LirInstructionOps.resultId(awaitInsn)).getTypeName()),
                 () -> assertTrue(
                         context.requireAnalysisData().diagnostics().asList().stream().noneMatch(
                                 diagnostic -> diagnostic.category().equals("sema.redundant_await")
@@ -500,15 +505,15 @@ class FrontendAwaitInsnLoweringTest {
                     var result: int = await other.inner()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine()),
-                () -> assertNotNull(call.resultId()),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
-                () -> assertEquals(call.resultId(), awaitInsn.operandId()),
-                () -> assertEquals(GdIntType.INT, requireVariableType(run, awaitInsn.resultId())),
+                () -> assertNotNull(LirInstructionOps.resultId(call)),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(awaitInsn.operand())),
+                () -> assertEquals(GdIntType.INT, requireVariableType(run, LirInstructionOps.resultId(awaitInsn))),
                 () -> assertEquals(0, count(run, DestructInsn.class))
         );
     }
@@ -531,7 +536,7 @@ class FrontendAwaitInsnLoweringTest {
         var run = requireFunction(context, "run");
         var calls = allInstructions(run).stream()
                 .filter(CallMethodInsn.class::isInstance)
-                .map(CallMethodInsn.class::cast)
+                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
                 .toList();
         var awaits = allInstructions(run).stream()
                 .filter(AwaitInsn.class::isInstance)
@@ -542,14 +547,15 @@ class FrontendAwaitInsnLoweringTest {
                 () -> assertTrue(run.isCoroutine()),
                 () -> assertEquals(2, calls.size(), () -> allInstructions(run).toString()),
                 () -> assertEquals(2, awaits.size()),
-                () -> assertNotNull(calls.get(0).resultId()),
-                () -> assertNotNull(calls.get(1).resultId()),
-                () -> assertFalse(
-                        calls.get(0).resultId().equals(calls.get(1).resultId()),
+                () -> assertNotNull(LirInstructionOps.resultId(calls.getFirst())),
+                () -> assertNotNull(LirInstructionOps.resultId(calls.get(1))),
+                () -> assertNotEquals(
+                        LirInstructionOps.resultId(calls.getFirst()),
+                        LirInstructionOps.resultId(calls.get(1)),
                         "each coroutine call must get its own state slot"
                 ),
-                () -> assertEquals(calls.get(0).resultId(), awaits.get(0).operandId()),
-                () -> assertEquals(calls.get(1).resultId(), awaits.get(1).operandId()),
+                () -> assertEquals(LirInstructionOps.resultId(calls.getFirst()), LirSlot.useId(awaits.getFirst().operand())),
+                () -> assertEquals(LirInstructionOps.resultId(calls.get(1)), LirSlot.useId(awaits.get(1).operand())),
                 () -> assertEquals(0, count(run, DestructInsn.class))
         );
     }
@@ -572,13 +578,13 @@ class FrontendAwaitInsnLoweringTest {
                         await inner()
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallMethodInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var call = requireOnly(run, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(run.isCoroutine()),
-                () -> assertNotNull(call.resultId()),
-                () -> assertEquals(call.resultId(), awaitInsn.operandId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call)),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(awaitInsn.operand())),
                 () -> assertEquals(0, count(run, DestructInsn.class),
                         "awaited state reference must not be detached"),
                 () -> new ControlFlowIntegrityValidator().validateFunction(run)
@@ -601,17 +607,17 @@ class FrontendAwaitInsnLoweringTest {
                 """);
         var run = requireFunction(context, "run");
         var worker = requireFunction(context, "s_coro");
-        var call = requireOnly(run, CallStaticMethodInsn.class);
-        var awaitInsn = requireOnly(run, AwaitInsn.class);
+        var call = requireOnly(run, CallStaticMethodInsn.class, typedInstruction -> (CallStaticMethodInsn<Lir>) typedInstruction);
+        var awaitInsn = requireOnly(run, AwaitInsn.class, AwaitInsn.class::cast);
 
         assertAll(
                 () -> assertTrue(worker.isCoroutine()),
                 () -> assertTrue(run.isCoroutine(), "awaited static coroutine call must mark the caller"),
                 () -> assertEquals("AwaitLoweringStaticCoroutine", call.className()),
                 () -> assertEquals("s_coro", call.methodName()),
-                () -> assertNotNull(call.resultId()),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
-                () -> assertEquals(call.resultId(), awaitInsn.operandId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call)),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(awaitInsn.operand())),
                 () -> assertEquals(0, count(run, DestructInsn.class),
                         "awaited state reference must not be detached"),
                 () -> new ControlFlowIntegrityValidator().validateFunction(run)
@@ -634,19 +640,19 @@ class FrontendAwaitInsnLoweringTest {
                     AwaitLoweringStaticFireAndForget.s_coro(1)
                 """);
         var run = requireFunction(context, "run");
-        var call = requireOnly(run, CallStaticMethodInsn.class);
-        var destruct = requireOnly(run, DestructInsn.class);
+        var call = requireOnly(run, CallStaticMethodInsn.class, typedInstruction -> (CallStaticMethodInsn<Lir>) typedInstruction);
+        var destruct = requireOnly(run, DestructInsn.class, DestructInsn.class::cast);
 
         assertAll(
                 () -> assertFalse(run.isCoroutine(), "fire-and-forget must not mark the caller"),
                 () -> assertEquals(0, count(run, AwaitInsn.class)),
-                () -> assertNotNull(call.resultId(), "statement-position coroutine call keeps a state result slot"),
-                () -> assertTrue(call.resultId().startsWith("__coro_state_"), call.resultId()),
+                () -> assertNotNull(LirInstructionOps.resultId(call), "statement-position coroutine call keeps a state result slot"),
+                () -> assertTrue(LirInstructionOps.resultId(call).startsWith("__coro_state_"), LirInstructionOps.resultId(call)),
                 () -> assertEquals(
                         GdccCoroStateType.CORO_STATE,
-                        requireVariableType(run, call.resultId())
+                        requireVariableType(run, LirInstructionOps.resultId(call))
                 ),
-                () -> assertEquals(call.resultId(), destruct.variableId()),
+                () -> assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(destruct.variable())),
                 () -> assertEquals(LifecycleProvenance.INTERNAL, destruct.provenance()),
                 () -> assertOrdered(run, call, destruct),
                 () -> new ControlFlowIntegrityValidator().validateFunction(run)
@@ -774,25 +780,25 @@ class FrontendAwaitInsnLoweringTest {
         return variable.type();
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnly(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnly(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> type
+            @NotNull Class<?> type, Function<LirInstruction<Lir>, T> narrow
     ) {
-        var matches = allInstructions(function).stream().filter(type::isInstance).map(type::cast).toList();
+        var matches = allInstructions(function).stream().filter(type::isInstance).map(narrow).toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + type.getSimpleName()
                 + " in " + allInstructions(function));
         return matches.getFirst();
     }
 
-    private static int count(@NotNull LirFunctionDef function, @NotNull Class<? extends LirInstruction> type) {
+    private static int count(@NotNull LirFunctionDef function, @NotNull Class<?> type) {
         return (int) allInstructions(function).stream().filter(type::isInstance).count();
     }
 
     /// Strict forward-scan ordering across the whole flattened instruction stream.
     private static void assertOrdered(
             @NotNull LirFunctionDef function,
-            @NotNull LirInstruction first,
-            @NotNull LirInstruction second
+            @NotNull LirInstruction<Lir> first,
+            @NotNull LirInstruction<Lir> second
     ) {
         var instructions = allInstructions(function);
         var firstIndex = instructions.indexOf(first);
@@ -801,8 +807,8 @@ class FrontendAwaitInsnLoweringTest {
         assertTrue(firstIndex < secondIndex, () -> "Expected " + first + " before " + second);
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }

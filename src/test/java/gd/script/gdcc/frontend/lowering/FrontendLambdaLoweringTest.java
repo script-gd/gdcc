@@ -22,14 +22,18 @@ import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.AssignInsn;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.LiteralNilInsn;
-import gd.script.gdcc.lir.insn.LiteralNodePathInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.LiteralNilInsn;
+import gd.script.gdcc.insn.LiteralNodePathInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.scope.CaptureDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNodePathType;
@@ -46,6 +50,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -284,7 +289,7 @@ final class FrontendLambdaLoweringTest {
 
         var shell = lambdaContext.targetFunction();
         assertTrue(shell.getBasicBlockCount() > 0);
-        assertTrue(!shell.getEntryBlockId().isEmpty());
+        assertFalse(shell.getEntryBlockId().isEmpty());
         assertTrue(allInstructions(shell).stream().anyMatch(ReturnInsn.class::isInstance));
         var captureVariable = shell.getVariableById("seed");
         assertNotNull(captureVariable);
@@ -307,12 +312,12 @@ final class FrontendLambdaLoweringTest {
                 """);
 
         var shell = lambdaFunctions(requireClass(prepared, "LambdaImplicitReturnNil"), 1).getFirst();
-        var nilInsn = requireOnlyInstruction(shell, LiteralNilInsn.class);
-        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class);
+        var nilInsn = requireOnlyInstruction(shell, LiteralNilInsn.class, typedInstruction -> (LiteralNilInsn<Lir>) typedInstruction);
+        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class, typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertInstanceOf(GdVariantType.class, shell.getReturnType()),
-                () -> assertEquals(nilInsn.resultId(), returnInsn.returnValueId()),
-                () -> assertInstanceOf(GdVariantType.class, requireVariableType(shell, nilInsn.resultId()))
+                () -> assertEquals(LirInstructionOps.resultId(nilInsn), LirSlot.useId(returnInsn.returnValue())),
+                () -> assertInstanceOf(GdVariantType.class, requireVariableType(shell, LirInstructionOps.resultId(nilInsn)))
         );
     }
 
@@ -332,12 +337,12 @@ final class FrontendLambdaLoweringTest {
                 """);
 
         var shell = lambdaFunctions(requireClass(prepared, "LambdaBareReturnNil"), 1).getFirst();
-        var nilInsn = requireOnlyInstruction(shell, LiteralNilInsn.class);
-        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class);
+        var nilInsn = requireOnlyInstruction(shell, LiteralNilInsn.class, typedInstruction -> (LiteralNilInsn<Lir>) typedInstruction);
+        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class, typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertInstanceOf(GdVariantType.class, shell.getReturnType()),
-                () -> assertEquals(nilInsn.resultId(), returnInsn.returnValueId()),
-                () -> assertInstanceOf(GdVariantType.class, requireVariableType(shell, nilInsn.resultId()))
+                () -> assertEquals(LirInstructionOps.resultId(nilInsn), LirSlot.useId(returnInsn.returnValue())),
+                () -> assertInstanceOf(GdVariantType.class, requireVariableType(shell, LirInstructionOps.resultId(nilInsn)))
         );
     }
 
@@ -356,10 +361,10 @@ final class FrontendLambdaLoweringTest {
                 """);
 
         var shell = lambdaFunctions(requireClass(prepared, "LambdaVoidBareReturn"), 1).getFirst();
-        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class);
+        var returnInsn = requireOnlyInstruction(shell, ReturnInsn.class, typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertInstanceOf(GdVoidType.class, shell.getReturnType()),
-                () -> assertNull(returnInsn.returnValueId()),
+                () -> assertNull(LirSlot.useId(returnInsn.returnValue())),
                 () -> assertTrue(allInstructions(shell).stream().noneMatch(LiteralNilInsn.class::isInstance))
         );
     }
@@ -394,7 +399,7 @@ final class FrontendLambdaLoweringTest {
         var insn = requireSingleConstructLambdaInsn(outerContext.targetFunction());
         assertEquals("_lambda_0", insn.lambdaName());
         assertTrue(insn.captures().isEmpty());
-        assertNotNull(insn.resultId());
+        assertNotNull(LirInstructionOps.resultId(insn));
         var shell = lambdaFunctions(requireClass(prepared, "LambdaConstructPlain"), 1).getFirst();
         assertEquals(1, shell.getParameterCount());
         assertEquals("x", shell.getParameter(0).name());
@@ -472,7 +477,7 @@ final class FrontendLambdaLoweringTest {
         // in the leading `self` capture, then the source-level `seed` read follows.
         assertEquals(
                 List.of("self", "seed"),
-                shell.getCaptureList().stream().map(capture -> capture.getName()).toList()
+                shell.getCaptureList().stream().map(CaptureDef::getName).toList()
         );
 
         // The outer body still constructs the Callable with plain `$self`/`$seed` operands.
@@ -512,7 +517,7 @@ final class FrontendLambdaLoweringTest {
         var shellCapture = shell.getCapture("bound");
         assertNotNull(shellCapture);
         var operand = assertInstanceOf(
-                LirInstruction.VariableOperand.class,
+                LirSlot.class,
                 insn.captures().getFirst()
         );
         var operandVariable = outerContext.targetFunction().getVariableById(operand.id());
@@ -639,7 +644,7 @@ final class FrontendLambdaLoweringTest {
         // Capture discovery counted the get-node as an implicit self use: leading `self` typed
         // as the enclosing class, surfaced as the outer construct's leading `$self` operand.
         assertTrue(plan.capturesSelf());
-        assertEquals(List.of("self"), shell.getCaptureList().stream().map(capture -> capture.getName()).toList());
+        assertEquals(List.of("self"), shell.getCaptureList().stream().map(CaptureDef::getName).toList());
         var outerContext = requireExecutableContext(prepared.context(), "probe");
         var item = requireSingleLambdaConstructItem(outerContext);
         assertSame(LambdaConstructItem.SelfSlotOperand.SELF_SLOT, item.captureOperands().getFirst());
@@ -649,25 +654,25 @@ final class FrontendLambdaLoweringTest {
         var selfVariable = shell.getVariableById("self");
         assertNotNull(selfVariable);
         assertEquals(new GdObjectType("LambdaGetNode"), selfVariable.type());
-        var literalInsn = requireOnlyInstruction(shell, LiteralNodePathInsn.class);
-        var assignInsn = requireOnlyInstruction(shell, AssignInsn.class);
-        var callInsn = requireOnlyInstruction(shell, CallMethodInsn.class);
+        var literalInsn = requireOnlyInstruction(shell, LiteralNodePathInsn.class, typedInstruction -> (LiteralNodePathInsn<Lir>) typedInstruction);
+        var assignInsn = requireOnlyInstruction(shell, AssignInsn.class, AssignInsn.class::cast);
+        var callInsn = requireOnlyInstruction(shell, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors(), prepared.diagnostics().snapshot()::toString),
                 () -> assertEquals("Camera3D", literalInsn.value()),
                 () -> assertEquals(
                         GdNodePathType.NODE_PATH,
-                        requireVariableType(shell, literalInsn.resultId())
+                        requireVariableType(shell, LirInstructionOps.resultId(literalInsn))
                 ),
                 // The receiver temp is statically typed `Node` even though the captured `self`
                 // slot carries the enclosing class type: this pins the ENGINE `Node.get_node`
                 // route exactly like the plain function-body desugar.
-                () -> assertEquals("self", assignInsn.sourceId()),
-                () -> assertEquals(new GdObjectType("Node"), requireVariableType(shell, assignInsn.resultId())),
+                () -> assertEquals("self", LirSlot.useId(assignInsn.source())),
+                () -> assertEquals(new GdObjectType("Node"), requireVariableType(shell, LirInstructionOps.resultId(assignInsn))),
                 () -> assertEquals("get_node", callInsn.methodName()),
-                () -> assertEquals(assignInsn.resultId(), callInsn.objectId()),
-                () -> assertEquals(new GdObjectType("Node"), requireVariableType(shell, callInsn.resultId()))
+                () -> assertEquals(LirInstructionOps.resultId(assignInsn), LirSlot.useId(callInsn.object())),
+                () -> assertEquals(new GdObjectType("Node"), requireVariableType(shell, LirInstructionOps.resultId(callInsn)))
         );
     }
 
@@ -702,7 +707,7 @@ final class FrontendLambdaLoweringTest {
                 .findFirst()
                 .orElseThrow();
         for (var shell : List.of(outerLambdaContext.targetFunction(), innerLambdaContext.targetFunction())) {
-            assertEquals(List.of("self"), shell.getCaptureList().stream().map(capture -> capture.getName()).toList());
+            assertEquals(List.of("self"), shell.getCaptureList().stream().map(CaptureDef::getName).toList());
         }
         var innerConstruct = requireSingleConstructLambdaInsn(outerLambdaContext.targetFunction());
         assertEquals("_lambda_1", innerConstruct.lambdaName());
@@ -710,11 +715,11 @@ final class FrontendLambdaLoweringTest {
 
         // The innermost body still lowers the get-node triple against its captured self slot.
         var innerShell = innerLambdaContext.targetFunction();
-        var assignInsn = requireOnlyInstruction(innerShell, AssignInsn.class);
-        var callInsn = requireOnlyInstruction(innerShell, CallMethodInsn.class);
-        assertEquals("self", assignInsn.sourceId());
+        var assignInsn = requireOnlyInstruction(innerShell, AssignInsn.class, AssignInsn.class::cast);
+        var callInsn = requireOnlyInstruction(innerShell, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        assertEquals("self", LirSlot.useId(assignInsn.source()));
         assertEquals("get_node", callInsn.methodName());
-        assertEquals(assignInsn.resultId(), callInsn.objectId());
+        assertEquals(LirInstructionOps.resultId(assignInsn), LirSlot.useId(callInsn.object()));
     }
 
     /// A coroutine lambda (body contains `await`) reads the same local `self` slot for get-node;
@@ -738,13 +743,13 @@ final class FrontendLambdaLoweringTest {
         var lambdaContext = requireLambdaContexts(prepared.context(), 1).getFirst();
         var shell = lambdaContext.targetFunction();
         assertTrue(shell.isCoroutine());
-        assertEquals(List.of("self"), shell.getCaptureList().stream().map(capture -> capture.getName()).toList());
+        assertEquals(List.of("self"), shell.getCaptureList().stream().map(CaptureDef::getName).toList());
         var awaits = allInstructions(shell).stream().filter(AwaitInsn.class::isInstance).toList();
         assertEquals(1, awaits.size());
 
         var callInsn = allInstructions(shell).stream()
                 .filter(CallMethodInsn.class::isInstance)
-                .map(CallMethodInsn.class::cast)
+                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
                 .filter(insn -> insn.methodName().equals("get_node"))
                 .findFirst()
                 .orElseThrow();
@@ -753,11 +758,11 @@ final class FrontendLambdaLoweringTest {
         var receiverAssign = allInstructions(shell).stream()
                 .filter(AssignInsn.class::isInstance)
                 .map(AssignInsn.class::cast)
-                .filter(insn -> insn.resultId().equals(callInsn.objectId()))
+                .filter(insn -> LirInstructionOps.resultId(insn).equals(LirSlot.useId(callInsn.object())))
                 .findFirst()
                 .orElseThrow();
-        assertEquals("self", receiverAssign.sourceId());
-        assertEquals(new GdObjectType("Node"), requireVariableType(shell, receiverAssign.resultId()));
+        assertEquals("self", LirSlot.useId(receiverAssign.source()));
+        assertEquals(new GdObjectType("Node"), requireVariableType(shell, LirInstructionOps.resultId(receiverAssign)));
     }
 
     /// A script override of `get_node(NodePath)` stays invisible from the lambda desugar: the
@@ -782,12 +787,12 @@ final class FrontendLambdaLoweringTest {
         var shell = lambdaContext.targetFunction();
         var callInsn = allInstructions(shell).stream()
                 .filter(CallMethodInsn.class::isInstance)
-                .map(CallMethodInsn.class::cast)
+                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
                 .filter(insn -> insn.methodName().equals("get_node"))
                 .findFirst()
                 .orElseThrow();
-        assertNotEquals("self", callInsn.objectId());
-        assertEquals(new GdObjectType("Node"), requireVariableType(shell, callInsn.objectId()));
+        assertNotEquals("self", LirSlot.useId(callInsn.object()));
+        assertEquals(new GdObjectType("Node"), requireVariableType(shell, LirSlot.useId(callInsn.object())));
     }
 
     /// If a published lambda plan loses its leading self capture while the body still contains a
@@ -855,7 +860,7 @@ final class FrontendLambdaLoweringTest {
         assertEquals(item.resultValueId(), stopNode.returnValueIdOrNull());
 
         var insn = requireSingleConstructLambdaInsn(outerContext.targetFunction());
-        assertEquals(FrontendBodyLoweringSupport.cfgTempSlotId(item.resultValueId()), insn.resultId());
+        assertEquals(FrontendBodyLoweringSupport.cfgTempSlotId(item.resultValueId()), LirInstructionOps.resultId(insn));
     }
 
     /// A lowering-ready lambda that reaches CFG construction without a published plan must
@@ -964,17 +969,17 @@ final class FrontendLambdaLoweringTest {
 
     private static @NotNull List<String> captureOperandIds(@NotNull ConstructLambdaInsn insn) {
         return insn.captures().stream()
-                .map(operand -> assertInstanceOf(LirInstruction.VariableOperand.class, operand).id())
+                .map(operand -> assertInstanceOf(LirSlot.class, operand).id())
                 .toList();
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnlyInstruction(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnlyInstruction(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> insnType
+            @NotNull Class<?> insnType, Function<LirInstruction<Lir>, T> narrow
     ) {
         var matches = allInstructions(function).stream()
                 .filter(insnType::isInstance)
-                .map(insnType::cast)
+                .map(narrow)
                 .toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + insnType.getSimpleName());
         return matches.getFirst();
@@ -1072,8 +1077,8 @@ final class FrontendLambdaLoweringTest {
                 .orElseThrow(() -> new AssertionError("Class not found: " + className));
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }

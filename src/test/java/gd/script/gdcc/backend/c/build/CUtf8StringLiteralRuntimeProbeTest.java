@@ -5,12 +5,13 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.lir.parser.DomLirParser;
 import gd.script.gdcc.lir.parser.DomLirSerializer;
 import gd.script.gdcc.scope.ClassRegistry;
@@ -106,8 +107,8 @@ class CUtf8StringLiteralRuntimeProbeTest {
         func.addParameter(new LirParameterDef("self", new GdObjectType("Worker"), null, func));
         func.createAndAddVariable("0", GdStringType.STRING);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LiteralStringInsn("0", payload));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LiteralStringInsn.lir("0", payload));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         clazz.addFunction(func);
         var module = new LirModule("probe_module", List.of(clazz));
@@ -118,8 +119,9 @@ class CUtf8StringLiteralRuntimeProbeTest {
 
         var parsedClass = parsedModule.getClassDefs().getFirst();
         var parsedFunc = parsedClass.getFunctions().getFirst();
-        var parsedLiteral = assertInstanceOf(LiteralStringInsn.class,
-                parsedFunc.getBasicBlock("entry").getNonTerminatorInstructions().getFirst());
+        var parsedInsn = parsedFunc.getBasicBlock("entry").getNonTerminatorInstructions().getFirst();
+        assertInstanceOf(LiteralStringInsn.class, parsedInsn);
+        var parsedLiteral = (LiteralStringInsn<Phase.Lir>) parsedInsn;
         assertEquals(payload, parsedLiteral.value());
 
         var ctx = new CodegenContext(

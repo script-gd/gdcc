@@ -12,14 +12,14 @@ import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.BinaryOpInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.BinaryOpInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -52,7 +52,7 @@ class COperatorInsnGenEngineTest {
     @Test
     @DisplayName("operator insns should run E1/E2/E4/E5/E6/E7 and string/vector/matrix in real engine")
     void operatorInsnsShouldRunCoreEngineScenariosInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -177,7 +177,7 @@ class COperatorInsnGenEngineTest {
     @Test
     @DisplayName("variant_evaluate should compile non-Variant result and emit runtime unpack type check")
     void variantEvaluateShouldCompileNonVariantResultWithRuntimeUnpackCheck() throws IOException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -196,8 +196,8 @@ class COperatorInsnGenEngineTest {
         assertTrue(entrySource.contains("godot_new_bool_with_Variant"), entrySource);
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     private static @NotNull CBuildResult buildProject(@NotNull Path tempDir,
@@ -221,9 +221,9 @@ class COperatorInsnGenEngineTest {
         return builder.buildProject(projectInfo, codegen);
     }
 
-    private static @NotNull CBuildResult buildProjectWithCompileGuard(@NotNull Path tempDir,
-                                                                      @NotNull String projectName,
-                                                                      @NotNull LirClassDef operatorClass) throws IOException {
+    private static void buildProjectWithCompileGuard(@NotNull Path tempDir,
+                                                     @NotNull String projectName,
+                                                     @NotNull LirClassDef operatorClass) throws IOException {
         var projectInfo = new CProjectInfo(
                 projectName,
                 GodotVersion.V451,
@@ -241,7 +241,7 @@ class COperatorInsnGenEngineTest {
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
-        return builder.buildProject(projectInfo, codegen);
+        builder.buildProject(projectInfo, codegen);
     }
 
     private static @NotNull LirClassDef newRuntimeOperatorEngineClass() {
@@ -327,7 +327,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdIntType.INT,
                 GodotOperator.ADD,
-                true,
                 false
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -339,7 +338,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdIntType.INT,
                 GodotOperator.EQUAL,
-                true,
                 true
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -351,7 +349,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdIntType.INT,
                 GodotOperator.ADD,
-                true,
                 false
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -363,7 +360,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdStringType.STRING,
                 GodotOperator.ADD,
-                true,
                 false
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -375,7 +371,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdFloatVectorType.VECTOR2,
                 GodotOperator.ADD,
-                true,
                 false
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -387,7 +382,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdStringType.STRING,
                 GodotOperator.DIVIDE,
-                true,
                 true
         ));
         clazz.addFunction(newPackedVariantBinaryMethod(
@@ -399,7 +393,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdStringType.STRING,
                 GodotOperator.ADD,
-                true,
                 true
         ));
         clazz.addFunction(newBinaryMethod(
@@ -482,7 +475,6 @@ class COperatorInsnGenEngineTest {
                 "right",
                 GdIntType.INT,
                 GodotOperator.EQUAL,
-                true,
                 true
         ));
         return clazz;
@@ -500,8 +492,8 @@ class COperatorInsnGenEngineTest {
         func.addParameter(new LirParameterDef(leftName, leftType, null, func));
         func.addParameter(new LirParameterDef(rightName, rightType, null, func));
         func.createAndAddVariable("result", returnType);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, leftName, rightName));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, leftName, rightName));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -512,8 +504,8 @@ class COperatorInsnGenEngineTest {
         func.createAndAddVariable("left_nil", GdNilType.NIL);
         func.createAndAddVariable("right_nil", GdNilType.NIL);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, "left_nil", "right_nil"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "left_nil", "right_nil"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -526,8 +518,8 @@ class COperatorInsnGenEngineTest {
         func.addParameter(new LirParameterDef(rightName, rightType, null, func));
         func.createAndAddVariable("left_nil", GdNilType.NIL);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, "left_nil", rightName));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "left_nil", rightName));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -538,8 +530,8 @@ class COperatorInsnGenEngineTest {
         func.createAndAddVariable("left_nil", GdNilType.NIL);
         func.createAndAddVariable("right_obj", GdObjectType.OBJECT);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, "left_nil", "right_obj"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "left_nil", "right_obj"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -550,8 +542,8 @@ class COperatorInsnGenEngineTest {
         func.createAndAddVariable("left_obj", GdObjectType.OBJECT);
         func.createAndAddVariable("right_obj", GdObjectType.OBJECT);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, "left_obj", "right_obj"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "left_obj", "right_obj"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -562,8 +554,8 @@ class COperatorInsnGenEngineTest {
         func.addParameter(new LirParameterDef("obj", GdObjectType.OBJECT, null, func));
         func.createAndAddVariable("null_obj", GdObjectType.OBJECT);
         func.createAndAddVariable("result", GdBoolType.BOOL);
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, "null_obj", "obj"));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "null_obj", "obj"));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 
@@ -575,31 +567,24 @@ class COperatorInsnGenEngineTest {
                                                                         @NotNull String rightName,
                                                                         @NotNull GdType rightType,
                                                                         @NotNull GodotOperator operator,
-                                                                        boolean packLeft,
                                                                         boolean packRight) {
         var func = newMethod(name, returnType, selfType);
         func.addParameter(new LirParameterDef(leftName, leftType, null, func));
         func.addParameter(new LirParameterDef(rightName, rightType, null, func));
-        var leftOperandId = leftName;
         var rightOperandId = rightName;
-        if (packLeft) {
-            func.createAndAddVariable("left_variant", GdVariantType.VARIANT);
-            leftOperandId = "left_variant";
-        }
+        func.createAndAddVariable("left_variant", GdVariantType.VARIANT);
         if (packRight) {
             func.createAndAddVariable("right_variant", GdVariantType.VARIANT);
             rightOperandId = "right_variant";
         }
         func.createAndAddVariable("result", returnType);
 
-        if (packLeft) {
-            entry(func).appendInstruction(new PackVariantInsn("left_variant", leftName));
-        }
+        entry(func).appendInstruction(PackVariantInsn.lir("left_variant", leftName));
         if (packRight) {
-            entry(func).appendInstruction(new PackVariantInsn("right_variant", rightName));
+            entry(func).appendInstruction(PackVariantInsn.lir("right_variant", rightName));
         }
-        entry(func).appendInstruction(new BinaryOpInsn("result", operator, leftOperandId, rightOperandId));
-        entry(func).appendInstruction(new ReturnInsn("result"));
+        entry(func).appendInstruction(BinaryOpInsn.lir("result", operator, "left_variant", rightOperandId));
+        entry(func).appendInstruction(ReturnInsn.lir("result"));
         return func;
     }
 

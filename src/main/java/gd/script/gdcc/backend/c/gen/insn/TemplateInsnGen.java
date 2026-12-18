@@ -4,10 +4,11 @@ import gd.script.gdcc.backend.TemplateLoader;
 import gd.script.gdcc.backend.c.gen.CGenHelper;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.exception.CodegenException;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import freemarker.template.TemplateException;
 import org.jetbrains.annotations.NotNull;
 
@@ -15,7 +16,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-public abstract class TemplateInsnGen<Insn extends LirInstruction> implements CInsnGen<Insn> {
+public abstract class TemplateInsnGen<Insn extends LirInstruction<Lir>> implements CInsnGen<Insn> {
     protected abstract @NotNull String getTemplatePath();
 
     protected Map<String, Object> validateInstruction(@NotNull CGenHelper helper,

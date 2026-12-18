@@ -5,11 +5,14 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.AssertInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.AssertInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdStringType;
@@ -51,10 +54,10 @@ class FrontendAssertLoweringTest {
                 () -> assertFalse(diagnostics.hasErrors(), () -> diagnostics.snapshot().toString()),
                 () -> assertTrue(diagnostics.snapshot().asList().stream()
                         .noneMatch(diagnostic -> diagnostic.category().equals("sema.compile_check"))),
-                () -> assertNull(assertInsn.messageId()),
+                () -> assertNull(LirSlot.useId(assertInsn.message())),
                 // Already-bool conditions are consumed in place: no truthiness conversion.
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type()),
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type()),
                 () -> assertEquals(0, countInstructions(instructions, PackVariantInsn.class)),
                 () -> assertEquals(0, countInstructions(instructions, UnpackVariantInsn.class))
         );
@@ -76,17 +79,17 @@ class FrontendAssertLoweringTest {
         var assertInsn = requireSingleAssert(instructions);
         var unpackInsn = instructions.stream()
                 .filter(UnpackVariantInsn.class::isInstance)
-                .map(UnpackVariantInsn.class::cast)
+                .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
                 .toList();
 
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors(), () -> diagnostics.snapshot().toString()),
                 () -> assertEquals(1, unpackInsn.size()),
                 // Variant truthiness is a single unpack into the bool condition slot.
-                () -> assertEquals(assertInsn.conditionId(), unpackInsn.getFirst().resultId()),
+                () -> assertEquals(LirSlot.useId(assertInsn.condition()), LirInstructionOps.resultId(unpackInsn.getFirst())),
                 () -> assertEquals(0, countInstructions(instructions, PackVariantInsn.class)),
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type())
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type())
         );
     }
 
@@ -106,11 +109,11 @@ class FrontendAssertLoweringTest {
         var assertInsn = requireSingleAssert(instructions);
         var packInsn = instructions.stream()
                 .filter(PackVariantInsn.class::isInstance)
-                .map(PackVariantInsn.class::cast)
+                .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
                 .toList();
         var unpackInsn = instructions.stream()
                 .filter(UnpackVariantInsn.class::isInstance)
-                .map(UnpackVariantInsn.class::cast)
+                .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
                 .toList();
 
         assertAll(
@@ -118,10 +121,10 @@ class FrontendAssertLoweringTest {
                 // Non-bool stable types normalize through pack + unpack, exactly like `if count:`.
                 () -> assertEquals(1, packInsn.size()),
                 () -> assertEquals(1, unpackInsn.size()),
-                () -> assertEquals(packInsn.getFirst().resultId(), unpackInsn.getFirst().variantId()),
-                () -> assertEquals(assertInsn.conditionId(), unpackInsn.getFirst().resultId()),
+                () -> assertEquals(LirInstructionOps.resultId(packInsn.getFirst()), LirSlot.useId(unpackInsn.getFirst().variant())),
+                () -> assertEquals(LirSlot.useId(assertInsn.condition()), LirInstructionOps.resultId(unpackInsn.getFirst())),
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type())
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type())
         );
     }
 
@@ -141,11 +144,11 @@ class FrontendAssertLoweringTest {
 
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors(), () -> diagnostics.snapshot().toString()),
-                () -> assertNotNull(assertInsn.messageId()),
+                () -> assertNotNull(LirSlot.useId(assertInsn.message())),
                 () -> assertEquals(GdStringType.STRING,
-                        function.getVariableById(assertInsn.messageId()).type()),
+                        function.getVariableById(LirSlot.useId(assertInsn.message())).type()),
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type())
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type())
         );
     }
 
@@ -168,10 +171,10 @@ class FrontendAssertLoweringTest {
                 () -> assertFalse(diagnostics.hasErrors(), () -> diagnostics.snapshot().toString()),
                 // Value-built short-circuit conditions are merge-backed: the assert must consume
                 // the real cfg_merge_* slot, not a never-written cfg_tmp_* slot.
-                () -> assertTrue(assertInsn.conditionId().startsWith("cfg_merge_"),
-                        () -> "condition must read the merge slot: " + assertInsn.conditionId()),
+                () -> assertTrue(LirSlot.useId(assertInsn.condition()).startsWith("cfg_merge_"),
+                        () -> "condition must read the merge slot: " + LirSlot.useId(assertInsn.condition())),
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type()),
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type()),
                 () -> assertEquals(0, countInstructions(instructions, PackVariantInsn.class)),
                 () -> assertEquals(0, countInstructions(instructions, UnpackVariantInsn.class))
         );
@@ -193,11 +196,11 @@ class FrontendAssertLoweringTest {
         var assertInsn = requireSingleAssert(instructions);
         var packInsn = instructions.stream()
                 .filter(PackVariantInsn.class::isInstance)
-                .map(PackVariantInsn.class::cast)
+                .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
                 .toList();
         var unpackInsn = instructions.stream()
                 .filter(UnpackVariantInsn.class::isInstance)
-                .map(UnpackVariantInsn.class::cast)
+                .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
                 .toList();
 
         assertAll(
@@ -206,12 +209,12 @@ class FrontendAssertLoweringTest {
                 () -> assertEquals(1, unpackInsn.size()),
                 // The ternary merge result is int-typed and merge-backed: normalization packs from
                 // the cfg_merge_* slot and unpacks into the bool condition slot.
-                () -> assertTrue(packInsn.getFirst().valueId().startsWith("cfg_merge_"),
-                        () -> "pack source must be the merge slot: " + packInsn.getFirst().valueId()),
-                () -> assertEquals(packInsn.getFirst().resultId(), unpackInsn.getFirst().variantId()),
-                () -> assertEquals(assertInsn.conditionId(), unpackInsn.getFirst().resultId()),
+                () -> assertTrue(LirSlot.useId(packInsn.getFirst().value()).startsWith("cfg_merge_"),
+                        () -> "pack source must be the merge slot: " + LirSlot.useId(packInsn.getFirst().value())),
+                () -> assertEquals(LirInstructionOps.resultId(packInsn.getFirst()), LirSlot.useId(unpackInsn.getFirst().variant())),
+                () -> assertEquals(LirSlot.useId(assertInsn.condition()), LirInstructionOps.resultId(unpackInsn.getFirst())),
                 () -> assertEquals(GdBoolType.BOOL,
-                        function.getVariableById(assertInsn.conditionId()).type())
+                        function.getVariableById(LirSlot.useId(assertInsn.condition())).type())
         );
     }
 
@@ -231,7 +234,7 @@ class FrontendAssertLoweringTest {
                 .toList();
 
         assertAll(
-                () -> assertNull(lowered, () -> "Lowering must stop on the message type error"),
+                () -> assertNull(lowered, "Lowering must stop on the message type error"),
                 () -> assertTrue(diagnostics.hasErrors()),
                 () -> assertEquals(1, typeCheckDiagnostics.size(), typeCheckDiagnostics::toString),
                 () -> assertTrue(typeCheckDiagnostics.getFirst().message().contains("not assignable to 'String'"),
@@ -297,17 +300,17 @@ class FrontendAssertLoweringTest {
                 .orElseThrow(() -> new AssertionError("Missing lowered function " + functionName));
     }
 
-    private static @NotNull AssertInsn requireSingleAssert(@NotNull List<LirInstruction> instructions) {
+    private static @NotNull AssertInsn<Lir> requireSingleAssert(@NotNull List<LirInstruction<Lir>> instructions) {
         var asserts = instructions.stream()
                 .filter(AssertInsn.class::isInstance)
-                .map(AssertInsn.class::cast)
+                .map(typedInstruction -> (AssertInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(1, asserts.size(), () -> "Expected exactly one AssertInsn in " + instructions);
         return asserts.getFirst();
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }
@@ -315,8 +318,8 @@ class FrontendAssertLoweringTest {
     }
 
     private static long countInstructions(
-            @NotNull List<LirInstruction> instructions,
-            @NotNull Class<? extends LirInstruction> instructionType
+            @NotNull List<LirInstruction<Lir>> instructions,
+            @NotNull Class<?> instructionType
     ) {
         return instructions.stream().filter(instructionType::isInstance).count();
     }

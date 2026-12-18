@@ -8,14 +8,16 @@ import gd.script.gdcc.frontend.lowering.FrontendLoweringPassManager;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdVoidType;
@@ -210,13 +212,13 @@ public class FrontendVoidReturnCallIntegrationTest {
     ) {
         var calls = allInstructions(function).stream()
                 .filter(CallGlobalInsn.class::isInstance)
-                .map(CallGlobalInsn.class::cast)
+                .map(insn -> (CallGlobalInsn<Phase.Lir>) insn)
                 .filter(insn -> insn.functionName().equals(callableName))
                 .toList();
 
         assertEquals(expectedCount, calls.size(), () -> "Unexpected global call count in " + function.getName());
         for (var call : calls) {
-            assertNull(call.resultId(), () -> callableName + " should discard its void result in " + function.getName());
+            assertNull(LirInstructionOps.resultId(call), () -> callableName + " should discard its void result in " + function.getName());
         }
     }
 
@@ -227,13 +229,13 @@ public class FrontendVoidReturnCallIntegrationTest {
     ) {
         var calls = allInstructions(function).stream()
                 .filter(CallMethodInsn.class::isInstance)
-                .map(CallMethodInsn.class::cast)
+                .map(insn -> (CallMethodInsn<Phase.Lir>) insn)
                 .filter(insn -> insn.methodName().equals(methodName))
                 .toList();
 
         assertEquals(expectedCount, calls.size(), () -> "Unexpected method call count in " + function.getName());
         for (var call : calls) {
-            assertNull(call.resultId(), () -> methodName + " should discard its void result in " + function.getName());
+            assertNull(LirInstructionOps.resultId(call), () -> methodName + " should discard its void result in " + function.getName());
         }
     }
 
@@ -245,27 +247,28 @@ public class FrontendVoidReturnCallIntegrationTest {
     ) {
         var calls = allInstructions(function).stream()
                 .filter(CallStaticMethodInsn.class::isInstance)
-                .map(CallStaticMethodInsn.class::cast)
+                .map(insn -> (CallStaticMethodInsn<Phase.Lir>) insn)
                 .filter(insn -> insn.className().equals(className) && insn.methodName().equals(methodName))
                 .toList();
 
         assertEquals(expectedCount, calls.size(), () -> "Unexpected static call count in " + function.getName());
         for (var call : calls) {
-            assertNull(call.resultId(), () -> methodName + " should discard its void result in " + function.getName());
+            assertNull(LirInstructionOps.resultId(call), () -> methodName + " should discard its void result in " + function.getName());
         }
     }
 
     private static void assertNodeConstructorShape(@NotNull LirFunctionDef function, int expectedCount) {
         var constructors = allInstructions(function).stream()
                 .filter(ConstructObjectInsn.class::isInstance)
-                .map(ConstructObjectInsn.class::cast)
+                .map(insn -> (ConstructObjectInsn<Phase.Lir>) insn)
                 .filter(insn -> insn.className().equals("Node"))
                 .toList();
 
         assertEquals(expectedCount, constructors.size(), () -> "Unexpected Node constructor count in " + function.getName());
         for (var constructor : constructors) {
-            assertNotNull(constructor.resultId(), () -> "Node constructor result id is missing in " + function.getName());
-            var resultVar = function.getVariableById(constructor.resultId());
+            var resultId = LirInstructionOps.resultId(constructor);
+            assertNotNull(resultId, () -> "Node constructor result id is missing in " + function.getName());
+            var resultVar = function.getVariableById(resultId);
             assertNotNull(resultVar, () -> "Node constructor result variable is missing in " + function.getName());
             var objectType = assertInstanceOf(GdObjectType.class, resultVar.type());
             assertEquals("Node", objectType.className(), () -> "Node constructor result type drifted in " + function.getName());
@@ -274,7 +277,7 @@ public class FrontendVoidReturnCallIntegrationTest {
 
     private static void assertNoEmittedVoidResultSlots(@NotNull LirFunctionDef function) {
         var voidResultIds = allInstructions(function).stream()
-                .map(LirInstruction::resultId)
+                .map(LirInstructionOps::resultId)
                 .filter(java.util.Objects::nonNull)
                 .filter(resultId -> {
                     var variable = function.getVariableById(resultId);
@@ -345,8 +348,8 @@ public class FrontendVoidReturnCallIntegrationTest {
                 .orElseThrow(() -> new AssertionError("Missing function " + functionName + " in " + lirClass.getName()));
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Phase.Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Phase.Lir>>();
         for (var basicBlock : function) {
             instructions.addAll(basicBlock.getInstructions());
         }

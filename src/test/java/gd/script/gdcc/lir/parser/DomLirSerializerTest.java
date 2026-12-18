@@ -2,8 +2,11 @@ package gd.script.gdcc.lir.parser;
 
 import java.io.StringReader;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.StreamSupport;
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Element;
+import org.xml.sax.InputSource;
 
 import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.ProjectInfo;
@@ -25,19 +31,22 @@ import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirLambdaMeta;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.LineNumberInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.TryReleaseObjectInsn;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.GoIfInsn;
+import gd.script.gdcc.insn.LineNumberInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.TryReleaseObjectInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
@@ -100,13 +109,13 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("0", new GdFloatType());
 
         var bb = new LirBasicBlock("entry", List.of(
-                new LineNumberInsn(9),
-                new LiteralStringInsn("0", "Camera init"),
-                new PackVariantInsn("1", "0"),
-                new CallGlobalInsn(null, "print", List.of(new LirInstruction.VariableOperand("1"))),
-                new DestructInsn("1"),
-                new DestructInsn("0"),
-                new ReturnInsn(null)
+                LineNumberInsn.lir(9),
+                LiteralStringInsn.lir("0", "Camera init"),
+                PackVariantInsn.lir("1", "0"),
+                CallGlobalInsn.lir(null, "print", List.of(new LirSlot("1"))),
+                DestructInsn.lir("1"),
+                DestructInsn.lir("0"),
+                ReturnInsn.lir(null)
         ));
         fn.addBasicBlock(bb);
 
@@ -130,8 +139,8 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("tmp", new GdObjectType("Node"));
 
         var bb = new LirBasicBlock("entry", List.of(
-                new TryReleaseObjectInsn("tmp", LifecycleProvenance.USER_EXPLICIT),
-                new ReturnInsn(null)
+                TryReleaseObjectInsn.lir("tmp", LifecycleProvenance.USER_EXPLICIT),
+                ReturnInsn.lir(null)
         ));
         fn.addBasicBlock(bb);
 
@@ -141,6 +150,90 @@ public class DomLirSerializerTest {
 
         var xml = serializer.serializeToString(module);
         assertTrue(xml.contains("try_release_object $tmp \"USER_EXPLICIT\";"));
+    }
+
+    @Test
+    public void serialize_module_preservesExplicitEntryBlockOrderAndLegacyInstructionText() throws Exception {
+        var xml = """
+                <ir>
+                  <class_def name="CodecFixture" super="Object">
+                    <functions>
+                      <function name="run" is_static="true">
+                        <parameters>
+                          <parameter name="cond" type="bool"/>
+                          <parameter name="obj" type="RefCounted"/>
+                        </parameters>
+                        <return_type type="void"/>
+                        <variables>
+                          <variable id="cond" type="bool"/>
+                          <variable id="obj" type="RefCounted"/>
+                          <variable id="0" type="float"/>
+                          <variable id="1" type="String"/>
+                        </variables>
+                        <basic_blocks entry="1">
+                          <basic_block id="2">return;</basic_block>
+                          <basic_block id="1">
+                            $0 = literal_float 16777217
+                            $1 = literal_string "a&lt;&amp;\\u0000b";
+                            try_release_object $obj "USER_EXPLICIT";
+                            go_if $cond 2 2; ignored suffix
+                          </basic_block>
+                        </basic_blocks>
+                      </function>
+                    </functions>
+                  </class_def>
+                </ir>
+                """;
+        var parser = new DomLirParser(new ClassRegistry(ExtensionApiLoader.loadDefault()));
+        var module = parser.parse(new StringReader(xml));
+        var serialized = new DomLirSerializer().serializeToString(module);
+        var document = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder()
+                .parse(new InputSource(new StringReader(serialized)));
+        var blockContainers = document.getElementsByTagName("basic_blocks");
+        assertEquals(1, blockContainers.getLength());
+        var blockContainer = assertInstanceOf(Element.class, blockContainers.item(0));
+        var emittedBlocks = new ArrayList<Element>();
+        for (var child = blockContainer.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element element && "basic_block".equals(element.getTagName())) {
+                emittedBlocks.add(element);
+            }
+        }
+        assertEquals("1", blockContainer.getAttribute("entry"));
+        assertEquals(List.of("2", "1"), emittedBlocks.stream().map(block -> block.getAttribute("id")).toList());
+        assertEquals("return;\n", emittedBlocks.getFirst().getTextContent());
+        assertEquals("""
+                $0 = literal_float 1.6777216E7;
+                $1 = literal_string "a<&\\u0000b";
+                try_release_object $obj "USER_EXPLICIT";
+                go_if $cond 2 2;
+                """, emittedBlocks.getLast().getTextContent());
+
+        var reparsed = parser.parse(new StringReader(serialized));
+
+        for (var candidate : List.of(module, reparsed)) {
+            var function = candidate.getClassDefs().getFirst().getFunctions().getFirst();
+            assertEquals("1", function.getEntryBlockId());
+            assertEquals(List.of("2", "1"), StreamSupport.stream(function.spliterator(), false)
+                    .map(LirBasicBlock::id).toList());
+            var exit = function.getBasicBlock("2");
+            assertNotNull(exit);
+            assertInstanceOf(ReturnInsn.class, exit.getTerminator());
+
+            var start = function.getBasicBlock("1");
+            assertNotNull(start);
+            assertInstanceOf(GoIfInsn.class, start.getTerminator());
+            var branch = (GoIfInsn<Lir>) start.getTerminator();
+            assertEquals("cond", LirSlot.useId(branch.condition()));
+            assertEquals(List.of("2", "2"), start.getSuccessorIds());
+            assertInstanceOf(LiteralFloatInsn.class, start.getInstruction(0));
+            var number = (LiteralFloatInsn<Lir>) start.getInstruction(0);
+            assertEquals(16777216.0, number.value());
+            assertInstanceOf(LiteralStringInsn.class, start.getInstruction(1));
+            var literal = (LiteralStringInsn<Lir>) start.getInstruction(1);
+            assertEquals("a<&\0b", literal.value());
+            var release = assertInstanceOf(TryReleaseObjectInsn.class, start.getInstruction(2));
+            assertEquals(LifecycleProvenance.USER_EXPLICIT, release.provenance());
+        }
     }
 
     @Test
@@ -180,7 +273,7 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("variant_iter", GdccForVariantIterType.FOR_VARIANT_ITER);
         fn.createAndAddVariable("packed_array_iter", GdccForPackedArrayIterType.FOR_PACKED_INT32_ARRAY_ITER);
         fn.createAndAddVariable("float_iter", GdccForFloatIterType.FOR_FLOAT_ITER);
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("RotatingCamera", "Camera3D", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var module = new LirModule("m", List.of(cls));
@@ -208,7 +301,7 @@ public class DomLirSerializerTest {
     public void serialize_module_rejectsCompilerOnlyTypeOnFunctionReturnSurface() {
         var fn = new LirFunctionDef("helper", "entry");
         fn.setReturnType(GdccForRangeIterType.FOR_RANGE_ITER);
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("RotatingCamera", "Camera3D", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var module = new LirModule("m", List.of(cls));
@@ -228,7 +321,7 @@ public class DomLirSerializerTest {
         fn.setReturnType(new GdFloatType());
         fn.addCapture(new LirCaptureDef("seed", new GdFloatType(), fn));
         fn.addCapture(new LirCaptureDef("offset", new GdObjectType("Node"), fn));
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var module = new LirModule("m", List.of(cls));
@@ -258,7 +351,7 @@ public class DomLirSerializerTest {
         var fn = new LirFunctionDef("_lambda_0", "entry");
         fn.setLambda(true);
         fn.addCapture(new LirCaptureDef("iter", GdccForRangeIterType.FOR_RANGE_ITER, fn));
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var exception = assertThrows(
@@ -288,9 +381,9 @@ public class DomLirSerializerTest {
         fn.setHidden(true);
         fn.setStatic(true);
         fn.setLambdaMeta(new LirLambdaMeta("Hero::run#0", "call(base=self.sig_a, method=connect, arg=0)"));
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
         var plainFn = new LirFunctionDef("run", "entry");
-        plainFn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        plainFn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn, plainFn));
         var module = new LirModule("m", List.of(cls));
@@ -337,7 +430,7 @@ public class DomLirSerializerTest {
         fn.setLambda(true);
         var meta = new LirLambdaMeta("Hero::run#0", "call(base=foo(\"a<b&c'>\"), method=connect, arg=0)");
         fn.setLambdaMeta(meta);
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var xml = new DomLirSerializer().serializeToString(new LirModule("m", List.of(cls)));
@@ -357,8 +450,8 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("target", GdVariantType.VARIANT);
         fn.createAndAddVariable("0", GdVariantType.VARIANT);
         fn.addBasicBlock(new LirBasicBlock("entry", List.of(
-                new AwaitInsn("0", "target"),
-                new ReturnInsn(null)
+                AwaitInsn.lir("0", "target"),
+                ReturnInsn.lir(null)
         )));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
@@ -377,8 +470,8 @@ public class DomLirSerializerTest {
         assertNotNull(parsedBlock);
         var awaitInsn = assertInstanceOf(AwaitInsn.class, parsedBlock.getNonTerminatorInstructions().getFirst());
         assertAll(
-                () -> assertEquals("0", awaitInsn.resultId()),
-                () -> assertEquals("target", awaitInsn.operandId())
+                () -> assertEquals("0", LirSlot.defId(awaitInsn.result())),
+                () -> assertEquals("target", LirSlot.useId(awaitInsn.operand()))
         );
     }
 
@@ -397,8 +490,8 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("target", GdVariantType.VARIANT);
         fn.createAndAddVariable("0", GdVariantType.VARIANT);
         fn.addBasicBlock(new LirBasicBlock("entry", List.of(
-                new AwaitInsn("0", "target"),
-                new ReturnInsn(null)
+                AwaitInsn.lir("0", "target"),
+                ReturnInsn.lir(null)
         )));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
@@ -424,8 +517,8 @@ public class DomLirSerializerTest {
                 () -> assertTrue(parsedFn.isCoroutine()),
                 () -> assertEquals(1, parsedFn.getCaptureCount()),
                 () -> assertEquals("seed", parsedFn.getCaptureList().getFirst().getName()),
-                () -> assertEquals("0", parsedAwait.resultId()),
-                () -> assertEquals("target", parsedAwait.operandId())
+                () -> assertEquals("0", LirSlot.defId(parsedAwait.result())),
+                () -> assertEquals("target", LirSlot.useId(parsedAwait.operand()))
         );
     }
 
@@ -433,7 +526,7 @@ public class DomLirSerializerTest {
     public void serialize_module_coroutineDefaultsToFalseAndRoundTrips() throws Exception {
         // Plain sync function: attribute serializes as false and parses back false.
         var fn = new LirFunctionDef("sync_fn", "entry");
-        fn.addBasicBlock(new LirBasicBlock("entry", List.of(new ReturnInsn(null))));
+        fn.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var module = new LirModule("m", List.of(cls));
@@ -458,8 +551,8 @@ public class DomLirSerializerTest {
         fn.createAndAddVariable("state", gd.script.gdcc.type.GdccCoroStateType.CORO_STATE);
         fn.createAndAddVariable("0", GdVariantType.VARIANT);
         fn.addBasicBlock(new LirBasicBlock("entry", List.of(
-                new AwaitInsn("0", "state"),
-                new ReturnInsn(null)
+                AwaitInsn.lir("0", "state"),
+                ReturnInsn.lir(null)
         )));
 
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));

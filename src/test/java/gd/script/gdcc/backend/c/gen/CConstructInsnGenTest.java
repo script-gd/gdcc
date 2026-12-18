@@ -12,27 +12,31 @@ import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
 import gd.script.gdcc.gdextension.ExtensionUtilityFunction;
+import gd.script.gdcc.insn.AssertObjectLiveInsn;
+import gd.script.gdcc.insn.AttributeOperand;
+import gd.script.gdcc.insn.ConstructArrayInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructDictionaryInsn;
+import gd.script.gdcc.insn.ConstructObjectInsn;
+import gd.script.gdcc.insn.ConstructCallableInsn;
+import gd.script.gdcc.insn.ConstructSignalInsn;
+import gd.script.gdcc.insn.ConstructStandaloneCallableInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.DestructInsn;
+import gd.script.gdcc.insn.GetClassNameInsn;
+import gd.script.gdcc.insn.LiteralStringNameInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
+import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.backend.c.gen.insn.ConstructInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
-import gd.script.gdcc.lir.insn.AssertObjectLiveInsn;
-import gd.script.gdcc.lir.insn.ConstructArrayInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructDictionaryInsn;
-import gd.script.gdcc.lir.insn.ConstructObjectInsn;
-import gd.script.gdcc.lir.insn.ConstructCallableInsn;
-import gd.script.gdcc.lir.insn.ConstructSignalInsn;
-import gd.script.gdcc.lir.insn.ConstructStandaloneCallableInsn;
-import gd.script.gdcc.lir.insn.StandaloneCallableKind;
-import gd.script.gdcc.lir.insn.DestructInsn;
-import gd.script.gdcc.lir.insn.GetClassNameInsn;
-import gd.script.gdcc.lir.insn.LiteralStringNameInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdAABBType;
 import gd.script.gdcc.type.GdArrayType;
@@ -101,15 +105,15 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("f", GdFloatType.FLOAT);
         func.createAndAddVariable("t", GdTransform2DType.TRANSFORM2D);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "t",
                 List.of(
-                        new LirInstruction.VariableOperand("a"),
-                        new LirInstruction.VariableOperand("b"),
-                        new LirInstruction.VariableOperand("c"),
-                        new LirInstruction.VariableOperand("d"),
-                        new LirInstruction.VariableOperand("e"),
-                        new LirInstruction.VariableOperand("f")
+                        new LirSlot("a"),
+                        new LirSlot("b"),
+                        new LirSlot("c"),
+                        new LirSlot("d"),
+                        new LirSlot("e"),
+                        new LirSlot("f")
                 )
         ));
         clazz.addFunction(func);
@@ -127,7 +131,7 @@ class CConstructInsnGenTest {
             var args = addFloatArgs(func, helperCase.argCount());
             func.createAndAddVariable("result", helperCase.targetType());
 
-            entry(func).appendInstruction(new ConstructBuiltinInsn("result", args));
+            entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", args));
             clazz.addFunction(func);
 
             var body = generateBody(clazz, func);
@@ -146,7 +150,7 @@ class CConstructInsnGenTest {
         var args = addFloatArgs(func, 5);
         func.createAndAddVariable("result", GdTransform2DType.TRANSFORM2D);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("result", args));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", args));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -161,10 +165,10 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_transform2d_bad_type");
         var args = addFloatArgs(func, 5);
         func.createAndAddVariable("bad", GdIntType.INT);
-        args.add(new LirInstruction.VariableOperand("bad"));
+        args.add(new LirSlot("bad"));
         func.createAndAddVariable("result", GdTransform2DType.TRANSFORM2D);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("result", args));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", args));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -178,7 +182,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("construct_builtin_missing_result");
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(null, List.of()));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(null, List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -191,7 +195,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("construct_builtin_unknown_result");
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("missing", List.of()));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("missing", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -206,7 +210,7 @@ class CConstructInsnGenTest {
         var result = func.createAndAddRefVariable("result", GdIntType.INT);
         assertNotNull(result);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("result", List.of()));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -220,7 +224,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_builtin_compiler_only_result");
         func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("iter", List.of()));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("iter", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -235,9 +239,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_builtin_unknown_arg");
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "result",
-                List.of(new LirInstruction.VariableOperand("missing"))
+                List.of(new LirSlot("missing"))
         ));
         clazz.addFunction(func);
 
@@ -252,9 +256,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_builtin_non_var_operand");
         func.createAndAddVariable("t", GdTransform2DType.TRANSFORM2D);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "t",
-                List.of(new LirInstruction.StringOperand("not_var"))
+                List.of(new AttributeOperand.StringValue<>("not_var"))
         ));
         clazz.addFunction(func);
 
@@ -270,9 +274,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("result", GdIntType.INT);
         func.createAndAddVariable("variant", GdVariantType.VARIANT);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "result",
-                List.of(new LirInstruction.VariableOperand("variant"))
+                List.of(new LirSlot("variant"))
         ));
         clazz.addFunction(func);
 
@@ -289,9 +293,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("text", GdStringType.STRING);
         func.createAndAddVariable("name", GdStringNameType.STRING_NAME);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "name",
-                List.of(new LirInstruction.VariableOperand("text"))
+                List.of(new LirSlot("text"))
         ));
         clazz.addFunction(func);
 
@@ -308,9 +312,9 @@ class CConstructInsnGenTest {
         var source = func.createAndAddTmpRefVariable(GdStringNameType.STRING_NAME);
         func.createAndAddVariable("text", GdStringType.STRING);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "text",
-                List.of(new LirInstruction.VariableOperand(source.id()))
+                List.of(new LirSlot(source.id()))
         ));
         clazz.addFunction(func);
 
@@ -327,9 +331,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_string_family_non_var_operand");
         func.createAndAddVariable("name", GdStringNameType.STRING_NAME);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "name",
-                List.of(new LirInstruction.StringOperand("not_var"))
+                List.of(new AttributeOperand.StringValue<>("not_var"))
         ));
         clazz.addFunction(func);
 
@@ -348,9 +352,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("text", GdStringType.STRING);
         func.createAndAddVariable("name", GdStringNameType.STRING_NAME);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "name",
-                List.of(new LirInstruction.VariableOperand("text"))
+                List.of(new LirSlot("text"))
         ));
         clazz.addFunction(func);
 
@@ -369,7 +373,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_typed_array");
         func.createAndAddVariable("arr", new GdArrayType(GdStringNameType.STRING_NAME));
 
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", "StringName"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", "StringName"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -388,7 +392,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_array_mismatch");
         func.createAndAddVariable("arr", new GdArrayType(GdStringNameType.STRING_NAME));
 
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", "String"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", "String"));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -402,7 +406,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_generic_array");
         func.createAndAddVariable("arr", new GdArrayType(GdVariantType.VARIANT));
 
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", null));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -419,7 +423,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_packed_array");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
 
-        entry(func).appendInstruction(new ConstructArrayInsn("packed", null));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("packed", null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -439,9 +443,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_packed_copy");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("other", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "packed",
-                List.of(new LirInstruction.VariableOperand("other"))
+                List.of(new LirSlot("other"))
         ));
         clazz.addFunction(func);
 
@@ -459,9 +463,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_packed_from_array");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("source", new GdArrayType(GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "packed",
-                List.of(new LirInstruction.VariableOperand("source"))
+                List.of(new LirSlot("source"))
         ));
         clazz.addFunction(func);
 
@@ -479,9 +483,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_packed_cross_family");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         func.createAndAddVariable("other", GdPackedNumericArrayType.PACKED_FLOAT64_ARRAY);
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "packed",
-                List.of(new LirInstruction.VariableOperand("other"))
+                List.of(new LirSlot("other"))
         ));
         clazz.addFunction(func);
 
@@ -502,9 +506,9 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_array_from_packed");
         func.createAndAddVariable("array", new GdArrayType(GdVariantType.VARIANT));
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "array",
-                List.of(new LirInstruction.VariableOperand("packed"))
+                List.of(new LirSlot("packed"))
         ));
         clazz.addFunction(func);
 
@@ -524,7 +528,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_packed_array_with_class_name");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
 
-        entry(func).appendInstruction(new ConstructArrayInsn("packed", "PackedInt32Array"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("packed", "PackedInt32Array"));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -545,7 +549,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_typed_dictionary");
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT));
 
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", "StringName", "Variant"));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", "StringName", "Variant"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -566,7 +570,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_dictionary_mismatch");
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT));
 
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", "String", "Variant"));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", "String", "Variant"));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -580,7 +584,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_array_unknown_object_leaf");
         func.createAndAddVariable("arr", new GdArrayType(new GdObjectType("FutureItem")));
 
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", "FutureItem"));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", "FutureItem"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -595,7 +599,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_dictionary_unknown_object_leaf");
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringType.STRING, new GdObjectType("FutureItem")));
 
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", "String", "FutureItem"));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", "String", "FutureItem"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func);
@@ -630,7 +634,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_dictionary_partial_operand_mismatch");
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdStringType.STRING));
 
-        entry(func).appendInstruction(new ConstructDictionaryInsn("dict", "StringName", null));
+        entry(func).appendInstruction(ConstructDictionaryInsn.lir("dict", "StringName", null));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -644,7 +648,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_engine_object");
         func.createAndAddVariable("node", new GdObjectType("Node"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("node", "Node"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("node", "Node"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -659,7 +663,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_engine_refcounted");
         func.createAndAddVariable("resource", new GdObjectType("RefCounted"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("resource", "RefCounted"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("resource", "RefCounted"));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -679,7 +683,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_gdcc_object");
         func.createAndAddVariable("worker", new GdObjectType("Worker"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("worker", "Worker"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("worker", "Worker"));
         holderClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(holderClass, workerClass));
@@ -700,7 +704,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_plain_gdcc_object");
         func.createAndAddVariable("worker", new GdObjectType("PlainWorker"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("worker", "PlainWorker"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("worker", "PlainWorker"));
         holderClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(holderClass, plainClass));
@@ -723,7 +727,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_gdcc_object");
         func.createAndAddVariable("loader", new GdObjectType("ProbeLoader"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("loader", "ProbeLoader"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("loader", "ProbeLoader"));
         holderClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(holderClass, loaderClass));
@@ -743,7 +747,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_object_non_object_slot");
         func.createAndAddVariable("value", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new ConstructObjectInsn("value", "Node"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("value", "Node"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -760,7 +764,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_unknown_object");
         func.createAndAddVariable("obj", new GdObjectType("UnknownType"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("obj", "UnknownType"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("obj", "UnknownType"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -777,7 +781,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_trimmed_object");
         func.createAndAddVariable("node", new GdObjectType("Node"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("node", "  Node  "));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("node", "  Node  "));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -793,9 +797,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("self", new GdObjectType("Node"));
         func.createAndAddVariable("sig", new GdSignalType());
 
-        entry(func).appendInstruction(new ConstructSignalInsn("sig", "self", "pinged"));
-        entry(func).appendInstruction(new DestructInsn("sig"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ConstructSignalInsn.lir("sig", "self", "pinged"));
+        entry(func).appendInstruction(DestructInsn.lir("sig"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -816,10 +820,10 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("other", new GdObjectType("Node"));
         func.createAndAddVariable("sig", new GdSignalType());
 
-        entry(func).appendInstruction(new AssertObjectLiveInsn("other"));
-        entry(func).appendInstruction(new ConstructSignalInsn("sig", "other", "ready"));
-        entry(func).appendInstruction(new DestructInsn("sig"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(AssertObjectLiveInsn.lir("other"));
+        entry(func).appendInstruction(ConstructSignalInsn.lir("sig", "other", "ready"));
+        entry(func).appendInstruction(DestructInsn.lir("sig"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -851,7 +855,7 @@ class CConstructInsnGenTest {
         var func = newFunction("unregistered_get_class_name");
         func.createAndAddVariable("self", new GdObjectType("Node"));
         func.createAndAddVariable("result", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new GetClassNameInsn("result", "self"));
+        entry(func).appendInstruction(GetClassNameInsn.lir("result", "self"));
         clazz.addFunction(func);
 
         var thrown = assertThrows(
@@ -869,9 +873,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("self", new GdObjectType("Node"));
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructCallableInsn("cb", "self", "_handler"));
-        entry(func).appendInstruction(new DestructInsn("cb"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("cb", "self", "_handler"));
+        entry(func).appendInstruction(DestructInsn.lir("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -892,10 +896,10 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("other", new GdObjectType("Node"));
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new AssertObjectLiveInsn("other"));
-        entry(func).appendInstruction(new ConstructCallableInsn("cb", "other", "_handler"));
-        entry(func).appendInstruction(new DestructInsn("cb"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(AssertObjectLiveInsn.lir("other"));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("cb", "other", "_handler"));
+        entry(func).appendInstruction(DestructInsn.lir("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -917,7 +921,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_callable_missing_receiver");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructCallableInsn("cb", "missing", "_handler"));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("cb", "missing", "_handler"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -935,9 +939,9 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("vec", GdFloatVectorType.VECTOR2);
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructCallableInsn("cb", "vec", "abs"));
-        entry(func).appendInstruction(new DestructInsn("cb"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("cb", "vec", "abs"));
+        entry(func).appendInstruction(DestructInsn.lir("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -958,7 +962,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("recv", GdVariantType.VARIANT);
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructCallableInsn("cb", "recv", "abs"));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("cb", "recv", "abs"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -975,14 +979,14 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_standalone_utility");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.UTILITY,
                 "",
                 "print"
         ));
-        entry(func).appendInstruction(new DestructInsn("cb"));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(DestructInsn.lir("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
@@ -1008,7 +1012,7 @@ class CConstructInsnGenTest {
             var func = newFunction("construct_standalone_language_function");
             func.createAndAddVariable("cb", new GdCallableType());
 
-            entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+            entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                     "cb",
                     StandaloneCallableKind.UTILITY,
                     "",
@@ -1035,7 +1039,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_standalone_gdcc_static");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.STATIC_GDCC,
                 "Worker",
@@ -1057,7 +1061,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_standalone_engine_static");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.STATIC_ENGINE,
                 "JSON",
@@ -1079,7 +1083,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_standalone_unknown_utility");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.UTILITY,
                 "",
@@ -1105,7 +1109,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_inherited_gdcc_static");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.STATIC_GDCC,
                 "WorkerChild",
@@ -1131,7 +1135,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_standalone_missing_gdcc");
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new ConstructStandaloneCallableInsn(
+        entry(func).appendInstruction(ConstructStandaloneCallableInsn.lir(
                 "cb",
                 StandaloneCallableKind.STATIC_GDCC,
                 "Worker",
@@ -1154,7 +1158,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("self", new GdObjectType("Node"));
         func.createAndAddVariable("value", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new ConstructCallableInsn("value", "self", "_handler"));
+        entry(func).appendInstruction(ConstructCallableInsn.lir("value", "self", "_handler"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1171,7 +1175,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_signal_missing_receiver");
         func.createAndAddVariable("sig", new GdSignalType());
 
-        entry(func).appendInstruction(new ConstructSignalInsn("sig", "missing", "pinged"));
+        entry(func).appendInstruction(ConstructSignalInsn.lir("sig", "missing", "pinged"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1189,7 +1193,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("recv", GdFloatType.FLOAT);
         func.createAndAddVariable("sig", new GdSignalType());
 
-        entry(func).appendInstruction(new ConstructSignalInsn("sig", "recv", "pinged"));
+        entry(func).appendInstruction(ConstructSignalInsn.lir("sig", "recv", "pinged"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1207,7 +1211,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("self", new GdObjectType("Node"));
         func.createAndAddVariable("value", GdFloatType.FLOAT);
 
-        entry(func).appendInstruction(new ConstructSignalInsn("value", "self", "pinged"));
+        entry(func).appendInstruction(ConstructSignalInsn.lir("value", "self", "pinged"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1224,7 +1228,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_non_instantiable_engine");
         func.createAndAddVariable("obj", new GdObjectType("EditorOnlyThing"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("obj", "EditorOnlyThing"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("obj", "EditorOnlyThing"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1243,7 +1247,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_abstract_gdcc");
         func.createAndAddVariable("worker", new GdObjectType("AbstractWorker"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("worker", "AbstractWorker"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("worker", "AbstractWorker"));
         holderClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(holderClass, abstractWorker));
@@ -1260,7 +1264,7 @@ class CConstructInsnGenTest {
         var func = newFunction("construct_object_type_mismatch");
         func.createAndAddVariable("node", new GdObjectType("Node"));
 
-        entry(func).appendInstruction(new ConstructObjectInsn("node", "RefCounted"));
+        entry(func).appendInstruction(ConstructObjectInsn.lir("node", "RefCounted"));
         clazz.addFunction(func);
 
         var ex = assertThrows(
@@ -1277,7 +1281,7 @@ class CConstructInsnGenTest {
         var func = newFunction("prepare_inject_constructs");
         func.createAndAddVariable("arr", new GdArrayType(GdStringNameType.STRING_NAME));
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var module = new LirModule("test_module", List.of(clazz));
@@ -1290,15 +1294,15 @@ class CConstructInsnGenTest {
 
         var hasArrayInsn = prepare.getInstructions().stream()
                 .filter(ConstructArrayInsn.class::isInstance)
-                .map(ConstructArrayInsn.class::cast)
-                .anyMatch(insn -> "arr".equals(insn.resultId()) && "StringName".equals(insn.className()));
+                .map(insn -> (ConstructArrayInsn<Phase.Lir>) insn)
+                .anyMatch(insn -> "arr".equals(LirInstructionOps.resultId(insn)) && "StringName".equals(insn.className()));
         assertTrue(hasArrayInsn);
 
         var hasDictionaryInsn = prepare.getInstructions().stream()
                 .filter(ConstructDictionaryInsn.class::isInstance)
-                .map(ConstructDictionaryInsn.class::cast)
+                .map(insn -> (ConstructDictionaryInsn<Phase.Lir>) insn)
                 .anyMatch(insn ->
-                        "dict".equals(insn.resultId()) &&
+                        "dict".equals(LirInstructionOps.resultId(insn)) &&
                                 "StringName".equals(insn.keyClassName()) &&
                                 "Variant".equals(insn.valueClassName())
                 );
@@ -1311,7 +1315,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("prepare_inject_packed_construct");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var module = new LirModule("test_module", List.of(clazz));
@@ -1322,14 +1326,13 @@ class CConstructInsnGenTest {
         assertNotNull(prepare);
         var hasPackedArrayInsn = prepare.getInstructions().stream()
                 .filter(ConstructArrayInsn.class::isInstance)
-                .map(ConstructArrayInsn.class::cast)
-                .anyMatch(insn -> "packed".equals(insn.resultId()) && insn.className() == null);
+                .map(insn -> (ConstructArrayInsn<Phase.Lir>) insn)
+                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)) && insn.className() == null);
         assertTrue(hasPackedArrayInsn);
 
         var hasPackedBuiltinInsn = prepare.getInstructions().stream()
                 .filter(ConstructBuiltinInsn.class::isInstance)
-                .map(ConstructBuiltinInsn.class::cast)
-                .anyMatch(insn -> "packed".equals(insn.resultId()));
+                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)));
         assertFalse(hasPackedBuiltinInsn);
     }
 
@@ -1340,7 +1343,7 @@ class CConstructInsnGenTest {
         var func = newFunction("prepare_emit_typed_ctor_calls");
         func.createAndAddVariable("arr", new GdArrayType(GdStringNameType.STRING_NAME));
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var module = new LirModule("test_module", List.of(clazz));
@@ -1367,7 +1370,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("prepare_emit_packed_ctor_call");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ReturnInsn(null));
+        entry(func).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(func);
 
         var module = new LirModule("test_module", List.of(clazz));
@@ -1387,7 +1390,7 @@ class CConstructInsnGenTest {
             var clazz = newTestClass();
             var func = newFunction("construct_" + packedCase.label() + "_array");
             func.createAndAddVariable("packed", packedCase.type());
-            entry(func).appendInstruction(new ConstructArrayInsn("packed", null));
+            entry(func).appendInstruction(ConstructArrayInsn.lir("packed", null));
             clazz.addFunction(func);
 
             var body = generateBody(clazz, func);
@@ -1405,7 +1408,7 @@ class CConstructInsnGenTest {
             var clazz = newTestClass();
             var func = newFunction("prepare_inject_" + packedCase.label());
             func.createAndAddVariable("packed", packedCase.type());
-            entry(func).appendInstruction(new ReturnInsn(null));
+            entry(func).appendInstruction(ReturnInsn.lir(null));
             clazz.addFunction(func);
 
             var module = new LirModule("test_module", List.of(clazz));
@@ -1416,14 +1419,13 @@ class CConstructInsnGenTest {
             assertNotNull(prepare);
             var hasPackedArrayInsn = prepare.getInstructions().stream()
                     .filter(ConstructArrayInsn.class::isInstance)
-                    .map(ConstructArrayInsn.class::cast)
-                    .anyMatch(insn -> "packed".equals(insn.resultId()) && insn.className() == null);
+                .map(insn -> (ConstructArrayInsn<Phase.Lir>) insn)
+                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)) && insn.className() == null);
             assertTrue(hasPackedArrayInsn, () -> "Missing construct_array injection for " + packedCase.typeName());
 
             var hasPackedBuiltinInsn = prepare.getInstructions().stream()
                     .filter(ConstructBuiltinInsn.class::isInstance)
-                    .map(ConstructBuiltinInsn.class::cast)
-                    .anyMatch(insn -> "packed".equals(insn.resultId()));
+                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)));
             assertFalse(hasPackedBuiltinInsn, () -> "Unexpected construct_builtin injection for " + packedCase.typeName());
         }
     }
@@ -1435,7 +1437,7 @@ class CConstructInsnGenTest {
             var clazz = newTestClass();
             var func = newFunction("prepare_emit_" + packedCase.label());
             func.createAndAddVariable("packed", packedCase.type());
-            entry(func).appendInstruction(new ReturnInsn(null));
+            entry(func).appendInstruction(ReturnInsn.lir(null));
             clazz.addFunction(func);
 
             var module = new LirModule("test_module", List.of(clazz));
@@ -1508,7 +1510,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("arr", new GdArrayType(GdStringNameType.STRING_NAME));
 
         var prepare = new LirBasicBlock("__prepare__");
-        prepare.appendInstruction(new ConstructArrayInsn("arr", "String"));
+        prepare.appendInstruction(ConstructArrayInsn.lir("arr", "String"));
         func.addBasicBlock(prepare);
         func.setEntryBlockId("__prepare__");
         clazz.addFunction(func);
@@ -1528,7 +1530,7 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("dict", new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT));
 
         var prepare = new LirBasicBlock("__prepare__");
-        prepare.appendInstruction(new ConstructDictionaryInsn("dict", "String", "Variant"));
+        prepare.appendInstruction(ConstructDictionaryInsn.lir("dict", "String", "Variant"));
         func.addBasicBlock(prepare);
         func.setEntryBlockId("__prepare__");
         clazz.addFunction(func);
@@ -1572,10 +1574,10 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("method", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new LiteralStringNameInsn("method", "bump"));
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("method", "bump"));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "cb",
-                List.of(new LirInstruction.VariableOperand("receiver"), new LirInstruction.VariableOperand("method"))
+                List.of(new LirSlot("receiver"), new LirSlot("method"))
         ));
         clazz.addFunction(func);
 
@@ -1602,10 +1604,10 @@ class CConstructInsnGenTest {
         func.createAndAddVariable("method", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("cb", new GdCallableType());
 
-        entry(func).appendInstruction(new LiteralStringNameInsn("method", "bump"));
-        entry(func).appendInstruction(new ConstructBuiltinInsn(
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("method", "bump"));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir(
                 "cb",
-                List.of(new LirInstruction.VariableOperand("token"), new LirInstruction.VariableOperand("method"))
+                List.of(new LirSlot("token"), new LirSlot("method"))
         ));
         clazz.addFunction(func);
 
@@ -1659,7 +1661,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("construct_packed_array_with_blank_class_name");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ConstructArrayInsn("packed", className));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("packed", className));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -1670,7 +1672,7 @@ class CConstructInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("construct_array_invalid_hint_" + hintText);
         func.createAndAddVariable("arr", new GdArrayType(GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ConstructArrayInsn("arr", hintText));
+        entry(func).appendInstruction(ConstructArrayInsn.lir("arr", hintText));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, api));
@@ -1682,27 +1684,27 @@ class CConstructInsnGenTest {
                                              @NotNull String constructorName) {
         var clazz = newTestClass();
         var func = newFunction("construct_" + targetType.getTypeName() + "_atomic");
-        var operands = new ArrayList<LirInstruction.Operand>(argTypes.size());
+        var operands = new ArrayList<Operand<Phase.Lir>>(argTypes.size());
         for (var i = 0; i < argTypes.size(); i++) {
             var argId = "arg_" + i;
             func.createAndAddVariable(argId, argTypes.get(i));
-            operands.add(new LirInstruction.VariableOperand(argId));
+            operands.add(new LirSlot(argId));
         }
         func.createAndAddVariable("result", targetType);
 
-        entry(func).appendInstruction(new ConstructBuiltinInsn("result", operands));
+        entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", operands));
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, apiWithAtomicConstructors());
         assertTrue(body.contains(constructorName), body);
     }
 
-    private ArrayList<LirInstruction.Operand> addFloatArgs(@NotNull LirFunctionDef func, int count) {
-        var args = new ArrayList<LirInstruction.Operand>(count);
+    private ArrayList<Operand<Phase.Lir>> addFloatArgs(@NotNull LirFunctionDef func, int count) {
+        var args = new ArrayList<Operand<Phase.Lir>>(count);
         for (var i = 0; i < count; i++) {
             var argId = "arg_" + i;
             func.createAndAddVariable(argId, GdFloatType.FLOAT);
-            args.add(new LirInstruction.VariableOperand(argId));
+            args.add(new LirSlot(argId));
         }
         return args;
     }
@@ -2003,15 +2005,15 @@ class CConstructInsnGenTest {
         for (var recipe : constRecipeCases()) {
             var clazz = newTestClass();
             var func = newFunction("construct_recipe_" + recipe.targetType().getTypeName());
-            var operands = new ArrayList<LirInstruction.Operand>(recipe.argTypes().size());
+            var operands = new ArrayList<Operand<Phase.Lir>>(recipe.argTypes().size());
             for (var i = 0; i < recipe.argTypes().size(); i++) {
                 var argId = "arg_" + i;
                 func.createAndAddVariable(argId, recipe.argTypes().get(i));
-                operands.add(new LirInstruction.VariableOperand(argId));
+                operands.add(new LirSlot(argId));
             }
             func.createAndAddVariable("result", recipe.targetType());
 
-            entry(func).appendInstruction(new ConstructBuiltinInsn("result", operands));
+            entry(func).appendInstruction(ConstructBuiltinInsn.lir("result", operands));
             clazz.addFunction(func);
 
             var module = new LirModule("test_module", List.of(clazz));

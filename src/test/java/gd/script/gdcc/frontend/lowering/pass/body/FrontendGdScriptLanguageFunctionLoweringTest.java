@@ -12,15 +12,19 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallGlobalInsn;
-import gd.script.gdcc.lir.insn.CallMethodInsn;
-import gd.script.gdcc.lir.insn.CallStaticMethodInsn;
-import gd.script.gdcc.lir.insn.IsInstanceOfInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallMethodInsn;
+import gd.script.gdcc.insn.CallStaticMethodInsn;
+import gd.script.gdcc.insn.IsInstanceOfInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
@@ -29,11 +33,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Body-lowering contract for the synthetic GDScript language functions and `preload`:
@@ -55,13 +61,13 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                         """
         );
 
-        var call = requireOnly(lowered, CallGlobalInsn.class);
-        var pack = requireOnly(lowered, PackVariantInsn.class);
+        var call = requireOnly(lowered, CallGlobalInsn.class, typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction);
+        var pack = requireOnly(lowered, PackVariantInsn.class, typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("len", call.functionName()),
                 () -> assertEquals(1, call.args().size()),
                 // The call must consume the packed Variant slot, not the raw String literal.
-                () -> assertEquals(pack.resultId(), operandId(call.args().getFirst())),
+                () -> assertEquals(LirInstructionOps.resultId(pack), operandId(call.args().getFirst())),
                 () -> assertTrue(
                         indexOf(lowered, pack) < indexOf(lowered, call),
                         "pack_variant must precede the call_global"
@@ -84,14 +90,14 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
 
         var calls = allInstructions(lowered).stream()
                 .filter(CallGlobalInsn.class::isInstance)
-                .map(CallGlobalInsn.class::cast)
+                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(2, calls.size(), () -> "expected char + ord call_global pair in " + allInstructions(lowered));
         // Both parameter types (`int`/`String`) are directly assignable, so no pack_variant may
         // appear in the function.
         assertEquals(0, count(lowered, PackVariantInsn.class));
         assertAll(
-                () -> assertEquals("char", calls.get(0).functionName()),
+                () -> assertEquals("char", calls.getFirst().functionName()),
                 () -> assertEquals("ord", calls.get(1).functionName())
         );
     }
@@ -108,10 +114,10 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                         """
         );
 
-        var call = requireOnly(lowered, CallGlobalInsn.class);
+        var call = requireOnly(lowered, CallGlobalInsn.class, typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction);
         var packs = allInstructions(lowered).stream()
                 .filter(PackVariantInsn.class::isInstance)
-                .map(PackVariantInsn.class::cast)
+                .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
                 .toList();
         // `range` has zero fixed parameters: every argument travels through the Variant vararg
         // tail, so each int literal must be packed and the call must consume the packed slots in
@@ -120,16 +126,16 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 () -> assertEquals("range", call.functionName()),
                 () -> assertEquals(3, call.args().size()),
                 () -> assertEquals(3, packs.size(), () -> "expected one pack per argument in " + allInstructions(lowered)),
-                () -> assertEquals(packs.get(0).resultId(), operandId(call.args().get(0))),
-                () -> assertEquals(packs.get(1).resultId(), operandId(call.args().get(1))),
-                () -> assertEquals(packs.get(2).resultId(), operandId(call.args().get(2))),
+                () -> assertEquals(LirInstructionOps.resultId(packs.getFirst()), operandId(call.args().getFirst())),
+                () -> assertEquals(LirInstructionOps.resultId(packs.get(1)), operandId(call.args().get(1))),
+                () -> assertEquals(LirInstructionOps.resultId(packs.get(2)), operandId(call.args().get(2))),
                 () -> assertTrue(
                         packs.stream().allMatch(pack -> indexOf(lowered, pack) < indexOf(lowered, call)),
                         "all pack_variant instructions must precede the call_global"
                 ),
                 () -> assertEquals(
                         "Array",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "range result slot must be typed as Array"
                 )
         );
@@ -147,7 +153,7 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                         """
         );
 
-        var call = requireOnly(lowered, CallGlobalInsn.class);
+        var call = requireOnly(lowered, CallGlobalInsn.class, typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction);
         // Hard boundary: the global function must never lower to the `x is T` instruction.
         assertEquals(
                 0,
@@ -161,27 +167,27 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 // literal that is packed into the Variant parameter slot.
                 () -> assertEquals(
                         2,
-                        assertInstanceOf(
+                        assertLirType(
                                 LiteralIntInsn.class,
                                 allInstructions(lowered).stream()
                                         .filter(LiteralIntInsn.class::isInstance)
                                         .filter(insn -> {
                                             var pack = allInstructions(lowered).stream()
                                                     .filter(PackVariantInsn.class::isInstance)
-                                                    .map(PackVariantInsn.class::cast)
-                                                    .filter(candidate -> candidate.resultId().equals(operandId(call.args().get(1))))
+                                                    .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
+                                                    .filter(candidate -> LirInstructionOps.resultId(candidate).equals(operandId(call.args().get(1))))
                                                     .findFirst()
                                                     .orElseThrow(() -> new AssertionError("TYPE_INT literal must be packed"));
-                                            return pack.valueId().equals(insn.resultId());
+                                            return LirSlot.useId(pack.value()).equals(LirInstructionOps.resultId(insn));
                                         })
                                         .findFirst()
-                                        .orElseThrow(() -> new AssertionError("TYPE_INT must materialize as literal_int"))
+                                        .orElseThrow(() -> new AssertionError("TYPE_INT must materialize as literal_int")), typedInstruction -> (LiteralIntInsn<Lir>) typedInstruction
                         ).value(),
                         "TYPE_INT must keep the engine Variant.Type enum value"
                 ),
                 () -> assertEquals(
                         "bool",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "is_instance_of result slot must be typed as bool"
                 )
         );
@@ -207,18 +213,18 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 count(lowered, CallGlobalInsn.class),
                 () -> "synthetic load must not remain a call_global in " + allInstructions(lowered)
         );
-        var loadStatic = requireOnly(lowered, LoadStaticInsn.class);
-        var call = requireOnly(lowered, CallMethodInsn.class);
+        var loadStatic = requireOnly(lowered, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
+        var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("@GlobalScope", loadStatic.className()),
                 () -> assertEquals("ResourceLoader", loadStatic.staticName()),
                 () -> assertEquals(
                         "ResourceLoader",
-                        lowered.getVariableById(loadStatic.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(loadStatic)).type().getTypeName(),
                         "singleton receiver temp must be typed as ResourceLoader"
                 ),
                 () -> assertEquals("load", call.methodName()),
-                () -> assertEquals(loadStatic.resultId(), call.objectId()),
+                () -> assertEquals(LirInstructionOps.resultId(loadStatic), LirSlot.useId(call.object())),
                 () -> assertEquals(1, call.args().size()),
                 () -> assertTrue(
                         indexOf(lowered, loadStatic) < indexOf(lowered, call),
@@ -226,7 +232,7 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 ),
                 () -> assertEquals(
                         "Resource",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "load result slot must be typed as Resource"
                 )
         );
@@ -249,17 +255,17 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 count(lowered, CallGlobalInsn.class),
                 () -> "preload must not produce any call_global in " + allInstructions(lowered)
         );
-        var loadStatic = requireOnly(lowered, LoadStaticInsn.class);
-        var call = requireOnly(lowered, CallMethodInsn.class);
-        var pathLiteral = requireOnly(lowered, LiteralStringInsn.class);
+        var loadStatic = requireOnly(lowered, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
+        var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
+        var pathLiteral = requireOnly(lowered, LiteralStringInsn.class, typedInstruction -> (LiteralStringInsn<Lir>) typedInstruction);
         assertAll(
                 // The literal path is decoded verbatim (no compile-time normalization).
                 () -> assertEquals("res://icon.svg", pathLiteral.value()),
                 () -> assertEquals("@GlobalScope", loadStatic.className()),
                 () -> assertEquals("ResourceLoader", loadStatic.staticName()),
                 () -> assertEquals("load", call.methodName()),
-                () -> assertEquals(loadStatic.resultId(), call.objectId()),
-                () -> assertEquals(List.of(pathLiteral.resultId()), call.args().stream()
+                () -> assertEquals(LirInstructionOps.resultId(loadStatic), LirSlot.useId(call.object())),
+                () -> assertEquals(List.of(LirInstructionOps.resultId(pathLiteral)), call.args().stream()
                         .map(FrontendGdScriptLanguageFunctionLoweringTest::operandId)
                         .toList()),
                 () -> assertTrue(
@@ -269,7 +275,7 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 ),
                 () -> assertEquals(
                         "Resource",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "preload result slot must be typed as Resource"
                 )
         );
@@ -297,13 +303,13 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 count(lowered, LoadStaticInsn.class),
                 () -> "shadowed load must not emit the singleton load_static in " + allInstructions(lowered)
         );
-        var call = requireOnly(lowered, CallMethodInsn.class);
+        var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("load", call.methodName()),
-                () -> assertEquals("self", call.objectId()),
+                () -> assertEquals("self", LirSlot.useId(call.object())),
                 () -> assertEquals(
                         "String",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "shadowed load result slot must keep the user-declared String type"
                 )
         );
@@ -333,12 +339,12 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 () -> "static shadow must not emit the singleton load_static in " + allInstructions(lowered)
         );
         assertEquals(0, count(lowered, CallGlobalInsn.class));
-        var call = requireOnly(lowered, CallStaticMethodInsn.class);
+        var call = requireOnly(lowered, CallStaticMethodInsn.class, typedInstruction -> (CallStaticMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("load", call.methodName()),
                 () -> assertEquals(
                         "String",
-                        lowered.getVariableById(call.resultId()).type().getTypeName(),
+                        lowered.getVariableById(LirInstructionOps.resultId(call)).type().getTypeName(),
                         "static shadow result slot must keep the user-declared String type"
                 )
         );
@@ -364,10 +370,10 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 () -> "chained load must not emit the singleton load_static in " + allInstructions(lowered)
         );
         assertEquals(0, count(lowered, CallGlobalInsn.class));
-        var call = requireOnly(lowered, CallMethodInsn.class);
+        var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("load", call.methodName()),
-                () -> assertEquals("obj", call.objectId())
+                () -> assertEquals("obj", LirSlot.useId(call.object()))
         );
     }
 
@@ -387,15 +393,16 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                         """
         );
 
-        var loadStatic = requireOnly(lowered, LoadStaticInsn.class);
+        var loadStatic = requireOnly(lowered, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertFalse(
-                        "cfg_lang_fn_resource_loader_0".equals(loadStatic.resultId()),
+                () -> assertNotEquals(
+                        "cfg_lang_fn_resource_loader_0",
+                        LirInstructionOps.resultId(loadStatic),
                         "rewrite temp must skip the user-occupied slot id"
                 ),
                 () -> assertEquals(
                         "cfg_lang_fn_resource_loader_1",
-                        loadStatic.resultId(),
+                        LirInstructionOps.resultId(loadStatic),
                         "rewrite temp must take the next free id"
                 ),
                 () -> assertEquals(
@@ -439,33 +446,40 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 .targetFunction();
     }
 
-    private static @NotNull String operandId(@NotNull LirInstruction.Operand operand) {
-        return assertInstanceOf(LirInstruction.VariableOperand.class, operand).id();
+    private static @NotNull String operandId(@NotNull Operand<Lir> operand) {
+        return assertInstanceOf(LirSlot.class, operand).id();
     }
 
-    private static int indexOf(@NotNull LirFunctionDef function, @NotNull LirInstruction instruction) {
+    private static int indexOf(@NotNull LirFunctionDef function, @NotNull LirInstruction<Lir> instruction) {
         return allInstructions(function).indexOf(instruction);
     }
 
-    private static <T extends LirInstruction> @NotNull T requireOnly(
+    private static <T extends LirInstruction<Lir>> @NotNull T requireOnly(
             @NotNull LirFunctionDef function,
-            @NotNull Class<T> type
+            @NotNull Class<?> type, Function<LirInstruction<Lir>, T> narrow
     ) {
-        var matches = allInstructions(function).stream().filter(type::isInstance).map(type::cast).toList();
+        var matches = allInstructions(function).stream().filter(type::isInstance).map(narrow).toList();
         assertEquals(1, matches.size(), () -> "Expected exactly one " + type.getSimpleName()
                 + " in " + allInstructions(function));
         return matches.getFirst();
     }
 
-    private static int count(@NotNull LirFunctionDef function, @NotNull Class<? extends LirInstruction> type) {
+    private static int count(@NotNull LirFunctionDef function, @NotNull Class<?> type) {
         return (int) allInstructions(function).stream().filter(type::isInstance).count();
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }
         return List.copyOf(instructions);
+    }
+
+    private static <T extends LirInstruction<Lir>> T assertLirType(
+            Class<?> type, LirInstruction<Lir> instruction, Function<LirInstruction<Lir>, T> narrow
+    ) {
+        assertInstanceOf(type, instruction);
+        return narrow.apply(instruction);
     }
 }

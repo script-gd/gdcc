@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir version="1" name="Type\u0020graph">
+  <class_def name="Typed" super="Object" is_abstract="true">
+    <properties>
+      <property name="payload" type="Dictionary[String, Signal[Array[Typed], Array[Typed]]]">
+        <annotation key="type" value="shared"/>
+      </property>
+    </properties>
+    <functions>
+      <function name="inspect" is_abstract="true">
+        <parameters>
+          <parameter name="receiver" type="Typed" ownership="owned"/>
+          <parameter name="rootObject" type="Object" ownership="owned"/>
+          <parameter name="unicode" type="ObjectAlias𐐀" ownership="owned"/>
+          <parameter name="types" type="Signal[Callable[[String, int, Array[Typed]], Signal[float, bool], false], Callable[unknown, Variant, false], Callable[[], void, true], Signal[]]" ownership="owned"/>
+          <parameter name="array" type="Array" ownership="owned"/>
+          <parameter name="dictionary" type="Dictionary" ownership="owned"/>
+          <parameter name="arrayHandles" type="Array[Array]" ownership="owned"/>
+          <parameter name="dictionaryHandles" type="Dictionary[String, Dictionary]" ownership="owned"/>
+          <parameter name="packedArrays" type="Array[PackedByteArray]" ownership="owned"/>
+          <parameter name="typedKey" type="Dictionary[StringName, Variant]" ownership="owned"/>
+          <parameter name="typedValue" type="Dictionary[Variant, StringName]" ownership="owned"/>
+          <parameter name="vector2" type="Vector2" ownership="trivial"/>
+          <parameter name="vector3" type="Vector3" ownership="trivial"/>
+          <parameter name="vector4" type="Vector4" ownership="trivial"/>
+          <parameter name="vector2i" type="Vector2i" ownership="trivial"/>
+          <parameter name="vector3i" type="Vector3i" ownership="trivial"/>
+          <parameter name="vector4i" type="Vector4i" ownership="trivial"/>
+          <parameter name="bytes" type="PackedByteArray" ownership="owned"/>
+          <parameter name="ints32" type="PackedInt32Array" ownership="owned"/>
+          <parameter name="ints64" type="PackedInt64Array" ownership="owned"/>
+          <parameter name="floats32" type="PackedFloat32Array" ownership="owned"/>
+          <parameter name="floats64" type="PackedFloat64Array" ownership="owned"/>
+          <parameter name="strings" type="PackedStringArray" ownership="owned"/>
+          <parameter name="vectors2" type="PackedVector2Array" ownership="owned"/>
+          <parameter name="vectors3" type="PackedVector3Array" ownership="owned"/>
+          <parameter name="vectors4" type="PackedVector4Array" ownership="owned"/>
+          <parameter name="colors" type="PackedColorArray" ownership="owned"/>
+        </parameters>
+        <return_type type="Callable[[String, int, Array[Typed]], Signal[float, bool], false]" ownership="owned"/>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="ObjectAlias𐐀" super="Object"/>
+</hir>

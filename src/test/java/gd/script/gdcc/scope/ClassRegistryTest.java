@@ -6,6 +6,8 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.gdextension.ExtensionGlobalConstant;
+import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
 import gd.script.gdcc.gdextension.ExtensionUtilityFunction;
 import gd.script.gdcc.lir.LirClassDef;
@@ -29,11 +31,15 @@ import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -44,6 +50,10 @@ public class ClassRegistryTest {
         assertNotNull(api);
 
         var registry = new ClassRegistry(api);
+        var engineType = new GdObjectType("Engine");
+        assertInstanceOf(ExtensionGdClass.class, registry.getClassDef(engineType));
+        assertEquals(engineType, registry.findSingletonType("Engine"));
+        assertNotNull(registry.findGlobalEnum("Variant.Type"));
 
         // Check a known builtin class exists (String)
         var t = registry.findType("String");
@@ -248,6 +258,84 @@ public class ClassRegistryTest {
         );
     }
 
+    @Test
+    void indexesUniqueNamesInEachExtensionTableWithoutConflatingTables() {
+        var builtin = new ExtensionBuiltinClass("Vector2", false, List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of());
+        var engine = engineIndexEntry("MetadataNode", "Object");
+        var utility = new ExtensionUtilityFunction("MetadataNode", "int", "math", false, 1, List.of());
+        var globalEnum = new ExtensionGlobalEnum("MetadataMode", false, List.of());
+        var constant = new ExtensionGlobalConstant("GDCC_TEST_METADATA_CONSTANT", 1L << 42, false);
+        var singleton = new ExtensionSingleton("MetadataNode", "MetadataNode");
+        var registry = new ClassRegistry(extensionIndexApi(List.of(builtin),
+                List.of(engineIndexEntry("Object", ""), engine), List.of(utility),
+                List.of(globalEnum), List.of(constant), List.of(singleton)));
+
+        var objectType = new GdObjectType("MetadataNode");
+        assertSame(builtin, registry.findBuiltinClass("Vector2"));
+        assertSame(engine, registry.getClassDef(objectType));
+        assertSame(utility, registry.findUtilityFunction("MetadataNode"));
+        assertSame(globalEnum, registry.findGlobalEnum("MetadataMode"));
+        assertSame(constant, registry.findGlobalConstant("GDCC_TEST_METADATA_CONSTANT"));
+        assertEquals(objectType, registry.findSingletonType("MetadataNode"));
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("duplicateExtensionTables")
+    void rejectsDuplicateExtensionNamesDuringConstruction(String table, String key, ExtensionAPI api) {
+        var failure = assertThrows(IllegalStateException.class, () -> new ClassRegistry(api));
+        var message = failure.getMessage();
+        assertNotNull(message);
+        assertTrue(message.contains(" " + table), message);
+        assertTrue(message.contains(key), message);
+    }
+
+    private static Stream<Arguments> duplicateExtensionTables() {
+        var builtin = new ExtensionBuiltinClass("Vector2", false, List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of());
+        var root = engineIndexEntry("Object", "");
+        var parent = engineIndexEntry("Parent", "Object");
+        var child = engineIndexEntry("Child", "Parent");
+        var noise = engineIndexEntry("Noise", "Object");
+        var utilityOne = new ExtensionUtilityFunction("demo", "int", "math", false, 1, List.of());
+        var utilityTwo = new ExtensionUtilityFunction("demo", "int", "math", false, 2, List.of());
+        var enumOne = new ExtensionGlobalEnum("DemoEnum", false, List.of());
+        var enumTwo = new ExtensionGlobalEnum("DemoEnum", true, List.of());
+        var constantOne = new ExtensionGlobalConstant("GDCC_TEST_DUPLICATE_CONSTANT", 7L, false);
+        var constantTwo = new ExtensionGlobalConstant("GDCC_TEST_DUPLICATE_CONSTANT", 9L, false);
+        var singletonOne = new ExtensionSingleton("DemoSingleton", "Parent");
+        var singletonTwo = new ExtensionSingleton("DemoSingleton", "Child");
+        return Stream.of(
+                Arguments.of("builtin_classes", "Vector2", extensionIndexApi(
+                        List.of(builtin, builtin), List.of(), List.of(), List.of(), List.of(), List.of())),
+                Arguments.of("classes", "Parent", extensionIndexApi(
+                        List.of(), List.of(root, parent, child, noise, parent), List.of(), List.of(), List.of(), List.of())),
+                Arguments.of("classes", "Noise", extensionIndexApi(
+                        List.of(), List.of(root, parent, child, noise, noise), List.of(), List.of(), List.of(), List.of())),
+                Arguments.of("utility_functions", "demo", extensionIndexApi(
+                        List.of(), List.of(), List.of(utilityOne, utilityTwo), List.of(), List.of(), List.of())),
+                Arguments.of("global_enums", "DemoEnum", extensionIndexApi(
+                        List.of(), List.of(), List.of(), List.of(enumOne, enumTwo), List.of(), List.of())),
+                Arguments.of("global_constants", "GDCC_TEST_DUPLICATE_CONSTANT", extensionIndexApi(
+                        List.of(), List.of(), List.of(), List.of(), List.of(constantOne, constantTwo), List.of())),
+                Arguments.of("singletons", "DemoSingleton", extensionIndexApi(
+                        List.of(), List.of(root, parent, child), List.of(), List.of(), List.of(), List.of(singletonOne, singletonTwo)))
+        );
+    }
+
+    private static ExtensionAPI extensionIndexApi(
+            List<ExtensionBuiltinClass> builtins, List<ExtensionGdClass> classes,
+            List<ExtensionUtilityFunction> utilities, List<ExtensionGlobalEnum> enums,
+            List<ExtensionGlobalConstant> constants, List<ExtensionSingleton> singletons) {
+        return new ExtensionAPI(null, List.of(), List.of(), constants, enums, utilities, builtins, classes,
+                singletons, List.of());
+    }
+
+    private static ExtensionGdClass engineIndexEntry(String name, String parent) {
+        return new ExtensionGdClass(name, false, true, parent, "core",
+                List.of(), List.of(), List.of(), List.of(), List.of());
+    }
+
     private static @NotNull ExtensionAPI singletonValidationFixtureApi(@NotNull List<ExtensionSingleton> singletons) {
         return new ExtensionAPI(
                 null,
@@ -370,7 +458,10 @@ public class ClassRegistryTest {
     void findStaticFunctionInHierarchyShouldPreferNearestDeclaringOwner() throws IOException {
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         var parent = new LirClassDef("StaticParent", "Node");
-        parent.addFunction(staticFunction("build", GdIntType.INT));
+        var build = new LirFunctionDef("build");
+        build.setStatic(true);
+        build.setReturnType(GdIntType.INT);
+        parent.addFunction(build);
         var child = new LirClassDef("StaticChild", "StaticParent");
         registry.addGdccClass(parent);
         registry.addGdccClass(child);
@@ -753,13 +844,6 @@ public class ClassRegistryTest {
         for (var parameter : parameters) {
             function.addParameter(new LirParameterDef(parameter.name(), parameter.type(), parameter.defaultValueFunc(), function));
         }
-        return function;
-    }
-
-    private static LirFunctionDef staticFunction(String name, GdType returnType) {
-        var function = new LirFunctionDef(name);
-        function.setStatic(true);
-        function.setReturnType(returnType);
         return function;
     }
 }

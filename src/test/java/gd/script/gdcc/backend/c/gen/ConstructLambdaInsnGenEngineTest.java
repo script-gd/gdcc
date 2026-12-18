@@ -9,21 +9,21 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirLambdaMeta;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.ConstructLambdaInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
-import gd.script.gdcc.lir.insn.StorePropertyInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdIntType;
@@ -50,7 +50,7 @@ final class ConstructLambdaInsnGenEngineTest {
     @Test
     @DisplayName("construct_lambda should compile and run captureless / capture / self-object_id cases")
     void constructLambdaShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -119,7 +119,7 @@ final class ConstructLambdaInsnGenEngineTest {
         // on its signal-wait edge (the one-shot connection's custom Callable holds the self state
         // reference, spec §3.6), resume when the signal fires, and read its typed capture frame
         // fields — proving the per-call frame copy outlives the capture block.
-        if (!hasZig()) {
+        if (isZigMissing()) {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
@@ -189,26 +189,26 @@ final class ConstructLambdaInsnGenEngineTest {
         coroLambda.addCapture(new LirCaptureDef("sig", new GdSignalType(), coroLambda));
         coroLambda.addCapture(new LirCaptureDef("seed", GdIntType.INT, coroLambda));
         coroLambda.createAndAddVariable("resumed", GdVariantType.VARIANT);
-        lambdaEntry(coroLambda).appendInstruction(new AwaitInsn("resumed", "sig"));
-        lambdaEntry(coroLambda).appendInstruction(new StorePropertyInsn("result", "self", "seed"));
-        lambdaEntry(coroLambda).appendInstruction(new ReturnInsn("seed"));
+        lambdaEntry(coroLambda).appendInstruction(AwaitInsn.lir("resumed", "sig"));
+        lambdaEntry(coroLambda).appendInstruction(StorePropertyInsn.lir("result", "self", "seed"));
+        lambdaEntry(coroLambda).appendInstruction(ReturnInsn.lir("seed"));
         clazz.addFunction(coroLambda);
 
         var maker = newMethod("make_coro_cb", new GdCallableType(), selfType);
         maker.addParameter(new LirParameterDef("sig", new GdSignalType(), null, maker));
         maker.createAndAddVariable("seed", GdIntType.INT);
         maker.createAndAddVariable("cb", new GdCallableType());
-        entry(maker).appendInstruction(new LiteralIntInsn("seed", 41));
-        entry(maker).appendInstruction(new ConstructLambdaInsn(
+        entry(maker).appendInstruction(LiteralIntInsn.lir("seed", 41));
+        entry(maker).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_0",
                 List.of(
-                        new LirInstruction.VariableOperand("self"),
-                        new LirInstruction.VariableOperand("sig"),
-                        new LirInstruction.VariableOperand("seed")
+                        new LirSlot("self"),
+                        new LirSlot("sig"),
+                        new LirSlot("seed")
                 )
         ));
-        entry(maker).appendInstruction(new ReturnInsn("cb"));
+        entry(maker).appendInstruction(ReturnInsn.lir("cb"));
         clazz.addFunction(maker);
         return clazz;
     }
@@ -245,8 +245,8 @@ final class ConstructLambdaInsnGenEngineTest {
                 """;
     }
 
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
+    private static boolean isZigMissing() {
+        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newLambdaEngineClass() {
@@ -257,21 +257,21 @@ final class ConstructLambdaInsnGenEngineTest {
 
         var constLambda = newLambda("_lambda_0", GdIntType.INT);
         constLambda.createAndAddVariable("result", GdIntType.INT);
-        lambdaEntry(constLambda).appendInstruction(new LiteralIntInsn("result", 7));
-        lambdaEntry(constLambda).appendInstruction(new ReturnInsn("result"));
+        lambdaEntry(constLambda).appendInstruction(LiteralIntInsn.lir("result", 7));
+        lambdaEntry(constLambda).appendInstruction(ReturnInsn.lir("result"));
         clazz.addFunction(constLambda);
 
         var stringLambda = newLambda("_lambda_1", GdStringType.STRING);
         stringLambda.addCapture(new LirCaptureDef("label", GdStringType.STRING, stringLambda));
-        lambdaEntry(stringLambda).appendInstruction(new ReturnInsn("label"));
+        lambdaEntry(stringLambda).appendInstruction(ReturnInsn.lir("label"));
         clazz.addFunction(stringLambda);
 
         var selfLambda = newLambda("_lambda_2", GdVoidType.VOID);
         selfLambda.addCapture(new LirCaptureDef("self", selfType, selfLambda));
         selfLambda.createAndAddVariable("one", GdIntType.INT);
-        lambdaEntry(selfLambda).appendInstruction(new LiteralIntInsn("one", 1));
-        lambdaEntry(selfLambda).appendInstruction(new StorePropertyInsn("flag", "self", "one"));
-        lambdaEntry(selfLambda).appendInstruction(new ReturnInsn(null));
+        lambdaEntry(selfLambda).appendInstruction(LiteralIntInsn.lir("one", 1));
+        lambdaEntry(selfLambda).appendInstruction(StorePropertyInsn.lir("flag", "self", "one"));
+        lambdaEntry(selfLambda).appendInstruction(ReturnInsn.lir(null));
         clazz.addFunction(selfLambda);
 
         clazz.addFunction(newConstMaker(selfType));
@@ -298,8 +298,8 @@ final class ConstructLambdaInsnGenEngineTest {
     private static LirFunctionDef newConstMaker(GdObjectType selfType) {
         var func = newMethod("make_const_cb", new GdCallableType(), selfType);
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn("cb", "_lambda_0", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("cb"));
+        entry(func).appendInstruction(ConstructLambdaInsn.lir("cb", "_lambda_0", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("cb"));
         return func;
     }
 
@@ -307,25 +307,25 @@ final class ConstructLambdaInsnGenEngineTest {
         var func = newMethod("make_label_cb", new GdCallableType(), selfType);
         func.createAndAddVariable("label", GdStringType.STRING);
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new LiteralStringInsn("label", "hello"));
-        entry(func).appendInstruction(new ConstructLambdaInsn(
+        entry(func).appendInstruction(LiteralStringInsn.lir("label", "hello"));
+        entry(func).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_1",
-                List.of(new LirInstruction.VariableOperand("label"))
+                List.of(new LirSlot("label"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir("cb"));
         return func;
     }
 
     private static LirFunctionDef newSelfMaker(GdObjectType selfType) {
         var func = newMethod("make_self_cb", new GdCallableType(), selfType);
         func.createAndAddVariable("cb", new GdCallableType());
-        entry(func).appendInstruction(new ConstructLambdaInsn(
+        entry(func).appendInstruction(ConstructLambdaInsn.lir(
                 "cb",
                 "_lambda_2",
-                List.of(new LirInstruction.VariableOperand("self"))
+                List.of(new LirSlot("self"))
         ));
-        entry(func).appendInstruction(new ReturnInsn("cb"));
+        entry(func).appendInstruction(ReturnInsn.lir("cb"));
         return func;
     }
 

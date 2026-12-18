@@ -15,12 +15,15 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
-import gd.script.gdcc.lir.insn.CallIntrinsicInsn;
-import gd.script.gdcc.lir.insn.ConstructBuiltinInsn;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
-import gd.script.gdcc.lir.insn.PackVariantInsn;
-import gd.script.gdcc.lir.insn.UnpackVariantInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
+import gd.script.gdcc.insn.ConstructBuiltinInsn;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.UnpackVariantInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -58,8 +61,8 @@ class FrontendContainerLiteralInsnLoweringTest {
         var wiring = requireContainerWiring(lowered);
         var construct = requireOnlyConstruct(lowered.function());
         assertAll(
-                () -> assertEquals(wiring.resultSlotId(), construct.resultId()),
-                () -> assertEquals(3, construct.operands().size()),
+                () -> assertEquals(wiring.resultSlotId(), LirInstructionOps.resultId(construct)),
+                () -> assertEquals(3, construct.elements().size()),
                 () -> assertEquals(
                         new GdArrayType(GdVariantType.VARIANT),
                         requireVariableType(lowered.function(), wiring.resultSlotId())
@@ -96,15 +99,15 @@ class FrontendContainerLiteralInsnLoweringTest {
         var arrayConstruct = requireOnlyConstruct(emptyArray.function());
         var dictConstruct = requireOnlyConstruct(emptyDict.function());
         assertAll(
-                () -> assertTrue(arrayConstruct.operands().isEmpty()),
-                () -> assertTrue(dictConstruct.operands().isEmpty()),
+                () -> assertTrue(arrayConstruct.elements().isEmpty()),
+                () -> assertTrue(dictConstruct.elements().isEmpty()),
                 () -> assertEquals(
                         new GdArrayType(GdVariantType.VARIANT),
-                        requireVariableType(emptyArray.function(), arrayConstruct.resultId())
+                        requireVariableType(emptyArray.function(), LirInstructionOps.resultId(arrayConstruct))
                 ),
                 () -> assertEquals(
                         new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT),
-                        requireVariableType(emptyDict.function(), dictConstruct.resultId())
+                        requireVariableType(emptyDict.function(), LirInstructionOps.resultId(dictConstruct))
                 )
         );
     }
@@ -122,10 +125,10 @@ class FrontendContainerLiteralInsnLoweringTest {
         );
 
         var construct = requireOnlyConstruct(lowered.function());
-        assertEquals(4, construct.operands().size());
+        assertEquals(4, construct.elements().size());
         // Four distinct operand slots (key0,value0,key1,value1); order is structural.
-        var ids = construct.operands().stream()
-                .map(op -> ((LirInstruction.VariableOperand) op).id())
+        var ids = construct.elements().stream()
+                .map(op -> ((LirSlot) op).id())
                 .toList();
         assertEquals(4, ids.stream().distinct().count());
     }
@@ -146,11 +149,11 @@ class FrontendContainerLiteralInsnLoweringTest {
         var instructions = allInstructions(lowered.function());
         var intrinsicCasts = instructions.stream()
                 .filter(CallIntrinsicInsn.class::isInstance)
-                .map(CallIntrinsicInsn.class::cast)
+                .map(typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction)
                 .filter(insn -> "c_int_to_float".equals(insn.intrinsicName()))
                 .toList();
         assertAll(
-                () -> assertEquals(2, construct.operands().size()),
+                () -> assertEquals(2, construct.elements().size()),
                 () -> assertEquals(2, intrinsicCasts.size(), () -> "Expected two c_int_to_float, got " + instructions),
                 () -> assertTrue(
                         instructionIndex(instructions, intrinsicCasts.getFirst())
@@ -162,16 +165,16 @@ class FrontendContainerLiteralInsnLoweringTest {
                 ),
                 () -> assertEquals(
                         List.of(
-                                intrinsicCasts.getFirst().resultId(),
-                                intrinsicCasts.get(1).resultId()
+                                LirInstructionOps.resultId(intrinsicCasts.getFirst()),
+                                LirInstructionOps.resultId(intrinsicCasts.get(1))
                         ),
-                        construct.operands().stream()
-                                .map(op -> ((LirInstruction.VariableOperand) op).id())
+                        construct.elements().stream()
+                                .map(op -> ((LirSlot) op).id())
                                 .toList()
                 ),
                 () -> assertEquals(
                         new GdArrayType(GdFloatType.FLOAT),
-                        requireVariableType(lowered.function(), construct.resultId())
+                        requireVariableType(lowered.function(), LirInstructionOps.resultId(construct))
                 )
         );
     }
@@ -192,15 +195,15 @@ class FrontendContainerLiteralInsnLoweringTest {
         var instructions = allInstructions(lowered.function());
         var constructors = instructions.stream()
                 .filter(ConstructBuiltinInsn.class::isInstance)
-                .map(ConstructBuiltinInsn.class::cast)
+                .map(typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction)
                 .toList();
         assertFalse(constructors.isEmpty(), () -> "Expected String->StringName construct_builtin: " + instructions);
         var keyConstructor = constructors.getFirst();
         assertAll(
-                () -> assertEquals(2, construct.operands().size()),
+                () -> assertEquals(2, construct.elements().size()),
                 () -> assertEquals(
-                        keyConstructor.resultId(),
-                        ((LirInstruction.VariableOperand) construct.operands().getFirst()).id()
+                        LirInstructionOps.resultId(keyConstructor),
+                        ((LirSlot) construct.elements().getFirst()).id()
                 ),
                 () -> assertTrue(
                         instructionIndex(instructions, keyConstructor)
@@ -208,7 +211,7 @@ class FrontendContainerLiteralInsnLoweringTest {
                 ),
                 () -> assertEquals(
                         GdStringNameType.STRING_NAME,
-                        requireVariableType(lowered.function(), keyConstructor.resultId())
+                        requireVariableType(lowered.function(), LirInstructionOps.resultId(keyConstructor))
                 )
         );
     }
@@ -229,15 +232,15 @@ class FrontendContainerLiteralInsnLoweringTest {
         var instructions = allInstructions(lowered.function());
         var unpacks = instructions.stream()
                 .filter(UnpackVariantInsn.class::isInstance)
-                .map(UnpackVariantInsn.class::cast)
+                .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(1, unpacks.size(), () -> "Expected one unpack_variant: " + instructions);
         var unpack = unpacks.getFirst();
         assertAll(
-                () -> assertEquals(1, construct.operands().size()),
+                () -> assertEquals(1, construct.elements().size()),
                 () -> assertEquals(
-                        unpack.resultId(),
-                        ((LirInstruction.VariableOperand) construct.operands().getFirst()).id()
+                        LirInstructionOps.resultId(unpack),
+                        ((LirSlot) construct.elements().getFirst()).id()
                 ),
                 () -> assertTrue(
                         instructionIndex(instructions, unpack) < instructionIndex(instructions, construct)
@@ -262,22 +265,22 @@ class FrontendContainerLiteralInsnLoweringTest {
         var instructions = allInstructions(lowered.function());
         var packInsns = instructions.stream()
                 .filter(PackVariantInsn.class::isInstance)
-                .map(PackVariantInsn.class::cast)
+                .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(1, packInsns.size(), () -> "Expected one pack_variant for generic Array[int element]: " + instructions);
         var pack = packInsns.getFirst();
         assertAll(
-                () -> assertEquals(1, construct.operands().size()),
+                () -> assertEquals(1, construct.elements().size()),
                 () -> assertEquals(
                         new GdArrayType(GdVariantType.VARIANT),
-                        requireVariableType(lowered.function(), construct.resultId())
+                        requireVariableType(lowered.function(), LirInstructionOps.resultId(construct))
                 ),
                 () -> assertTrue(instructionIndex(instructions, pack) < instructionIndex(instructions, construct)),
                 () -> assertEquals(
-                        pack.resultId(),
-                        ((LirInstruction.VariableOperand) construct.operands().getFirst()).id()
+                        LirInstructionOps.resultId(pack),
+                        ((LirSlot) construct.elements().getFirst()).id()
                 ),
-                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lowered.function(), pack.resultId()))
+                () -> assertEquals(GdVariantType.VARIANT, requireVariableType(lowered.function(), LirInstructionOps.resultId(pack)))
         );
     }
 
@@ -296,22 +299,22 @@ class FrontendContainerLiteralInsnLoweringTest {
         var instructions = allInstructions(lowered.function());
         var constructs = instructions.stream()
                 .filter(ConstructContainerLiteralInsn.class::isInstance)
-                .map(ConstructContainerLiteralInsn.class::cast)
+                .map(typedInstruction -> (ConstructContainerLiteralInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(3, constructs.size(), () -> "Expected 2 inner + 1 outer constructs: " + instructions);
         var outer = constructs.getLast();
-        assertEquals(2, outer.operands().size());
+        assertEquals(2, outer.elements().size());
         // Outer generic Array packs each nested Array into Variant before construct.
         var packs = instructions.stream()
                 .filter(PackVariantInsn.class::isInstance)
-                .map(PackVariantInsn.class::cast)
+                .map(typedInstruction -> (PackVariantInsn<Lir>) typedInstruction)
                 .toList();
         assertTrue(packs.size() >= 2, () -> "Expected packs of nested arrays: " + instructions);
-        var outerOpIds = outer.operands().stream()
-                .map(op -> ((LirInstruction.VariableOperand) op).id())
+        var outerOpIds = outer.elements().stream()
+                .map(op -> ((LirSlot) op).id())
                 .toList();
         assertEquals(
-                packs.subList(packs.size() - 2, packs.size()).stream().map(PackVariantInsn::resultId).toList(),
+                packs.subList(packs.size() - 2, packs.size()).stream().map(LirInstructionOps::resultId).toList(),
                 outerOpIds
         );
         assertTrue(
@@ -324,20 +327,20 @@ class FrontendContainerLiteralInsnLoweringTest {
         );
         // Each outer pack source is an inner construct result.
         var innerResultIds = constructs.subList(0, 2).stream()
-                .map(ConstructContainerLiteralInsn::resultId)
+                .map(LirInstructionOps::resultId)
                 .toList();
         var outerPackSources = packs.subList(packs.size() - 2, packs.size()).stream()
-                .map(PackVariantInsn::valueId)
+                .map(typedInstruction -> LirSlot.useId(typedInstruction.value()))
                 .toList();
         assertEquals(innerResultIds, outerPackSources);
     }
 
     // --- helpers ---
 
-    private static @NotNull ConstructContainerLiteralInsn requireOnlyConstruct(@NotNull LirFunctionDef function) {
+    private static @NotNull ConstructContainerLiteralInsn<Lir> requireOnlyConstruct(@NotNull LirFunctionDef function) {
         var constructs = allInstructions(function).stream()
                 .filter(ConstructContainerLiteralInsn.class::isInstance)
-                .map(ConstructContainerLiteralInsn.class::cast)
+                .map(typedInstruction -> (ConstructContainerLiteralInsn<Lir>) typedInstruction)
                 .toList();
         assertEquals(1, constructs.size(), () -> "Expected exactly one construct_container_literal: " + allInstructions(function));
         return constructs.getFirst();
@@ -409,8 +412,8 @@ class FrontendContainerLiteralInsnLoweringTest {
         return new LoweredProbe(functionContext, functionContext.targetFunction());
     }
 
-    private static @NotNull List<LirInstruction> allInstructions(@NotNull LirFunctionDef function) {
-        var instructions = new ArrayList<LirInstruction>();
+    private static @NotNull List<LirInstruction<Lir>> allInstructions(@NotNull LirFunctionDef function) {
+        var instructions = new ArrayList<LirInstruction<Lir>>();
         for (var block : function) {
             instructions.addAll(block.getInstructions());
         }
@@ -419,14 +422,14 @@ class FrontendContainerLiteralInsnLoweringTest {
 
     private static int instructionIndex(
             @NotNull LirFunctionDef function,
-            @NotNull LirInstruction target
+            @NotNull LirInstruction<Lir> target
     ) {
         return instructionIndex(allInstructions(function), target);
     }
 
     private static int instructionIndex(
-            @NotNull List<LirInstruction> instructions,
-            @NotNull LirInstruction target
+            @NotNull List<LirInstruction<Lir>> instructions,
+            @NotNull LirInstruction<Lir> target
     ) {
         for (var index = 0; index < instructions.size(); index++) {
             if (instructions.get(index) == target) {
@@ -439,16 +442,16 @@ class FrontendContainerLiteralInsnLoweringTest {
 
     private static int instructionIndexOfLastOperandProducer(
             @NotNull LirFunctionDef function,
-            @NotNull ConstructContainerLiteralInsn construct
+            @NotNull ConstructContainerLiteralInsn<Lir> construct
     ) {
         var instructions = allInstructions(function);
         var constructIndex = instructionIndex(instructions, construct);
         var last = -1;
         for (var index = 0; index < constructIndex; index++) {
             var insn = instructions.get(index);
-            if (construct.operands().stream().anyMatch(op ->
-                    op instanceof LirInstruction.VariableOperand(var id)
-                            && id.equals(insn.resultId()))) {
+            if (construct.elements().stream().anyMatch(op ->
+                    op instanceof LirSlot(var id)
+                            && id.equals(LirInstructionOps.resultId(insn)))) {
                 last = index;
             }
         }

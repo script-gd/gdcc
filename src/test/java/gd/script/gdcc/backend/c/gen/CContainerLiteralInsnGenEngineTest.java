@@ -9,17 +9,17 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralFloatInsn;
+import gd.script.gdcc.insn.LiteralIntInsn;
+import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
-import gd.script.gdcc.lir.insn.LiteralFloatInsn;
-import gd.script.gdcc.lir.insn.LiteralIntInsn;
-import gd.script.gdcc.lir.insn.LiteralStringInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
@@ -134,8 +134,8 @@ class CContainerLiteralInsnGenEngineTest {
         // Shared 0-arg Array binding helper with other generic Array[Variant] methods.
         var func = newMethod("make_empty_array", arrayType, selfType);
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("arr", List.of()));
-        entry(func).appendInstruction(new ReturnInsn("arr"));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("arr", List.of()));
+        entry(func).appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -146,13 +146,13 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("b", GdStringType.STRING);
         func.createAndAddVariable("arr", arrayType);
         var block = entry(func);
-        block.appendInstruction(new LiteralIntInsn("a", 7));
-        block.appendInstruction(new LiteralStringInsn("b", "hi"));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralIntInsn.lir("a", 7));
+        block.appendInstruction(LiteralStringInsn.lir("b", "hi"));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "arr",
                 List.of(varRef("a"), varRef("b"))
         ));
-        block.appendInstruction(new ReturnInsn("arr"));
+        block.appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -164,13 +164,13 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("y", GdIntType.INT);
         func.createAndAddVariable("arr", arrayType);
         var block = entry(func);
-        block.appendInstruction(new LiteralIntInsn("x", 1));
-        block.appendInstruction(new LiteralIntInsn("y", 2));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralIntInsn.lir("x", 1));
+        block.appendInstruction(LiteralIntInsn.lir("y", 2));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "arr",
                 List.of(varRef("x"), varRef("y"))
         ));
-        block.appendInstruction(new ReturnInsn("arr"));
+        block.appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -182,13 +182,13 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("f1", GdFloatType.FLOAT);
         func.createAndAddVariable("arr", arrayType);
         var block = entry(func);
-        block.appendInstruction(new LiteralFloatInsn("f0", 1.5));
-        block.appendInstruction(new LiteralFloatInsn("f1", 2.5));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralFloatInsn.lir("f0", 1.5));
+        block.appendInstruction(LiteralFloatInsn.lir("f1", 2.5));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "arr",
                 List.of(varRef("f0"), varRef("f1"))
         ));
-        block.appendInstruction(new ReturnInsn("arr"));
+        block.appendInstruction(ReturnInsn.lir("arr"));
         return func;
     }
 
@@ -199,13 +199,13 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("v", GdIntType.INT);
         func.createAndAddVariable("dict", dictionaryType);
         var block = entry(func);
-        block.appendInstruction(new LiteralStringInsn("k", "score"));
-        block.appendInstruction(new LiteralIntInsn("v", 42));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralStringInsn.lir("k", "score"));
+        block.appendInstruction(LiteralIntInsn.lir("v", 42));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "dict",
                 List.of(varRef("k"), varRef("v"))
         ));
-        block.appendInstruction(new ReturnInsn("dict"));
+        block.appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -216,13 +216,13 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("v", GdIntType.INT);
         func.createAndAddVariable("dict", dictionaryType);
         var block = entry(func);
-        block.appendInstruction(new LiteralStringInsn("k", "n"));
-        block.appendInstruction(new LiteralIntInsn("v", 9));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralStringInsn.lir("k", "n"));
+        block.appendInstruction(LiteralIntInsn.lir("v", 9));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "dict",
                 List.of(varRef("k"), varRef("v"))
         ));
-        block.appendInstruction(new ReturnInsn("dict"));
+        block.appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -235,15 +235,15 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("v1", GdIntType.INT);
         func.createAndAddVariable("dict", dictionaryType);
         var block = entry(func);
-        block.appendInstruction(new LiteralStringInsn("k0", "dup"));
-        block.appendInstruction(new LiteralIntInsn("v0", 1));
-        block.appendInstruction(new LiteralStringInsn("k1", "dup"));
-        block.appendInstruction(new LiteralIntInsn("v1", 2));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralStringInsn.lir("k0", "dup"));
+        block.appendInstruction(LiteralIntInsn.lir("v0", 1));
+        block.appendInstruction(LiteralStringInsn.lir("k1", "dup"));
+        block.appendInstruction(LiteralIntInsn.lir("v1", 2));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "dict",
                 List.of(varRef("k0"), varRef("v0"), varRef("k1"), varRef("v1"))
         ));
-        block.appendInstruction(new ReturnInsn("dict"));
+        block.appendInstruction(ReturnInsn.lir("dict"));
         return func;
     }
 
@@ -255,16 +255,16 @@ class CContainerLiteralInsnGenEngineTest {
         func.createAndAddVariable("inner", innerType);
         func.createAndAddVariable("outer", outerType);
         var block = entry(func);
-        block.appendInstruction(new LiteralIntInsn("inner_elem", 3));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(LiteralIntInsn.lir("inner_elem", 3));
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "inner",
                 List.of(varRef("inner_elem"))
         ));
-        block.appendInstruction(new ConstructContainerLiteralInsn(
+        block.appendInstruction(ConstructContainerLiteralInsn.lir(
                 "outer",
                 List.of(varRef("inner"))
         ));
-        block.appendInstruction(new ReturnInsn("outer"));
+        block.appendInstruction(ReturnInsn.lir("outer"));
         return func;
     }
 
@@ -295,8 +295,8 @@ class CContainerLiteralInsnGenEngineTest {
         return functionDef.getBasicBlock("entry");
     }
 
-    private static LirInstruction.VariableOperand varRef(String id) {
-        return new LirInstruction.VariableOperand(id);
+    private static LirSlot varRef(String id) {
+        return new LirSlot(id);
     }
 
     private static String testScript() {

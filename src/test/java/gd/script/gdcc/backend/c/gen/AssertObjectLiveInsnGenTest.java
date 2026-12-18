@@ -6,13 +6,13 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AssertObjectLiveInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.AssertObjectLiveInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -44,7 +44,7 @@ class AssertObjectLiveInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("obj", new GdObjectType("Node"));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new AssertObjectLiveInsn("obj"));
+        entry.appendInstruction(AssertObjectLiveInsn.lir("obj"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -73,7 +73,7 @@ class AssertObjectLiveInsnGenTest {
         func.setReturnType(new GdSignalType());
         func.createAndAddVariable("obj", new GdObjectType("Node"));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new AssertObjectLiveInsn("obj"));
+        entry.appendInstruction(AssertObjectLiveInsn.lir("obj"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -98,7 +98,7 @@ class AssertObjectLiveInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("obj", new GdObjectType("MyObject"));
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new AssertObjectLiveInsn("obj"));
+        entry.appendInstruction(AssertObjectLiveInsn.lir("obj"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);
@@ -127,13 +127,13 @@ class AssertObjectLiveInsnGenTest {
         func.createAndAddVariable("obj", new GdObjectType("Node"));
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new GotoInsn("__finally__"));
+        entry.appendInstruction(GotoInsn.lir("__finally__"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new AssertObjectLiveInsn("obj"));
-        finallyBlock.appendInstruction(new ReturnInsn(null));
+        finallyBlock.appendInstruction(AssertObjectLiveInsn.lir("obj"));
+        finallyBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(finallyBlock);
         workerClass.addFunction(func);
 
@@ -152,7 +152,7 @@ class AssertObjectLiveInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("value", GdIntType.INT);
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new AssertObjectLiveInsn("value"));
+        entry.appendInstruction(AssertObjectLiveInsn.lir("value"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         workerClass.addFunction(func);

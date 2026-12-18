@@ -5,14 +5,15 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.AssertInsn;
+import gd.script.gdcc.insn.GotoInsn;
+import gd.script.gdcc.insn.LirInstruction;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.AssertInsn;
-import gd.script.gdcc.lir.insn.GotoInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdIntType;
@@ -39,7 +40,7 @@ class AssertInsnGenTest {
     void assertWithoutMessageEmitsGuardAndDefaultReturn() {
         var func = newFunction("assert_plain", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
-        appendEntryBlock(func, new AssertInsn("cond", null));
+        appendEntryBlock(func, AssertInsn.lir("cond", null));
 
         var body = generateBody(func);
 
@@ -54,7 +55,7 @@ class AssertInsnGenTest {
         var func = newFunction("assert_message", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
         func.createAndAddVariable("msg", GdStringType.STRING);
-        appendEntryBlock(func, new AssertInsn("cond", "msg"));
+        appendEntryBlock(func, AssertInsn.lir("cond", "msg"));
 
         var body = generateBody(func);
 
@@ -68,7 +69,7 @@ class AssertInsnGenTest {
     void nonVoidReturnPublishesDefaultOnAssertFail() {
         var func = newFunction("assert_non_void", GdIntType.INT);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
-        appendEntryBlock(func, new AssertInsn("cond", null));
+        appendEntryBlock(func, AssertInsn.lir("cond", null));
 
         var body = generateBody(func);
 
@@ -82,7 +83,7 @@ class AssertInsnGenTest {
     void nonBoolConditionFailsFast() {
         var func = newFunction("assert_int_condition", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdIntType.INT);
-        appendEntryBlock(func, new AssertInsn("cond", null));
+        appendEntryBlock(func, AssertInsn.lir("cond", null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must be bool"), ex.getMessage());
@@ -92,7 +93,7 @@ class AssertInsnGenTest {
     @DisplayName("missing assert condition variable should fail fast")
     void missingConditionVariableFailsFast() {
         var func = newFunction("assert_missing_condition", GdVoidType.VOID);
-        appendEntryBlock(func, new AssertInsn("missing", null));
+        appendEntryBlock(func, AssertInsn.lir("missing", null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("condition variable not found"), ex.getMessage());
@@ -104,7 +105,7 @@ class AssertInsnGenTest {
         var func = newFunction("assert_int_message", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
         func.createAndAddVariable("msg", GdIntType.INT);
-        appendEntryBlock(func, new AssertInsn("cond", "msg"));
+        appendEntryBlock(func, AssertInsn.lir("cond", "msg"));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must be assignable to String"), ex.getMessage());
@@ -119,7 +120,7 @@ class AssertInsnGenTest {
         var func = newFunction("assert_variant_message", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
         func.createAndAddVariable("msg", GdVariantType.VARIANT);
-        appendEntryBlock(func, new AssertInsn("cond", "msg"));
+        appendEntryBlock(func, AssertInsn.lir("cond", "msg"));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must be assignable to String"), ex.getMessage());
@@ -130,7 +131,7 @@ class AssertInsnGenTest {
     void missingMessageVariableFailsFast() {
         var func = newFunction("assert_missing_message", GdVoidType.VOID);
         func.createAndAddVariable("cond", GdBoolType.BOOL);
-        appendEntryBlock(func, new AssertInsn("cond", "missing"));
+        appendEntryBlock(func, AssertInsn.lir("cond", "missing"));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("message variable not found"), ex.getMessage());
@@ -143,13 +144,13 @@ class AssertInsnGenTest {
         func.createAndAddVariable("cond", GdBoolType.BOOL);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new GotoInsn("__finally__"));
+        entry.appendInstruction(GotoInsn.lir("__finally__"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
 
         var finallyBlock = new LirBasicBlock("__finally__");
-        finallyBlock.appendInstruction(new AssertInsn("cond", null));
-        finallyBlock.appendInstruction(new ReturnInsn(null));
+        finallyBlock.appendInstruction(AssertInsn.lir("cond", null));
+        finallyBlock.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(finallyBlock);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
@@ -162,7 +163,7 @@ class AssertInsnGenTest {
         return func;
     }
 
-    private static void appendEntryBlock(LirFunctionDef func, LirInstruction instruction) {
+    private static void appendEntryBlock(LirFunctionDef func, LirInstruction<Phase.Lir> instruction) {
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(instruction);
         func.addBasicBlock(entry);

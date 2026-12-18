@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir name="Numeric\u0020IDs" version="1">
+  <class_def name="First" super="Object" source_class_name="">
+    <annotation key="note&lt;&amp;𐐀" value=""/>
+    <functions>
+      <function name="probe" is_static="true">
+        <parameters><parameter name="input" type="int" ownership="trivial"/></parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables><variable id="00" type="int" ownership="trivial" name=""/></variables>
+        <basic_blocks entry="1">
+          <basic_block id="0" name="">
+            <parameters><parameter id="2" type="int" ownership="trivial"/><parameter id="3" type="int" ownership="trivial"/></parameters>
+            <instructions>return $2;</instructions>
+          </basic_block>
+          <basic_block id="1">
+            <parameters><parameter id="0" type="int" name="value\u0020&lt;&amp;"/></parameters>
+            <instructions>
+              $00 = load_static "SubLater" "seed";
+              goto 0($0,$00);
+            </instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="SubLater" super="Later">
+    <functions>
+      <function name="inspect">
+        <parameters><parameter name="receiver" type="SubLater" ownership="owned"/></parameters>
+        <return_type type="void"/>
+        <variables/>
+        <basic_blocks entry="0">
+          <basic_block id="0">
+            <parameters><parameter id="0" type="SubLater"/></parameters>
+            <instructions>return;</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Object" is_abstract="true">
+    <signals>
+      <signal name="changed">
+        <parameters><parameter name="callback" type="Callable[unknown, Object, false]"/></parameters>
+      </signal>
+    </signals>
+    <properties>
+      <property name="seed" type="int" is_static="true"/>
+      <property name="profile" type="Callable[[Signal[Array[int], Later], PackedStringArray], Dictionary[String, Variant], false]"/>
+    </properties>
+    <functions>
+      <function name="inspect" is_abstract="true">
+        <parameters><parameter name="receiver" type="Later" ownership="owned"/></parameters>
+        <return_type type="void"/>
+      </function>
+    </functions>
+  </class_def>
+</hir>

@@ -6,12 +6,14 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.Operand;
+import gd.script.gdcc.insn.Phase;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
-import gd.script.gdcc.lir.LirInstruction;
 import gd.script.gdcc.lir.LirModule;
-import gd.script.gdcc.lir.insn.ConstructContainerLiteralInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -174,9 +176,9 @@ class CContainerLiteralInsnGenTest {
         var func = newFunction("odd_dict");
         func.createAndAddVariable("k0", GdStringType.STRING);
         func.createAndAddVariable("dict", new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn(
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir(
                 "dict",
-                List.of(new LirInstruction.VariableOperand("k0"))
+                List.of(new LirSlot("k0"))
         ));
         clazz.addFunction(func);
 
@@ -189,7 +191,7 @@ class CContainerLiteralInsnGenTest {
     void missingResultIdIsRejected() {
         var clazz = newTestClass();
         var func = newFunction("missing_result");
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn(null, List.of()));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir(null, List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -201,7 +203,7 @@ class CContainerLiteralInsnGenTest {
     void unknownResultVariableIsRejected() {
         var clazz = newTestClass();
         var func = newFunction("unknown_result");
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("missing", List.of()));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("missing", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -214,7 +216,7 @@ class CContainerLiteralInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("ref_result");
         func.createAndAddRefVariable("result", new GdArrayType(GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("result", List.of()));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("result", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -227,7 +229,7 @@ class CContainerLiteralInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("packed_result");
         func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("packed", List.of()));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("packed", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -240,7 +242,7 @@ class CContainerLiteralInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("int_result");
         func.createAndAddVariable("result", GdIntType.INT);
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("result", List.of()));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("result", List.of()));
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func));
@@ -253,9 +255,9 @@ class CContainerLiteralInsnGenTest {
         var clazz = newTestClass();
         var func = newFunction("unknown_operand");
         func.createAndAddVariable("arr", new GdArrayType(GdVariantType.VARIANT));
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn(
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir(
                 "arr",
-                List.of(new LirInstruction.VariableOperand("missing_elem"))
+                List.of(new LirSlot("missing_elem"))
         ));
         clazz.addFunction(func);
 
@@ -289,14 +291,14 @@ class CContainerLiteralInsnGenTest {
     private String generateFilledArray(GdArrayType arrayType, List<? extends gd.script.gdcc.type.GdType> elementTypes) {
         var clazz = newTestClass();
         var func = newFunction("fill_array");
-        var operands = new ArrayList<LirInstruction.Operand>(elementTypes.size());
+        var operands = new ArrayList<Operand<Phase.Lir>>(elementTypes.size());
         for (var i = 0; i < elementTypes.size(); i++) {
             var id = "elem_" + i;
             func.createAndAddVariable(id, elementTypes.get(i));
-            operands.add(new LirInstruction.VariableOperand(id));
+            operands.add(new LirSlot(id));
         }
         func.createAndAddVariable("arr", arrayType);
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("arr", operands));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("arr", operands));
         clazz.addFunction(func);
         return generateBody(clazz, func);
     }
@@ -307,14 +309,14 @@ class CContainerLiteralInsnGenTest {
     ) {
         var clazz = newTestClass();
         var func = newFunction("fill_dictionary");
-        var operands = new ArrayList<LirInstruction.Operand>(keyValueTypes.size());
+        var operands = new ArrayList<Operand<Phase.Lir>>(keyValueTypes.size());
         for (var i = 0; i < keyValueTypes.size(); i++) {
             var id = "kv_" + i;
             func.createAndAddVariable(id, keyValueTypes.get(i));
-            operands.add(new LirInstruction.VariableOperand(id));
+            operands.add(new LirSlot(id));
         }
         func.createAndAddVariable("dict", dictionaryType);
-        entry(func).appendInstruction(new ConstructContainerLiteralInsn("dict", operands));
+        entry(func).appendInstruction(ConstructContainerLiteralInsn.lir("dict", operands));
         clazz.addFunction(func);
         return generateBody(clazz, func);
     }

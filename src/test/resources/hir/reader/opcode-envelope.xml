@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hir name="Opcode\u0020fields" version="1">
+  <class_def name="First" super="Sprite2D">
+    <functions>
+      <function name="lexical" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool" ownership="trivial"/>
+          <parameter name="number" type="int" ownership="trivial"/>
+          <parameter name="value" type="Variant" ownership="owned"/>
+          <parameter name="receiver" type="Node2D" ownership="owned"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v26" name="parent" type="Node" ownership="owned"/>
+          <variable id="v25" name="isDictionary" type="bool" ownership="trivial"/>
+          <variable id="v24" name="array" type="Array[Later]" ownership="owned"/>
+          <variable id="v23" name="unpacked" type="int" ownership="trivial"/>
+          <variable id="v22" name="packed" type="Variant" ownership="owned"/>
+          <variable id="v21" name="className" type="String" ownership="owned"/>
+          <variable id="v20" name="isNull" type="bool" ownership="trivial"/>
+          <variable id="v19" name="isNil" type="bool" ownership="trivial"/>
+          <variable id="v18" name="tag" type="int" ownership="trivial"/>
+          <variable id="v17" name="sum" type="int" ownership="trivial"/>
+          <variable id="v16" name="negative" type="int" ownership="trivial"/>
+          <variable id="v15" name="nil" type="Nil" ownership="trivial"/>
+          <variable id="v14" name="nullObject" type="Node2D" ownership="owned"/>
+          <variable id="v13" name="path" type="NodePath" ownership="owned"/>
+          <variable id="v12" name="name" type="StringName" ownership="owned"/>
+          <variable id="v11" name="text" type="String" ownership="owned"/>
+          <variable id="v10" name="negativeInfinity" type="float" ownership="trivial"/>
+          <variable id="v9" name="positiveInfinity" type="float" ownership="trivial"/>
+          <variable id="v8" name="notANumber" type="float" ownership="trivial"/>
+          <variable id="v7" name="negativeZero" type="float" ownership="trivial"/>
+          <variable id="v6" name="exactDouble" type="float" ownership="trivial"/>
+          <variable id="v5" name="min" type="int" ownership="trivial"/>
+          <variable id="v4" name="truth" type="bool" ownership="trivial"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="flag" type="bool"/>
+              <parameter id="v1" name="number" type="int"/>
+              <parameter id="v2" name="value" type="Variant"/>
+              <parameter id="v3" name="receiver" type="Node2D"/>
+            </parameters>
+            <instructions>@@First.lexical/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="build_and_call" is_static="true">
+        <parameters>
+          <parameter name="node" type="Node" ownership="owned"/>
+          <parameter name="x" type="float" ownership="trivial"/>
+          <parameter name="y" type="float" ownership="trivial"/>
+          <parameter name="z" type="float" ownership="trivial"/>
+          <parameter name="index" type="int" ownership="trivial"/>
+          <parameter name="text" type="String" ownership="owned"/>
+          <parameter name="key" type="StringName" ownership="owned"/>
+          <parameter name="first" type="Variant" ownership="owned"/>
+          <parameter name="second" type="Variant" ownership="owned"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v9" name="vector" type="Vector3" ownership="trivial"/>
+          <variable id="v10" name="rawArray" type="Array" ownership="owned"/>
+          <variable id="v11" name="typedArray" type="Array[Later]" ownership="owned"/>
+          <variable id="v12" name="keyHint" type="Dictionary[StringName, Variant]" ownership="owned"/>
+          <variable id="v13" name="valueHint" type="Dictionary[Variant, StringName]" ownership="owned"/>
+          <variable id="v14" name="rawDictionary" type="Dictionary" ownership="owned"/>
+          <variable id="v15" name="variantHint" type="Dictionary" ownership="owned"/>
+          <variable id="v16" name="dictionary" type="Dictionary" ownership="owned"/>
+          <variable id="v17" name="object" type="Later" ownership="owned"/>
+          <variable id="v18" name="signal" type="Signal[Node]" ownership="owned"/>
+          <variable id="v19" name="method" type="Callable[[int, int], String, false]" ownership="owned"/>
+          <variable id="v20" name="utility" type="Callable[[float], float, false]" ownership="owned"/>
+          <variable id="v21" name="absolute" type="float" ownership="trivial"/>
+          <variable id="v22" name="piece" type="String" ownership="owned"/>
+          <variable id="v23" name="afterSubstr" type="String" ownership="owned"/>
+          <variable id="v24" name="afterDiscardedSubstr" type="String" ownership="owned"/>
+          <variable id="v25" name="choice" type="int" ownership="trivial"/>
+          <variable id="v26" name="converted" type="float" ownership="trivial"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="node" type="Node"/>
+              <parameter id="v1" name="x" type="float"/>
+              <parameter id="v2" name="y" type="float"/>
+              <parameter id="v3" name="z" type="float"/>
+              <parameter id="v4" name="index" type="int"/>
+              <parameter id="v5" name="text" type="String"/>
+              <parameter id="v6" name="key" type="StringName"/>
+              <parameter id="v7" name="first" type="Variant"/>
+              <parameter id="v8" name="second" type="Variant"/>
+            </parameters>
+            <instructions>@@First.build_and_call/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="access" is_static="true">
+        <parameters>
+          <parameter name="dictionary" type="Dictionary" ownership="owned"/>
+          <parameter name="key" type="String" ownership="owned"/>
+          <parameter name="name" type="StringName" ownership="owned"/>
+          <parameter name="index" type="int" ownership="trivial"/>
+          <parameter name="value" type="Variant" ownership="owned"/>
+          <parameter name="node" type="Node" ownership="owned"/>
+        </parameters>
+        <return_type type="void"/>
+        <variables>
+          <variable id="v6" name="genericRead" type="Variant" ownership="owned"/>
+          <variable id="v7" name="keyedRead" type="Variant" ownership="owned"/>
+          <variable id="v8" name="namedRead" type="Variant" ownership="owned"/>
+          <variable id="v9" name="indexedRead" type="Variant" ownership="owned"/>
+          <variable id="v10" name="afterGenericWrite" type="Dictionary" ownership="owned"/>
+          <variable id="v11" name="afterKeyedWrite" type="Dictionary" ownership="owned"/>
+          <variable id="v12" name="afterNamedWrite" type="Dictionary" ownership="owned"/>
+          <variable id="v13" name="afterIndexedWrite" type="Dictionary" ownership="owned"/>
+          <variable id="v14" name="propertyRead" type="StringName" ownership="owned"/>
+          <variable id="v15" name="staticRead" type="int" ownership="trivial"/>
+          <variable id="v16" name="dynamicSize" type="int" ownership="trivial"/>
+          <variable id="v17" name="afterDynamicCall" type="Variant" ownership="owned"/>
+          <variable id="v18" name="afterDiscardedDynamicCall" type="Variant" ownership="owned"/>
+          <variable id="v19" name="needsWriteback" type="bool" ownership="trivial"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="dictionary" type="Dictionary"/>
+              <parameter id="v1" name="key" type="String"/>
+              <parameter id="v2" name="name" type="StringName"/>
+              <parameter id="v3" name="index" type="int"/>
+              <parameter id="v4" name="value" type="Variant"/>
+              <parameter id="v5" name="node" type="Node"/>
+            </parameters>
+            <instructions>@@First.access/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="route" is_static="true">
+        <parameters>
+          <parameter name="flag" type="bool" ownership="trivial"/>
+          <parameter name="a" type="int" ownership="trivial"/>
+          <parameter name="b" type="int" ownership="trivial"/>
+        </parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="flag" type="bool"/>
+              <parameter id="v1" name="a" type="int"/>
+              <parameter id="v2" name="b" type="int"/>
+            </parameters>
+            <instructions>@@First.route/b0@@</instructions>
+          </basic_block>
+          <basic_block id="b1" name="join">
+            <parameters>
+              <parameter id="v3" name="first" type="int" ownership="trivial"/>
+              <parameter id="v4" name="second" type="int" ownership="trivial"/>
+            </parameters>
+            <instructions>@@First.route/b1@@</instructions>
+          </basic_block>
+          <basic_block id="b2" name="exit">
+            <parameters><parameter id="v5" name="value" type="int" ownership="trivial"/></parameters>
+            <instructions>@@First.route/b2@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="waits" is_static="true" is_coroutine="true">
+        <parameters>
+          <parameter name="signal" type="Signal[int]" ownership="owned"/>
+          <parameter name="boxed" type="Variant" ownership="owned"/>
+        </parameters>
+        <return_type type="Variant" ownership="owned"/>
+        <variables>
+          <variable id="v2" name="state" type="GdccCoroState" ownership="owned"/>
+          <variable id="v3" name="emitted" type="int" ownership="trivial"/>
+          <variable id="v4" name="answer" type="int" ownership="trivial"/>
+          <variable id="v5" name="statePost" type="GdccCoroState" ownership="owned"/>
+          <variable id="v6" name="resumed" type="Variant" ownership="owned"/>
+          <variable id="v7" name="boxedPost" type="Variant" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="signal" type="Signal[int]"/>
+              <parameter id="v1" name="boxed" type="Variant"/>
+            </parameters>
+            <instructions>@@First.waits/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+      <function name="super_calls">
+        <parameters>
+          <parameter name="receiver" type="First" ownership="owned"/>
+          <parameter name="index" type="int" ownership="trivial"/>
+          <parameter name="internal" type="bool" ownership="trivial"/>
+        </parameters>
+        <return_type type="Node" ownership="owned"/>
+        <variables>
+          <variable id="v3" name="child" type="Node" ownership="owned"/>
+        </variables>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="receiver" type="First"/>
+              <parameter id="v1" name="index" type="int"/>
+              <parameter id="v2" name="internal" type="bool"/>
+            </parameters>
+            <instructions>@@First.super_calls/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+  <class_def name="Later" super="Node">
+    <properties><property name="slot" type="int" is_static="true"/></properties>
+    <functions>
+      <function name="choose" is_static="true">
+        <parameters>
+          <parameter name="index" type="int" ownership="trivial"/>
+          <parameter name="text" type="String" ownership="owned"/>
+        </parameters>
+        <return_type type="int" ownership="trivial"/>
+        <variables/>
+        <basic_blocks entry="b0">
+          <basic_block id="b0" name="entry">
+            <parameters>
+              <parameter id="v0" name="index" type="int"/>
+              <parameter id="v1" name="text" type="String"/>
+            </parameters>
+            <instructions>@@Later.choose/b0@@</instructions>
+          </basic_block>
+        </basic_blocks>
+      </function>
+    </functions>
+  </class_def>
+</hir>

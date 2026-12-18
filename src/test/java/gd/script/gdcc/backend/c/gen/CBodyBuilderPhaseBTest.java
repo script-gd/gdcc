@@ -4,13 +4,13 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirVariable;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.*;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -123,7 +123,7 @@ public class CBodyBuilderPhaseBTest {
     @Test
     void testReturnVoidInFinallyForNonVoidFunction() {
         var nonVoidBuilder = new CBodyBuilder(helper, lirClassDef, createFunctionDef("testFuncReturnInt", GdIntType.INT));
-        nonVoidBuilder.setCurrentPosition(new LirBasicBlock("__finally__"), 0, new ReturnInsn(null));
+        nonVoidBuilder.setCurrentPosition(new LirBasicBlock("__finally__"), 0, ReturnInsn.lir(null));
 
         nonVoidBuilder.returnTerminal();
 

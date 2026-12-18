@@ -4,8 +4,9 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirVariable;
-import gd.script.gdcc.lir.insn.LoadPropertyInsn;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
@@ -20,7 +21,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 
-public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn> {
+import static gd.script.gdcc.insn.LirSlot.defId;
+import static gd.script.gdcc.insn.LirSlot.useId;
+
+public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn<Lir>> {
     private record PropertyReadResolution(@NotNull GdType propertyType,
                                           @Nullable BackendPropertyAccessResolver.ObjectPropertyLookup objectLookup) {
         private PropertyReadResolution {
@@ -38,25 +42,25 @@ public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn> {
         var insn = bodyBuilder.getCurrentInsn(this);
         var func = bodyBuilder.func();
 
-        if (insn.resultId() == null) {
+        if (defId(insn.result()) == null) {
             throw bodyBuilder.invalidInsn("Load property instruction missing result variable ID");
         }
 
-        var objectVar = func.getVariableById(insn.objectId());
+        var objectVar = func.getVariableById(useId(insn.object()));
         if (objectVar == null) {
-            throw bodyBuilder.invalidInsn("Object variable ID " + insn.objectId() + " does not exist");
+            throw bodyBuilder.invalidInsn("Object variable ID " + useId(insn.object()) + " does not exist");
         }
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, objectVar, "property load receiver");
-        var resultVar = func.getVariableById(insn.resultId());
+        var resultVar = func.getVariableById(defId(insn.result()));
         if (resultVar == null) {
-            throw bodyBuilder.invalidInsn("Result variable ID " + insn.resultId() + " does not exist");
+            throw bodyBuilder.invalidInsn("Result variable ID " + defId(insn.result()) + " does not exist");
         }
         if (resultVar.ref()) {
-            throw bodyBuilder.invalidInsn("Result variable ID " + insn.resultId() + " cannot be a reference that cannot be written into");
+            throw bodyBuilder.invalidInsn("Result variable ID " + defId(insn.result()) + " cannot be a reference that cannot be written into");
         }
         InsnGenSupport.rejectCompilerOnlyVariable(bodyBuilder, resultVar, "property load result target");
         if (objectVar.type() instanceof GdVoidType || objectVar.type() instanceof GdNilType) {
-            throw bodyBuilder.invalidInsn("Object variable ID " + insn.objectId() + " is not a valid property target type, but " + objectVar.type().getTypeName());
+            throw bodyBuilder.invalidInsn("Object variable ID " + useId(insn.object()) + " is not a valid property target type, but " + objectVar.type().getTypeName());
         }
 
         var readResolution = resolvePropertyRead(bodyBuilder, objectVar.type(), resultVar.type(), insn.propertyName());

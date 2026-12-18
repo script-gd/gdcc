@@ -5,13 +5,13 @@ import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.insn.AwaitInsn;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
-import gd.script.gdcc.lir.insn.AwaitInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -42,8 +42,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         assertContainsAll(
@@ -73,8 +73,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("count", GdIntType.INT);
-        entry(func).appendInstruction(new AwaitInsn("count", "sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("count", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         assertContainsAll(
@@ -91,8 +91,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
         func.createAndAddVariable("res", GdIntType.INT);
-        entry(func).appendInstruction(new AwaitInsn("res", "state"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "state"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         assertContainsAll(
@@ -122,8 +122,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.addParameter(new LirParameterDef("count", GdIntType.INT, null, func));
         func.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
-        entry(func).appendInstruction(new AwaitInsn("count", "state"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("count", "state"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         assertTrue(
@@ -138,8 +138,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("target", GdVariantType.VARIANT);
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "target"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "target"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         assertContainsAll(
@@ -159,8 +159,8 @@ class AwaitInsnGenTest {
         var func = newSyncFunction("run");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("await is only valid inside an is_coroutine function"), ex.getMessage());
@@ -172,8 +172,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("count", GdIntType.INT);
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "count"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "count"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("await operand must be Signal, Variant or compiler::GdccCoroState"), ex.getMessage());
@@ -185,8 +185,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("target", GdVariantType.VARIANT);
         func.createAndAddVariable("res", GdccCoroStateType.CORO_STATE);
-        entry(func).appendInstruction(new AwaitInsn("res", "target"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "target"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("compiler-only type leaked into await result"), ex.getMessage());
@@ -198,8 +198,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("target", GdVariantType.VARIANT);
         func.createAndAddVariable("res", GdIntType.INT);
-        entry(func).appendInstruction(new AwaitInsn("res", "target"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "target"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("always publishes a Variant result"), ex.getMessage());
@@ -210,8 +210,8 @@ class AwaitInsnGenTest {
     void awaitDynamicAliasedResultShouldFailFast() {
         var func = newCoroutine("run");
         func.createAndAddVariable("target", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("target", "target"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("target", "target"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must not alias its operand"), ex.getMessage());
@@ -223,8 +223,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddRefVariable("state", GdccCoroStateType.CORO_STATE);
         func.createAndAddVariable("res", GdIntType.INT);
-        entry(func).appendInstruction(new AwaitInsn("res", "state"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "state"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must not be a reference"), ex.getMessage());
@@ -236,8 +236,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddRefVariable("target", GdVariantType.VARIANT);
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "target"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "target"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must not be a reference"), ex.getMessage());
@@ -249,8 +249,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
         func.createAndAddRefVariable("res", GdIntType.INT);
-        entry(func).appendInstruction(new AwaitInsn("res", "state"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "state"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("must not be a reference"), ex.getMessage());
@@ -262,8 +262,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "missing_sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "missing_sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("await operand variable ID 'missing_sig' not found"), ex.getMessage());
@@ -274,8 +274,8 @@ class AwaitInsnGenTest {
     void awaitUnknownResultShouldFailFast() {
         var func = newCoroutine("run");
         func.createAndAddVariable("sig", new GdSignalType());
-        entry(func).appendInstruction(new AwaitInsn("missing_res", "sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("missing_res", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(func));
         assertTrue(ex.getMessage().contains("await result variable ID 'missing_res' not found"), ex.getMessage());
@@ -287,8 +287,8 @@ class AwaitInsnGenTest {
         var func = newCoroutine("run");
         func.createAndAddVariable("sig", new GdSignalType());
         func.createAndAddVariable("res", GdVariantType.VARIANT);
-        entry(func).appendInstruction(new AwaitInsn("res", "sig"));
-        entry(func).setTerminator(new ReturnInsn(null));
+        entry(func).appendInstruction(AwaitInsn.lir("res", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
         // The whole result hand-off goes through gdcc_coro_* helpers; the engine Signal API is

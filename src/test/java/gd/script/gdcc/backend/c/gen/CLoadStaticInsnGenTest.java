@@ -11,13 +11,14 @@ import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.gdextension.ExtensionGlobalConstant;
 import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
+import gd.script.gdcc.insn.LoadStaticInsn;
+import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.lir.insn.LoadStaticInsn;
-import gd.script.gdcc.lir.insn.ReturnInsn;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdFloatVectorType;
@@ -54,7 +55,7 @@ class CLoadStaticInsnGenTest {
                 List.of(),
                 List.of()
         );
-        var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Side", "SIDE_LEFT")));
+        var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Side", "SIDE_LEFT")));
         assertTrue(body.contains("$out = 0;"));
     }
 
@@ -76,7 +77,7 @@ class CLoadStaticInsnGenTest {
                 List.of(),
                 List.of()
         );
-        var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "WideFlags", "WIDE_FLAG")));
+        var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "WideFlags", "WIDE_FLAG")));
         assertTrue(body.contains("$out = 34359738368;"));
         assertFalse(body.contains("$out = 0;"));
     }
@@ -98,7 +99,7 @@ class CLoadStaticInsnGenTest {
         );
         var body = generateBody(
                 api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "@GlobalScope", "GDCC_TEST_BIG_FLAG"))
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "@GlobalScope", "GDCC_TEST_BIG_FLAG"))
         );
         assertTrue(body.contains("$out = 4294967296;"));
         assertFalse(body.contains("$out = 0;"));
@@ -111,7 +112,7 @@ class CLoadStaticInsnGenTest {
                 singletonFixtureApi(),
                 setupLoadStaticFunction(
                         new GdObjectType("Node"),
-                        new LoadStaticInsn("out", "@GlobalScope", "GameSingleton")
+                        LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton")
                 )
         );
 
@@ -123,7 +124,7 @@ class CLoadStaticInsnGenTest {
     @DisplayName("load_static should materialize builtin Vector3 constant")
     void shouldLoadBuiltinVector3Constant() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
-        var body = generateBody(api, setupLoadStaticFunction(GdFloatVectorType.VECTOR3, new LoadStaticInsn("out", "Vector3", "BACK")));
+        var body = generateBody(api, setupLoadStaticFunction(GdFloatVectorType.VECTOR3, LoadStaticInsn.lir("out", "Vector3", "BACK")));
         assertTrue(body.contains("godot_new_Vector3_with_float_float_float(0, 0, 1)"));
     }
 
@@ -131,7 +132,7 @@ class CLoadStaticInsnGenTest {
     @DisplayName("load_static should map INF literals to godot_inf")
     void shouldMapBuiltinInfLiteralToGodotInf() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
-        var body = generateBody(api, setupLoadStaticFunction(GdFloatVectorType.VECTOR3, new LoadStaticInsn("out", "Vector3", "INF")));
+        var body = generateBody(api, setupLoadStaticFunction(GdFloatVectorType.VECTOR3, LoadStaticInsn.lir("out", "Vector3", "INF")));
         assertTrue(body.contains("godot_inf"));
     }
 
@@ -149,7 +150,7 @@ class CLoadStaticInsnGenTest {
                 .orElseThrow();
 
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "Node", "NOTIFICATION_ENTER_TREE")));
+                LoadStaticInsn.lir("out", "Node", "NOTIFICATION_ENTER_TREE")));
         assertTrue(body.contains("$out = " + constant.value().trim() + ";"));
     }
 
@@ -168,7 +169,7 @@ class CLoadStaticInsnGenTest {
                 .orElseThrow();
 
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "Input", "MOUSE_MODE_VISIBLE")));
+                LoadStaticInsn.lir("out", "Input", "MOUSE_MODE_VISIBLE")));
         assertTrue(body.contains("$out = " + enumValue.value() + ";"));
     }
 
@@ -177,7 +178,7 @@ class CLoadStaticInsnGenTest {
     void shouldLoadInheritedEngineClassIntegerConstant() {
         var api = inheritedEngineStaticFixtureApi();
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "ChildInput", "PARENT_LIMIT")));
+                LoadStaticInsn.lir("out", "ChildInput", "PARENT_LIMIT")));
         assertTrue(body.contains("$out = 42;"));
         assertFalse(body.contains("$out = 0;"));
     }
@@ -187,7 +188,7 @@ class CLoadStaticInsnGenTest {
     void shouldLoadInheritedEngineClassEnumValue() {
         var api = inheritedEngineStaticFixtureApi();
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "ChildInput", "PARENT_MOUSE_MODE")));
+                LoadStaticInsn.lir("out", "ChildInput", "PARENT_MOUSE_MODE")));
         assertTrue(body.contains("$out = 7;"));
         assertFalse(body.contains("$out = 0;"));
     }
@@ -207,7 +208,7 @@ class CLoadStaticInsnGenTest {
                 .orElseThrow();
 
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "Vector3", "AXIS_X")));
+                LoadStaticInsn.lir("out", "Vector3", "AXIS_X")));
         assertTrue(body.contains("$out = " + enumValue.value() + ";"));
     }
 
@@ -216,7 +217,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectMissingEngineClassEnumValue() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Input", "MOUSE_MODE_MISSING"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Input", "MOUSE_MODE_MISSING"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("Input"));
@@ -229,7 +230,7 @@ class CLoadStaticInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(
                         singletonFixtureApi(),
-                        setupLoadStaticFunction(GdccForRangeIterType.FOR_RANGE_ITER, new LoadStaticInsn("out", "@GlobalScope", "GameSingleton"))
+                        setupLoadStaticFunction(GdccForRangeIterType.FOR_RANGE_ITER, LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton"))
                 )
         );
         assertInstanceOf(InvalidInsnException.class, ex);
@@ -241,7 +242,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectMissingBuiltinClassEnumValue() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Vector3", "AXIS_MISSING"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Vector3", "AXIS_MISSING"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("Vector3"));
@@ -252,7 +253,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectEngineClassEnumValueIncompatibleTargetType() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdStringType.STRING, new LoadStaticInsn("out", "Input", "MOUSE_MODE_VISIBLE"))));
+                setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "Input", "MOUSE_MODE_VISIBLE"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
@@ -262,7 +263,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectMissingInheritedEngineStaticMember() {
         var api = inheritedEngineStaticFixtureApi();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "ChildInput", "MISSING_STATIC"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "ChildInput", "MISSING_STATIC"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("ChildInput"));
@@ -273,7 +274,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectInheritedEngineClassEnumValueIncompatibleTargetType() {
         var api = inheritedEngineStaticFixtureApi();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdStringType.STRING, new LoadStaticInsn("out", "ChildInput", "PARENT_MOUSE_MODE"))));
+                setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "ChildInput", "PARENT_MOUSE_MODE"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
@@ -300,7 +301,7 @@ class CLoadStaticInsnGenTest {
                 List.of(engineClass), List.of(), List.of()
         );
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "WideFlags", "WIDE_FLAG")));
+                LoadStaticInsn.lir("out", "WideFlags", "WIDE_FLAG")));
         assertTrue(body.contains("$out = 34359738368;"));
         assertFalse(body.contains("$out = 0;"));
     }
@@ -327,7 +328,7 @@ class CLoadStaticInsnGenTest {
                 List.of(engineClass), List.of(), List.of()
         );
         var body = generateBody(api, setupLoadStaticFunction(GdIntType.INT,
-                new LoadStaticInsn("out", "ResourceUID", "INVALID_ID")));
+                LoadStaticInsn.lir("out", "ResourceUID", "INVALID_ID")));
         assertTrue(body.contains("$out = -1;"));
     }
 
@@ -358,7 +359,7 @@ class CLoadStaticInsnGenTest {
         );
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Node", "NOT_INT"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Node", "NOT_INT"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not an integer literal"));
     }
@@ -396,7 +397,7 @@ class CLoadStaticInsnGenTest {
         );
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "BadStaticChild", "NOT_INT"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "BadStaticChild", "NOT_INT"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not an integer literal"));
         assertTrue(ex.getMessage().contains("BadStaticParent"));
@@ -407,7 +408,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectIncompatibleBuiltinTargetType() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Vector3", "BACK"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Vector3", "BACK"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
@@ -417,7 +418,7 @@ class CLoadStaticInsnGenTest {
     void shouldRejectIncompatibleSingletonTargetType() {
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(
                 singletonFixtureApi(),
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "@GlobalScope", "GameSingleton"))
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton"))
         ));
 
         assertInstanceOf(InvalidInsnException.class, ex);
@@ -440,7 +441,7 @@ class CLoadStaticInsnGenTest {
                 List.of()
         );
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
-                setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "@GlobalScope", "MISSING"))));
+                setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "@GlobalScope", "MISSING"))));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Global constant 'MISSING' not found"));
     }
@@ -455,8 +456,8 @@ class CLoadStaticInsnGenTest {
         func.createAndAddRefVariable("out", GdIntType.INT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(new LoadStaticInsn("out", "Side", "SIDE_LEFT"));
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(LoadStaticInsn.lir("out", "Side", "SIDE_LEFT"));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         clazz.addFunction(func);
@@ -478,7 +479,7 @@ class CLoadStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Worker", "count")));
+        clazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Worker", "count")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -492,7 +493,7 @@ class CLoadStaticInsnGenTest {
         var baseClazz = new LirClassDef("Base", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         var subClazz = new LirClassDef("Sub", "Base", false, false, Map.of(), List.of(), List.of(), List.of());
-        subClazz.addFunction(setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Sub", "count")));
+        subClazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Sub", "count")));
         var module = new LirModule("test_module", List.of(baseClazz, subClazz));
         var codegen = new CCodegen();
         codegen.prepare(newContext(api), module);
@@ -511,7 +512,7 @@ class CLoadStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("title", GdStringType.STRING, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(GdStringType.STRING, new LoadStaticInsn("out", "Worker", "title")));
+        clazz.addFunction(setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "Worker", "title")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -527,7 +528,7 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("peer", new GdObjectType("Worker"), true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(new GdObjectType("Worker"), new LoadStaticInsn("out", "Worker", "peer")));
+        clazz.addFunction(setupLoadStaticFunction(new GdObjectType("Worker"), LoadStaticInsn.lir("out", "Worker", "peer")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -544,7 +545,7 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("node", new GdObjectType("Node"), true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(new GdObjectType("Node"), new LoadStaticInsn("out", "Worker", "node")));
+        clazz.addFunction(setupLoadStaticFunction(new GdObjectType("Node"), LoadStaticInsn.lir("out", "Worker", "node")));
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
@@ -559,7 +560,7 @@ class CLoadStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(GdIntType.INT, new LoadStaticInsn("out", "Worker", "missing")));
+        clazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Worker", "missing")));
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> generateBody(api, clazz, clazz.getFunctions().getFirst()));
@@ -572,21 +573,21 @@ class CLoadStaticInsnGenTest {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
-        clazz.addFunction(setupLoadStaticFunction(GdStringType.STRING, new LoadStaticInsn("out", "Worker", "count")));
+        clazz.addFunction(setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "Worker", "count")));
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> generateBody(api, clazz, clazz.getFunctions().getFirst()));
         assertTrue(ex.getMessage().contains("is not assignable from static property type"));
     }
 
-    private LirFunctionDef setupLoadStaticFunction(GdType resultType, LoadStaticInsn instruction) {
+    private LirFunctionDef setupLoadStaticFunction(GdType resultType, LoadStaticInsn<Phase.Lir> instruction) {
         var func = new LirFunctionDef("load_static_test");
         func.setReturnType(GdVoidType.VOID);
         func.createAndAddVariable("out", resultType);
 
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(instruction);
-        entry.appendInstruction(new ReturnInsn(null));
+        entry.appendInstruction(ReturnInsn.lir(null));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
         return func;
