@@ -4,6 +4,7 @@
 <#-- @ftlvariable name="bodyRender" type="gd.script.gdcc.backend.c.gen.binding.GenerateRenderFacade" -->
 <#-- @ftlvariable name="staticInitClassDefs" type="java.util.List<gd.script.gdcc.lir.LirClassDef>" -->
 <#-- @ftlvariable name="inheritanceOrderedClassDefs" type="java.util.List<gd.script.gdcc.lir.LirClassDef>" -->
+<#-- @ftlvariable name="effectiveIconPaths" type="java.util.Map<java.lang.String, java.lang.String>" -->
 <#-- @ftlvariable name="hrxAnchorToken" type="java.lang.String" -->
 <#-- @ftlvariable name="hrxIdentities" type="java.util.List<gd.script.gdcc.backend.c.gen.CHrxIdentityCatalog.HrxIdentityTemplateData>" -->
 <#-- @ftlvariable name="hrxRebindEntries" type="java.util.List<gd.script.gdcc.backend.c.gen.CHrxIdentityCatalog.HrxRebindTemplateData>" -->
@@ -142,6 +143,9 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
         creation_info.is_runtime = false;
         creation_info.is_virtual = false;
         creation_info.is_exposed = true;
+        <#if effectiveIconPaths[classDef.name]??>
+        creation_info.icon_path = ${helper.renderClassIconPath(effectiveIconPaths[classDef.name])};
+        </#if>
         creation_info.create_instance_func = ${classDef.name}_class_create_instance;
         creation_info.recreate_instance_func = ${classDef.name}_class_recreate_instance;
         creation_info.free_instance_func = ${classDef.name}_class_free_instance;

@@ -476,6 +476,11 @@ Rules:
 - it is not parsed as a VFS path
 - it may use labels such as `res://player.gd`
 - diagnostics and result source paths prefer it
+- a `res://` file label supplies the declaring directory for relative `@icon` paths. Without a
+  usable label, analysis and compilation warn with `sema.icon_path_without_base` and skip the
+  declaration, not inherited icons. Neither the VFS key nor `absolutePath` is a resource base.
+- UTF-8 encodable `res://` labels also populate `source_res_path` metadata. A lone surrogate
+  leaves that optional field absent without changing the diagnostic label.
 - overwriting a file without a new display path preserves the old display path
 
 Compiler-facing logical paths are synthetic host-compatible paths under `vfs/<moduleId>/...`. They

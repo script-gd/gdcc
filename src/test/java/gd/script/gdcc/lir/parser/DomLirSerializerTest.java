@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.StreamSupport;
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -48,6 +49,7 @@ import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.TryReleaseObjectInsn;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.type.GdccCoroStateType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -65,6 +67,7 @@ public class DomLirSerializerTest {
     /// class annotation map must not be polluted by member annotations (direct-children read).
     @Test
     public void serialize_classToolAndAnnotationsRoundtrip() throws Exception {
+        var icon = "res://图标/hero & \"guardian\" 😀.svg";
         var property = new LirPropertyDef(
                 "hp",
                 new GdIntType(),
@@ -79,7 +82,7 @@ public class DomLirSerializerTest {
                 "Node",
                 false,
                 true,
-                Map.of("tool", ""),
+                Map.of("tool", "", "icon", icon),
                 List.of(),
                 List.of(property),
                 List.of()
@@ -94,7 +97,7 @@ public class DomLirSerializerTest {
                 .parse(new StringReader(xml));
         var parsedClass = parsed.getClassDefs().getFirst();
         assertTrue(parsedClass.isTool());
-        assertEquals(Map.of("tool", ""), parsedClass.getAnnotations());
+        assertEquals(Map.of("tool", "", "icon", icon), parsedClass.getAnnotations());
         var parsedProperty = parsedClass.getProperties().getFirst();
         assertEquals("", parsedProperty.getAnnotations().get("export"));
         assertEquals("0,20,0.5", parsedProperty.getAnnotations().get("export_range"));
@@ -334,8 +337,8 @@ public class DomLirSerializerTest {
                 || xml.contains("<capture name=\"offset\" type=\"Node\" />"), xml);
         assertTrue(xml.indexOf("name=\"seed\"") < xml.indexOf("name=\"offset\""), xml);
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedFn = parsed.getClassDefs().getFirst().getFunctions().getFirst();
         assertEquals(2, parsedFn.getCaptureCount());
@@ -404,8 +407,8 @@ public class DomLirSerializerTest {
         assertFalse(plainFunctionElement.contains("<meta"));
         assertFalse(plainFunctionElement.contains("source_identity_key"));
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedLambda = parsed.getClassDefs().getFirst().getFunctions().stream()
                 .filter(f -> f.getName().equals("_lambda_0"))
@@ -435,8 +438,8 @@ public class DomLirSerializerTest {
         var cls = new LirClassDef("Hero", "Node", false, false, Map.of(), List.of(), List.of(), List.of(fn));
         var xml = new DomLirSerializer().serializeToString(new LirModule("m", List.of(cls)));
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         assertEquals(meta, parsed.getClassDefs().getFirst().getFunctions().getFirst().getLambdaMeta());
     }
@@ -461,8 +464,8 @@ public class DomLirSerializerTest {
         assertTrue(xml.contains("is_coroutine=\"true\""), xml);
         assertTrue(xml.contains("$0 = await $target;"), xml);
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedFn = parsed.getClassDefs().getFirst().getFunctions().getFirst();
         assertTrue(parsedFn.isCoroutine());
@@ -504,8 +507,8 @@ public class DomLirSerializerTest {
                 || xml.contains("<capture name=\"seed\" type=\"float\" />"), xml);
         assertTrue(xml.contains("$0 = await $target;"), xml);
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedFn = parsed.getClassDefs().getFirst().getFunctions().getFirst();
         var parsedAwait = assertInstanceOf(
@@ -534,8 +537,8 @@ public class DomLirSerializerTest {
 
         assertTrue(xml.contains("is_coroutine=\"false\""), xml);
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedFn = parsed.getClassDefs().getFirst().getFunctions().getFirst();
         assertFalse(parsedFn.isCoroutine());
@@ -548,7 +551,7 @@ public class DomLirSerializerTest {
         // back to the same singleton type.
         var fn = new LirFunctionDef("wait_step", "entry");
         fn.setCoroutine(true);
-        fn.createAndAddVariable("state", gd.script.gdcc.type.GdccCoroStateType.CORO_STATE);
+        fn.createAndAddVariable("state", GdccCoroStateType.CORO_STATE);
         fn.createAndAddVariable("0", GdVariantType.VARIANT);
         fn.addBasicBlock(new LirBasicBlock("entry", List.of(
                 AwaitInsn.lir("0", "state"),
@@ -561,14 +564,14 @@ public class DomLirSerializerTest {
 
         assertTrue(xml.contains("type=\"compiler::GdccCoroState\""), xml);
 
-        var parsed = new DomLirParser(new gd.script.gdcc.scope.ClassRegistry(
-                gd.script.gdcc.gdextension.ExtensionApiLoader.loadDefault()
+        var parsed = new DomLirParser(new ClassRegistry(
+                ExtensionApiLoader.loadDefault()
         )).parse(xml);
         var parsedFn = parsed.getClassDefs().getFirst().getFunctions().getFirst();
         assertAll(
                 () -> assertTrue(parsedFn.isCoroutine()),
-                () -> assertEquals(gd.script.gdcc.type.GdccCoroStateType.CORO_STATE,
-                        java.util.Objects.requireNonNull(parsedFn.getVariableById("state")).type()),
+                () -> assertEquals(GdccCoroStateType.CORO_STATE,
+                        Objects.requireNonNull(parsedFn.getVariableById("state")).type()),
                 () -> assertInstanceOf(AwaitInsn.class,
                         parsedFn.getBasicBlock("entry").getNonTerminatorInstructions().getFirst())
         );

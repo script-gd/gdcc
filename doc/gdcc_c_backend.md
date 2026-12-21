@@ -329,6 +329,17 @@ keep one source tree compilable by both toolchains and are part of the current c
   - `r_initialization->initialize = &initialize;`
   - `r_initialization->deinitialize = &deinitialize;`
 - `initialize(...)` must return without side effects for levels other than `GDEXTENSION_INITIALIZATION_SCENE`.
+- Class icons use the canonical extension registration name. In base-first order, `CCodegen`
+  takes the explicit `icon` class annotation or the already resolved same-module parent's path.
+  A present but empty, relative or unrepresentable value is invalid LIR, not a request to inherit.
+  `entry.c.ftl` assigns the effective value to `GDExtensionClassCreationInfo5.icon_path` before
+  `godot_classdb_register_extension_class5`. No effective path and hidden coroutine classes
+  leave the zero-initialized pointer untouched. Lexical nesting alone does not propagate icons.
+- `CGenHelper.renderClassIconPath` escapes decoded UTF-8 bytes once and uses `GD_STATIC_S`.
+  Godot copies the String at registration. The entry TU's normal registry teardown and
+  generation change own its lifetime, with no per-class destroy or persistent icon cache.
+  Nonempty registration values take precedence over same-name descriptor `[icons]` entries;
+  the compiler neither edits that section nor loads the texture.
 - Loading/unloading messages treat the module display name as string data, not template code:
   `CCodegen` exposes the `StringUtil` static methods to the entry template, which calls
   `StringUtil.escapeStringLiteral` when interpolating the name into UTF-8 C literals.

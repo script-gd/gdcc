@@ -869,14 +869,20 @@ A Low IR file (which is a .xml format file) consists of 4 parts:
            super="super_class_name"
            is_abstract="false"
            is_tool="false">
-    <!-- class-level annotations; currently only `tool` (value always empty) is produced -->
-    <annotation key="<annotation_key>" value="<annotation_value>"/>
-    <annotation key="<annotation_key>" value="<annotation_value>"/>
+    <!-- Optional class annotations: tool has an empty value; icon carries a resolved path. -->
+    <annotation key="icon" value="res://art/hero.svg"/>
     <signals>...</signals>
     <properties>...</properties>
     <functions>...</functions>
 </class_def>
 ```
+
+Only direct children of `class_def` contribute class annotations. The frontend stores `icon`
+only on the declaring top-level class, independently of `is_tool`. The value is a decoded,
+nonempty absolute Godot path representable in XML 1.0 and NUL-terminated UTF-8. Relative
+paths are resolved against the declaring script's resource directory before serialization.
+Omission, not an empty string, means no declaration. The C backend computes same-module
+inheritance at registration time; the XML does not duplicate ancestor values on descendants.
 
 ### Signals
 

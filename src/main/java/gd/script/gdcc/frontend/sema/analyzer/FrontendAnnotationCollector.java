@@ -35,6 +35,9 @@ import java.util.Set;
 /// script-level. Class/root-compatible or unknown annotations (`@abstract`, `@warning_ignore`,
 /// ...) attach to the following statement without closing the preamble.
 ///
+/// Attachment records syntax, not validity: an inner class can own a projected `@icon`,
+/// but only a healthy script header can supply the top-level class's registration path.
+///
 /// Comments and leading docstrings are transparent trivia. Annotations left dangling at the end
 /// of a statement list anchor on their own `AnnotationStatement` so the usage analyzer keeps a
 /// stable placement-diagnostic node and the skeleton never consumes them as member annotations.

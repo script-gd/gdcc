@@ -207,7 +207,7 @@ public final class CompileTaskRunner implements Runnable {
                     sourceSnapshot.logicalPath(),
                     sourceSnapshot.source(),
                     diagnostics
-            ));
+            ).withScriptIconResPath(sourceSnapshot.displayPath()));
             throwIfCancellationRequested();
             taskState.updateRunningStage(
                     CompileTaskSnapshot.Stage.PARSING,

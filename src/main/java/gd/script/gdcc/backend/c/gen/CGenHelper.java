@@ -22,6 +22,7 @@ import gd.script.gdcc.lir.LirVariable;
 import gd.script.gdcc.scope.*;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
 import gd.script.gdcc.type.*;
+import gd.script.gdcc.util.StringUtil;
 import gd.script.gdcc.util.type.TypeCheckUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -31,6 +32,8 @@ import java.util.*;
 import static gd.script.gdcc.insn.LirSlot.useId;
 import static gd.script.gdcc.util.StringUtil.escapeStringLiteral;
 
+/// Template-facing C expressions and binding metadata. Class icon expressions consume
+/// resolved registration paths, never source labels or property hints.
 public final class CGenHelper {
     private static final String GODOT_UTILITY_PREFIX = "godot_";
     private static final String VARIANT_WRITEBACK_HELPER_NAME = "gdcc_variant_requires_writeback";
@@ -70,6 +73,12 @@ public final class CGenHelper {
                 .flatMap(classDef -> classDef.getFunctions().stream())
                 .anyMatch(function -> function instanceof LirFunctionDef lirFunction && lirFunction.isCoroutine());
         this.vtablePlanner = new CVtablePlanner(classDefs, context.classRegistry());
+    }
+
+    /// Godot copies the String during registration. Its pointer belongs to the entry TU's
+    /// generation-aware registry, so it must not be destroyed by the registration block.
+    public @NotNull String renderClassIconPath(@NotNull String path) {
+        return "GD_STATIC_S(u8\"" + StringUtil.escapeCUtf8BytesLiteral(path) + "\")";
     }
 
     public record OperatorEvaluatorHelperSpec(

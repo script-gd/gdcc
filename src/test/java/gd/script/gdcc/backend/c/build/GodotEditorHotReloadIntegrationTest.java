@@ -1,4 +1,5 @@
 package gd.script.gdcc.backend.c.build;
+import java.util.stream.Stream;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -78,6 +79,17 @@ public class GodotEditorHotReloadIntegrationTest {
 
         try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
             session.prepareProject(requireSharedLibrary(v1), basicDriver());
+            // Native texture resources need no prior import. Exercise icon re-registration
+            // across generations without assuming anything about the editor's UI cache.
+            for (var version : List.of(1, 2)) {
+                Files.writeString(projectDir.resolve("icon%d.tres".formatted(version)), """
+                        [gd_resource type="GradientTexture2D" format=3]
+
+                        [resource]
+                        width = 16
+                        height = 16
+                        """);
+            }
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
 
@@ -760,7 +772,7 @@ public class GodotEditorHotReloadIntegrationTest {
         );
         var outputLowercase = combinedOutput.toLowerCase(Locale.ROOT);
         assertFalse(
-                List.of(
+                Stream.of(
                         "invalid address",
                         "invalid pointer",
                         "dangling pointer",
@@ -768,7 +780,7 @@ public class GodotEditorHotReloadIntegrationTest {
                         "use after free",
                         "segmentation fault",
                         "segfault"
-                ).stream().anyMatch(outputLowercase::contains),
+                ).anyMatch(outputLowercase::contains),
                 () -> "Godot reported a stale-address or crash symptom. Output:\n" + combinedOutput
         );
     }
@@ -1272,6 +1284,7 @@ public class GodotEditorHotReloadIntegrationTest {
 
     private static @NotNull String hrBasicSource(int version) {
         return """
+                @icon("res://icon%d.tres")
                 class_name HrBasic
                 extends Node
 
@@ -1282,7 +1295,7 @@ public class GodotEditorHotReloadIntegrationTest {
 
                 func greet() -> String:
                     return "hello-v%d"
-                """.formatted(version);
+                """.formatted(version, version);
     }
 
     private static @NotNull String hrVtBaseSource(int version, int processStep) {

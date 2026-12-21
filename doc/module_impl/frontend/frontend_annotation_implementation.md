@@ -1,11 +1,11 @@
 # Frontend Annotation 实现约定
 
-> 本文档作为 GDScript annotation（`@tool` 与 `@export*` 家族）在 frontend、LIR 与 backend 之间的长期事实源，定义当前支持面、attachment 合同、diagnostic owner、metadata 编码、backend 渲染与已知边界。本文档取代原实施计划文档，不再保留分步骤实施、进度记录与验收流水账；合同变化时直接改写当前状态。
+> 本文档作为 GDScript annotation（`@tool`、`@icon` 与 `@export*` 家族）在 frontend、LIR 与 backend 之间的长期事实源，定义当前支持面、attachment 合同、diagnostic owner、metadata 编码、backend 渲染与已知边界。合同变化时直接改写当前状态。
 
 ## 文档状态
 
 - 状态：事实源维护中
-- 更新时间：2026-11-24
+- 更新时间：2026-12-20
 - 适用范围：
     - `src/main/java/gd/script/gdcc/frontend/`（parse、sema、analyzer）
     - `src/main/java/gd/script/gdcc/lir/`（`LirClassDef` / `LirPropertyDef`、XML 序列化）
@@ -29,12 +29,13 @@
 ## 2. 当前支持面
 
 - `@tool`：script 级标记（Godot `AnnotationInfo::SCRIPT` 对齐），贯通 parse → skeleton → LIR → backend 帧循环 gate。
+- `@icon`：脚本头声明顶层类图标。无需 `@tool`，不要求 Node 派生，不改变 `.gd3` 文件类型图标。
 - `@export` 家族：`export`、`export_range`、`export_enum`、`export_flags`、`export_flags_2d_render/2d_physics/2d_navigation/3d_render/3d_physics/3d_navigation/avoidance`、`export_file`、`export_file_path`、`export_dir`、`export_global_file`、`export_global_dir`、`export_multiline`、`export_placeholder`、`export_exp_easing`、`export_color_no_alpha`、`export_node_path`。
 - 脚本 enum 裸 `@export`：声明类型命中 `GDCC_ENUM` type-meta 的 property 由 skeleton 生成 `capitalize(成员名):值` hint_string（§3.2 / §5.2），backend 渲染 `PROPERTY_HINT_ENUM`。
 - 当前不支持（保留 side-table 事实并走既有边界）：
     - `@export_category` / `@export_group` / `@export_subgroup`：需要 LIR 表达分组条目与 property 的相对顺序并接入 ClassDB group 注册 API，属较大变更。
     - `@export_storage`、`@export_custom`、`@export_tool_button`：依赖 usage flag 自由组合 / Callable property / `@tool` 完整编辑器语义。
-    - `@rpc` lowering、`@icon`、函数参数 / setter/getter / match pattern 上的注解（gdparser AST 当前不承载这些挂载点）。
+    - `@rpc` lowering、函数参数 / setter/getter / match pattern 上的注解（gdparser AST 当前不承载这些挂载点）。
     - `@warning_ignore_start` / `@warning_ignore_restore`：collector 直接忽略；其余 `@warning_ignore` 按未知注解 retention。
 
 ## 3. 架构与集成位置
@@ -60,6 +61,8 @@
   `SourceFile` 的顶层与全部 inner `LirClassDef` 都 `setTool(true)`（Godot 对每个编译出的 class 都
   复制 `parser->is_tool()`），仅顶层额外 `setAnnotation("tool", "")`。带阻断恢复的注解（包括参数
   列表恢复为空的截断 `@tool(`）不参与元数据发布。
+- `@icon`：按源码顺序，仅顶层 `SourceFile` 的首个健康候选可发布；失败也不允许后项替换。
+  后续损坏项仍标记跳过，不能清除已有值。内部类不因词法嵌套获得该声明。路径合同见 §5.7。
 - property 注解经 `applyPropertyAnnotations` 分流：
     - `export` / `onready` / 已支持的 export 家族且参数 well-formed → 写入 `LirPropertyDef.getAnnotations()`（value 编码见 §5.2）。
     - parser 已标出受损、或已支持家族但参数校验失败 → 不写 metadata、不由 skeleton 发参数诊断；
@@ -73,6 +76,7 @@
 
 - `FrontendAnnotationUsageAnalyzer` 位于 var-type-post 之后、virtual override 之前（`FrontendSemanticAnalyzer` 主链路），只发诊断、不改写 metadata，可消费 `expressionTypes()` 等 typed facts。
 - 校验范围：`@tool` placement（仅顶层 `SourceFile`）与零参；export 家族的 placement / static / 参数 / 类型兼容 / Object 家族规则（§5.3）；`@onready` 合同见 `frontend_type_check_analyzer_implementation.md`。
+- `@icon` 的位置、重复、字面量和路径依次检查，每个健康非法实例只报首个问题（§4.3）。无 source 的健康投影遵守同样规则。
 - 健康 side-table 投影照常校验 placement、参数和类型。受损源码注解不重复执行这些校验：
   `FrontendAnnotationUsageAnalyzer` 对原 `AnnotationStatement` 核验相关恢复项的活跃错误覆盖，
   按 §4.3 保留首报或给出保底。源码损坏不得连带撤回此前有效的 `@tool` 元数据。
@@ -82,12 +86,14 @@
 - `CGenHelper.renderPropertyMetadata` 是 property outward metadata 的唯一入口：annotation 驱动的 hint/hint_string/usage（§5.5）。
 - `entry.c.ftl` 的 property 注册经 `gdcc_bind_property_full(...)` 传递 `propertyMetadata.classNameExpr`（不再是 owner 类名）。
 - `@tool` 帧循环 gate 生成在 per-class `call_virtual_with_data` 的 `_process` / `_physics_process` 分派分支内（§5.6）。
+- `CCodegen` 按同模块继承关系为每个注册名计算有效图标。`entry.c.ftl` 在注册用户类前设置 `creation_info.icon_path`，不写 `.gdextension` 的 `[icons]`。
 
 ## 4. 输入输出与 diagnostic owner
 
 ### 4.1 输入事实
 
 - `annotationsByAst()`（collector 发布的 attachment 事实）
+- `FrontendSourceUnit.scriptIconResPath()`：当前脚本可选的 `res://` 文件标签，用其所在目录解析相对 `@icon` 路径，不是图标路径，不替换诊断或类名推导使用的逻辑路径。
 - skeleton 发布的 `LirClassDef` / `LirPropertyDef`（含声明类型与 annotations）
 - `expressionTypes()`（Variant property 的 initializer 回退判定）
 - `scopesByAst()`（class property 与 local var 的 `ClassScope` / `BlockScope` 区分）
@@ -96,7 +102,7 @@
 ### 4.2 输出事实
 
 - class 级 `isTool` 与 class annotation；property annotation metadata（key → hint_string）
-- `sema.annotation_usage` / `sema.unsupported_annotation` 诊断
+- `sema.annotation_usage` / `sema.unsupported_annotation` 错误及 `sema.icon_path_without_base` 警告
 - backend property metadata（hint、hint_string、usage、class_name）与帧循环 gate 代码
 
 ### 4.3 Diagnostic owner
@@ -108,6 +114,8 @@
 - `sema.annotation_usage` 由 `FrontendAnnotationUsageAnalyzer` 持有：检查未被 parser 覆盖的 placement /
   staticness / 参数 / 类型边界（含手工 AST），也为空 manager 中未覆盖的受损注解补一条
   `Invalid @<name> syntax` 并认领相关恢复项。当前 manager 已有原错误或活跃 claim 时不再补发。
+- `@icon` 位置、重复、空串、参数形态及截断优先保留 parser 首报。只有相对路径合法但没有可信脚本目录时，
+  usage analyzer 在注解处发 `sema.icon_path_without_base` WARNING；不标记损坏，不阻断编译，也不升级成 `sema.compile_check`。
 - 下表是 Sema 规则的消息模板（锚定注解 range），不是 parser 首报文案：
 
 | 规则 | 消息模板 |
@@ -121,6 +129,8 @@
 | 裸 `@export` Node 类型但 owner 非 Node 派生 | `@export of Node type is only supported in Node-derived classes, but '<prop>' is declared in '<owner>'` |
 | `@tool` 非顶层挂载 | `@tool can only be used at the top of the script, before "extends" and "class_name"` |
 | `@tool` 带参数 | `@tool does not accept any arguments` |
+| `@icon` 非顶层或重复 | `@icon can only be used at the top of the script, ...` / `@icon can only be used once per script` |
+| `@icon` 参数或传输非法 | `@icon requires ...`（`FrontendIconAnnotationSupport` 给出具体原因） |
 
 ### 4.4 Compile gate 边界
 
@@ -144,6 +154,8 @@
   不转浮点、不扩展常量表达式支持面。
 
 ### 5.2 LIR annotation value 编码合同
+
+`LirClassDef.annotations` 只记录本类声明：`tool` 值为空串，`icon` 值为已解码的绝对路径原文，例如 `res://art/hero.svg`。未声明或没有基准时省略 `icon`，不是空串。
 
 `LirPropertyDef.annotations` 为 `Map<String, String>`，value 固定为 **Godot `hint_string` 原文**（不带引号、不含注解名前缀），空 hint_string 存 `""`。表顺序即 backend 的 variant 选择优先级（§5.5）：
 
@@ -208,9 +220,21 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 - 运行时检测复用 `gdcc_is_editor_hint()`（`godot_Engine_singleton()` 由 `gdcc_init()` 在 initialize 时缓存），不新增引擎访问通道。
 - Godot 的完整抑制靠 `PlaceHolderScriptInstance`（非 tool 脚本在编辑器内不创建真实例、一切回调不执行）；GDExtension 无此机制，gdcc 只 gate 帧循环，`_ready` / `_notification` / `_input` 等不 gate（§7）。
 
+### 5.7 `@icon` 路径与继承
+
+- 在 `class_name`、`extends` 之前写一次 `@icon("../art/hero.svg")`，参数必须是一个非空 String 字面量。
+  `FrontendIconAnnotationSupport` 解码原词素一次，不裁剪空格，不求值常量。NUL、XML 1.0 不可表示的字符和孤立代理项均报错，不能先简化掉非法段。
+- `GodotPathUtil` 按 Godot 的路径语法识别绝对路径、保留协议或根、统一路径体分隔符并化简 `.` 和可配对的 `..`。
+  相对路径只拼声明者的脚本目录，例如 `res://actors/hero.gd3` 得到 `res://art/hero.svg`。根、目录、越根或编码损坏的标签不能提供基准。
+  不访问文件系统，不解析 UID，也不检查资源可用性。无基准时建议改用 `res://` 图标、项目模式或上传 `res://` 标签。
+- 有效路径优先取本类声明，否则取最近的同模块祖先声明（包括本类因警告而跳过时）。不沿模块外部、词法嵌套或描述符回溯。
+  显式路径即使加载失败也不改用祖先声明；已注册路径优先于同名 `[icons]`。查找与缓存由编辑器处理。
+
 ## 6. 测试锚点
 
 - Parser：`FrontendAnnotationParseBehaviorTest`（注解 AST 形态与参数保留）。
+- 图标：`FrontendIconAnnotationSupportTest` 覆盖路径和传输，`CCodegenClassIconTest` 执行注册探针；
+  `ApiCompileClassMetadataTest`、`GdccCommandProjectIntegrationTest` 与 `ProjectCompileEndToEndTest` 覆盖快照、类名映射与真实发布。
 - Collector / skeleton：`FrontendClassSkeletonAnnotationTest`（`@tool` 置位与传播、合法/受损实例
   共存、只有受损实例和截断参数列表负例；property metadata 与脚本 enum hint）。
 - Usage：`FrontendAnnotationUsageAnalyzerTest`（位置、参数、同区间双错误及空 manager 重放；

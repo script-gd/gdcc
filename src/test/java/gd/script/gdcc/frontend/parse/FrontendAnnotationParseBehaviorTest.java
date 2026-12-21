@@ -4,17 +4,65 @@ import dev.superice.gdparser.frontend.ast.AnnotationStatement;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
+import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
+import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendAnnotationParseBehaviorTest {
     private final GdScriptParserService parserService = new GdScriptParserService();
+
+    @Test
+    void iconKeepsTheStringLexemeAfterGrouping() {
+        for (var lexeme : List.of("\"a\"", "r\"a\\b\"", "'res://图.svg'")) {
+            var unit = parse("hero.gd3", "@icon((" + lexeme + ")) class_name Hero\n");
+            var icon = assertInstanceOf(AnnotationStatement.class, unit.ast().statements().getFirst());
+            assertEquals("icon", icon.name());
+            assertEquals(1, icon.arguments().size());
+            var value = assertInstanceOf(LiteralExpression.class, icon.arguments().getFirst());
+            assertEquals("string", value.kind());
+            assertEquals(lexeme, value.sourceText());
+        }
+    }
+
+    @Test
+    void iconRecoveryIdentifiesTheExactOwnerAndDamagedRange() {
+        for (var argument : List.of("", "\"a\", \"b\"", "\"\"", "1", "&\"x\"", "C", "\"a\"+\"b\"")) {
+            var source = "@icon(" + argument + ")";
+            var wrongArity = argument.isEmpty() || argument.contains(",");
+            assertIconRecovery(source, DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, "annotation.target",
+                    wrongArity ? source : argument);
+        }
+        assertIconRecovery("extends Node\n@icon(\"x\")", DiagnosticCodes.ANNOTATION_INVALID_LEVEL,
+                "annotation.target", "@icon(\"x\")");
+        assertIconRecovery("@icon(\"a\")\n@icon(\"b\")", DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN,
+                "annotation.target", "@icon(\"b\")");
+        assertIconRecovery("@icon(\"a\"", DiagnosticCodes.MISSING_CLOSER_ANNOTATION, "annotation.arguments", "");
+    }
+
+    private void assertIconRecovery(String source, String code, String facet, String damagedText) {
+        var diagnostics = new DiagnosticManager();
+        var unit = parserService.parseUnit(Path.of("tmp", "broken.gd3"), source + "\n", diagnostics);
+        assertEquals(1, unit.parseRecoveries().size(), source);
+        var recovery = unit.parseRecoveries().getFirst();
+        assertSame(unit.ast().statements().getLast(), recovery.owner());
+        assertEquals("icon", assertInstanceOf(AnnotationStatement.class, recovery.owner()).name());
+        assertEquals(facet, recovery.facet());
+        assertEquals(code, recovery.code());
+        assertEquals(FrontendDiagnosticSeverity.ERROR, recovery.severity());
+        var start = source.lastIndexOf(damagedText);
+        assertEquals(start, recovery.range().startByte());
+        assertEquals(start + damagedText.length(), recovery.range().endByte());
+        assertEquals(List.of(recovery.toDiagnostic(unit.path().toString())), diagnostics.snapshot().asList());
+    }
 
     @Test
     void parseExportVariableProducesLeadingAnnotationAndGenericVariableNodeType() {

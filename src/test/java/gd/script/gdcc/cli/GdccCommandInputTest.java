@@ -6,14 +6,18 @@ import gd.script.gdcc.api.ModuleSnapshot;
 import gd.script.gdcc.api.VfsEntrySnapshot;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.ModuleLocalGodotBindingFixtureProjectBuilder;
 import gd.script.gdcc.cli.CliCompileTestSupport.Terminal;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.util.FileLockGuard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +26,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -178,7 +183,7 @@ class GdccCommandInputTest {
         Files.createDirectories(workDir);
         var terminal = new Terminal();
 
-        try (var ignored = gd.script.gdcc.util.FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
+        try (var ignored = FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
             var exitCode = terminal.command().commandLine().execute(
                     "-o", workDir.toString(), source.toString());
 
@@ -285,6 +290,29 @@ class GdccCommandInputTest {
 
         assertEquals(0, exitCode);
         assertEquals(TargetPlatform.MACOS_AARCH64, terminal.api.getCompileOptions("demo").targetPlatform());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void projectSidecarDoesNotTurnFileInputIntoAResourceLabel(boolean sidecar, @TempDir Path tempDir) throws Exception {
+        var project = writeSource(tempDir.resolve("game/project.godot"), "config_version=5\n");
+        var source = writeSource(tempDir.resolve("game/actors/hero.gd"),
+                "@icon('../hero.svg')\nclass_name Hero\nextends Node\n");
+        var build = tempDir.resolve("build/demo");
+        var terminal = new Terminal();
+        var cli = terminal.command().commandLine();
+        var code = sidecar
+                ? cli.execute("--project", project.toString(), "-o", build.toString(), source.toString())
+                : cli.execute("-o", build.toString(), source.toString());
+        assertEquals(0, code, terminal.errText());
+        var warnings = terminal.errText().lines().filter(line -> line.startsWith("WARNING ")).toList();
+        assertEquals(1, warnings.size(), terminal.errText());
+        var warning = warnings.getFirst();
+        assertTrue(warning.startsWith("WARNING sema.icon_path_without_base "
+                + source.toString().replace('\\', '/') + ":1:1:"), warning);
+        assertTrue(warning.contains("res://") && warning.contains("project.godot"), warning);
+        assertEquals(sidecar, Files.isRegularFile(build.resolve("demo.gdextension")));
+        assertEquals(Map.of("Hero", ""), ClassIconRegistrationProbe.capture(tempDir, Files.readString(build.resolve("entry.c"))));
     }
 
     @Test

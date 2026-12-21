@@ -1,9 +1,13 @@
 package gd.script.gdcc.cli;
 
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import gd.script.gdcc.backend.c.build.GodotEditorHotReloadTestSession;
+import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -56,6 +61,7 @@ class ProjectCompileEndToEndTest {
             config/name="GdccE2EGame"
             """;
     private static final String ALPHA_GD3 = """
+            @icon("../art/alpha.svg")
             class_name Alpha
             extends RefCounted
 
@@ -63,6 +69,7 @@ class ProjectCompileEndToEndTest {
                 return 41
             """;
     private static final String BETA_GD3 = """
+            @icon("res://images/beta.png")
             class_name Beta
             extends RefCounted
 
@@ -102,6 +109,8 @@ class ProjectCompileEndToEndTest {
                     _check(ClassDB.class_exists(native), "ClassDB registers " + native)
                 _check(not ClassDB.class_exists("UnlistedHelper"),
                         "unlisted .gd is not a compiled native class")
+                for path in ["res://art/alpha.svg", "res://images/beta.png"]:
+                    _check(load(path) is Texture2D, "editor imported texture: " + path)
 
                 var expected_lib: String = "%%EXPECTED_LIB%%"
 
@@ -172,7 +181,7 @@ class ProjectCompileEndToEndTest {
                     push_error("CHECK FAILED: " + name)
             """;
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void requireLinuxX86_64Host() {
         var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         var arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
@@ -190,21 +199,21 @@ class ProjectCompileEndToEndTest {
         var game = writeProjectFixture(tempDir);
         var outcome = publishWithLauncher(stage, game);
 
-        assertEquals(0, outcome.exitCode(), () -> outcome.describe());
+        assertEquals(0, outcome.exitCode(), outcome::describe);
         assertTrue(outcome.stderr().isBlank(), () -> "successful run must not write stderr\n" + outcome.describe());
-        assertTrue(outcome.stdout().contains("Compiled module "), () -> outcome.describe());
-        assertTrue(outcome.stdout().contains("Artifact: "), () -> outcome.describe());
+        assertTrue(outcome.stdout().contains("Compiled module "), outcome::describe);
+        assertTrue(outcome.stdout().contains("Artifact: "), outcome::describe);
         var descriptor = game.resolve("bin/gdcc.gdextension");
         // The launcher reports the descriptor under the project root's real path.
-        assertTrue(outcome.stdout().contains("Published: " + descriptor.toRealPath()), () -> outcome.describe());
+        assertTrue(outcome.stdout().contains("Published: " + descriptor.toRealPath()), outcome::describe);
 
         var publishedLibraryName = requirePublishedLibraryName(game);
 
         var parsed = GodotConfigFile.parse(Files.readString(descriptor), descriptor.toString());
-        assertEquals("gdextension_entry", stringValue(parsed, "configuration", "entry_symbol"));
-        assertEquals("4.5", stringValue(parsed, "configuration", "compatibility_minimum"));
-        assertEquals("true", rawValue(parsed, "configuration", "reloadable"));
-        assertEquals("true", rawValue(parsed, "configuration", "gdcc_managed"));
+        assertEquals("gdextension_entry", configurationString(parsed, "entry_symbol"));
+        assertEquals("4.5", configurationString(parsed, "compatibility_minimum"));
+        assertEquals("true", rawConfigurationValue(parsed, "reloadable"));
+        assertEquals("true", rawConfigurationValue(parsed, "gdcc_managed"));
         var librariesEntry = parsed.findEntry("libraries", "linux.x86_64");
         assertTrue(librariesEntry.isPresent(), () -> "canonical linux.x86_64 library key missing:\n" + parsed.sections());
         var resPath = ((GodotConfigFile.StringValue) librariesEntry.get().value()).text();
@@ -217,12 +226,17 @@ class ProjectCompileEndToEndTest {
         assertTrue(owned.isPresent()
                         && owned.get().value() instanceof GodotConfigFile.StringArrayValue array
                         && array.items().equals(List.of(resPath)),
-                () -> "gdcc_libraries must own exactly the published library");
+                "gdcc_libraries must own exactly the published library");
 
         try (var stream = Files.walk(game.resolve(".godot/gdcc"))) {
             var strayMetadata = stream.filter(path -> path.getFileName().toString().endsWith(".gdextension")).toList();
             assertTrue(strayMetadata.isEmpty(),
                     () -> "project mode must not emit a sidecar .gdextension in the work directory: " + strayMetadata);
+        }
+        try (var stream = Files.walk(game.resolve(".godot/gdcc"))) {
+            var entry = stream.filter(path -> path.endsWith("entry.c")).findFirst().orElseThrow();
+            assertEquals(Map.of("Alpha", "res://art/alpha.svg", "Beta", "res://images/beta.png", "ExtraHelper", ""),
+                    ClassIconRegistrationProbe.capture(tempDir, Files.readString(entry)));
         }
     }
 
@@ -235,7 +249,7 @@ class ProjectCompileEndToEndTest {
         var stage = stageDistribution(tempDir);
         var game = writeProjectFixture(tempDir);
         var publish = publishWithLauncher(stage, game);
-        assertEquals(0, publish.exitCode(), () -> publish.describe());
+        assertEquals(0, publish.exitCode(), publish::describe);
 
         var expectedLib = requirePublishedLibraryName(game);
         Files.writeString(
@@ -257,18 +271,18 @@ class ProjectCompileEndToEndTest {
 
         var driverRun = runGodot(godotBinary, game, godotHome, List.of(
                 "--path", game.toString(), "-s", game.resolve("driver.gd").toString()));
-        assertEquals(0, driverRun.exitCode(), () -> driverRun.describe());
-        assertTrue(driverRun.stdout().contains(PASS_MARKER), () -> driverRun.describe());
-        assertFalse(driverRun.stderr().contains("CHECK FAILED"), () -> driverRun.describe());
-        assertFalse(driverRun.stderr().contains("GDCC_E2E_FAIL"), () -> driverRun.describe());
-        assertFalse(driverRun.stderr().contains("SCRIPT ERROR"), () -> driverRun.describe());
-        assertFalse(driverRun.stderr().contains("ERROR"), () -> driverRun.describe());
+        assertEquals(0, driverRun.exitCode(), driverRun::describe);
+        assertTrue(driverRun.stdout().contains(PASS_MARKER), driverRun::describe);
+        assertFalse(driverRun.stderr().contains("CHECK FAILED"), driverRun::describe);
+        assertFalse(driverRun.stderr().contains("GDCC_E2E_FAIL"), driverRun::describe);
+        assertFalse(driverRun.stderr().contains("SCRIPT ERROR"), driverRun::describe);
+        assertFalse(driverRun.stderr().contains("ERROR"), driverRun::describe);
         assertFalse(editorRun.stderr().contains("ERROR"), () -> "editor reported errors\n" + editorRun.describe());
     }
 
     /// `bin/` must hold exactly the descriptor plus one published library whose name matches the
     /// addon-compatible hash naming; returns the library file name for binding assertions.
-    private static @org.jetbrains.annotations.NotNull String requirePublishedLibraryName(Path game) throws IOException {
+    private static @NotNull String requirePublishedLibraryName(Path game) throws IOException {
         try (var stream = Files.list(game.resolve("bin"))) {
             var binEntries = stream.map(path -> path.getFileName().toString()).sorted().toList();
             assertEquals(2, binEntries.size(),
@@ -283,11 +297,11 @@ class ProjectCompileEndToEndTest {
 
     /// Stages the packaged layout the launcher resolves: the binary, exactly one current-version
     /// `gdcc-*.jar`, and its `lib/` dependencies.
-    private static @org.jetbrains.annotations.NotNull Path stageDistribution(Path tempDir) throws IOException {
+    private static @NotNull Path stageDistribution(Path tempDir) throws IOException {
         if (!Files.isExecutable(LAUNCHER_BINARY)) {
             Assumptions.abort("launcher binary missing; run the Gradle `buildZigLauncher` task first");
         }
-        if (!isUsableBundle(TINYCC_BUNDLE_DIR)) {
+        if (!isUsableBundle()) {
             Assumptions.abort("tinycc bundle not built; run the tinycc bundle build script first");
         }
         var stage = Files.createDirectories(tempDir.resolve("stage"));
@@ -303,7 +317,7 @@ class ProjectCompileEndToEndTest {
 
     /// The jar whose version matches the one the build script currently produces; `build/libs`
     /// keeps historical jars, and the launcher rejects a directory holding more than one.
-    private static @org.jetbrains.annotations.NotNull Path requireCurrentDistJar() {
+    private static @NotNull Path requireCurrentDistJar() {
         String version = null;
         try {
             var matcher = Pattern.compile("version\\s*=\\s*\"([^\"]+)\"").matcher(Files.readString(BUILD_SCRIPT));
@@ -326,7 +340,7 @@ class ProjectCompileEndToEndTest {
     /// Builds the project fixture: two `.gd3`, one explicit `.gd`, and one unlisted `.gd`
     /// (valid — its mere absence from the compiled registry is what proves it was never
     /// picked up).
-    private static @org.jetbrains.annotations.NotNull Path writeProjectFixture(Path tempDir) throws IOException {
+    private static @NotNull Path writeProjectFixture(Path tempDir) throws IOException {
         var game = Files.createDirectories(tempDir.resolve("game"));
         var src = Files.createDirectories(game.resolve("src"));
         Files.writeString(game.resolve("project.godot"), PROJECT_GODOT, StandardCharsets.UTF_8);
@@ -334,6 +348,18 @@ class ProjectCompileEndToEndTest {
         Files.writeString(src.resolve("beta.gd3"), BETA_GD3, StandardCharsets.UTF_8);
         Files.writeString(src.resolve("extra.gd"), EXTRA_GD, StandardCharsets.UTF_8);
         Files.writeString(src.resolve("unlisted.gd"), UNLISTED_GD, StandardCharsets.UTF_8);
+        Files.writeString(Files.createDirectories(game.resolve("art")).resolve("alpha.svg"), """
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+                  <circle cx="8" cy="8" r="7" fill="#ef4444"/>
+                </svg>
+                """);
+        var square = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+        for (var y = 0; y < 16; y++) {
+            for (var x = 0; x < 16; x++) {
+                square.setRGB(x, y, 0x2563eb);
+            }
+        }
+        assertTrue(ImageIO.write(square, "png", Files.createDirectories(game.resolve("images")).resolve("beta.png").toFile()));
         return game;
     }
 
@@ -428,11 +454,11 @@ class ProjectCompileEndToEndTest {
         }
     }
 
-    private static boolean isUsableBundle(Path root) {
-        return Files.isRegularFile(root.resolve("VERSION"))
-                && Files.isRegularFile(root.resolve("MANIFEST"))
-                && Files.isRegularFile(root.resolve("bin/libtcc.so"))
-                && Files.isRegularFile(root.resolve("libtcc1.a"));
+    private static boolean isUsableBundle() {
+        return Files.isRegularFile(TINYCC_BUNDLE_DIR.resolve("VERSION"))
+                && Files.isRegularFile(TINYCC_BUNDLE_DIR.resolve("MANIFEST"))
+                && Files.isRegularFile(TINYCC_BUNDLE_DIR.resolve("bin/libtcc.so"))
+                && Files.isRegularFile(TINYCC_BUNDLE_DIR.resolve("libtcc1.a"));
     }
 
     private static void copyRecursively(Path source, Path target) throws IOException {
@@ -448,16 +474,16 @@ class ProjectCompileEndToEndTest {
         }
     }
 
-    private static String stringValue(GodotConfigFile file, String section, String key) {
-        var entry = file.findEntry(section, key);
+    private static String configurationString(GodotConfigFile file, String key) {
+        var entry = file.findEntry("configuration", key);
         assertTrue(entry.isPresent() && entry.get().value() instanceof GodotConfigFile.StringValue,
-                () -> "expected string " + section + "/" + key);
+                () -> "expected string configuration/" + key);
         return ((GodotConfigFile.StringValue) entry.get().value()).text();
     }
 
-    private static String rawValue(GodotConfigFile file, String section, String key) {
-        var entry = file.findEntry(section, key);
-        assertTrue(entry.isPresent(), () -> "missing " + section + "/" + key);
+    private static String rawConfigurationValue(GodotConfigFile file, String key) {
+        var entry = file.findEntry("configuration", key);
+        assertTrue(entry.isPresent(), () -> "missing configuration/" + key);
         return entry.get().value().raw();
     }
 

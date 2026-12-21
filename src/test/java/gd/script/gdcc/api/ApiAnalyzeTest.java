@@ -26,6 +26,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// editor-plugin warning/error flows without entering the C backend.
 class ApiAnalyzeTest {
     @Test
+    void iconErrorsHaveTheSameOwnerInAnalysisAndCompilation(@TempDir Path tempDir) {
+        var compiler = ApiCompileTestSupport.RecordingCompiler.succeeding();
+        var api = ApiCompileTestSupport.newApi(compiler);
+        api.createModule("demo", "Icons");
+        api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(tempDir.resolve("build")));
+        for (var annotation : List.of("@icon(1)", "@icon('bad\\u0000.svg')")) {
+            api.putFile("demo", "/src/0000/hero.gd3", annotation + "\nclass_name Hero\n", "hero.gd3");
+            var analysis = api.analyze("demo");
+            var compiled = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+            assertTrue(analysis.hasErrors());
+            assertEquals(CompileResult.Outcome.FRONTEND_FAILED, compiled.outcome());
+            assertEquals(analysis.diagnostics(), compiled.diagnostics());
+            assertEquals(1, analysis.diagnostics().size());
+            var error = analysis.diagnostics().asList().getFirst();
+            if (annotation.equals("@icon(1)")) {
+                assertEquals(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, error.category());
+                assertDiagnosticAt(error, "hero.gd3", 6, 7);
+            } else {
+                assertEquals("sema.annotation_usage", error.category());
+                assertDiagnosticAt(error, "hero.gd3", 0, annotation.length());
+            }
+        }
+        assertEquals(0, compiler.invocationCount());
+    }
+
+    @Test
     void analyzeRejectsUnknownModule() {
         var api = ApiCompileTestSupport.newApi(ApiCompileTestSupport.RecordingCompiler.succeeding());
 
