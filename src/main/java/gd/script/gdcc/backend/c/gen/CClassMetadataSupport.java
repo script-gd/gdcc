@@ -12,6 +12,7 @@ import gd.script.gdcc.util.GdccVersion;
 import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -127,10 +128,11 @@ public final class CClassMetadataSupport {
     }
 
     /// Builds the `{"gdcc": {...}}` payload for one class. `source_res_path` is emitted only
-    /// when the display label is `res://`-shaped; `source_path` only when the caller uploaded an
+    /// for UTF-8 encodable `res://` display labels; `source_path` only when the caller uploaded an
     /// absolute path (there is deliberately no globalize-`source_res_path` fallback: a bare
-    /// res:// label cannot prove the class was compiled from THIS project). `source_name` keeps the dotted source-level name (`Outer.Inner`) recorded by
-    /// the frontend skeleton, never the canonical registration identity.
+    /// res:// label cannot prove the class was compiled from THIS project). `source_name` keeps
+    /// the dotted source-level name (`Outer.Inner`) recorded by the frontend skeleton, never the
+    /// canonical registration identity.
     public static @NotNull String buildMetadataJson(
             @NotNull LirModule module,
             @NotNull CodegenContext ctx,
@@ -141,7 +143,10 @@ public final class CClassMetadataSupport {
         var facts = classDef.getSourceFile() != null
                 ? ctx.sourceFileFacts().get(classDef.getSourceFile())
                 : null;
-        if (facts != null && facts.displayPath().startsWith("res://")) {
+        // A Java display label can contain a lone surrogate. Keep it in diagnostics, but
+        // omit this optional field rather than emitting an invalid C universal character.
+        if (facts != null && facts.displayPath().startsWith("res://")
+                && StandardCharsets.UTF_8.newEncoder().canEncode(facts.displayPath())) {
             appendJsonStringField(gdcc, "source_res_path", facts.displayPath());
         }
         if (facts != null && facts.absolutePath() != null) {

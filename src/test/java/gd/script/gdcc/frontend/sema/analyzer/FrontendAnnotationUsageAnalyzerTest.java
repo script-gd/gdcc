@@ -6,14 +6,19 @@ import java.util.List;
 import java.util.Objects;
 
 import org.jetbrains.annotations.NotNull;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.superice.gdparser.frontend.ast.AnnotationStatement;
 import dev.superice.gdparser.frontend.ast.SourceFile;
@@ -29,6 +34,7 @@ import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendClassSkeletonBuilder;
+import gd.script.gdcc.frontend.sema.FrontendGdAnnotation;
 import gd.script.gdcc.frontend.sema.FrontendSourceClassRelation;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassDef;
@@ -36,6 +42,73 @@ import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.PropertyDef;
 
 class FrontendAnnotationUsageAnalyzerTest {
+    @Test
+    void damagedIconsPreserveIndependentErrorsAndOnlyTheFirstHealthyDeclaration() throws Exception {
+        var manager = new DiagnosticManager();
+        var parser = new GdScriptParserService();
+        var units = List.of(
+                parser.parseUnit(Path.of("a.gd3"), "@icon('res://a')\n@icon('res://b')\n", manager),
+                parser.parseUnit(Path.of("b.gd3"), "@icon(1)\n@icon('res://b')\n", manager),
+                parser.parseUnit(Path.of("c.gd3"), "@icon('res://c'\n", manager),
+                parser.parseUnit(Path.of("d.gd3"), "@icon('res://d')\nextends RefCounted\n", manager)
+        );
+        var parsed = manager.snapshot();
+        assertEquals(List.of(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN,
+                        DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN, DiagnosticCodes.MISSING_CLOSER_ANNOTATION),
+                parsed.asList().stream().map(FrontendDiagnostic::category).toList());
+        var data = analyzeUnits(units, manager).analysisData();
+        assertEquals(parsed, data.diagnostics());
+        var relations = data.moduleSkeleton().sourceClassRelations();
+        assertEquals("res://a", relations.getFirst().classDef().getAnnotation("icon"));
+        assertFalse(relations.get(1).classDef().hasAnnotation("icon"));
+        assertFalse(relations.get(2).classDef().hasAnnotation("icon"));
+        assertEquals("res://d", relations.getLast().classDef().getAnnotation("icon"));
+        for (var unit : units) {
+            for (var recovery : unit.parseRecoveries()) {
+                assertTrue(data.skippedSubtreeRoots().containsKey(recovery.owner()));
+            }
+        }
+    }
+
+    @Test
+    void missingBaseWarnsButInvalidPathIsAnErrorEvenWithoutABase() throws Exception {
+        var result = analyze(List.of(
+                new SourceSpec("relative.gd3", "@icon('art.svg')\nclass_name RelativeIcon\n"),
+                new SourceSpec("bad.gd3", "@icon('bad\\u0000.svg')\nclass_name BadIcon\n")
+        ));
+        var data = result.analysisData();
+        var diagnostics = data.diagnostics().asList();
+        assertEquals(2, diagnostics.size(), diagnostics::toString);
+        assertEquals(FrontendDiagnosticSeverity.WARNING, diagnostics.getFirst().severity());
+        assertEquals("sema.icon_path_without_base", diagnostics.getFirst().category());
+        assertEquals(FrontendDiagnosticSeverity.ERROR, diagnostics.getLast().severity());
+        assertEquals("sema.annotation_usage", diagnostics.getLast().category());
+        for (var relation : data.moduleSkeleton().sourceClassRelations()) {
+            var icon = data.annotationsByAst().get(relation.unit().ast()).getFirst();
+            assertFalse(relation.classDef().hasAnnotation("icon"));
+            assertFalse(data.skippedSubtreeRoots().containsKey(icon.sourceStatement()));
+            assertTrue(diagnostics.stream().anyMatch(d -> d.range().equals(icon.range())
+                    && d.sourcePath().equals(FrontendDiagnostic.sourcePathText(relation.unit().path()))));
+        }
+    }
+
+    @Test
+    void healthyProjectionsWithoutSourceValidatePlacementBeforeArityAndDuplicates() throws Exception {
+        var input = prepareAnnotationUsageInput("manual.gd3", "var hp: int\n");
+        var data = input.analysisData();
+        var ast = input.unit().ast();
+        var bad = new FrontendGdAnnotation("icon", List.of(), FrontendRange.fromAstRange(ast.range()), null);
+        data.annotationsByAst().put(ast, List.of(bad, bad));
+        data.annotationsByAst().put(ast.statements().getFirst(), List.of(bad));
+        new FrontendAnnotationUsageAnalyzer().analyze(input.classRegistry(), data, input.diagnosticManager());
+        var errors = input.diagnosticManager().snapshot().asList();
+        assertEquals(3, errors.size());
+        assertTrue(errors.stream().allMatch(d -> d.category().equals("sema.annotation_usage")));
+        assertTrue(errors.getFirst().message().contains("String literal"));
+        assertTrue(errors.get(1).message().contains("once"));
+        assertTrue(errors.getLast().message().contains("top of the script"));
+    }
+
     @Test
     void analyzeRejectsMissingPublishedSourceScopeBoundary() throws Exception {
         var preparedInput = prepareAnnotationUsageInput("missing_annotation_usage_scope.gd", """
@@ -46,7 +119,7 @@ class FrontendAnnotationUsageAnalyzerTest {
                 """);
         preparedInput.analysisData().scopesByAst().remove(preparedInput.unit().ast());
 
-        var thrown = org.junit.jupiter.api.Assertions.assertThrows(
+        var thrown = assertThrows(
                 IllegalStateException.class,
                 () -> new FrontendAnnotationUsageAnalyzer().analyze(
                         preparedInput.classRegistry(),
@@ -810,15 +883,41 @@ class FrontendAnnotationUsageAnalyzerTest {
     }
 
     @Test
-    void discardedAccessorAnnotationUsesThePropertyRecoveryWithoutASecondError() throws Exception {
+    void innerAndTrailingIconsKeepTheirParserDiagnosticsOrClaimOneFallback() throws Exception {
+        var analyzed = analyze(List.of(new SourceSpec("nested.gd3", """
+                class Inner:
+                    @icon("inner.svg")
+                    var x: int
+                """), new SourceSpec("late.gd3", "var x: int\n@icon(\"late.svg\")\n")));
+        var fresh = analyzeUnits(analyzed.units(), new DiagnosticManager());
+        new FrontendAnnotationUsageAnalyzer().analyze(fresh.classRegistry(), fresh.analysisData(), fresh.diagnosticManager());
+        assertEquals(fresh.analysisData().diagnostics(), fresh.diagnosticManager().snapshot());
+        for (var module : List.of(analyzed, fresh)) {
+            var errors = module.analysisData().diagnostics().asList();
+            assertEquals(2, errors.size(), errors::toString);
+            for (var unit : module.units()) {
+                var recovery = unit.parseRecoveries().getFirst();
+                var claim = module.analysisData().claimedParseRecoveries().get(recovery);
+                assertTrue(errors.contains(claim));
+                assertEquals(module == analyzed ? DiagnosticCodes.ANNOTATION_INVALID_LEVEL : "sema.annotation_usage",
+                        claim.category());
+                assertEquals(recovery.range(), claim.range());
+                assertTrue(module.analysisData().skippedSubtreeRoots().containsKey(recovery.owner()));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"@onready", "@icon(\"res://invalid.svg\")"})
+    void discardedAccessorAnnotationUsesThePropertyRecoveryWithoutASecondError(String misplaced) throws Exception {
         var analyzed = analyze("""
                 class_name AccessorAnnotationRecovery
                 var prop: int:
                     get:
-                        @onready
+                        %s
                         return 1
                 var kept: int
-                """);
+                """.formatted(misplaced));
         var unit = analyzed.units().getFirst();
         var variable = unit.ast().statements().stream()
                 .filter(VariableDeclaration.class::isInstance)

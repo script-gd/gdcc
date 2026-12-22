@@ -14,6 +14,7 @@ import gd.script.gdcc.frontend.sema.analyzer.support.FrontendConstDeclaredTypeSu
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendConstantEvaluator;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendEnumConstantEvaluator;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendExportAnnotationSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendIconAnnotationSupport;
 import gd.script.gdcc.frontend.scope.ClassScope;
 import dev.superice.gdparser.frontend.ast.*;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -104,7 +105,7 @@ public final class FrontendClassSkeletonBuilder {
                     memberAdmission
             );
             var sourceClassRelation = buildSourceClassRelationShell(sourceUnitGraph, context);
-            applyScriptToolAnnotation(sourceClassRelation, context);
+            applyScriptAnnotations(sourceClassRelation, context);
             sourceClassRelations.add(sourceClassRelation);
         }
         publishClassShells(sourceClassRelations, classRegistry);
@@ -329,25 +330,32 @@ public final class FrontendClassSkeletonBuilder {
         return classDef;
     }
 
-    /// Applies the script-level `@tool` contract once every class shell of one source file exists.
+    /// Only the declaring class stores the resolved `@icon` path. The backend follows
+    /// inheritance, not lexical nesting, when registering other classes.
     ///
-    /// Only a zero-argument `tool` annotation attached to the top-level `SourceFile` is consumed.
-    /// Godot treats `@tool` as script-level state and `_prepare_compilation` assigns it to every
-    /// class compiled from the script, so the flag propagates to the top-level shell and all inner
-    /// shells; the top-level class additionally records the `tool` class annotation so LIR XML
-    /// roundtrips keep the source-level fact. `@tool` attached anywhere else (inner class, member,
-    /// trailing anchor) or carrying arguments is retention-only here — placement/arity diagnostics
-    /// belong to `FrontendAnnotationUsageAnalyzer` as the single owner.
-    private void applyScriptToolAnnotation(
+    /// Godot's `_prepare_compilation` propagates a zero-argument script-level `@tool` flag
+    /// to every class in the script. Only the top-level shell retains the annotation for
+    /// LIR XML round trips. `FrontendAnnotationUsageAnalyzer` owns usage diagnostics.
+    private void applyScriptAnnotations(
             @NotNull FrontendSourceClassRelation sourceClassRelation,
             @NotNull SkeletonBuildContext context
     ) {
-        var sourceFile = sourceClassRelation.unit().ast();
+        var unit = sourceClassRelation.unit();
         var hasScriptTool = false;
-        for (var annotation : context.analysisData().annotationsByAst().getOrDefault(sourceFile, List.of())) {
-            if (isUsableAnnotation(annotation, context.analysisData())
-                    && annotation.name().equals("tool") && annotation.arguments().isEmpty()) {
+        var iconSeen = false;
+        for (var annotation : context.analysisData().annotationsByAst().getOrDefault(unit.ast(), List.of())) {
+            if (shouldSkipAnnotation(annotation, context.analysisData())) {
+                continue;
+            }
+            if (annotation.name().equals("tool") && annotation.arguments().isEmpty()) {
                 hasScriptTool = true;
+            } else if (annotation.name().equals("icon") && !iconSeen) {
+                // A duplicate must not replace an invalid or unresolved first icon.
+                iconSeen = true;
+                if (FrontendIconAnnotationSupport.evaluate(annotation.arguments(), unit.scriptIconResPath())
+                        instanceof FrontendIconAnnotationSupport.Evaluation.Resolved(var path)) {
+                    sourceClassRelation.topLevelClassDef().setAnnotation("icon", path);
+                }
             }
         }
         if (!hasScriptTool) {
@@ -1518,7 +1526,7 @@ public final class FrontendClassSkeletonBuilder {
             @NotNull SkeletonBuildContext context
     ) {
         for (var annotation : context.analysisData().annotationsByAst().getOrDefault(variableDeclaration, List.of())) {
-            if (!isUsableAnnotation(annotation, context.analysisData())) {
+            if (shouldSkipAnnotation(annotation, context.analysisData())) {
                 continue;
             }
             // The shared export helper owns argument evaluation: well-formed export annotations
@@ -1544,18 +1552,18 @@ public final class FrontendClassSkeletonBuilder {
         }
     }
 
-    private static boolean isUsableAnnotation(
+    private static boolean shouldSkipAnnotation(
             @NotNull FrontendGdAnnotation annotation,
             @NotNull FrontendAnalysisData data
     ) {
         var source = annotation.sourceStatement();
         if (source == null) {
-            return true;
+            return false;
         }
         if (FrontendErrorSubtreeAnalyzer.isDamagedAnnotation(source, data)) {
             data.skippedSubtreeRoots().put(source, Boolean.TRUE);
         }
-        return !data.skippedSubtreeRoots().containsKey(source);
+        return data.skippedSubtreeRoots().containsKey(source);
     }
 
     /// Bare `@export` on a property whose declared type resolves to a successfully evaluated

@@ -15,6 +15,7 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -28,6 +29,71 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendClassSkeletonAnnotationTest {
+    @Test
+    void scriptIconBelongsToTheFileRatherThanItsFirstInnerClass() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var data = FrontendAnalysisData.bootstrap();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "hero.gd3"), """
+                # leading comment
+                "Script documentation."
+                @icon("res://hero.svg")
+                @tool
+                class Inner:
+                    pass
+                """, diagnostics);
+        var result = new FrontendClassSkeletonBuilder().build(FrontendModule.singleUnit("test", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics, data);
+        assertTrue(result.diagnostics().isEmpty(), () -> result.diagnostics().asList().toString());
+        assertEquals(List.of("icon", "tool"), annotationNames(data.annotationsByAst().get(unit.ast())));
+        var relation = result.sourceClassRelations().getFirst();
+        assertTrue(relation.topLevelClassDef().isTool());
+        assertEquals("res://hero.svg", relation.topLevelClassDef().getAnnotation("icon"));
+        assertFalse(relation.innerClassRelations().getFirst().classDef().hasAnnotation("icon"));
+    }
+
+    @Test
+    void iconsAreExplicitPerScriptAndNeverEnableToolMode() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var parser = new GdScriptParserService();
+        var parent = parser.parseUnit(Path.of("vfs", "a.gd3"),
+                        "@icon('../art/a.svg') class_name Hero\nextends Node\n", diagnostics)
+                .withScriptIconResPath("res://actors/hero.gd3");
+        var child = parser.parseUnit(Path.of("vfs", "b.gd3"), "class_name Boss\nextends Hero\n", diagnostics);
+        var override = parser.parseUnit(Path.of("vfs", "c.gd3"),
+                        "@tool\n@icon('b.svg')\nclass_name FinalBoss\nextends Boss\n", diagnostics)
+                .withScriptIconResPath("res://bosses/final.gd3");
+        var failed = new FrontendSourceUnit(Path.of("vfs", "failed.gd3"), "", parent.ast(), true);
+        var data = FrontendAnalysisData.bootstrap();
+        var result = new FrontendClassSkeletonBuilder().build(
+                new FrontendModule("test", List.of(child, override, parent, failed)),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics, data);
+        assertTrue(result.diagnostics().isEmpty(), () -> result.diagnostics().asList().toString());
+        var classes = topLevelClassDefs(result);
+        assertEquals(3, classes.size());
+        var hero = findClassByName(classes, "Hero");
+        assertFalse(hero.isTool());
+        assertEquals("res://art/a.svg", hero.getAnnotation("icon"));
+        assertFalse(findClassByName(classes, "Boss").hasAnnotation("icon"));
+        assertEquals("res://bosses/b.svg", findClassByName(classes, "FinalBoss").getAnnotation("icon"));
+    }
+
+    @Test
+    void exportClosesTheScriptHeaderEvenWithoutAFollowingMember() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var data = FrontendAnalysisData.bootstrap();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "trailing.gd3"),
+                "@export\n@icon(\"res://late.svg\")\n", diagnostics);
+        var parsed = diagnostics.snapshot();
+        var result = new FrontendClassSkeletonBuilder().build(FrontendModule.singleUnit("test", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics, data);
+        var last = unit.ast().statements().getLast();
+        assertEquals(List.of("icon"), annotationNames(data.annotationsByAst().get(last)));
+        assertFalse(result.sourceClassRelations().getFirst().classDef().hasAnnotation("icon"));
+        assertEquals(List.of(DiagnosticCodes.ANNOTATION_INVALID_LEVEL, DiagnosticCodes.ANNOTATION_DANGLING),
+                parsed.asList().stream().map(FrontendDiagnostic::category).toList());
+        assertEquals(parsed, result.diagnostics());
+    }
+
     @Test
     void buildPreservesExportAndOnreadyPropertyAnnotationsFromLeadingAnnotations() throws Exception {
         var parserService = new GdScriptParserService();
@@ -822,7 +888,8 @@ class FrontendClassSkeletonAnnotationTest {
                 .orElseThrow(() -> new AssertionError("Variable not found: " + variableName));
     }
 
-    private List<String> annotationNames(List<FrontendGdAnnotation> annotations) {
+    private List<String> annotationNames(@Nullable List<FrontendGdAnnotation> annotations) {
+        assertNotNull(annotations);
         return annotations.stream().map(FrontendGdAnnotation::name).toList();
     }
 }

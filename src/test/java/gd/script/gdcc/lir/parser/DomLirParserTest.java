@@ -36,10 +36,12 @@ public class DomLirParserTest {
                 <ir>
                   <class_def name="Tooly" super="Node" is_abstract="false" is_tool="true">
                     <annotation key="tool" value=""/>
+                    <annotation key="icon" value="res://hero.svg"/>
                     <signals/>
                     <properties>
                       <property name="hp" type="int" is_static="false">
                         <annotation key="export" value=""/>
+                        <annotation key="icon" value="res://property.svg"/>
                         <annotation key="export_range" value="0,20,0.5"/>
                       </property>
                     </properties>
@@ -57,10 +59,11 @@ public class DomLirParserTest {
         var cls = mod.getClassDefs().getFirst();
 
         assertTrue(cls.isTool());
-        assertEquals(Map.of("tool", ""), cls.getAnnotations());
+        assertEquals(Map.of("tool", "", "icon", "res://hero.svg"), cls.getAnnotations());
 
         var property = cls.getProperties().getFirst();
         assertEquals("", property.getAnnotations().get("export"));
+        assertEquals("res://property.svg", property.getAnnotations().get("icon"));
         assertEquals("0,20,0.5", property.getAnnotations().get("export_range"));
 
         assertEquals("authority", cls.getFunctions().getFirst().getAnnotations().get("rpc"));
@@ -392,7 +395,7 @@ public class DomLirParserTest {
 
     @Test
     public void parse_rejectsCompilerOnlyTypeOnPublicAbiAndLambdaCaptureSurfaces() throws Exception {
-        var surfaces = java.util.Map.of(
+        var surfaces = Map.of(
                 "signal parameter", """
                         <ir>
                           <class_def name="C" super="Object" is_abstract="false" is_tool="false">
@@ -565,7 +568,7 @@ public class DomLirParserTest {
     public void parse_rejectsCoroStateTypeOnPublicAbiSurfaces() throws Exception {
         // Same leak guard as every compiler-only type: the coroutine state type must never
         // appear on public ABI surfaces.
-        var surfaces = java.util.Map.of(
+        var surfaces = Map.of(
                 "function parameter", """
                         <ir>
                           <class_def name="C" super="Object" is_abstract="false" is_tool="false">

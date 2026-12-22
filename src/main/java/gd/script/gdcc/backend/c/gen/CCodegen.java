@@ -40,6 +40,7 @@ import gd.script.gdcc.scope.ParameterDef;
 import gd.script.gdcc.scope.RefCountedStatus;
 import gd.script.gdcc.type.*;
 import gd.script.gdcc.util.CCodeFormatter;
+import gd.script.gdcc.util.GodotPathUtil;
 import gd.script.gdcc.util.StringUtil;
 import freemarker.template.Configuration;
 import freemarker.template.DefaultObjectWrapperBuilder;
@@ -1107,6 +1108,28 @@ public class CCodegen implements Codegen {
         return List.copyOf(ordered);
     }
 
+    /// Godot only looks up the exact extension class name. Propagate along the canonical
+    /// base-first order without turning inherited values into declarations in the LIR.
+    private static @NotNull Map<String, String> computeEffectiveIconPaths(@NotNull List<LirClassDef> ordered) {
+        var paths = new HashMap<String, String>();
+        for (var classDef : ordered) {
+            if (classDef.hasAnnotation("icon")) {
+                var path = classDef.getAnnotation("icon");
+                if (GodotPathUtil.isTransportable(path) && GodotPathUtil.isAbsolute(path)) {
+                    paths.put(classDef.getName(), path);
+                } else {
+                    throw new IllegalArgumentException("Invalid absolute icon path for class " + classDef.getName());
+                }
+            } else {
+                var inherited = paths.get(classDef.getSuperName());
+                if (inherited != null) {
+                    paths.put(classDef.getName(), inherited);
+                }
+            }
+        }
+        return Map.copyOf(paths);
+    }
+
     /// Classes that declare at least one static property, filtered from the module-wide
     /// base-before-derived inheritance order for the global two-phase static initialization.
     /// The only contractual guarantee is base-before-derived, including transitive ancestors
@@ -1258,6 +1281,7 @@ public class CCodegen implements Codegen {
             }
         }
         var inheritanceOrderedClassDefs = computeInheritanceClassOrder();
+        var effectiveIconPaths = computeEffectiveIconPaths(inheritanceOrderedClassDefs);
         var staticInitClassDefs = computeStaticInitClassOrder(inheritanceOrderedClassDefs);
         try {
             var usageSession = GodotBindingUsageSession.forRegistry(ctx.classRegistry());
@@ -1282,6 +1306,7 @@ public class CCodegen implements Codegen {
                     "bodyRender", bodyRender,
                     "staticInitClassDefs", staticInitClassDefs,
                     "inheritanceOrderedClassDefs", inheritanceOrderedClassDefs,
+                    "effectiveIconPaths", effectiveIconPaths,
                     "hrxAnchorToken", hrxCatalog.anchorTokenHex(),
                     "hrxIdentities", hrxCatalog.identities(),
                     "hrxRebindEntries", hrxCatalog.rebindEntries()

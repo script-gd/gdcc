@@ -18,7 +18,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -102,14 +104,13 @@ final class GodotProjectPublisherTest {
         assertEquals(expected, string.text());
     }
 
-    private static void assertBool(
+    private static void assertFlagEnabled(
             @NotNull GdccExtensionDescriptor descriptor,
-            @NotNull String key,
-            boolean expected
+            @NotNull String key
     ) {
         var value = descriptor.get("configuration", key);
         var bool = assertInstanceOf(GodotConfigFile.BoolValue.class, value);
-        assertEquals(expected, bool.flag());
+        assertTrue(bool.flag());
     }
 
     private static @NotNull String libraryMapping(@NotNull GdccExtensionDescriptor descriptor, @NotNull String key) {
@@ -140,7 +141,7 @@ final class GodotProjectPublisherTest {
     /// Godot hex-digests lowercase (`FileAccess.get_sha256`), and so do published library names.
     private static @NotNull String hashPrefix(@NotNull String content) {
         return StringUtil.toHex(StringUtil.sha256(content.getBytes(StandardCharsets.UTF_8)), 8)
-                .toLowerCase(java.util.Locale.ROOT);
+                .toLowerCase(Locale.ROOT);
     }
 
     // ------------------------------------------------------------- new install
@@ -161,10 +162,12 @@ final class GodotProjectPublisherTest {
         assertEquals("dummy-bytes", Files.readString(binDir.resolve(libName)));
 
         var descriptor = readDescriptor(binDir.resolve(DESCRIPTOR));
+        assertFalse(GodotConfigFile.parse(Files.readString(binDir.resolve(DESCRIPTOR)), DESCRIPTOR)
+                .sections().stream().anyMatch(section -> section.name().equals("icons")));
         assertString(descriptor, "entry_symbol", "gdextension_entry");
         assertString(descriptor, "compatibility_minimum", "4.5");
-        assertBool(descriptor, "reloadable", true);
-        assertBool(descriptor, "gdcc_managed", true);
+        assertFlagEnabled(descriptor, "reloadable");
+        assertFlagEnabled(descriptor, "gdcc_managed");
         assertEquals("res://bin/" + libName, libraryMapping(descriptor, "linux.x86_64"));
         assertEquals(List.of("res://bin/" + libName), ownedLibraries(descriptor));
     }
@@ -220,6 +223,10 @@ final class GodotProjectPublisherTest {
 
                 "res://other.gdextension"=""
 
+                [icons]
+
+                Hero="res://art/custom.svg"
+
                 [libraries]
 
                 windows.x86_64="res://bin/libGame_windows_release_x86_64-aaaa0000bbbb1111.so"
@@ -249,6 +256,8 @@ final class GodotProjectPublisherTest {
         // The unrelated [dependencies] section survives verbatim.
         var dep = descriptor.get("dependencies", "res://other.gdextension");
         assertEquals("\"\"", dep.raw());
+        assertEquals("res://art/custom.svg",
+                assertInstanceOf(GodotConfigFile.StringValue.class, descriptor.get("icons", "Hero")).text());
         // Ownership list keeps the still-present windows library and gains the new one.
         var owned = ownedLibraries(descriptor);
         assertTrue(owned.contains("res://bin/libGame_windows_release_x86_64-aaaa0000bbbb1111.so"));
@@ -355,7 +364,7 @@ final class GodotProjectPublisherTest {
         assertNull(descriptor.get("libraries", "macos.debug.arm64"));
     }
 
-    /// Godot escapes inside strings decode before comparison: `g\u0061me` and `game` name the
+    /// Godot escapes inside strings decode before comparison: `g\\u0061me` and `game` name the
     /// same library, so two legacy modes written that way are NOT an ambiguity.
     @Test
     void legacyModesWithEquivalentEscapedPathsAreNotAmbiguous() throws IOException {
@@ -874,7 +883,7 @@ final class GodotProjectPublisherTest {
             return;
         }
         try (var stream = Files.walk(root)) {
-            for (var path : stream.sorted((a, b) -> b.compareTo(a)).toList()) {
+            for (var path : stream.sorted(Comparator.reverseOrder()).toList()) {
                 Files.delete(path);
             }
         }

@@ -68,6 +68,22 @@ class CClassMetadataSupportTest {
     }
 
     @Test
+    void onlyUnencodableResourceLabelsAreOmitted() throws Exception {
+        var module = new LirModule("game", List.of());
+        for (var label : List.of("res://\ud800/x.gd3", "res://\udfff/x.gd3", "res://😀/x.gd3", "res://dir/")) {
+            var ctx = contextWithFacts(Map.of(LOGICAL_KEY, new SourceFileFacts(label, "/game/x.gd3")));
+            var json = CClassMetadataSupport.buildMetadataJson(module, ctx, topLevelClass(), Instant.EPOCH);
+            var gdcc = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("gdcc");
+            if (label.equals("res://😀/x.gd3") || label.equals("res://dir/")) {
+                assertEquals(label, gdcc.get("source_res_path").getAsString());
+            } else {
+                assertFalse(gdcc.has("source_res_path"));
+            }
+            assertEquals("/game/x.gd3", gdcc.get("source_path").getAsString());
+        }
+    }
+
+    @Test
     void metadataJsonOmitsOptionalKeysWhenFactsAreMissing() throws Exception {
         var module = new LirModule("game", List.of());
 

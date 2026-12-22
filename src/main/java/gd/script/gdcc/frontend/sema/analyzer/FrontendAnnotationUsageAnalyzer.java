@@ -22,12 +22,15 @@ import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
 import gd.script.gdcc.frontend.diagnostic.FrontendRange;
 import gd.script.gdcc.frontend.parse.FrontendParseRecovery;
+import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import gd.script.gdcc.frontend.scope.ClassScope;
 import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendAstSideTable;
 import gd.script.gdcc.frontend.sema.FrontendDeclaredTypeSupport;
 import gd.script.gdcc.frontend.sema.FrontendGdAnnotation;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendExportAnnotationSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendIconAnnotationSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendIconAnnotationSupport.Evaluation;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.PropertyDef;
@@ -54,6 +57,9 @@ import gd.script.gdcc.util.IdentityHashSet;
 /// `@export` is retained by the skeleton for ClassDB usage metadata, but Godot rejects every
 /// export annotation on a static variable (export registers per-instance storage, which a static
 /// property never has). Parser-owned recoveries are kept separate from these semantic checks.
+///
+/// A relative `@icon` without a resource label is the only recoverable icon usage warning.
+/// Class publication uses the same evaluator and never invents a base from the logical path.
 public class FrontendAnnotationUsageAnalyzer {
     private static final @NotNull String ANNOTATION_USAGE_CATEGORY = "sema.annotation_usage";
 
@@ -80,7 +86,7 @@ public class FrontendAnnotationUsageAnalyzer {
 
         for (var sourceClassRelation : moduleSkeleton.sourceClassRelations()) {
             new AnnotationUsageVisitor(
-                    sourceClassRelation.unit().path(),
+                    sourceClassRelation.unit(),
                     classRegistry,
                     analysisData,
                     scopesByAst,
@@ -91,6 +97,7 @@ public class FrontendAnnotationUsageAnalyzer {
 
     private static final class AnnotationUsageVisitor {
         private final @NotNull Path sourcePath;
+        private final @Nullable String scriptIconResPath;
         private final @NotNull ClassRegistry classRegistry;
         private final @NotNull FrontendAnalysisData analysisData;
         private final @NotNull FrontendAstSideTable<Scope> scopesByAst;
@@ -98,13 +105,14 @@ public class FrontendAnnotationUsageAnalyzer {
         private final @NotNull Set<AnnotationStatement> handledDamagedSources = new IdentityHashSet<>();
 
         private AnnotationUsageVisitor(
-                @NotNull Path sourcePath,
+                @NotNull FrontendSourceUnit unit,
                 @NotNull ClassRegistry classRegistry,
                 @NotNull FrontendAnalysisData analysisData,
                 @NotNull FrontendAstSideTable<Scope> scopesByAst,
                 @NotNull DiagnosticManager diagnosticManager
         ) {
-            this.sourcePath = Objects.requireNonNull(sourcePath, "sourcePath must not be null");
+            this.sourcePath = unit.path();
+            this.scriptIconResPath = unit.scriptIconResPath();
             this.classRegistry = Objects.requireNonNull(classRegistry, "classRegistry must not be null");
             this.analysisData = Objects.requireNonNull(analysisData, "analysisData must not be null");
             this.scopesByAst = Objects.requireNonNull(scopesByAst, "scopesByAst must not be null");
@@ -113,8 +121,9 @@ public class FrontendAnnotationUsageAnalyzer {
 
         private void walkSourceFile(@NotNull SourceFile sourceFile) {
             // The `SourceFile` container itself never passes through `walkNode`, so script-level
-            // annotations attached to it (the only legal `@tool` placement) are validated here.
+            // annotations attached to it (the only legal `@tool` and `@icon` placement) are validated here.
             validateToolUsage(sourceFile);
+            validateIconUsage(sourceFile);
             walkClassContainer(sourceFile, sourceFile.statements());
         }
 
@@ -147,6 +156,7 @@ public class FrontendAnnotationUsageAnalyzer {
             validateOnreadyUsage(node);
             validateExportUsage(node);
             validateToolUsage(node);
+            validateIconUsage(node);
             if (node instanceof ClassDeclaration classDeclaration) {
                 if (!scopesByAst.containsKey(classDeclaration)) {
                     return;
@@ -197,7 +207,7 @@ public class FrontendAnnotationUsageAnalyzer {
                 );
                 return;
             }
-            if (!isNodeDerived(propertyScope.getCurrentClass())) {
+            if (lacksNodeBase(propertyScope.getCurrentClass())) {
                 reportInvalidUsage(
                         onreadyAnnotation,
                         "@onready property '" + variableDeclaration.name()
@@ -214,7 +224,7 @@ public class FrontendAnnotationUsageAnalyzer {
         /// coexist without a diagnostic (a documented difference from Godot's hard error).
         private void validateExportUsage(@NotNull Node annotatedNode) {
             for (var annotation : analysisData.annotationsByAst().getOrDefault(annotatedNode, List.of())) {
-                if (!isDamagedSource(annotation)
+                if (hasUsableSource(annotation)
                         && FrontendExportAnnotationSupport.isExportFamilyAnnotation(annotation.name())) {
                     validateSingleExportAnnotation(annotatedNode, annotation);
                 }
@@ -222,13 +232,13 @@ public class FrontendAnnotationUsageAnalyzer {
         }
 
         /// A damaged source annotation never participates in placement or argument validation.
-        private boolean isDamagedSource(@NotNull FrontendGdAnnotation annotation) {
+        private boolean hasUsableSource(@NotNull FrontendGdAnnotation annotation) {
             var sourceStatement = annotation.sourceStatement();
             if (sourceStatement == null || !analysisData.skippedSubtreeRoots().containsKey(sourceStatement)) {
-                return false;
+                return true;
             }
             reportDamagedSource(sourceStatement, null);
-            return true;
+            return false;
         }
 
         /// A discarded accessor suite projects its annotations onto the property. Index the
@@ -423,7 +433,7 @@ public class FrontendAnnotationUsageAnalyzer {
                 );
                 return;
             }
-            if (nodeDerived && !isNodeDerived(propertyScope.getCurrentClass())) {
+            if (nodeDerived && lacksNodeBase(propertyScope.getCurrentClass())) {
                 reportInvalidUsage(
                         annotation,
                         "@export of Node type is only supported in Node-derived classes, but '"
@@ -555,9 +565,33 @@ public class FrontendAnnotationUsageAnalyzer {
             }
         }
 
-        private boolean isNodeDerived(@NotNull ClassDef classDef) {
+        private void validateIconUsage(@NotNull Node annotatedNode) {
+            var icons = findAnnotationsByName(annotatedNode, "icon");
+            for (var index = 0; index < icons.size(); index++) {
+                var icon = icons.get(index);
+                if (!(annotatedNode instanceof SourceFile)) {
+                    reportInvalidUsage(icon,
+                            "@icon can only be used at the top of the script, before \"extends\" and \"class_name\"");
+                } else if (index != 0) {
+                    reportInvalidUsage(icon, "@icon can only be used once per script");
+                } else {
+                    switch (FrontendIconAnnotationSupport.evaluate(icon.arguments(), scriptIconResPath)) {
+                        case Evaluation.Invalid(var reason) -> reportInvalidUsage(icon, reason);
+                        case Evaluation.WithoutBase _ -> diagnosticManager.warning(
+                                "sema.icon_path_without_base",
+                                "Skipping relative @icon without a script resource path. Use a res:// icon path, "
+                                        + "compile project.godot, or provide a res:// displayPath.",
+                                sourcePath, icon.range());
+                        case Evaluation.Resolved _ -> {
+                        }
+                    }
+                }
+            }
+        }
+
+        private boolean lacksNodeBase(@NotNull ClassDef classDef) {
             Objects.requireNonNull(classDef, "classDef must not be null");
-            return classRegistry.checkAssignable(
+            return !classRegistry.checkAssignable(
                     new GdObjectType(classDef.getName()),
                     new GdObjectType("Node")
             );
@@ -580,7 +614,7 @@ public class FrontendAnnotationUsageAnalyzer {
         private @NotNull List<FrontendGdAnnotation> findAnnotationsByName(@NotNull Node annotatedNode, @NotNull String name) {
             return analysisData.annotationsByAst().getOrDefault(annotatedNode, List.of()).stream()
                     .filter(annotation -> annotation.name().equals(name))
-                    .filter(annotation -> !isDamagedSource(annotation))
+                    .filter(this::hasUsableSource)
                     .toList();
         }
 

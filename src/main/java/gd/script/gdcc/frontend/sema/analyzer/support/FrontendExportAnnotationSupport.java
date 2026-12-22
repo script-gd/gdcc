@@ -14,7 +14,8 @@ import java.util.Objects;
 /// Single implementation of the export-annotation argument contract: name classification,
 /// arity/literal/comma/empty structural validation, and Godot `hint_string` encoding. Both the
 /// skeleton property mapping and the usage analyzer consume this helper so the export argument
-/// rules live exactly once.
+/// rules live exactly once. Class icons are not property hints: their paths use
+/// [FrontendIconAnnotationSupport] and must never undergo comma-separated hint encoding.
 ///
 /// Only literal arguments are accepted: int/float/String literals and numeric unary `+`/`-`.
 /// Constant references, enum members, or arbitrary expressions are malformed (a deliberate

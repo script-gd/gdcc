@@ -143,7 +143,7 @@ final class AnalysisRunner {
                         sourceSnapshot.logicalPath(),
                         sourceSnapshot.source(),
                         diagnostics
-                ));
+                ).withScriptIconResPath(sourceSnapshot.displayPath()));
             }
         } catch (RuntimeException exception) {
             // Per-unit parser failures are recovered inside parseUnit as `parse.internal`; an
@@ -266,7 +266,6 @@ final class AnalysisRunner {
                     null,
                     null
             );
-            loweringStatus = AnalysisResult.LoweringStatus.FAILED;
         }
         return new AnalysisRunResult(
                 completedResult(

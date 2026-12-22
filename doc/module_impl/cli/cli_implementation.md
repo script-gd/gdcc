@@ -225,6 +225,10 @@ native 构建环境合同按后端不同：zig 后端使用 zig 自带 sysroot�
 其中 `%04d` 是输入参数顺序的补零 index。该 index 让普通输入规模下的 lexical order 与参数顺序一致，也避免不同目录下同名
 basename 互相覆盖。`displayPath` 保留用户传入的原始 host path 文本，因此 diagnostics 与 `CompileResult.sourcePaths()` 面向终端用户显示真实输入路径，而不是 synthetic VFS path。
 
+文件模式的 `.gd` 不从 host path、`/src/0000/` 或 `--project` 推导脚本资源目录。合法的相对 `@icon("art/hero.svg")`
+会在 stderr 输出定位到注解的 `WARNING sema.icon_path_without_base`，跳过本类声明而保留同模块继承，
+无其他错误时退出 0。可改用 `@icon("res://art/hero.svg")` 或项目模式。非法注解仍导致编译失败。
+
 重复 host file argument 当前被视为用户有意创建重复 source entry。来自不同目录的两个 `main.gd` 也会作为独立 VFS files
 写入；如果它们都依赖默认 `Main` source name，frontend diagnostic 是权威结果，CLI 不隐藏或改写该冲突。
 
@@ -250,6 +254,9 @@ basename 互相覆盖。`displayPath` 保留用户传入的原始 host path 文�
   读取以 `NOFOLLOW_LINKS` 打开，并用 size/mtime/fileKey 与 real-path 做读取前后比对。
 - VFS 布局为 `/src/<项目相对路径>`，`displayPath = res://<相对路径>`，同时上传真实宿主绝对路径；
   三者分别驱动 VFS、诊断/`source_res_path` 与 `source_path` 元数据。
+- 自动 `.gd3` 与显式 `.gd` 的相对 `@icon` 都以 `displayPath` 所在目录为基准。`res://actors/hero.gd3`
+  的 `@icon("../art/hero.svg")` 注册为 `res://art/hero.svg`，`--prefix` 或 `--class-map` 只改变注册名。
+  GDCC 不复制纹理到 `bin/`，不新增或管理 `[icons]`。本类或同模块祖先提供的路径优先于同名配置。
 
 显式 `.gd` 只表示与 `.gd3` 同等的编译输入，不会让 Godot 把磁盘 `.gd` 当作脚本资源；若其
 `class_name` 与编译出的原生类同名，Godot 仍可能报 `Class "X" hides a native class`。CLI 不

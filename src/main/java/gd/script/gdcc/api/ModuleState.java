@@ -172,9 +172,9 @@ final class ModuleState {
         return putFile(path, content, null);
     }
 
-    /// `displayPath` is purely a caller-facing source label. It does not change where the file
-    /// lives in module VFS, but snapshots and compile diagnostics prefer it over the surfaced
-    /// virtual path whenever the caller provided one.
+    /// `displayPath` labels snapshots and diagnostics without changing the file's VFS identity.
+    /// A `res://` file label also supplies resource metadata and the directory for relative
+    /// `@icon` paths, so changing just the label can change the compiled result.
     synchronized @NotNull VfsEntrySnapshot.FileEntrySnapshot putFile(
             @NotNull VirtualPath path,
             @NotNull String content,

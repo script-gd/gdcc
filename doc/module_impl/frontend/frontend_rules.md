@@ -29,7 +29,7 @@
   - chain binding 负责 `sema.member_resolution` / `sema.call_resolution` / `sema.static_access_via_instance` / chain deferred/unsupported boundary
   - expr analyzer 负责 `sema.expression_resolution` / `sema.deferred_expression_resolution` / `sema.unsupported_expression_route` / `sema.discarded_expression`
   - var-type-post analyzer 负责 `sema.variable_slot_publication`
-  - annotation-usage analyzer 负责 `sema.annotation_usage`
+  - annotation-usage analyzer 负责 `sema.annotation_usage` 和 `sema.icon_path_without_base` 警告
   - virtual-override analyzer 负责 `sema.virtual_override`
   - type-check analyzer 负责 `sema.type_check` / `sema.type_hint`
   - loop-control analyzer 负责 `sema.loop_control_flow`
@@ -134,6 +134,7 @@
 - `sema.type_hint` 的职责是提醒用户手动添加显式类型，而不是暗中把 property 当成已经推导完成的 typed slot。
 - `@onready` 已进入完整 ready-time 执行模型：frontend 负责 annotation retention + usage validation；backend 负责构造期默认值分流与 ready-time apply 双入口（引擎组合 impl + `_ready` 入口按需初始化），完整合同见 `doc/module_impl/backend/onready_class_implementation.md`。
 - `@onready` 的最小合法性规则固定为：只能用于 Node 派生类中的 non-static class property；相关非法用法由独立的 `sema.annotation_usage` owner 负责，不应混入 `sema.unsupported_annotation` 或 `sema.type_check`。
+- `@icon` 仅接受脚本头一次非空 String 字面量声明。顶层类壳只存显式绝对路径，不传播到内部类或子类；注册时按同模块父链取有效路径。相对路径只用当前 `res://` 文件标签，缺少有效基准时警告并跳过本类声明，不能借用逻辑路径或宿主路径。详见 [annotation 合同 §5.7](frontend_annotation_implementation.md)。
 - `@tool` 的合同固定为 script 级语义（Godot `AnnotationInfo::SCRIPT` 对齐）：仅顶层 `SourceFile` 上未受损的零参 `@tool` 合法，skeleton 把该文件顶层与全部 inner `LirClassDef` 置 `isTool=true`（顶层额外写 `tool` class annotation）；非法位置或带参实例不发布该事实，优先沿用 parser ERROR，无覆盖时由 `sema.annotation_usage` 校验。backend 侧的效果只覆盖帧循环 gate（非 tool 类在编辑器内不执行 `_process` / `_physics_process`），其余回调的编辑器内抑制不在 MVP 内。
 - `@export*` 家族（裸 `export` 与 `export_range` / `export_enum` / `export_flags*` / `export_file*` / `export_dir` / `export_global_*` / `export_multiline` / `export_placeholder` / `export_exp_easing` / `export_color_no_alpha` / `export_node_path`）的合同固定为：参数只接受字面量（含数值一元 `+`/`-`），经共享 helper `FrontendExportAnnotationSupport` 求值并编码为 Godot `hint_string` 写入 property annotation value；挂载位置（仅 class `var` property）、static 拒绝、参数与类型兼容校验统一由 `sema.annotation_usage` owner 发出，skeleton 对 malformed 参数只 retention 不发诊断。容器声明类型上的所有 export variant 一律拒绝（不做 Godot 的 Array peel），裸 `export` 不受限；`export_category` / `export_group` / `export_subgroup` / `export_storage` / `export_custom` / `export_tool_button` 仍走 `sema.unsupported_annotation`。脚本 enum 类型标注 property 上的裸 `@export`（无任何 `export_*` variant）由 skeleton 生成 `capitalize(成员名):值` hint_string 覆写 `"export"` value，backend 映射 `PROPERTY_HINT_ENUM`；显式 variant 与求值失败的枚举（Variant 回退）维持原行为。
 - 全局枚举成员（如裸 `TYPE_NIL` / `OK`）、全局常量与 GDScript 语言常量（`PI` / `TAU` / `INF` / `NAN` 及合成极值常量 `INT*_MIN/MAX` 等）的裸访问已进入 compile-ready 支持面：sema 发布 `CONSTANT` binding 与 `int` / `float` 表达式类型，body lowering 物化为 `literal_int` / `literal_float`；局部/类作用域遮蔽规则不变。`match` 进入 shared semantic 后，pattern 内的全局常量/枚举裸访问走普通 `EXPRESSION` 合同，不再 deferred。限定式 `Variant.Type.TYPE_NIL` 等 chain 路径不受影响。

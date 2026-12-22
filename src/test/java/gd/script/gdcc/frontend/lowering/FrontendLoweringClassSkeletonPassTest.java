@@ -1,4 +1,5 @@
 package gd.script.gdcc.frontend.lowering;
+import java.util.stream.Collectors;
 
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringAnalysisPass;
@@ -54,6 +55,9 @@ class FrontendLoweringClassSkeletonPassTest {
         assertSame(moduleSkeleton.allClassDefs().get(0), lirModule.getClassDefs().get(0));
         assertSame(moduleSkeleton.allClassDefs().get(1), lirModule.getClassDefs().get(1));
         assertSame(moduleSkeleton.allClassDefs().get(2), lirModule.getClassDefs().get(2));
+        assertEquals("res://outer.svg", lirModule.getClassDefs().getFirst().getAnnotation("icon"));
+        assertFalse(lirModule.getClassDefs().get(1).hasAnnotation("icon"));
+        assertFalse(lirModule.getClassDefs().getLast().hasAnnotation("icon"));
         assertFalse(prepared.diagnostics().hasErrors());
     }
 
@@ -162,7 +166,7 @@ class FrontendLoweringClassSkeletonPassTest {
 
         var lirModule = context.requireLirModule();
         var topLevelFunctions = lirModule.getClassDefs().getFirst().getFunctions().stream()
-                .collect(java.util.stream.Collectors.toMap(LirFunctionDef::getName, function -> function));
+                .collect(Collectors.toMap(LirFunctionDef::getName, function -> function));
         var innerClassDef = lirModule.getClassDefs().stream()
                 .filter(classDef -> classDef.getName().endsWith("__sub__Inner"))
                 .findFirst()
@@ -215,6 +219,7 @@ class FrontendLoweringClassSkeletonPassTest {
                                 new SourceFixture(
                                         "mapped_outer.gd",
                                         """
+                                                @icon("res://outer.svg")
                                                 class_name MappedOuter
                                                 extends RefCounted
                                                 

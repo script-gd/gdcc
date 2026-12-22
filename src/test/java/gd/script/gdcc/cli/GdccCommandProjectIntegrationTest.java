@@ -4,9 +4,11 @@ import gd.script.gdcc.api.ModuleSnapshot;
 import gd.script.gdcc.api.VfsEntrySnapshot;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.cli.CliCompileTestSupport.Terminal;
 
+import gd.script.gdcc.util.FileLockGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +17,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,6 +34,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// `.gd3` plus explicit `.gd` into one module compile, with project settings merged under
 /// explicit CLI options.
 class GdccCommandProjectIntegrationTest {
+    @Test
+    void mappedIconsUseDeclaringResourcePathsAndAFailedBuildKeepsThePublication(@TempDir Path tempDir) throws Exception {
+        var root = tempDir.resolve("game");
+        var project = writeProject(root, "Icons", "");
+        var hero = writeFile(root.resolve("actors/hero.gd3"), "@icon('../art/hero.svg')\nclass_name Hero\nextends Node\n");
+        writeFile(root.resolve("enemies/boss.gd3"), "class_name Boss\nextends Hero\n");
+        var helper = writeFile(root.resolve("other/helper.gd"), "@icon('helper.png')\nclass_name Helper\nextends Node\n");
+        var build = tempDir.resolve("build/icons");
+        var terminal = new Terminal();
+        var code = terminal.command().commandLine().execute("-o", build.toString(), "--prefix", "Game",
+                "--class-map", "Hero=Player", project.toString(), helper.toString());
+        assertEquals(0, code, terminal.errText());
+        assertTrue(terminal.api.getLastCompileResult("icons").diagnostics().isEmpty(), terminal.errText());
+        assertEquals(Map.of("Player", "res://art/hero.svg", "GameBoss", "res://art/hero.svg",
+                        "GameHelper", "res://other/helper.png"),
+                ClassIconRegistrationProbe.capture(tempDir, Files.readString(build.resolve("entry.c"))));
+        var bin = root.resolve("bin");
+        var descriptor = bin.resolve("gdcc.gdextension");
+        var previous = Files.readString(descriptor);
+        var config = GodotConfigFile.parse(previous, descriptor.toString());
+        var library = config.findEntry("libraries", canonicalLibraryKey(TargetPlatform.getNativePlatform())).orElseThrow();
+        var path = root.resolve(assertInstanceOf(GodotConfigFile.StringValue.class, library.value()).text().substring(6));
+        var published = Files.readString(path);
+        writeFile(hero, "@icon(1)\nclass_name Hero\nextends Node\n");
+        var retry = new Terminal();
+        assertEquals(GdccCommand.EXIT_COMPILE_FAILED,
+                retry.command().commandLine().execute("-o", build.toString(), project.toString(), helper.toString()));
+        assertTrue(retry.errText().contains("res://actors/hero.gd3"), retry.errText());
+        assertEquals(previous, Files.readString(descriptor));
+        assertEquals(published, Files.readString(path));
+    }
+
     @Test
     void projectEntryCompilesDiscoveredGd3IntoDefaultWorkDirectory(@TempDir Path tempDir) throws IOException {
         var projectFile = writeProject(tempDir.resolve("game"), "AlphaGame", "");
@@ -122,13 +160,13 @@ class GdccCommandProjectIntegrationTest {
         assertEquals(0, inheritedExit);
         var inheritedOptions = inherited.api.getCompileOptions("inherit");
         assertEquals(COptimizationLevel.RELEASE, inheritedOptions.optimizationLevel());
-        assertEquals(true, inheritedOptions.strictMode());
+        assertTrue(inheritedOptions.strictMode());
         assertEquals(CCompilerKind.ZIG_CC, inheritedOptions.cCompilerKind());
 
         assertEquals(0, overriddenExit);
         var overriddenOptions = overridden.api.getCompileOptions("explicit");
         assertEquals(COptimizationLevel.DEBUG, overriddenOptions.optimizationLevel());
-        assertEquals(true, overriddenOptions.strictMode());
+        assertTrue(overriddenOptions.strictMode());
         assertEquals(CCompilerKind.TINY_CC, overriddenOptions.cCompilerKind());
     }
 
@@ -195,7 +233,7 @@ class GdccCommandProjectIntegrationTest {
     }
 
     @Test
-    void missingProjectFileFailsBeforeModuleCreation(@TempDir Path tempDir) throws IOException {
+    void missingProjectFileFailsBeforeModuleCreation(@TempDir Path tempDir) {
         var terminal = new Terminal();
 
         var exitCode = terminal.command().commandLine().execute(
@@ -321,7 +359,7 @@ class GdccCommandProjectIntegrationTest {
         assertEquals(1, libraries.size(), "exactly one published library expected");
         var libName = libraries.getFirst();
         assertTrue(
-                libName.matches(publishedLibraryNameRegex(platform, "AlphaGame", "debug")),
+                libName.matches(publishedLibraryNameRegex(platform)),
                 "unexpected library name: " + libName
         );
         assertEquals("dummy", Files.readString(binDir.resolve(libName)));
@@ -402,7 +440,7 @@ class GdccCommandProjectIntegrationTest {
         var projectLock = tempDir.resolve("game/.godot/gdcc/cli/publish.lock");
         var terminal = new Terminal();
 
-        try (var ignored = gd.script.gdcc.util.FileLockGuard.tryAcquire(projectLock)) {
+        try (var ignored = FileLockGuard.tryAcquire(projectLock)) {
             var exitCode = terminal.command().commandLine().execute(
                     "-o", tempDir.resolve("build/demo").toString(), projectFile.toString());
 
@@ -421,7 +459,7 @@ class GdccCommandProjectIntegrationTest {
         Files.createDirectories(workDir);
         var terminal = new Terminal();
 
-        try (var ignored = gd.script.gdcc.util.FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
+        try (var ignored = FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
             var exitCode = terminal.command().commandLine().execute(
                     "-o", workDir.toString(), projectFile.toString());
 
@@ -483,7 +521,7 @@ class GdccCommandProjectIntegrationTest {
         var projectLock = tempDir.resolve("game/.godot/gdcc/cli/publish.lock");
         var workDir = tempDir.resolve("build/demo");
 
-        var exitCode = new java.util.concurrent.atomic.AtomicInteger(-1);
+        var exitCode = new AtomicInteger(-1);
         var run = new Thread(() ->
                 exitCode.set(terminal.command().commandLine().execute(
                         "-o", workDir.toString(), projectFile.toString())));
@@ -495,7 +533,7 @@ class GdccCommandProjectIntegrationTest {
             // Wait until the run thread actually consumed the interrupt — the flag disappearing
             // means cancellation was requested and the CLI is now in the terminal-state wait,
             // the window a premature lock release would have to live in.
-            var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (run.isInterrupted() && System.nanoTime() < deadline) {
                 Thread.sleep(1);
             }
@@ -503,12 +541,12 @@ class GdccCommandProjectIntegrationTest {
 
             // While the cancelled-but-still-running task has not terminated, both locks must
             // stay held — probe continuously so a release-and-regrab window cannot slip past.
-            var holdDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(300);
+            var holdDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
             while (System.nanoTime() < holdDeadline) {
-                try (var probe = gd.script.gdcc.util.FileLockGuard.tryAcquire(projectLock)) {
+                try (var probe = FileLockGuard.tryAcquire(projectLock)) {
                     assertNull(probe, "project lock was released while the cancelled task still runs");
                 }
-                try (var probe = gd.script.gdcc.util.FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
+                try (var probe = FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
                     assertNull(probe, "output lock was released while the cancelled task still runs");
                 }
                 Thread.sleep(2);
@@ -517,14 +555,14 @@ class GdccCommandProjectIntegrationTest {
             compiler.release();
         }
 
-        run.join(java.util.concurrent.TimeUnit.SECONDS.toMillis(30));
+        run.join(TimeUnit.SECONDS.toMillis(30));
         assertFalse(run.isAlive(), "run thread did not finish after compiler release");
         assertEquals(GdccCommand.EXIT_INTERRUPTED, exitCode.get());
 
-        try (var reacquired = gd.script.gdcc.util.FileLockGuard.tryAcquire(projectLock)) {
+        try (var reacquired = FileLockGuard.tryAcquire(projectLock)) {
             assertNotNull(reacquired);
         }
-        try (var reacquired = gd.script.gdcc.util.FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
+        try (var reacquired = FileLockGuard.tryAcquire(workDir.resolve(".gdcc.lock"))) {
             assertNotNull(reacquired);
         }
     }
@@ -537,8 +575,8 @@ class GdccCommandProjectIntegrationTest {
     void interruptionAtPublishTimeReturns130WithoutCommit(@TempDir Path tempDir) throws Exception {
         var projectFile = writeProject(tempDir.resolve("game"), "Game", "");
         writeFile(tempDir.resolve("game/a.gd3"), validSource("A"));
-        var barrierReached = new java.util.concurrent.CountDownLatch(1);
-        var releasePublish = new java.util.concurrent.CountDownLatch(1);
+        var barrierReached = new CountDownLatch(1);
+        var releasePublish = new CountDownLatch(1);
         var previousBarrier = GodotProjectPublisher.midPublishBarrier;
         GodotProjectPublisher.midPublishBarrier = () -> {
             barrierReached.countDown();
@@ -549,17 +587,17 @@ class GdccCommandProjectIntegrationTest {
             }
         };
         var terminal = new Terminal(CliCompileTestSupport.TestCompiler.succeeding());
-        var exitCode = new java.util.concurrent.atomic.AtomicInteger(-1);
+        var exitCode = new AtomicInteger(-1);
 
         var run = new Thread(() -> exitCode.set(terminal.command().commandLine().execute(
                 "-o", tempDir.resolve("build/demo").toString(), projectFile.toString())));
         try {
             run.start();
-            assertTrue(barrierReached.await(30, java.util.concurrent.TimeUnit.SECONDS),
+            assertTrue(barrierReached.await(30, TimeUnit.SECONDS),
                     "publish never reached the mid-publication barrier");
             run.interrupt();
             releasePublish.countDown();
-            run.join(java.util.concurrent.TimeUnit.SECONDS.toMillis(30));
+            run.join(TimeUnit.SECONDS.toMillis(30));
 
             assertFalse(run.isAlive(), "run thread did not finish");
             assertEquals(GdccCommand.EXIT_INTERRUPTED, exitCode.get());
@@ -567,12 +605,12 @@ class GdccCommandProjectIntegrationTest {
         } finally {
             GodotProjectPublisher.midPublishBarrier = previousBarrier;
             releasePublish.countDown();
-            run.join(java.util.concurrent.TimeUnit.SECONDS.toMillis(5));
+            run.join(TimeUnit.SECONDS.toMillis(5));
         }
     }
 
     private static void assertEntry(Terminal terminal, String moduleId, String virtualPath, String displayPath) {
-        var entry = org.junit.jupiter.api.Assertions.assertInstanceOf(
+        var entry = assertInstanceOf(
                 VfsEntrySnapshot.FileEntrySnapshot.class, terminal.api.readEntry(moduleId, virtualPath));
         assertEquals(virtualPath, entry.virtualPath());
         assertEquals(displayPath, entry.path());
@@ -623,8 +661,8 @@ class GdccCommandProjectIntegrationTest {
     /// Regex for a published library file name on the given platform:
     /// `<libPrefix?><project>_<platform>_<level>_<arch>-<hash16>.<ext>` with exactly 16 lowercase
     /// hex characters.
-    private static String publishedLibraryNameRegex(TargetPlatform platform, String projectName, String level) {
-        var base = projectName + "_" + platform.godotPlatformFeature() + "_" + level + "_"
+    private static String publishedLibraryNameRegex(TargetPlatform platform) {
+        var base = "AlphaGame_" + platform.godotPlatformFeature() + "_debug_"
                 + platform.godotArchitectureFeature() + "-";
         var sample = platform.sharedLibraryFileName(base + "0000000000000000");
         return Pattern.quote(sample).replace("0000000000000000", "\\E[0-9a-f]{16}\\Q");

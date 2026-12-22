@@ -1684,7 +1684,8 @@ LSP 的同步等待是紧凑 `poll` 循环，不是协程）。
   ```
 - 编译期事实来源（全部自动，无调用方输入）：
   - `source_res_path` ← 源快照 `displayPath`（复用诊断的 logical→display 重映射通道，
-    `DiagnosticSourcePathRemapper` 同款；仅当形如 `res://` 时产出该键）；
+    `DiagnosticSourcePathRemapper` 同款；仅当形如 `res://` 且可编码为 UTF-8 时产出该键，
+    孤立代理项不能写入原生字符串，省略此可选键而不改动诊断标签）；
   - `source_path` ← 源快照可选 `absolutePath` 字段（`vfs.putFile` 的可选参数，向后
     兼容；addon 上传时填 `ProjectSettings.globalize_path(path)`，CLI 填规范化绝对输入
     路径；缺省时省略该键）。**消费方自行 globalize `source_res_path` 的兜底已删除**——

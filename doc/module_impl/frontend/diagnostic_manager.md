@@ -220,7 +220,9 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 - `sema.unsupported_annotation`
 - `sema.annotation_usage`
   - annotation-usage analyzer 对保留且可校验的已支持注解的挂载位置 / owner class / staticness / 参数结构 / 类型兼容发出的 error；已有 parser ERROR 覆盖的损坏注解不重报
-  - `@onready` / `@tool` / `@export*` 家族的用法校验均走此 category，不混入 `sema.unsupported_annotation` 或 `sema.type_check`
+  - `@onready` / `@tool` / `@icon` / `@export*` 的用法错误均走此 category，不混入 `sema.unsupported_annotation` 或 `sema.type_check`
+- `sema.icon_path_without_base`
+  - `FrontendAnnotationUsageAnalyzer` 仅在相对图标路径合法但缺少有效 `res://` 脚本文件标签时，锚定注解发一条 WARNING。保留 side-table，跳过显式路径，仍可继承；不触发 compile gate。非法编码、NUL 及 parser 错误不能降级。
 - `sema.compile_check`
 - `sema.lowering`
   - `AnalysisRunner` 在共享语义分析成功后、lowering 验证（隔离代际）抛 `IOException`/`RuntimeException` 时发出的单条 error，消息携带异常原因；该诊断只影响 `loweringStatus=FAILED` 与 lowering 侧结果诊断，不作废共享快照
@@ -338,12 +340,13 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 - `onready`：映射到 property skeleton annotations
 - `@tool`：挂在顶层 `SourceFile` 上的零参 `tool` 消费为 script 级 `isTool`——该文件的顶层与全部 inner `LirClassDef` 都 `setTool(true)`，仅顶层额外写 `tool` class annotation；其余挂载点（inner class / member / 尾随锚点）与带参 `@tool` 一律只 retention，不写 `isTool`
 - `tool` / `icon` 等 class 级注解即使误挂到 member 或尾随锚点也只 retention，不发 `sema.unsupported_annotation`
+- `@icon`：仅首个健康的顶层声明可发布已解析的 `icon` 路径；不改变 `isTool`。后续受损项仍按 §2.4 保留恢复归属。
 - region annotations：忽略，不制造噪声诊断
 - 已识别但当前 skeleton phase 尚未支持的 property annotation（如 `export_category` / `export_group` / `export_subgroup` / `export_storage` / `export_custom` / `export_tool_button`）：
     - 发出 `sema.unsupported_annotation` error
     - 同时保留 annotation 事实在 `FrontendAnalysisData.annotationsByAst()`
 
-与 `@onready` / `@tool` / `@export*` 相关的后续合同也已冻结为：
+与 `@onready` / `@tool` / `@icon` / `@export*` 相关的后续合同也已冻结为：
 
 - `sema.unsupported_annotation`
   - 只用于“annotation 已识别，但当前 frontend 尚未实现该 annotation”
@@ -351,12 +354,13 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
   - 用于“annotation 本身已支持，但挂载位置/owner class/staticness/参数/类型兼容非法”的用法验证错误
   - `@onready` 的 Node-only / non-static 约束属于这一类，而不是 `sema.unsupported_annotation`
   - `@tool` 的 placement（仅顶层 `SourceFile` 零参合法）与 arity 校验属于这一类
+  - `@icon` 的健康投影按位置、重复、参数、路径依次检查，每个非法实例只报一条。受损注解仍按原 parser ERROR、活跃 claim、未覆盖兜底的顺序处理。
   - `@export*` 家族的 placement（仅 class `var` property）、static 拒绝、参数 arity/字面量/逗号/空串、类型兼容（含容器收窄、int/float 互通、Variant initializer 回退与无法定型差异行为）、裸 `@export` 的 Object 家族与 Node owner 校验都属于这一类
 
 这里还需要保持一条 owner 边界：
 
-- skeleton phase 只负责 annotation retention、export 参数的结构求值（经共享 helper）与 unsupported-annotation boundary
-- `@onready` / `@tool` / `@export*` 的合法用法验证不属于 skeleton phase
+- skeleton phase 负责 annotation retention、通过共享 helper 求值并发布合法的 export 和图标元数据，以及 unsupported-annotation boundary
+- `@onready` / `@tool` / `@icon` / `@export*` 的用法诊断不属于 skeleton phase
 - 独立的 annotation-usage phase 消费 retained annotation + class metadata + typed facts，并使用 `sema.annotation_usage` 报告全部用法错误（消息模板见 `frontend_annotation_implementation.md` §4.3）
 
 与 `FrontendTypeCheckAnalyzer` 相关的当前合同已冻结为：

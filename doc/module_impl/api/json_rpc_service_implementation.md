@@ -219,6 +219,10 @@ DTO codec 规则：
    （2026-09-28 新增）是可选的宿主绝对源路径，仅被编译期类元数据
    （`gd3_editor_integration_implementation.md` §7.1 的 `source_path`）消费；
    与 `displayPath` 同规则——重传缺省时保留既有值，空白串报 -32602。
+   `vfs.putFile` 的 `displayPath` 不改变 VFS 身份，但有效的 `res://` 文件标签也为相对
+   `@icon` 提供脚本目录。无可用标签时分析和编译均警告 `sema.icon_path_without_base`，
+   跳过本类声明，仍可继承。同一源码仅改标签也可能改变注册值。无法编码为 UTF-8 的标签
+   不写入可选 `source_res_path` 元数据。
 4. 类型错误的组件（Gson `JsonSyntaxException`/`JsonParseException`）以 `-32602` 失败。
 5. param record 在紧凑构造器中执行 blank/格式校验，覆盖那些 API 层更晚才会失败的
    情况；API 层抛出的 `IllegalArgumentException` **和** `NullPointerException`

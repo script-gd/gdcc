@@ -2,12 +2,21 @@ package gd.script.gdcc.api;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import gd.script.gdcc.backend.c.build.CCompilerKind;
+import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
+import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
+import gd.script.gdcc.util.FileUtil;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,6 +28,96 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// source snapshot facts that flowed through `vfs.putFile` (displayPath / optional absolutePath).
 class ApiCompileClassMetadataTest {
     @Test
+    void malformedLabelKeepsItsWarningWithoutBreakingNativeCompilation(@TempDir Path tempDir) throws Exception {
+        var build = tempDir.resolve("build");
+        try (var api = new API()) {
+            Assumptions.assumeTrue(api.availableCCompilerKinds().contains(CCompilerKind.TINY_CC),
+                    "Native metadata compilation requires the TinyCC bundle");
+            var label = "res://\ud800/hero.gd3";
+            api.createModule("demo", "Icons");
+            api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(build));
+            api.putFile("demo", "/src/hero.gd3", "@icon('hero.svg')\nclass_name Hero\nextends Node\n",
+                    label, "/host/hero.gd3");
+            var analysis = api.analyze("demo");
+            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+            assertTrue(result.success(), () -> result.failureMessage() + "\n" + result.buildLog());
+            assertTrue(Files.isRegularFile(result.artifacts().getFirst()));
+            assertEquals(analysis.diagnostics(), result.diagnostics());
+            assertEquals(1, result.diagnostics().size());
+            var warning = result.diagnostics().asList().getFirst();
+            assertEquals("sema.icon_path_without_base", warning.category());
+            assertEquals(FrontendDiagnosticSeverity.WARNING, warning.severity());
+            assertEquals(label, warning.sourcePath());
+            var metadata = readMetadataJson(Files.readString(build.resolve("entry.c")), "Hero").getAsJsonObject("gdcc");
+            assertFalse(metadata.has("source_res_path"));
+            assertEquals("/host/hero.gd3", metadata.get("source_path").getAsString());
+        }
+        deleteNativeInputs(build);
+    }
+
+    private static void deleteNativeInputs(Path build) throws IOException, InterruptedException {
+        // Windows sharing violations surface as FileSystemException, not AccessDeniedException.
+        // Both immediate @TempDir deletion attempts can land in the same lock window.
+        for (var attempt = 1; ; attempt++) {
+            try {
+                Files.deleteIfExists(build.resolve("entry.c"));
+                Files.deleteIfExists(build.resolve("entry.h"));
+                return;
+            } catch (FileSystemException e) {
+                if (attempt >= FileUtil.ACCESS_DENIED_MAX_ATTEMPTS) {
+                    throw e;
+                }
+                Thread.sleep(FileUtil.ACCESS_DENIED_BACKOFF_MILLIS);
+            }
+        }
+    }
+
+    @Test
+    void eachSnapshotResolvesItsOwnIconOrInheritsAfterAWarning(@TempDir Path tempDir) throws Exception {
+        var compiler = ApiCompileTestSupport.RecordingCompiler.succeeding();
+        var api = ApiCompileTestSupport.newApi(compiler);
+        var build = tempDir.resolve("build");
+        api.createModule("demo", "Icons");
+        api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(build));
+        api.putFile("demo", "/src/base.gd3", "@icon('res://a.svg')\nclass_name Hero\nextends Node\n");
+        record Upload(String label, String icon, String expected, boolean warning) {
+        }
+        for (var upload : List.of(
+                new Upload("source.gd3", "b.svg", "res://a.svg", true),
+                new Upload("res://bad/", "b.svg", "res://a.svg", true),
+                new Upload("res://actors/source.gd3", "b.svg", "res://actors/b.svg", false),
+                new Upload("res://moved/source.gd3", "b.svg", "res://moved/b.svg", false),
+                new Upload("res://moved/source.gd3", "../c.png", "res://c.png", false),
+                new Upload("res://moved/source.gd3", null, "res://a.svg", false))) {
+            var annotation = upload.icon() == null ? "" : "@icon('" + upload.icon() + "')";
+            api.putFile("demo", "/src/0001/boss.gd3", annotation + "\nclass_name Boss\nextends Hero\n",
+                    upload.label(), "/host/physical/boss.gd3");
+            var analysis = api.analyze("demo", new AnalyzeOptions(true));
+            assertEquals(AnalysisResult.LoweringStatus.SUCCEEDED, analysis.loweringStatus());
+            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+            assertTrue(result.success(), result.failureMessage());
+            assertTrue(Files.isRegularFile(result.artifacts().getFirst()));
+            assertEquals(analysis.diagnostics(), result.diagnostics());
+            assertEquals(upload.warning() ? 1 : 0, result.diagnostics().size());
+            if (upload.warning()) {
+                var warning = result.diagnostics().asList().getFirst();
+                assertEquals("sema.icon_path_without_base", warning.category());
+                assertEquals(FrontendDiagnosticSeverity.WARNING, warning.severity());
+                assertEquals(upload.label(), warning.sourcePath());
+                assertEquals(0, warning.range().startByte());
+                assertEquals(annotation.length(), warning.range().endByte());
+            }
+            var entry = Files.readString(build.resolve("entry.c"));
+            var metadata = readMetadataJson(entry, "Boss").getAsJsonObject("gdcc");
+            assertEquals("/host/physical/boss.gd3", metadata.get("source_path").getAsString());
+            assertEquals(1, metadata.get("format").getAsInt());
+            assertFalse(metadata.has("icon"));
+            assertEquals(Map.of("Hero", "res://a.svg", "Boss", upload.expected()),
+                    ClassIconRegistrationProbe.capture(tempDir, entry));
+        }
+    }
+
+    @Test
     void compileEmitsMetadataAccessorsWithSourceFacts(@TempDir Path tempDir) throws Exception {
         var compiler = ApiCompileTestSupport.RecordingCompiler.succeeding();
         var api = ApiCompileTestSupport.newApi(compiler);
@@ -29,7 +128,7 @@ class ApiCompileClassMetadataTest {
         api.putFile("demo", "/src/meta_outer.gd3", """
                 class_name MetaOuter
                 extends RefCounted
-
+                
                 class Inner extends RefCounted:
                     pass
                 """, "res://src/meta_outer.gd3", "E:/work/demo/src/meta_outer.gd3");
@@ -98,7 +197,7 @@ class ApiCompileClassMetadataTest {
         api.putFile("demo", "/src/meta_keep.gd3", """
                 class_name MetaKeep
                 extends RefCounted
-
+                
                 func still_there() -> int:
                     return 1
                 """);
@@ -143,7 +242,7 @@ class ApiCompileClassMetadataTest {
     /// `CClassMetadataSupportTest`'s escaping matrix).
     private static JsonObject readMetadataJson(String entryC, String className) {
         var pattern = Pattern.compile(
-                Pattern.quote(className) + "__gdcc_get_metadata\\s*\\(\\s*\\)[^\\{]*\\{.*?godot_new_String_with_utf8_chars\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)",
+                Pattern.quote(className) + "__gdcc_get_metadata\\s*\\(\\s*\\)[^{]*\\{.*?godot_new_String_with_utf8_chars\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)",
                 Pattern.DOTALL
         );
         var matcher = pattern.matcher(entryC);
