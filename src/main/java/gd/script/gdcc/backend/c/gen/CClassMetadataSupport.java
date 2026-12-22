@@ -130,8 +130,9 @@ public final class CClassMetadataSupport {
     /// Builds the `{"gdcc": {...}}` payload for one class. `source_res_path` is emitted only
     /// for UTF-8 encodable `res://` display labels; `source_path` only when the caller uploaded an
     /// absolute path (there is deliberately no globalize-`source_res_path` fallback: a bare
-    /// res:// label cannot prove the class was compiled from THIS project). `source_name` keeps the dotted source-level name (`Outer.Inner`) recorded by
-    /// the frontend skeleton, never the canonical registration identity.
+    /// res:// label cannot prove the class was compiled from THIS project). `source_name` keeps
+    /// the dotted source-level name (`Outer.Inner`) recorded by the frontend skeleton, never the
+    /// canonical registration identity.
     public static @NotNull String buildMetadataJson(
             @NotNull LirModule module,
             @NotNull CodegenContext ctx,

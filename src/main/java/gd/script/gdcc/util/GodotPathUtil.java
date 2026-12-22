@@ -25,8 +25,8 @@ public final class GodotPathUtil {
                         || (c >= 0xe000 && c <= 0xfffd) || c >= 0x10000);
     }
 
-    /// A VFS key can contain synthetic directories. Only a resource label naming a file
-    /// within the project provides a meaningful script directory.
+    /// Only a `res://` label naming a file within the project yields a script directory;
+    /// logical VFS paths can contain synthetic directories and never qualify.
     public static @Nullable String scriptDirectory(@Nullable String label) {
         if (label == null || !label.startsWith("res://") || !isTransportable(label)) {
             return null;

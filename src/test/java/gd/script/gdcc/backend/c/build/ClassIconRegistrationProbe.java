@@ -22,7 +22,8 @@ public final class ClassIconRegistrationProbe {
     private ClassIconRegistrationProbe() {
     }
 
-    /// In registration order, an empty value denotes an actual null icon pointer.
+    /// Maps each class to its registered icon path, in registration order.
+    /// An empty value denotes a NULL icon pointer.
     public static Map<String, String> capture(Path workDir, String entryC) throws Exception {
         var toolchain = RuntimeProbeToolchain.tcc();
         if (toolchain == null) {
