@@ -5,10 +5,13 @@ import com.google.gson.JsonParser;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
+import gd.script.gdcc.util.FileUtil;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -26,10 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ApiCompileClassMetadataTest {
     @Test
     void malformedLabelKeepsItsWarningWithoutBreakingNativeCompilation(@TempDir Path tempDir) throws Exception {
+        var build = tempDir.resolve("build");
         try (var api = new API()) {
             Assumptions.assumeTrue(api.availableCCompilerKinds().contains(CCompilerKind.TINY_CC),
                     "Native metadata compilation requires the TinyCC bundle");
-            var build = tempDir.resolve("build");
             var label = "res://\ud800/hero.gd3";
             api.createModule("demo", "Icons");
             api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(build));
@@ -49,6 +52,24 @@ class ApiCompileClassMetadataTest {
             assertFalse(metadata.has("source_res_path"));
             assertEquals("/host/hero.gd3", metadata.get("source_path").getAsString());
         }
+        deleteNativeInputs(build);
+    }
+
+    private static void deleteNativeInputs(Path build) throws IOException, InterruptedException {
+        // Windows sharing violations surface as FileSystemException, not AccessDeniedException.
+        // Both immediate @TempDir deletion attempts can land in the same lock window.
+        for (var attempt = 1; ; attempt++) {
+            try {
+                Files.deleteIfExists(build.resolve("entry.c"));
+                Files.deleteIfExists(build.resolve("entry.h"));
+                return;
+            } catch (FileSystemException e) {
+                if (attempt >= FileUtil.ACCESS_DENIED_MAX_ATTEMPTS) {
+                    throw e;
+                }
+                Thread.sleep(FileUtil.ACCESS_DENIED_BACKOFF_MILLIS);
+            }
+        }
     }
 
     @Test
@@ -59,7 +80,8 @@ class ApiCompileClassMetadataTest {
         api.createModule("demo", "Icons");
         api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(build));
         api.putFile("demo", "/src/base.gd3", "@icon('res://a.svg')\nclass_name Hero\nextends Node\n");
-        record Upload(String label, String icon, String expected, boolean warning) {}
+        record Upload(String label, String icon, String expected, boolean warning) {
+        }
         for (var upload : List.of(
                 new Upload("source.gd3", "b.svg", "res://a.svg", true),
                 new Upload("res://bad/", "b.svg", "res://a.svg", true),
@@ -106,7 +128,7 @@ class ApiCompileClassMetadataTest {
         api.putFile("demo", "/src/meta_outer.gd3", """
                 class_name MetaOuter
                 extends RefCounted
-
+                
                 class Inner extends RefCounted:
                     pass
                 """, "res://src/meta_outer.gd3", "E:/work/demo/src/meta_outer.gd3");
@@ -175,7 +197,7 @@ class ApiCompileClassMetadataTest {
         api.putFile("demo", "/src/meta_keep.gd3", """
                 class_name MetaKeep
                 extends RefCounted
-
+                
                 func still_there() -> int:
                     return 1
                 """);
