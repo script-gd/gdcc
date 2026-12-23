@@ -292,13 +292,13 @@ already covers them.
     `_MCO_ASM_BLOB` byte-comment spelling is intentionally out of the test's scan scope), and the
     `_mco_switch` resume address encoded via the local label `.Lmco_switch_resume` instead of a
     hardcoded RIP-relative displacement (TinyCC mis-encodes such displacements).
-  - Thread-local selection: `defined(__TINYC__) && defined(__aarch64__) && !defined(_WIN32)`
-    selects a pthread-key implementation (`pthread_once` + `pthread_key_create`/`getspecific`/
-    `setspecific`, key deleted from an `__attribute((destructor))` function) because TinyCC on
-    aarch64 emits local-exec TLS, which resolves wrongly inside dlopen'd DSOs on Linux and has no
-    Mach-O TLV support at all. `mco_current_co` is reached through `_mco_get_current()` /
-    `_mco_set_current()` accessors on every path. x86_64 keeps `__thread`, and a compile-time
-    guard makes any TinyCC fallback to `MCO_NO_MULTITHREAD` a hard `#error`.
+  - Thread-local selection: Apple targets and non-Windows TinyCC aarch64 use a pthread key
+    (`pthread_once` + `pthread_key_create`/`getspecific`/`setspecific`, deleted by an image
+    destructor). Apple's [dyld `MachOAnalyzer::neverUnload`](https://github.com/apple-oss-distributions/dyld/blob/main/common/MachOAnalyzer.cpp)
+    retains images with `MH_HAS_TLV_DESCRIPTORS` even for a plain TLS pointer. On Linux
+    aarch64, TinyCC's local-exec TLS aliases host slots in a dynamically loaded library.
+    Other targets keep native TLS. `mco_current_co` is reached through `_mco_get_current()` /
+    `_mco_set_current()` on every path. TinyCC fallback to `MCO_NO_MULTITHREAD` is a hard `#error`.
   - The `_MCO_ASM_BLOB` branch additionally matches `__TINYC__` so the Windows assembly blob lands
     in `.text` under TinyCC as well.
 - Vmem commit semantics, verified against the pinned source:

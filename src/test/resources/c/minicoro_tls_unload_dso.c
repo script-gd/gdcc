@@ -1,6 +1,5 @@
 // DSO leg of the TLS unload-reclaim gate (MinicoroTlsUnloadReclaimTest): every dlopen round
-// creates, enters and destroys one coroutine, so the image's TLS path (pthread key on
-// tcc/aarch64, native TLS elsewhere) is created, exercised and torn down again per round.
+// creates, enters and destroys one coroutine, exercising the image's TLS path each time.
 //
 // Single-TU DSO: the implementation is pulled in through minicoro.c (production
 // MCO_USE_ASM/allocator configuration included) so the anchor and the path report below see

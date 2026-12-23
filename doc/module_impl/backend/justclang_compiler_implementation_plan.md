@@ -379,7 +379,7 @@ G1 实测（Linux x64，Java 25）：`classes jar` 成功，无需额外模块�
   - 显式选择：`GdccCommandInputTest`、`GodotProjectInputTest`。
   - 缓存类改名：`TinyCcObjCacheTest`、`TinyCcCompilerNativeFakeTest`。
 - `RuntimeProbeToolchain` 增加 clang 腿，用 justclang 的 `EXECUTABLE` 输出。先接入 minicoro、协程、HRX 相关用例。
-- `MinicoroTlsUnloadReclaimTest` 增加 clang 腿，保持 1100 轮。clang 在所有平台都使用 native TLS；ARM64 上的 `pthread` 断言只属于 TinyCC。
+- `MinicoroTlsUnloadReclaimTest` 增加 Clang 路径，保持 1100 轮真实卸载和析构检查。macOS 两种架构均用 `pthread` 键，避免 dyld 因 `MH_HAS_TLV_DESCRIPTORS` 常驻映像；Linux 上 Clang 保持原生 TLS，TinyCC 仅 ARM64 使用 `pthread` 键。交叉构建检查 macOS Debug/Release 产物不带该标记。
 
 验收（G2）：
 

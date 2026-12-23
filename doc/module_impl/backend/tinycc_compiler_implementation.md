@@ -137,8 +137,9 @@ tinycc-bundle/<platformKey>/            # linux-x86_64 / windows-x86_64 / linux-
 - 产物形态与导出断言经 `NativeArtifactInspector` 各平台腿执行（ELF `nm -D`、Mach-O `nm -gU`、PE 由纯 Java `PeExportReader` 解析导出表——CI 无 `dumpbin`）；FFM 绑定面 10 符号的导出覆盖由 `TinyCcWindowsBundleParityTest` 在 Windows bundle 上锁定。
 - 锚点测试类清单登记于 `backend_build_system_implementation.md` §8。
 - `RpcPackagedTinyCcIntegrationTest` 运行真实 `java -jar` 服务器，清除 TinyCC 环境覆盖并使用
-  隔离的 `HOME`、`LOCALAPPDATA` 与 `XDG_CACHE_HOME`，验证 RPC 发现 TinyCC、Auto（null）+ Debug 原生构建成功及 bundle 完整
-  校验安装。Gradle `test` 依赖 `jar` 并传入实际归档路径，不能依赖旧 JAR 或测试侧 bundle 覆盖。
+  隔离的 `HOME`、`LOCALAPPDATA` 与 `XDG_CACHE_HOME`，验证 RPC 发现 TinyCC、显式 `TINY_CC` + Debug 原生构建成功及 bundle 完整
+  校验安装。子进程的 `PATH` 仅在 macOS 上暴露系统 `codesign`，供 libtcc 签名。Gradle `test` 依赖 `jar` 并传入实际归档路径，
+  不能依赖旧 JAR 或测试侧 bundle 覆盖。
 - `TinyCcBundleTest` 锁定系统缓存根下的 `gdcc/tinycc` 后缀。
 - Linux x86-64 栈元数据回归覆盖 vendored CLI 的 opt-in/opt-out 与严格模式、FFM 真实产物及无效 ELF 拒绝、同版本旧 bundle 旁路，以及 TinyCC CLI 构建的 TLS 卸载测试产物。判据是编译器输出的 program header，不依赖宿主 glibc 是否容忍旧产物。
 - `TinyCcPackagedMatrixTest` 在任意宿主校验四套 classpath bundle 的完整安装、目标机器与
