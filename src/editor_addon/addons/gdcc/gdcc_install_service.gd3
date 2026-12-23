@@ -4,6 +4,9 @@ extends Node
 
 # Tool installation is editor-wide; only the dialog's confirmation changes project settings.
 var PAGE_SIZE: int = 20
+var JRE_VERSION: String = "1.0.1"
+var download_stall_msec: int = 60000
+var _preview_name: String = ""
 
 signal worker_completed(result: Variant)
 signal phase_changed(message: String)
@@ -160,7 +163,7 @@ func fetch(url: String, destination: String = "") -> Variant:
     http.use_threads = true
     http.accept_gzip = false
     http.max_redirects = 8
-    var timeout := 300.0 if not destination.is_empty() else 30.0
+    var timeout := 0.0 if not destination.is_empty() else 30.0
     var body_limit := 128 * 1024 * 1024 if not destination.is_empty() else 8 * 1024 * 1024
     http.timeout = timeout
     http.body_size_limit = body_limit
@@ -177,19 +180,39 @@ func fetch(url: String, destination: String = "") -> Variant:
         completion["values"] = [result, code, headers, body]
         completion["done"] = true)
     var error := http.request(url, PackedStringArray(["User-Agent: GDCC-Editor-Installer", "Accept-Encoding: identity"]))
+    var stalled := false
     if error == OK:
+        var last_progress := Time.get_ticks_msec()
+        var downloaded := 0
         while not completion["done"] and not _cancelled:
+            if not destination.is_empty():
+                var current := http.get_downloaded_bytes()
+                if current > downloaded:
+                    downloaded = current
+                    last_progress = Time.get_ticks_msec()
+                elif Time.get_ticks_msec() - last_progress >= download_stall_msec:
+                    stalled = true
+                    http.cancel_request()
+                    break
             await frame
     var values: Array = completion["values"]
     if not _exiting:
         http.queue_free()
     http = null
+    if stalled:
+        last_error = tr("Download stalled. Check your network or proxy.")
+        return {}
     if error != OK or values.is_empty():
         if not _cancelled:
             last_error = tr("Could not start the download.")
         return {}
     if values[0] != HTTPRequest.RESULT_SUCCESS or values[1] != 200:
         last_error = tr("Download failed (network %s, HTTP %s).") % [values[0], values[1]]
+        if values[1] == 403 or values[1] == 429:
+            for header in values[2]:
+                var parts := str(header).split(":", true, 1)
+                if parts.size() == 2 and parts[0].to_lower() == "x-ratelimit-remaining" and parts[1].strip_edges() == "0":
+                    last_error = tr("GitHub rate limit reached. Try again later or install from a local file.")
         return {}
     return {"body": values[3], "headers": values[2]}
 
@@ -207,20 +230,20 @@ func fetch_json(url: String) -> Variant:
 func check_java(path: String) -> Variant:
     if not FileAccess.file_exists(path):
         return false
-    var result := await run_process(path, PackedStringArray(["--version"]))
-    return result["code"] == 0 and GdccInstallUtil.java_major(result["output"]) >= 25
+    var info := await inspect_java(path)
+    return info.get("usable", false)
 
 
 func inspect_java(path: String) -> Variant:
     if not FileAccess.file_exists(path) or _cancelled:
         return {}
-    var result := await run_process(path, PackedStringArray(["--version"]))
-    if result["code"] != 0 and not _cancelled:
-        result = await run_process(path, PackedStringArray(["-version"]))
+    var result := await run_process(path, PackedStringArray(["-XshowSettings:properties", "-version"]))
     var major := GdccInstallUtil.java_major(result["output"])
     if result["code"] != 0 or major == 0:
         return {}
-    return {"path": path.replace("\\", "/"), "major": major, "usable": major >= 25}
+    var architecture := GdccInstallUtil.java_architecture(result["output"])
+    return {"path": path.replace("\\", "/"), "major": major, "architecture": architecture,
+            "usable": major >= 25 and architecture == Engine.get_architecture_name()}
 
 
 func scan_java() -> Variant:
@@ -295,7 +318,7 @@ func download_asset(asset: Dictionary, destination: String) -> Variant:
 
 func install_jre() -> Variant:
     _set_phase(tr("Reading JRE release information..."))
-    var release: Variant = await fetch_json(api_base + "gdcc-jre/releases/latest")
+    var release: Variant = await fetch_json(api_base + "gdcc-jre/releases/tags/" + JRE_VERSION)
     if not release is Dictionary or not release.get("assets") is Array:
         if last_error.is_empty():
             last_error = tr("The server returned an unexpected JRE release.")
@@ -418,17 +441,34 @@ func _publish_jre(source: String, name: String, relative: String) -> Variant:
 
 
 func compiler_page(preview: bool, page: int) -> Variant:
-    var url := api_base + "gdcc/" + ("actions/artifacts?name=gdcc-jar-and-libs&" if preview else "releases?")
-    var response: Variant = await fetch_json(url + "per_page=20&page=" + str(page))
+    var platform := GdccInstallUtil.platform_token(OS.get_name(), Engine.get_architecture_name())
+    var universal := "gdcc-jar-and-libs"
+    if preview and (page == 1 or _preview_name.is_empty()):
+        _preview_name = universal if platform.is_empty() else universal + "-" + platform
+    var result := await _fetch_page(preview, page, platform, _preview_name)
+    # Only a successful empty first page permits fallback. Never mix archive layouts across pages.
+    if preview and page == 1 and _preview_name != universal and not result.is_empty() and result["entries"].is_empty():
+        _preview_name = universal
+        return await _fetch_page(true, page, platform, universal)
+    return result
+
+
+func _fetch_page(preview: bool, page: int, platform: String, artifact_name: String) -> Variant:
+    var url := api_base + "gdcc/" + ("actions/artifacts?name=" + artifact_name + "&" if preview else "releases?")
+    var response: Variant = await fetch_json(url + "per_page=" + str(PAGE_SIZE) + "&page=" + str(page))
     var entries: Array = []
     var values: Array = []
     if preview and response is Dictionary and response.get("artifacts") is Array:
         values = response["artifacts"]
         for artifact in values:
-            if artifact.get("expired", true) or artifact.get("name") != "gdcc-jar-and-libs":
+            if artifact.get("expired", true) or artifact.get("name") != artifact_name:
                 continue
             var run: Dictionary = artifact.get("workflow_run", {})
-            entries.append({"id": "actions-" + str(int(artifact["id"])), "label": str(run.get("head_branch", "")) + " · "
+            var identifier := "actions-" + str(int(artifact["id"]))
+            if not platform.is_empty() and artifact_name.ends_with("-" + platform):
+                identifier += "-" + platform
+            entries.append({"id": identifier, "run": str(int(run.get("id", artifact["id"]))),
+                    "created_at": str(artifact.get("created_at", "")), "label": str(run.get("head_branch", "")) + " · "
                     + str(run.get("head_sha", "")).left(8) + " · " + GdccInstallUtil.local_date_time(str(artifact.get("created_at", "")), tr("%04d-%02d-%02d %02d:%02d")),
                     "url": "https://nightly.link/script-gd/gdcc/actions/artifacts/" + str(int(artifact["id"])) + ".zip",
                     "digest": artifact.get("digest", ""), "archive": true})
@@ -439,14 +479,21 @@ func compiler_page(preview: bool, page: int) -> Variant:
                 continue
             var jar: Dictionary = {}
             var libraries: Dictionary = {}
+            var specific: Dictionary = {}
             for asset in release.get("assets", []):
                 var name := str(asset.get("name", ""))
                 if name.ends_with(".jar"):
                     jar = asset
                 elif name.ends_with("-libs.zip"):
                     libraries = asset
+                elif not platform.is_empty() and name.ends_with("-libs-" + platform + ".zip"):
+                    specific = asset
             if not jar.is_empty():
-                entries.append({"id": "release-" + str(int(release["id"])), "label": str(release.get("name", release["tag_name"]))
+                var identifier := "release-" + str(int(release["id"]))
+                if not specific.is_empty():
+                    libraries = specific
+                    identifier += "-" + platform
+                entries.append({"id": identifier, "label": str(release.get("name", release["tag_name"]))
                         + " · " + str(release.get("published_at", "")).left(10),
                         "url": jar["browser_download_url"], "digest": jar.get("digest", ""), "archive": false,
                         "libraries": libraries})
@@ -454,10 +501,48 @@ func compiler_page(preview: bool, page: int) -> Variant:
         if last_error.is_empty():
             last_error = tr("The server returned an unexpected version list.")
         return {}
-    return {"entries": entries, "more": values.size() == PAGE_SIZE}
+    if preview:
+        entries = GdccInstallUtil.merge_previews(entries)
+    # Expired preview pages terminate the search. A full page of prereleases says
+    # nothing about older stable releases, so keep their pagination available.
+    return {"entries": entries, "more": values.size() == PAGE_SIZE and (not preview or not entries.is_empty())}
+
+
+func _cached_compiler(destination: String, local: bool) -> Dictionary:
+    var info := GdccInstallUtil.compiler_in_directory(destination, local)
+    var parent := destination.get_base_dir()
+    if not info.is_empty() or not DirAccess.dir_exists_absolute(parent):
+        return info
+    var prefix := destination.get_file() + "-repair-"
+    for name in DirAccess.get_directories_at(parent):
+        if name.begins_with(prefix):
+            info = GdccInstallUtil.compiler_in_directory(parent.path_join(name), local)
+            if not info.is_empty():
+                return info
+    return {}
+
+
+func _publish_compiler(root: String, destination: String, info: Dictionary) -> Dictionary:
+    # Recheck after the download: another editor may have published a usable copy.
+    var cached := _cached_compiler(destination, info.get("local", false))
+    if not cached.is_empty():
+        return cached
+    DirAccess.make_dir_recursive_absolute(destination.get_base_dir())
+    var target := destination
+    if DirAccess.dir_exists_absolute(destination):
+        # A mismatched or incomplete installation may still be in use by another JVM.
+        target += "-repair-" + Crypto.new().generate_random_bytes(8).hex_encode()
+    if DirAccess.rename_absolute(root, target) != OK:
+        return {}
+    info["path"] = target.path_join(str(info["path"]).get_file())
+    return info
 
 
 func install_compiler(entry: Dictionary) -> Variant:
+    var destination := cache_root.path_join("compilers").path_join(str(entry["id"]).validate_filename())
+    var cached := _cached_compiler(destination, false)
+    if not cached.is_empty():
+        return cached
     var stage := new_staging()
     if stage.is_empty():
         return {}
@@ -476,23 +561,14 @@ func install_compiler(entry: Dictionary) -> Variant:
         for name in DirAccess.get_files_at(root):
             if name.ends_with("-libs.zip"):
                 ok = (await work(func() -> int: return GdccInstallUtil.extract_zip(root.path_join(name), root))) == OK
-                if not ok:
+                if not ok or DirAccess.remove_absolute(root.path_join(name)) != OK:
+                    ok = false
                     break
     var info: Dictionary = {}
-    if ok:
+    if ok and not _cancelled:
         info = GdccInstallUtil.compiler_in_directory(root)
-        ok = ok and GdccInstallUtil.check_dependencies(info) and not _cancelled
-    if ok:
-        var destination := cache_root.path_join("compilers").path_join(str(entry["id"]).validate_filename())
-        DirAccess.make_dir_recursive_absolute(destination.get_base_dir())
-        if DirAccess.dir_exists_absolute(destination):
-            info = GdccInstallUtil.compiler_in_directory(destination)
-        elif DirAccess.rename_absolute(root, destination) == OK:
-            info["path"] = destination.path_join(str(info["path"]).get_file())
-        else:
-            info = {}
-    else:
-        info = {}
+        if not info.is_empty():
+            info = _publish_compiler(root, destination, info)
     if info.is_empty() and last_error.is_empty():
         last_error = tr("The compiler archive is invalid or its runtime libraries are missing.")
     await work(func() -> void: GdccInstallUtil.remove_tree(stage))
@@ -500,6 +576,9 @@ func install_compiler(entry: Dictionary) -> Variant:
 
 
 func import_compiler(path: String) -> Variant:
+    if not GdccInstallUtil.supports_host(GdccInstallUtil.jar_info(path)):
+        last_error = tr("The required JustClang JAR is missing or does not support this platform.")
+        return {}
     if not GdccInstallUtil.has_gdparser_library(path):
         last_error = tr("The selected JAR needs an adjacent lib directory containing gdparser-*.jar.")
         return {}
@@ -512,13 +591,7 @@ func import_compiler(path: String) -> Variant:
         last_error = tr("Select a GDCC JAR with gdcc-version.properties and its adjacent runtime libraries.")
     else:
         var destination := cache_root.path_join("compilers").path_join("local-" + str(info["sha256"]))
-        DirAccess.make_dir_recursive_absolute(destination.get_base_dir())
-        if DirAccess.dir_exists_absolute(destination):
-            info = GdccInstallUtil.compiler_in_directory(destination, true)
-        elif DirAccess.rename_absolute(stage.path_join("compiler"), destination) == OK:
-            info["path"] = destination.path_join(path.get_file())
-        else:
-            info = {}
+        info = _publish_compiler(stage.path_join("compiler"), destination, info)
     if info.is_empty() and last_error.is_empty():
         last_error = tr("The compiler archive is invalid or its runtime libraries are missing.")
     await work(func() -> void: GdccInstallUtil.remove_tree(stage))

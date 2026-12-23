@@ -6,7 +6,7 @@
 ## 文档状态
 
 - 状态：Implemented / Maintained
-- 范围：`gd.script.gdcc.backend.c.build` 包中 tinycc 侧组件（`TinyCcCompiler`、`TinyCcLibrary`、`TinyCcNative`/`TinyCcFfmNative`、`TinyCcBundle`、`TinyCcObjCache`）、`src/main/c/tinycc` vendored 树、bundle 构建脚本与 CI 接线、编译器选择的 API/CLI/RPC 合同。
+- 范围：`gd.script.gdcc.backend.c.build` 包中 tinycc 侧组件（`TinyCcCompiler`、`TinyCcLibrary`、`TinyCcNative`/`TinyCcFfmNative`、`TinyCcBundle`、`CObjectCache`）、`src/main/c/tinycc` vendored 树、bundle 构建脚本与 CI 接线、编译器选择的 API/CLI/RPC 合同。
 - 上游对齐基线：tinycc mob 分支 commit `43c7708b85681a2fd4451c8a541af4494a8919b2`（`src/main/c/tinycc/GDCC_PIN.md`；vendored 树含本地补丁，升级 pin 前必须重验本文全部合同）。
 - 关联文档：
   - `doc/module_impl/backend/backend_build_system_implementation.md`：构建管线总事实源（zig 侧合同、项目构建锁、共享 include/缓存根）；tinycc 差异在该文 §3.4 登记。
@@ -17,9 +17,9 @@
 
 ## 1. 定位与支持集
 
-- 定位：默认 Debug 的快速迭代后端，也可在无 zig 运行环境中使用；zig 是默认 Release 与发布优化后端。libtcc 经 FFM 在 JVM 进程内调用，无子进程开销；代价是优化能力弱（不宣称与 zig `-O2`/LTO 对等）且无故障隔离（native 崩溃可终止 JVM，属已接受的取舍，worker 进程隔离列后续方向）。
+- 定位：显式可选的本机后端。libtcc 经 FFM 在 JVM 进程内调用，无子进程开销；代价是优化能力弱（不宣称与 zig `-O2`/LTO 对等）且无故障隔离（native 崩溃可终止 JVM，属已接受的取舍，worker 进程隔离列后续方向）。
 - 支持集 `{LINUX_X86_64, WINDOWS_X86_64, LINUX_AARCH64, MACOS_AARCH64}`，仅 host == target，不支持交叉编译；目标平台不等于本机或不在支持集时快速失败（不触碰 native 库），并指引改用 zig。macOS x86_64、Android、Web、linux-riscv64 不在路线图。
-- 编译器选择：`CCompilerKind { ZIG_CC, TINY_CC }`；`CompileOptions.cCompilerKind` 为 `null` 时按优化级别自动选择（debug→tcc、release→zig，`CCompilerKind.defaultFor`），显式值永远优先。RPC 线上字段缺失或显式 `null` 同义于自动，未知枚举名报错。CLI 为 `--backend zig|tcc`（大小写不敏感，非法值在 module 创建前返回 usage error）。
+- 编译器选择以 [JustClang 与 C 编译器选择](justclang_compiler_implementation.md) 为准；TinyCC 仅在显式选择时使用。
 - 非目标：`TCC_OUTPUT_MEMORY` JIT 执行、`tcc_run`、PCH、LTO/ThinLTO、PDB 生成；`CCompiler` 接口签名、`CProjectBuilder` 输入收集顺序、`.gdextension` 由 CLI 写入的合同不变。
 
 ## 2. 总体架构与组件
@@ -28,8 +28,8 @@
 - `TinyCcLibrary`：进程级 FFM 绑定（`Arena.ofShared()` 加载一次、永不卸载；加载失败不缓存并释放 arena）。绑定 10 个符号：`tcc_new`、`tcc_delete`、`tcc_set_lib_path`、`tcc_set_error_func`、`tcc_set_options`、`tcc_set_output_type`、`tcc_add_include_path`、`tcc_add_file`、`tcc_compile_string`、`tcc_output_file`。常量 `TCC_OUTPUT_DLL=4`、`TCC_OUTPUT_OBJ=3`。
 - `TinyCcNative`：窄接口（`newState`/`delete`/`setLibPath`/`setOptions`/`setOutputType`/`addIncludePath`/`addFile`/`outputFile`/`setErrorHandler`/`callbackFailure`），是全部单测的替换缝（纯 Java fake）；`TinyCcFfmNative` 为 FFM 实现。`tcc_compile_string` 仅为 API 完整性绑定，不在该接口上。
 - `TinyCcBundle`：bundle 解析、校验、安装与缓存（§4）。
-- `TinyCcObjCache`：按 TU 内容寻址的 object 缓存（§5）；`CContentHash`/`CCompilerCacheRoot` 与 zig 后端共用。
-- `CProjectBuilder`：无参构造经 `EnumMap` 注册 zig 与 tinycc 双实现，按 `CProjectInfo.getCCompilerKind()` 逐轮派发；单参构造为忽略 kind 的强制编译器（既有测试语义）。`availableCCompilerKinds()` 探测（zig 可发现性 / bundle 在场）是只读无副作用的，经 `API.availableCCompilerKinds()` 暴露为 RPC `server.availableCCompilerKinds`。
+- `CObjectCache`：按 TU 内容寻址的 object 缓存（§5）；`CContentHash`/`CCompilerCacheRoot` 与 zig 后端共用。
+- `CProjectBuilder`：无参构造经 `EnumMap` 注册 JustClang、zig 与 tinycc 三种实现，按 `CProjectInfo.getCCompilerKind()` 逐轮派发；单参构造为忽略 kind 的强制编译器（既有测试语义）。`availableCCompilerKinds()` 探测（JustClang 宿主资源 / zig 可发现性 / bundle 在场）是只读无副作用的，经 `API.availableCCompilerKinds()` 暴露为 RPC `server.availableCCompilerKinds`。
 
 ## 3. FFM 与轮次合同
 
@@ -81,7 +81,7 @@ tinycc-bundle/<platformKey>/            # linux-x86_64 / windows-x86_64 / linux-
 ## 5. 按 TU 内容寻址对象缓存
 
 - 形态：每 TU 独立 state 以 `TCC_OUTPUT_OBJ` 产 object（tcc 的 object 恒为 ELF，含 Windows 目标；`.o` 扩展名各平台一致；无需 `-fPIC`）；命中条目直接进链接。缓存根与 zig 共用解析合同，条目位于 `<cacheRoot>/tcc-obj/<key>.o`。
-- 键（SHA-256 截断 16 字节）按序包含：格式版本 `gdcc-tcc-obj-v2`、固定输入（`-std=c11|obj`）、`targetPlatform`、有序 include 目录（规范化绝对路径 + 整树哈希，目录符号链接拒绝）、TU 规范化绝对路径、长度前缀化的 bundle VERSION 内容、TU 内容、TU 同目录顶层 `*.h`（按名排序的名+内容）。**刻意不含** `optimizationLevel`、bundle 根路径与宿主系统头。键必须在锁内计算（避免污染窗口）。新增编译输入必须入键——键组成集中在 `TinyCcObjCache` 单点。
+- 键（SHA-256 截断 16 字节）按序包含：格式版本 `gdcc-tcc-obj-v2`、固定输入（`-std=c11|obj`）、`targetPlatform`、有序 include 目录（规范化绝对路径 + 整树哈希，目录符号链接拒绝）、TU 规范化绝对路径、长度前缀化的 bundle VERSION 内容、TU 内容、TU 同目录顶层 `*.h`（按名排序的名+内容）。**刻意不含** `optimizationLevel`、bundle 根路径与宿主系统头。键必须在锁内计算（避免污染窗口）。新增编译输入必须入键——键组成集中在 `CObjectCache` 单点。
 - 发布：未命中编译到同目录唯一临时文件后 `ATOMIC_MOVE + REPLACE_EXISTING`（last-writer-wins，无跨进程文件锁）；`AtomicMoveNotSupportedException` 向上传播使本轮降级（绝不用非原子覆写）。命中仅当最终路径是普通文件；任何查询异常按未命中处理。
 - 链接期自愈恰好一次：仅首轮（`attempt == 0`）的缓存命中 object 被链接拒绝时，驱逐该条目 → 重新编译 → 新 state 重链接；本轮新编译的 object 被拒绝不重试。
 - 降级哲学：缓存永远不成为构建失败源；任何缓存问题降级为直编。buildLog 固定行：统计 `[gdcc] tcc object cache: <hits> hits, <misses> misses`，降级 `[gdcc] tcc object cache unavailable this round: <reason>`（降级行在前且只在首次降级时出现；仅发布腿降级时两行都出现）。命中 TU 的诊断不再重现（与 zig 内容缓存同性质）。
@@ -132,7 +132,7 @@ tinycc-bundle/<platformKey>/            # linux-x86_64 / windows-x86_64 / linux-
 
 ## 9. 测试约定与平台范围
 
-- 真实 bundle/CLI 依赖一律 `Assumptions` 门控（`TinyCcCliTestSupport` 统一发现，只信任带 `cli-verified` 标记的 CLI；以 `GDCC_TINYCC_TCC`/`GDCC_TINYCC_HOME` 覆盖）；无依赖时跳过而非失败，但 CI 上验收清单内测试类必须 0 跳过 0 失败。fake/纯 Java 测试（`TinyCcCompilerNativeFakeTest`、`TinyCcObjCacheTest`、`TinyCcBundleTest`）不依赖 bundle/CLI，但 `TinyCcCompilerNativeFakeTest` 仍假设宿主在支持集内。
+- 真实 bundle/CLI 依赖一律 `Assumptions` 门控（`TinyCcCliTestSupport` 统一发现，只信任带 `cli-verified` 标记的 CLI；以 `GDCC_TINYCC_TCC`/`GDCC_TINYCC_HOME` 覆盖）；无依赖时跳过而非失败，但 CI 上验收清单内测试类必须 0 跳过 0 失败。JustClang 测试见 `justclang_compiler_implementation.md`；fake/纯 Java 测试（`TinyCcCompilerNativeFakeTest`、`CObjectCacheTest`、`TinyCcBundleTest`）不依赖 bundle/CLI，但 `TinyCcCompilerNativeFakeTest` 仍假设宿主在支持集内。
 - 平台范围登记：`TinyCcWindowsBundleParityTest`（Windows bundle 结构门，宿主无关）、`MinicoroAsmEncodingTest`（linux-x86_64 objdump 门）、`LauncherSmokeTest`（linux-x86_64）为平台限定豁免；`MinicoroTlsUnloadReclaimTest`（≥1100 轮 dlopen/dlclose + 析构见证）为 POSIX-only；其余 TinyCC 测试类的 supported-host 假设覆盖全部四个支持平台。
 - 产物形态与导出断言经 `NativeArtifactInspector` 各平台腿执行（ELF `nm -D`、Mach-O `nm -gU`、PE 由纯 Java `PeExportReader` 解析导出表——CI 无 `dumpbin`）；FFM 绑定面 10 符号的导出覆盖由 `TinyCcWindowsBundleParityTest` 在 Windows bundle 上锁定。
 - 锚点测试类清单登记于 `backend_build_system_implementation.md` §8。

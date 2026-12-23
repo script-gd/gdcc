@@ -10,8 +10,7 @@ extends Node
 ## the scheduler re-arms.
 
 # res:// path -> {"text": String, "version": int}. `version` only increments on actual text
-# changes; both `notify_source_changed` (editor buffer, always wins while dirty) and
-# reconciliation (disk) write here.
+# changes; both `_validate` and reconciliation (open buffers or disk) write here.
 var _sources: Dictionary = {}
 # res:// path -> version awaiting analysis. Empties only via a version-matched flight merge.
 var _dirty: Dictionary = {}

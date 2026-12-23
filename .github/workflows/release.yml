@@ -81,13 +81,13 @@ jobs:
 
       - name: Build platform distributions
         shell: bash
-        run: ./gradlew packageDistribution jar --no-daemon --info --console=plain
+        run: ./gradlew packageDistribution packageAllLibs jar --no-daemon --info --console=plain
 
       - name: Build full distributions
         shell: bash
         run: bash build-script/package-full-distributions.sh
 
-      - name: Build and package editor addon (four platforms, Release)
+      - name: Build and package editor addon (five platforms, Release)
         shell: bash
         run: ./gradlew buildAddonAllPlatform --args=--package --no-daemon --info --console=plain
 
@@ -109,11 +109,6 @@ jobs:
           java -jar "build/libs/gdcc-${VERSION}.jar" --version
 
           cp "build/libs/gdcc-${VERSION}.jar" "build/distributions/gdcc-${VERSION}.jar"
-          rm -f "build/distributions/gdcc-${VERSION}-libs.zip"
-          (
-            cd build/libs
-            zip -qr "../distributions/gdcc-${VERSION}-libs.zip" lib
-          )
 
       - name: Validate release files
         shell: bash
@@ -129,6 +124,12 @@ jobs:
             "build/distributions/gdcc-${VERSION}-linux-aarch64-full.zip"
             "build/distributions/gdcc-${VERSION}.jar"
             "build/distributions/gdcc-${VERSION}-libs.zip"
+            "build/distributions/gdcc-${VERSION}-libs-linux-x64.zip"
+            "build/distributions/gdcc-${VERSION}-libs-linux-aarch64.zip"
+            "build/distributions/gdcc-${VERSION}-libs-windows-x64.zip"
+            "build/distributions/gdcc-${VERSION}-libs-windows-aarch64.zip"
+            "build/distributions/gdcc-${VERSION}-libs-macos-x64.zip"
+            "build/distributions/gdcc-${VERSION}-libs-macos-aarch64.zip"
             "build/distributions/gdcc_editor_addon.zip"
           )
 
@@ -155,6 +156,7 @@ jobs:
             build/distributions/gdcc-${{ steps.version.outputs.version }}-linux-aarch64-full.zip
             build/distributions/gdcc-${{ steps.version.outputs.version }}.jar
             build/distributions/gdcc-${{ steps.version.outputs.version }}-libs.zip
+            build/distributions/gdcc-${{ steps.version.outputs.version }}-libs-*.zip
             build/distributions/gdcc_editor_addon.zip
           if-no-files-found: error
 
@@ -175,4 +177,4 @@ jobs:
           gh release create "${TAG}" "${release_files[@]}" \
             --target "${GITHUB_SHA}" \
             --title "gdcc ${VERSION}" \
-            --notes "Automated gdcc ${VERSION} release with platform distributions, full distributions, the gdcc jar, runtime libraries, and the four-platform editor addon."
+            --notes "Automated gdcc ${VERSION} release with platform distributions, full distributions, the gdcc jar, runtime libraries, and the five-platform editor addon. Upgrade the addon first for smaller platform downloads; older addons may time out downloading universal libs. Alternatively install locally. Windows ARM64 libs are untested and cannot build native Windows ARM64 extensions."

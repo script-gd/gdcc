@@ -10,9 +10,7 @@ import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
-import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -24,23 +22,19 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Bootstrap-capability gate of the .gd3 editor integration: three probe levels over the
-/// sources in
-/// `src/test/resources/editor_addon_probe/` (kept outside the addon directory so they never
-/// ship in the plugin). P0-A proves gdcc can analyze+lower the required engine API surface
-/// (ScriptLanguageExtension / ScriptExtension / ResourceFormatLoader / ResourceFormatSaver
-/// overrides, registration, networking, file, text, time and editor-only type routes);
-/// P0-B (zig-gated) proves the same module survives C code generation and linking; P0-C
-/// (zig + `GODOT_BIN` gated) loads the compiled probe extension in a real Godot process and
-/// drives language registration plus virtual dispatch through an interpreted SceneTree script.
+/// Checks editor API overrides at three levels: analysis and lowering, native compilation
+/// with JustClang, and registration and virtual dispatch in Godot. The probes live under
+/// `src/test/resources/editor_addon_probe/` so they never ship with the plugin.
 @Tag("editor_addon")
 class EditorAddonIntegrationProbeTest {
     private static final Path PROBE_SOURCE_DIR = Path.of("src/test/resources/editor_addon_probe");
@@ -149,8 +143,7 @@ class EditorAddonIntegrationProbeTest {
                     failed_sub = "base_type:" + str(script._get_instance_base_type())
                 _step("script_roundtrip", failed_sub == "", failed_sub)
 
-                # Typed-array returning virtuals through the live dispatch chain (§2.3 probe
-                # conclusion): all overrides return empty typed arrays.
+                # Empty typed arrays must retain their array type across virtual dispatch.
                 var typed_ok: bool = script != null
                 var typed_detail: String = ""
                 if script == null:
@@ -199,10 +192,7 @@ class EditorAddonIntegrationProbeTest {
 
     @Test
     void probeModuleCompilesNatively() throws IOException {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping editor addon probe native compile");
-            return;
-        }
+        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
 
         var compileResult = compileProbeModule(CASE_ROOT.resolve("probe-build"));
         assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
@@ -219,10 +209,7 @@ class EditorAddonIntegrationProbeTest {
 
     @Test
     void probeExtensionRegistersInRealGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping editor addon probe engine test");
-            return;
-        }
+        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
         var godotBinary = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         if (godotBinary == null) {
             Assumptions.abort("GODOT_BIN not found; skipping editor addon probe engine test");
@@ -274,12 +261,12 @@ class EditorAddonIntegrationProbeTest {
             while (System.nanoTime() < deadline) {
                 var snapshot = api.getCompileTask(taskId);
                 if (snapshot.completed()) {
-                    return java.util.Objects.requireNonNull(snapshot.result());
+                    return Objects.requireNonNull(snapshot.result());
                 }
                 try {
                     //noinspection BusyWait
                     Thread.sleep(250);
-                } catch (InterruptedException exception) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                     throw new AssertionError("Interrupted while waiting for the probe module build");
                 }
@@ -290,7 +277,7 @@ class EditorAddonIntegrationProbeTest {
 
     /// Probe sources sorted by file name so VFS paths and `sourcePaths` assertions are stable.
     private static List<Path> listProbeFiles() throws IOException {
-        try (Stream<Path> stream = Files.list(PROBE_SOURCE_DIR)) {
+        try (var stream = Files.list(PROBE_SOURCE_DIR)) {
             return stream
                     .filter(path -> path.getFileName().toString().endsWith(".gd3"))
                     .sorted()
@@ -303,7 +290,7 @@ class EditorAddonIntegrationProbeTest {
     private static void recreateProjectDir(Path projectDir) throws IOException {
         if (Files.exists(projectDir)) {
             try (var walk = Files.walk(projectDir)) {
-                for (var path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
                     Files.deleteIfExists(path);
                 }
             }
@@ -389,7 +376,7 @@ class EditorAddonIntegrationProbeTest {
 
     private static void assertDriverStepsOk(JsonObject summary, String output) {
         var steps = summary.getAsJsonArray("steps");
-        var actualNames = new java.util.ArrayList<String>();
+        var actualNames = new ArrayList<String>();
         for (var step : steps) {
             actualNames.add(step.getAsJsonObject().get("step").getAsString());
         }
@@ -404,7 +391,7 @@ class EditorAddonIntegrationProbeTest {
 
     private static String diagnosticsText(AnalysisResult result) {
         var text = new StringBuilder("Analysis diagnostics:\n");
-        for (FrontendDiagnostic diagnostic : result.diagnostics().asList()) {
+        for (var diagnostic : result.diagnostics().asList()) {
             text.append(diagnostic.severity())
                     .append(' ')
                     .append(diagnostic.category())

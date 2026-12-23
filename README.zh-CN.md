@@ -31,7 +31,7 @@ GDCC 目前仍处于 beta 阶段，在使用前请先针对您的项目进行评
 - 更安全的编译产物，攻击者无法通过反编译获取源码，保护您的知识产权。
 - 更快速的运行时性能，接近与使用C/C++编写的GDExtension模块的性能。
 - 支持热更新/热重载，在 Godot 编辑器中修改代码后，点击“构建”即可重新编译并热重载到运行中的 Godot 引擎中。
-- 闪电般的编译速度，内置的快速编译后端对于约 3000 行的 GDScript 代码，GDCC 的增量编译时间通常在 0.2 秒以内。
+- 支持的目标在 Debug 和 Release 下都使用内置 Clang，复用未变动的编译单元。
 - 一流的交叉编译支持，在单平台上即可编译出适用于 Windows、Linux、macOS等平台的 GDExtension 模块。
 - 编译后的产物无需依赖 GDCC 或其他的运行时库，直接使用原版 Godot 引擎即可运行。
 - 100% 透明、开源、可检验，超过 5000 项目自动测试确保编译正确，此外 GDCC 的 Godot 编辑器插件就是用 GDCC 编译器自己编译的~
@@ -50,12 +50,14 @@ GDCC 目前仍处于 beta 阶段，在使用前请先针对您的项目进行评
 
 从 [GitHub Releases](https://github.com/script-gd/gdcc/releases) 页面下载 GDCC。
 
+建议先升级插件。手动安装时，将 `gdcc-<版本>-libs-<宿主>.zip` 解压到 `gdcc-<版本>.jar` 旁，确保 `lib/` 与主 JAR 同级。按**运行编译器的机器**选包，而非编译目标：`linux`、`macos`、`windows` 搭配 `x64` 或 `aarch64`（如 `linux-x64`）。通用 `-libs.zip` 继续兼容旧插件。Java 25+ 须与编辑器架构一致。Linux 宿主最低为 Ubuntu 20.04 或同等环境（glibc 2.31、系统 `libstdc++`）。Windows ARM64 包未经测试，不能构建该目标的本机扩展。
+
 使用 GDCC 最方便的方式就是使用 GDCC 编辑器插件：
 1. 打开“资源商店”页面，搜索“GDCC”，点击安装
 ![asset_store_ui](./asset/asset_store_ui.png)
 2. （可选）如果您无法连接网络，可以从 [GitHub Releases](https://github.com/script-gd/gdcc/releases) 页面手动下载插件包，打开“资源商店”页面，点击右上角的“导入”按钮，选择刚刚下载的`zip`文件，然后确认导入
 3. 点击上方工具栏的“项目”选项卡，打开“项目设置”页面，进入“插件”标签页，启用 GDCC 编辑器插件
-4. 最下方的 dock 栏会出现一个“GDCC”标签页，打开后可以跟随配置向导进行安装，初次配置需要约 60MB 硬盘空间
+4. 打开底部的 GDCC 面板，按向导安装。除安装工具外，首次使用 Clang 还会在系统缓存中解压约 181 MB。
 5. 安装完毕后可以新建`.gd3`脚本，输入代码，点击右上角的“构建”按钮，即可将 GDScript 编译为 GDExtension 模块并热重载到 Godot 引擎中
 
 您也可以安装用于命令行或者CI/CD的GDCC平台包，下载后解压到任意目录即可使用。

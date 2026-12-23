@@ -42,6 +42,13 @@ func setup(manager: Node) -> void:
 func _ready() -> void:
     set_process(false)
     name = "GdccBuildToolbar"
+    var notice := AcceptDialog.new()
+    notice.title = "GDCC"
+    notice.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    add_child(notice)
+    _manager.no_build_scripts.connect(func(message: String) -> void:
+        notice.dialog_text = message
+        notice.popup_centered_clamped(Vector2i(Vector2(460, 160) * EditorInterface.get_editor_scale()), 0.8))
     add_theme_constant_override("separation", 0)
     _build_button = Button.new()
     _build_button.text = "Build"
@@ -89,7 +96,7 @@ func _ready() -> void:
     _backend.fit_to_longest_item = false
     _backend.add_item("Auto")
     _backend.set_item_metadata(0, "AUTO")
-    _backend.tooltip_text = "Auto uses Builtin for Debug and Zig for Release; explicit selections override this rule."
+    _backend.tooltip_text = "Auto uses built-in Clang on supported platforms and Zig elsewhere."
     _backend.item_selected.connect(_on_backend_selected)
     backend_row.add_child(_backend)
     content.add_child(backend_row)
@@ -183,7 +190,7 @@ func _refresh_state() -> void:
         _backend.add_item("Auto")
         _backend.set_item_metadata(0, "AUTO")
         for kind in kinds:
-            _backend.add_item({"ZIG_CC": "Zig", "TINY_CC": "Builtin"}.get(kind, kind))
+            _backend.add_item({"JUSTCLANG": "Clang (Builtin)", "ZIG_CC": "Zig", "TINY_CC": "TinyCC (Builtin)"}.get(kind, kind))
             _backend.set_item_metadata(_backend.item_count - 1, kind)
     var selected := str(ProjectSettings.get_setting(SETTING_C_COMPILER_KIND, "AUTO"))
     _backend.select(-1)

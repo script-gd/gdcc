@@ -5,7 +5,6 @@ import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.AnalysisResult;
 import gd.script.gdcc.api.AnalyzeOptions;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
-import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -13,9 +12,10 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Set;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,7 +119,7 @@ class EditorAddonClientAnalysisTest {
             parserService.parseUnit(scriptPath, Files.readString(scriptPath), diagnosticManager);
             assertFalse(diagnosticManager.hasErrors(), () -> {
                 var text = new StringBuilder("parse errors in ").append(scriptPath).append(":\n");
-                for (FrontendDiagnostic diagnostic : diagnosticManager.snapshot().asList()) {
+                for (var diagnostic : diagnosticManager.snapshot().asList()) {
                     text.append(diagnostic.severity()).append(' ')
                             .append(diagnostic.category()).append(' ')
                             .append(diagnostic.message()).append('\n');
@@ -162,8 +162,8 @@ class EditorAddonClientAnalysisTest {
             assertFalse(translated.isBlank(), "empty translation: " + message);
             assertFalse(message.codePoints().anyMatch(code -> Character.UnicodeScript.of(code) == Character.UnicodeScript.HAN),
                     "source messages must default to English: " + message);
-            assertEquals(placeholders.matcher(message).results().map(match -> match.group()).toList(),
-                    placeholders.matcher(translated).results().map(match -> match.group()).toList(),
+            assertEquals(placeholders.matcher(message).results().map(MatchResult::group).toList(),
+                    placeholders.matcher(translated).results().map(MatchResult::group).toList(),
                     "translation must preserve argument order and types: " + message);
         }
         assertTrue(catalog.size() > 50, "editor catalog missing");
@@ -187,7 +187,7 @@ class EditorAddonClientAnalysisTest {
                 }
             }
         }
-        for (var message : List.of("Builtin", "Not connected", "Unknown")) {
+        for (var message : List.of("Clang (Builtin)", "TinyCC (Builtin)", "Not connected", "Unknown")) {
             assertTrue(catalog.containsKey(message), "missing dynamic display translation: " + message);
         }
     }
@@ -266,7 +266,7 @@ class EditorAddonClientAnalysisTest {
 
     private static String diagnosticsText(AnalysisResult result) {
         var text = new StringBuilder("Analysis diagnostics:\n");
-        for (FrontendDiagnostic diagnostic : result.diagnostics().asList()) {
+        for (var diagnostic : result.diagnostics().asList()) {
             text.append(diagnostic.severity())
                     .append(' ')
                     .append(diagnostic.category())

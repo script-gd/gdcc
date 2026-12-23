@@ -359,6 +359,53 @@ func is_path_open_in_editor(path: String) -> bool:
     return false
 
 
+## `_validate` is delayed after typing. Only a modified CodeEdit overrides a disk file;
+## a registry entry awaiting analysis is not evidence of an unsaved edit.
+func unsaved_scripts() -> Dictionary:
+    var buffers := {}
+    if _editor_interface == null:
+        return buffers
+    var editor := _editor_interface.get_script_editor()
+    if editor == null:
+        return buffers
+    var scripts := editor.get_open_scripts()
+    var index := 0
+    for tab in editor.get_open_script_editors():
+        # Plain text tabs occur only in the editor list, not in get_open_scripts().
+        if tab.get_class() != "ScriptTextEditor" or index >= scripts.size():
+            continue
+        var script := scripts[index] as Script
+        index += 1
+        var code := tab.get_base_editor() as CodeEdit
+        if script != null and code != null and code.get_version() != code.get_saved_version():
+            buffers[script.resource_path] = code.text
+    return buffers
+
+
+func request_build_sync() -> void:
+    _reconciler.build_sync = true
+    _reconciler.notify_filesystem_changed()
+
+
+func build_sync_complete() -> bool:
+    if _reconciler.busy_wanted():
+        return false
+    for path in _registry.tracked_paths():
+        if _scheduler.mirrored_version(path) != _registry.live_version(path):
+            _reconciler.mark_pending()
+            return false
+    _reconciler.build_sync = false
+    return true
+
+
+func build_script_count() -> int:
+    return _registry.tracked_count()
+
+
+func has_excluded_scripts() -> bool:
+    return _reconciler.found_excluded
+
+
 ## Shared res:// → server-dialect URI helper for feature children (wraps `_path_to_uri`;
 ## "" for non-project paths). Public sibling of `vfs_path`.
 func lsp_uri_for(path: String) -> String:

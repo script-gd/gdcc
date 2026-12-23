@@ -108,27 +108,27 @@ val benchmark by tasks.registering(JavaExec::class) {
 
 val buildAddonNative by tasks.registering(JavaExec::class) {
     group = "build"
-    description = "Builds the editor addon native library for the host platform and installs it into src/editor_addon."
+    description = "Builds the host editor addon with JustClang and installs it into src/editor_addon."
 
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.rpc.EditorAddonProjectInstaller")
     workingDir = rootDir
-    // Runs from the classpath (unnamed module); the in-process libtcc backend needs FFM access.
+    // JustClang uses FFM from the unnamed module in this JavaExec task.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 val buildAddonAllPlatform by tasks.registering(JavaExec::class) {
     group = "build"
     description =
-        "Builds the editor addon native libraries for Windows x86_64 and Linux x86_64/AArch64 and installs them into src/editor_addon."
+        "Builds five desktop editor libraries with JustClang; --args=--package creates the Release zip."
 
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.rpc.EditorAddonProjectInstaller")
-    args("WINDOWS_X86_64", "LINUX_X86_64", "LINUX_AARCH64")
+    args("WINDOWS_X86_64", "LINUX_X86_64", "LINUX_AARCH64", "MACOS_X86_64", "MACOS_AARCH64")
     workingDir = rootDir
-    // Runs from the classpath (unnamed module); the in-process libtcc backend needs FFM access.
+    // JustClang uses FFM from the unnamed module in this JavaExec task.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
@@ -204,6 +204,8 @@ tasks.jar {
     }
 }
 
+apply(from = "gradle/justclang.gradle.kts")
+
 fun registerLauncherDistribution(distribution: LauncherDistribution) = tasks.register<Zip>(
     "packageDistribution${distribution.taskSuffix}"
 ) {
@@ -218,6 +220,10 @@ fun registerLauncherDistribution(distribution: LauncherDistribution) = tasks.reg
 
     from(tasks.jar.flatMap { it.archiveFile })
     from(runtimeLibDir) {
+        exclude("justclang-*.jar")
+        into("lib")
+    }
+    from(tasks.named("trimJustClang${distribution.taskSuffix}")) {
         into("lib")
     }
     from(launcherBinDir.map { it.dir(distribution.platform) }) {

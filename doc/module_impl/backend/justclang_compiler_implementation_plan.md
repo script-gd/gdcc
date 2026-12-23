@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：阶段 0–4 已通过，阶段 5、6A、6B、7 尚未实施。本文是该特性的唯一计划文档，全部验收后按 §9 转为事实源文档并删除。
+- 状态：阶段 0–4 已通过，阶段 5–7 已实施，本机验证与独立审阅结果见各节。勾选表示实现进度，不代表所有宿主都已验收。全部验收通过后删除本文。
 - 范围：`gd.script.gdcc.backend.c.build` 包、API/CLI/RPC 编译选项、`src/editor_addon`、Gradle 与发布脚本、GitHub workflows。
 - 上游：[script-gd/justclang](https://github.com/script-gd/justclang)。依赖版本固定为 `0.2.2`（commit `520e67d`，LLVM/Clang/LLD 22.1.8），本文的上游事实以该版本为准。
 - 编辑器插件使用的 JRE：[script-gd/gdcc-jre](https://github.com/script-gd/gdcc-jre)，固定为 `1.0.1`。
@@ -461,24 +461,29 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 
 ### 阶段 5：裁剪、打包、发布与 CI
 
-修改 `build-script/`、`.github/workflows/` 前需用户授权。
+`build-script/`、`.github/workflows/` 修改已获授权。
 
 改动：
 
-- [ ] 新增 `gradle/justclang.gradle.kts`：
+- [x] 新增 `gradle/justclang.gradle.kts`：
   - `trimJustClang<Platform>`：输出 `build/justclang/<platform>/justclang-<jv>.jar`。
   - `packageLibs<Platform>`：输出 `gdcc-<v>-libs-<platform>.zip`，根目录为 `lib/`。
   - `packageAllLibs`：以上六个，加通用的 `gdcc-<v>-libs.zip`。
-- [ ] `packageDistribution<Platform>`：`lib/` 中的 justclang jar 换成对应平台的裁剪版；保留现有 TinyCC MANIFEST 检查。
-- [ ] `package-full-distributions.sh`：`find_distribution_zip` 排除 `gdcc-*-libs-*.zip`。现有通配符会同时匹配 `gdcc-<v>-linux-aarch64.zip` 和 `gdcc-<v>-libs-linux-aarch64.zip`，脚本随即退出。
-- [ ] `release.yml`：调用 `packageAllLibs`，校验并上传全部 15 个资产（原 9 个 + 6 个平台包）；更新发布说明，注明 windows-arm64 包未经测试，并建议先升级编辑器插件（R10）。
-- [ ] `ci.yml`：
+- [x] `packageDistribution<Platform>`：`lib/` 中的 justclang jar 换成对应平台的裁剪版；保留现有 TinyCC MANIFEST 检查。
+- [x] `package-full-distributions.sh`：`find_distribution_zip` 排除 `gdcc-*-libs-*.zip`，避免同平台重名。
+- [x] `release.yml`：调用 `packageAllLibs`，校验并上传全部 15 个资产（原 9 个 + 6 个平台包）；更新发布说明，注明 windows-arm64 包未经测试，并建议先升级编辑器插件（R10）。
+- [x] `ci.yml`：
   - push 路径过滤加入 `build.gradle.kts`、`gradle/**`。
   - Linux x64 job 上传 `gdcc-jar-and-libs` 与六个平台 artifact。平台 artifact 先整理到各自目录再上传，保证 D9 规定的根目录布局。
   - 新增 `package-smoke` job，矩阵为五个宿主（不含 windows-arm64）：下载本平台 artifact 与 gdcc-jre `1.0.1` 的对应包，用该 JRE 的 `java -jar` 编译一个最小的 `project.godot` 工程。Debug 与 Release 分别完成：构建、编辑器扫描、确认扩展已加载、调用编译类的方法、检查返回值与通过标记。流程参照 `ProjectCompileEndToEndTest.publishedProjectLoadsInGodotRuntime`；普通文件模式不生成 `.gdextension`，不能证明库被加载。使用 gdcc-jre 而不是完整 JDK，因为插件用户实际运行的是它。
+  - 同一个 job 还下载本次构建的 `gdcc-editor-addon`，在独立的 Godot 工程里加载插件 ZIP 中的原生库，确认 `GdccRpcClient` 可实例化。
   - macOS x64 只跑 `package-smoke`，不跑全量单元测试。
 
 验收（G5）：
+
+本地：六包索引、唯一宿主、资源、许可证和 STORED 检查通过，最大 32,720,305 B；通用包 116,285,713 B，模拟 Actions 外包 121,791,227 B。Zig 0.15.2 重跑全部打包任务 UP-TO-DATE。Linux x64 使用 gdcc-jre 1.0.1、Godot 4.5.2 双模式加载并返回 42，另四个目标交叉构建成功。正式包、full 各三个均验证根目录和唯一宿主。非法索引版本、宿主缺失、重复、缺载荷均拒绝；同一任务替换输入版本后重新产出。其他宿主运行留给 CI。
+
+本地执行工作流的整理和清单步骤：15 个发布资产齐全，七个预览目录根部均为同名主 JAR 和 `-libs.zip`；完整资产在场时重跑 full 成功。未触发远程工作流或发布。
 
 1. 六个平台包各自只含一个 `META-INF/justclang/native/<host>/` 目录，且都含 `resources.xz`；单包 ≤ 40 MB。通用 libs 包和 `gdcc-jar-and-libs` artifact 都小于 128 MiB：v0.0.4 插件拒绝更大的下载，目前余量约 11 MB。
 2. 每个平台包与同一个 `gdcc-<v>.jar` 组合后，在对应宿主上通过 `package-smoke`；windows-arm64 包只做第 1 条检查。
@@ -493,27 +498,29 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 
 改动：
 
-- [ ] JRE（D11）：`install_jre` 改为请求 `releases/tags/1.0.1`。资产选择、校验和检查与复用规则不变。
-- [ ] 版本列表（E1、E2、E10、E11，D11）：
+- [x] JRE（D11）：`install_jre` 改为请求 `releases/tags/1.0.1`。资产选择、校验和检查与复用规则不变。
+- [x] 版本列表（E1、E2、E10、E11，D11）：
   - 归并与排序写成 `GdccInstallUtil` 的静态函数，输入已加载的条目，输出每个 run 一条的倒序列表。条目增加 run ID 和 `created_at`。
   - `_load_page` 合并后重建列表，保持当前选择；首次加载时预选第一条。正式版标签页同样预选第一条。
   - 任一标签页加载后没有条目时，显示 D11 规定的提示；正式版使用对应的文字。
   - `open_setup` 重置列表与分页状态；忙时禁用标签页切换；状态文本按标签页保存。
   - 本阶段只查询 `gdcc-jar-and-libs`；平台名在 6B 加入。
-- [ ] 下载（E5–E8）：
+- [x] 下载（E5–E8）：
   - 下载文件时不设总时限，改为 60 s 内没有收到新数据就中断，并提示检查网络或代理。读取接口数据仍用 30 s 总时限。60 s 提为测试可替换的变量。
   - 安装前先检查目标目录：已有可用的同一版本时直接选用，不下载。
   - 解压内层 `*-libs.zip` 后立即删除它。
   - 响应为 403 或 429，且响应头 `x-ratelimit-remaining` 为 `0` 时，提示 GitHub 访问次数已达上限，请稍后重试或从本地安装。其他错误沿用现有信息。
-- [ ] 构建入口（E3、E9，D12）：
+- [x] 构建入口（E3、E9，D12）：
   - 编辑器服务提供请求同步、查询同步是否完成和查询脚本数量的接口，供 `gdcc_project_manager.gd` 调用。
   - 没有脚本时由管理器发出提示信号，构建工具栏显示对话框。
-- [ ] 文件同步（E9、E12、E13）：按 D12 的规则决定脚本内容，读取编辑器状态的代码放在编辑器服务中；空模块不请求分析。
+- [x] 文件同步（E9、E12、E13）：按 D12 的规则决定脚本内容，读取编辑器状态的代码放在编辑器服务中；空模块不请求分析。
   - 现有引擎测试中，有些用例没有打开标签页或没有修改 `CodeEdit`，而是直接调用 `_validate` 或 `notify_source_changed` 来模拟编辑器修改。若用例随后触发文件同步并期望保留修改，须改为在真实标签页中修改，不能为此放宽规则。
-- [ ] 构建失败输出（E4）：依次输出 `failureMessage`、`diagnostics` 中的每条错误和 `buildLog`，空的部分跳过。诊断的格式化从现有 `analyze()` 提取，两处共用。
-- [ ] `locale/zh.po` 增加以上新文本。
+- [x] 构建失败输出（E4）：依次输出 `failureMessage`、`diagnostics` 中的每条错误和 `buildLog`，空的部分跳过。诊断的格式化从现有 `analyze()` 提取，两处共用。
+- [x] `locale/zh.po` 增加以上新文本。
 
 验收（G6A）：
+
+本地：真实 GitHub 获取 20 条预览，按 run 去重与时间顺序核对通过，首条及 JRE 1.0.1 安装成功。安装向导、过期分页和重开、工具栏、排除、立即构建、混合标签页、保存/撤销、放弃修改、热重载以及超时后等待旧任务取消均通过。截图按用户选择跳过。
 
 1. `EditorAddonSetupEngineTest`：
    - JRE 请求路径为 `/gdcc-jre/releases/tags/1.0.1`，假服务端不再提供 `releases/latest`。夹具提供六个平台名的资产，确认只选中本机的一个。
@@ -543,7 +550,7 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 
 改动：
 
-- [ ] `gdcc_install_service.gd3`，自动按本机平台下载裁剪后的运行库包：
+- [x] `gdcc_install_service.gd3`，自动按本机平台下载裁剪后的运行库包：
   - 正式版优先选择 `-libs-<platform>.zip`，没有时回退到 `-libs.zip`（兼容旧版本发布）。
   - 测试版按 D11 的名称规则查询，查询参数和结果过滤两处硬编码名称同时修改。
   - 选中平台包时，安装目录 ID 追加平台名，避免同一版本在不同架构的编辑器间复用错误的包。
@@ -553,25 +560,31 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
     - 不能只在 `lib/` 里查找任意 justclang jar。本地导入目前只检查 `gdparser-*.jar` 是否存在，用户把新主 jar 放到旧 `lib/` 旁边时，会缺少或错配 justclang。
   - `_refresh_installed()` 只从过滤后的列表中恢复上次选择。上次保存的包不可用时，不选中任何项。
   - `check_java` 同时读取 JVM 的 `os.arch`（`-XshowSettings:properties`），与编辑器架构不一致时拒绝（JVM 报告 `amd64`/`x86_64`、`aarch64`，Godot 报告 `x86_64`、`arm64`，先归一化再比较），并提示安装对应架构的 Java。`scan_java`、`inspect_java` 使用同一判断。
-- [ ] `import_compiler`：安装目录标识由仅主 jar 的 SHA-256 改为主 jar 与各依赖 jar 的组合摘要。否则用户先导入了错误平台的 `lib`，更正后重新导入时，会因主 jar 相同而复用旧目录。导入时使用同一可用性规则：缺少对应的 justclang jar，或该 jar 不支持本机平台时直接拒绝，并说明原因。其他依赖缺失时的现有行为不变。
-- [ ] `gdcc_project_manager.gd`：放宽等待时限，并提为测试可替换的变量。
+- [x] `import_compiler`：安装目录标识由仅主 jar 的 SHA-256 改为主 jar 与各依赖 jar 的组合摘要。否则用户先导入了错误平台的 `lib`，更正后重新导入时，会因主 jar 相同而复用旧目录。导入时使用同一可用性规则：缺少对应的 justclang jar，或该 jar 不支持本机平台时直接拒绝，并说明原因。其他依赖缺失时的现有行为不变。
+- [x] `gdcc_project_manager.gd`：放宽等待时限，并提为测试可替换的变量。
   - 构建轮询由 120 s 改为 600 s。目前超时后插件报告失败，服务端随后构建成功也不会部署。大型工程的 Windows Release 在开发机上已需约 80 s，较慢的机器或多个项目排队时会超过 120 s。
   - 重新构建前等待旧任务取消，由 15 s 改为 120 s。正在执行的链接不能中断，实测最长 58 s。
-- [ ] `gdcc_build_toolbar.gd`：显示名改为 `JUSTCLANG` → `Clang (Builtin)`、`TINY_CC` → `TinyCC (Builtin)`、`ZIG_CC` → `Zig`。Auto 提示改为“支持的平台使用内置 Clang，其他平台使用 Zig”，不提及 TinyCC。
-- [ ] `plugin.gd`：设置枚举改为 `AUTO,JUSTCLANG,ZIG_CC,TINY_CC`。
-- [ ] `src/editor_addon/project.godot`：示例工程的 `TINY_CC` 改为 `AUTO`。
-- [ ] 更新 `locale/zh.po`：删除 `Builtin`，加入 `Clang (Builtin)`、`TinyCC (Builtin)` 和其他新增文本。
-- [ ] `EditorAddonClientAnalysisTest`：该用例逐项检查运行时拼出的翻译，把其中的 `Builtin` 换成上述两个新名称。
-- [ ] 插件自身的本地库改用 justclang 构建（`EditorAddonProjectInstaller`）：
+- [x] `gdcc_build_toolbar.gd`：显示名改为 `JUSTCLANG` → `Clang (Builtin)`、`TINY_CC` → `TinyCC (Builtin)`、`ZIG_CC` → `Zig`。Auto 提示改为“支持的平台使用内置 Clang，其他平台使用 Zig”，不提及 TinyCC。
+- [x] `plugin.gd`：设置枚举改为 `AUTO,JUSTCLANG,ZIG_CC,TINY_CC`。
+- [x] `src/editor_addon/project.godot`：示例工程的 `TINY_CC` 改为 `AUTO`。
+- [x] 更新 `locale/zh.po`：删除 `Builtin`，加入 `Clang (Builtin)`、`TinyCC (Builtin)` 和其他新增文本。
+- [x] `EditorAddonClientAnalysisTest`：该用例逐项检查运行时拼出的翻译，把其中的 `Builtin` 换成上述两个新名称。
+- [x] 插件自身的本地库改用 justclang 构建（`EditorAddonProjectInstaller`）：
   - `compileClientLibrary` 的后端由 `ZIG_CC` 改为 `JUSTCLANG`；`compileFixtureLibrary` 服务于测试夹具，保持 zig。
   - 打包时输出每个平台 `buildLog` 的首行，用于确认实际使用的后端。
   - 删除 `main` 中的 zig 检查。不支持的平台由编译器返回普通失败。
   - `DISTRIBUTION_PLATFORMS` 增加 `MACOS_X86_64`，共五个平台；不增加 `WINDOWS_AARCH64`。
   - `COMPILE_TIMEOUT_MINUTES` 由 5 改为 15。单平台在开发机上最长 81 s，CI 机器更慢。
   - 同步更新：类注释、`EditorAddonProjectInstallerTest`、`build.gradle.kts` 的任务说明，以及 `ci.yml` 与 `release.yml` 中的“four platforms”步骤名。
-- [ ] `EditorAddonSetupEngineTest` 与 `EditorAddonIntegrationProbeTest` 中需要本地构建的用例，前置条件由 zig 改为 justclang 可用且宿主不是 windows-arm64：前者只构建插件本地库，后者使用自动选择的后端。只做分析的用例不受限制。`EditorAddonBootstrapEngineTest` 与 `EditorAddonScriptLanguageEngineTest` 仍会用 zig 构建工程或夹具，保留 zig 前置条件。
+- [x] `EditorAddonSetupEngineTest` 与 `EditorAddonIntegrationProbeTest` 中需要本地构建的用例，前置条件由 zig 改为 justclang 可用且宿主不是 windows-arm64：前者只构建插件本地库，后者使用自动选择的后端。只做分析的用例不受限制。`EditorAddonBootstrapEngineTest` 与 `EditorAddonScriptLanguageEngineTest` 仍会用 zig 构建工程或夹具，保留 zig 前置条件。
 
 验收（G6B）：
+
+本地：先执行 `testClasses`，再用 bwrap 隐藏 Zig，五平台 Release 打包 5 分 14 秒，五轮均报告 `[gdcc] clang object cache: 0 hits, 5 misses`。检查 PE/ELF/Mach-O 架构、十个绑定和 `reloadable = false` 通过。
+
+Linux x64 实测发布 ZIP：新插件选中本机包，Auto Debug → 热重载 → Auto Release 方法返回 41 → 42 → 43。分别使用已发布的 v0.0.4 插件配新服务和新插件配 v0.0.4 服务，均选中通用包并构建返回 41。Windows x64、macOS 双架构的真实编辑器验证待执行。
+
+在单独的测试服务中注入引擎失效状态，Auto 失败时编辑器输出 `restart the GDCC server or process`，同一会话显式选择 Zig 后编译成功、方法返回 41。未主动触发真实 native 崩溃。兼容探针退出时 Godot 仍有 `ObjectDB` 泄漏警告。
 
 1. `EditorAddonSetupEngineTest` 覆盖：平台包优先；旧版发布回退到通用包；资产顺序打乱后结果不变；更换 `lib` 后重新导入得到新目录；测试版平台 artifact 按真实文件名与布局完成查询、下载、解压和依赖检查；没有平台 artifact 时改用通用名称，翻页时名称不变；架构不一致的 Java 被拒绝。
    同一缓存目录中放入本机平台包、其他平台包、通用包和不含 justclang 的旧包：其他平台包不出现在列表中，即使它是上次保存的选择也不会被选中，其余三个都可见。导入其他平台的包时被拒绝；新主 jar 配旧 `lib/`（没有 justclang jar，或只有其他版本的 justclang jar）时也被拒绝。
@@ -586,7 +599,16 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 
 ### 阶段 7：文档收口
 
-见 §9。
+§9 的事实文档和双语 README 已更新。全部验收前保留计划和未覆盖项。
+
+#### 阶段 5–7 审阅回归
+
+- 复现：第一页 20 条预发布隐藏后续正式版；已安装包的 JustClang JAR 被换成其他宿主后，重复安装仍失败。分别保留正式版原始分页边界、并排发布并复用验证通过的修复副本。平台与通用资产使用不同 URL、载荷和请求计数。
+- 复现：损坏的插件库不影响原编译器烟测。五宿主 CI 现另行加载实际插件 ZIP 并检查 `GdccRpcClient`。Linux x64 真包通过，损坏库时两次游戏烟测仍通过、插件检查失败。
+- 补充空模块不再分析或重试的断言；核对缓存失效行为、按目标选后端和 Zig/macOS 测试边界，修正对应事实文档。
+- 修复后 `EditorAddonSetupEngineTest`、`EditorAddonClientAnalysisTest`、`EditorAddonIntegrationProbeTest` 和 `EditorAddonScriptLanguageEngineTest.dockCompileCopiesDiagnosticsModule` 共 11 项通过，零跳过。两位独立审阅者均已复审通过。
+- 修复后再次隐藏 Zig，五平台增量打包用时 4 分 40 秒，每个平台均为 `4 hits, 1 misses`。五个本地库的架构和十条绑定检查通过。Linux x64 使用最终 ZIP 实跑 `package-smoke.sh`，Debug 与 Release 各输出一次 `GDCC_PACKAGE_PASS`，插件输出 `GDCC_ADDON_PASS`。
+- 旧插件配新服务的探针曾在构建成功后退出时收到信号 11，单独复测返回 `BUILD_PASS 41`、进程退出码 0，未再次触发；退出时仍有上述 `ObjectDB` 警告。未确认异常原因。
 
 ## 7. 风险登记
 
@@ -614,7 +636,7 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 5. 接受大型工程的 Debug 增量构建变慢；不推荐用户使用 TinyCC（D1、1.2）。
 6. 修复插件的已有问题（阶段 6A），JRE 使用 `1.0.1`。
 
-开始对应阶段前仍需用户授权：
+以下文件均已获授权，Git 提交与 PR 除外：
 
 1. 阶段 5、6B：`.github/workflows/ci.yml`、`release.yml`；阶段 5：`build-script/package-full-distributions.sh`。
 2. 阶段 6B：`src/editor_addon/project.godot`。
@@ -625,15 +647,15 @@ G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zi
 
 全部验收通过后：
 
-- [ ] 新增 `justclang_compiler_implementation.md`，只记录当前事实与长期合同，并接管编译器选择规则；删除本文。
-- [ ] `tinycc_compiler_implementation.md` §1：定位改为可选后端，选择规则改为引用新文档。
-- [ ] 将 `tinycc_compiler_implementation.md` 和 `backend_build_system_implementation.md` 的 `TinyCcObjCache`、`TinyCcObjCacheTest` 引用更新为 `CObjectCache`、`CObjectCacheTest`，补入 JustClang 的测试入口。
-- [ ] `backend_build_system_implementation.md`：组件表、后端差异与缓存章节。
-- [ ] `doc/gdcc_c_backend.md`：缓存与 `stripNativeSymbols` 说明。
-- [ ] `../api/rpc_api_implementation.md`、`../api/json_rpc_service_implementation.md`：枚举值、默认规则、取消延迟；`json_rpc_service_implementation.md` 中插件构建入口的 zig 说明与平台列表。
-- [ ] `../cli/cli_implementation.md`：`--backend`、项目设置、发布包。
-- [ ] `../editor_addon/gd3_editor_integration_implementation.md`：后端名称、Auto 规则、安装资产；测试版的归并、排序与空列表提示；下载停滞时限；构建前的文件同步、脚本检查与失败输出；JRE 安装一节改为固定版本与六平台；分发一节改为五平台与 justclang。
-- [ ] `README.md`、`README.zh-CN.md`：下载说明与平台包；Linux 宿主最低为 Ubuntu 20.04（glibc 2.31、系统 `libstdc++`）。
+- [x] 新增 `justclang_compiler_implementation.md`，只记录当前事实与长期合同，并接管编译器选择规则；全部验收通过后再删除本文。
+- [x] `tinycc_compiler_implementation.md` §1：定位改为可选后端，选择规则改为引用新文档。
+- [x] 将 `tinycc_compiler_implementation.md` 和 `backend_build_system_implementation.md` 的 `TinyCcObjCache`、`TinyCcObjCacheTest` 引用更新为 `CObjectCache`、`CObjectCacheTest`，补入 JustClang 的测试入口。
+- [x] `backend_build_system_implementation.md`：组件表、后端差异与缓存章节。
+- [x] `doc/gdcc_c_backend.md`：缓存与 `stripNativeSymbols` 说明。
+- [x] `../api/rpc_api_implementation.md`、`../api/json_rpc_service_implementation.md`：枚举值、默认规则、取消延迟；`json_rpc_service_implementation.md` 中插件构建入口的 zig 说明与平台列表。
+- [x] `../cli/cli_implementation.md`：`--backend`、项目设置、发布包。
+- [x] `../editor_addon/gd3_editor_integration_implementation.md`：后端名称、Auto 规则、安装资产；测试版的归并、排序与空列表提示；下载停滞时限；构建前的文件同步、脚本检查与失败输出；JRE 安装一节改为固定版本与六平台；分发一节改为五平台与 justclang。
+- [x] `README.md`、`README.zh-CN.md`：下载说明与平台包；Linux 宿主最低为 Ubuntu 20.04（glibc 2.31、系统 `libstdc++`）。
 
 ## 10. 验证命令
 

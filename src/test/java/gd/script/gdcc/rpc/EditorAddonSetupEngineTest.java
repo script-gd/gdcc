@@ -1,36 +1,42 @@
 package gd.script.gdcc.rpc;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
-import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import javax.tools.ToolProvider;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /// Exercises the interpreted setup UI against compiled installation services in an isolated editor.
 @Tag("editor_addon")
@@ -41,7 +47,7 @@ class EditorAddonSetupEngineTest {
     void setupInstallsAndValidatesCachedCompilersWithoutBlockingEditor() throws Exception {
         var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         Assumptions.assumeTrue(godot != null, "GODOT_BIN is required");
-        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig is required");
+        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
         var addon = temporary.resolve("addons/gdcc");
         Files.createDirectories(addon.resolve("util"));
         for (var name : List.of("gdcc_dock.gd", "gdcc_setup_dialog.gd", "server_launcher.gd")) {
@@ -108,24 +114,70 @@ class EditorAddonSetupEngineTest {
                 }
                 """);
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", fixture.toString(), mainSource.toString()));
-        var jar = jar(Files.readAllBytes(fixture.resolve("FixtureMain.class")));
+        var mainClass = Files.readAllBytes(fixture.resolve("FixtureMain.class"));
+        var jar = jar(mainClass);
         Files.write(fixture.resolve("compiler.jar"), jar);
         Files.write(fixture.resolve("lib/runtime.jar"), new byte[]{1, 2, 3});
         Files.write(fixture.resolve("lib/gdparser-fixture.jar"), new byte[]{1, 2, 3});
-        var libraries = zipEntries(List.of(new Entry("lib/runtime.jar", new byte[]{1, 2, 3}),
-                new Entry("lib/gdparser-fixture.jar", new byte[]{1, 2, 3})));
         var noLibraries = temporary.resolve("missing");
         Files.createDirectories(noLibraries);
         Files.write(noLibraries.resolve("compiler.jar"), jar);
         Files.write(fixture.resolve("unsafe.zip"), zip("../escaped.txt", new byte[]{1}));
-        var preview = zipEntries(List.of(new Entry("compiler.jar", jar), new Entry("compiler-libs.zip", libraries)));
+        var host = switch (TargetPlatform.getNativePlatform()) {
+            case WINDOWS_X86_64 -> "windows-x64";
+            case MACOS_X86_64 -> "macos-x64";
+            case MACOS_AARCH64 -> "macos-aarch64";
+            case LINUX_AARCH64 -> "linux-aarch64";
+            default -> "linux-x64";
+        };
+        var nativeRow = "native\t" + host.replace("aarch64", "arm64") + "\tlib\n";
+        var otherRow = "native\t" + (host.equals("linux-x64") ? "macos-x64" : "linux-x64") + "\tlib\n";
+        var modern = jar(mainClass, "lib/justclang-1.jar");
+        for (var kind : List.of("host", "other", "universal", "missing", "wrong", "legacy")) {
+            var dir = temporary.resolve("compat/compilers").resolve(kind);
+            Files.createDirectories(dir.resolve("lib"));
+            Files.write(dir.resolve("gdcc.jar"), kind.equals("legacy") ? jar : modern);
+            Files.write(dir.resolve("lib/gdparser-fixture.jar"), new byte[]{1});
+            Files.write(dir.resolve("lib/runtime.jar"), new byte[]{2});
+            if (!kind.equals("missing")) {
+                var rows = switch (kind) {
+                    case "other" -> otherRow;
+                    case "universal" -> otherRow + nativeRow;
+                    default -> nativeRow;
+                };
+                Files.write(dir.resolve(kind.equals("wrong") ? "lib/justclang-2.jar" : "lib/justclang-1.jar"),
+                        zip("META-INF/justclang/bundle.index", ("justclang-bundle\t1\n" + rows).getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+        var trimmed = zip("lib/justclang-1.jar", Files.readAllBytes(temporary.resolve("compat/compilers/host/lib/justclang-1.jar")));
+        var universal = zip("lib/justclang-1.jar", Files.readAllBytes(temporary.resolve("compat/compilers/universal/lib/justclang-1.jar")));
+        var platformRequests = new AtomicInteger();
+        var universalRequests = new AtomicInteger();
+        var preview = zipEntries(List.of(new Entry("gdcc-1.2.3.jar", modern), new Entry("gdcc-1.2.3-libs.zip", trimmed)));
+        var downloads = new AtomicInteger();
         var windowsRuntime = Path.of("tmp/jre-verify/gdcc-jre-1.0.0-windows-x64.zip").toAbsolutePath();
         var linuxRuntime = Path.of("tmp/jre-verify/gdcc-jre-linux-x64.tar.gz").toAbsolutePath();
         var distributionSmoke = System.getProperty("os.name").startsWith("Windows")
                 && Files.isRegularFile(windowsRuntime) && Files.isRegularFile(linuxRuntime);
-        var runtimeBytes = distributionSmoke ? Files.readAllBytes(windowsRuntime) : new byte[0];
+        var runtimeName = "gdcc-jre-1.0.1-" + host;
+        var linux = host.startsWith("linux");
+        if (linux) {
+            var java = temporary.resolve(runtimeName + "/jre/bin/java");
+            Files.createDirectories(java.getParent());
+            Files.writeString(java, "#!/bin/sh\nexec \"" + System.getProperty("java.home") + "/bin/java\" \"$@\"\n");
+            assertTrue(java.toFile().setExecutable(true));
+            assertEquals(0, new ProcessBuilder("tar", "czf", "runtime.tar.gz", runtimeName)
+                    .directory(temporary.toFile()).start().waitFor());
+            var wrongJava = temporary.resolve("wrong-java");
+            Files.writeString(wrongJava, "#!/bin/sh\necho 'os.arch = " + (host.endsWith("x64") ? "aarch64" : "amd64") +
+                    "'\necho 'openjdk version \"25\"'\n");
+            assertTrue(wrongJava.toFile().setExecutable(true));
+        }
+        var runtimeBytes = linux ? Files.readAllBytes(temporary.resolve("runtime.tar.gz"))
+                : distributionSmoke ? Files.readAllBytes(windowsRuntime) : new byte[0];
+        var runtimeFile = runtimeName + (linux ? ".tar.gz" : ".zip");
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var server = HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(executor);
             var base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
             server.createContext("/", exchange -> {
@@ -138,13 +190,55 @@ class EditorAddonSetupEngineTest {
                         exchange.close();
                         return;
                     }
-                    case "/compiler.jar" -> body = jar;
-                    case "/libs.zip" -> body = libraries;
-                    case "/preview.zip" -> body = preview;
-                    case "/gdcc-jre/releases/latest", "/bad/gdcc-jre/releases/latest" -> body = ("""
-                            {"assets":[{"name":"gdcc-jre-1.0.0-windows-x64.zip","browser_download_url":"%sruntime.zip","size":%d},
-                            {"name":"SHA256SUMS","browser_download_url":"%sSHA256SUMS"}]}
-                            """.formatted(base, runtimeBytes.length, base + (path.startsWith("/bad/") ? "bad/" : ""))).getBytes(StandardCharsets.UTF_8);
+                    case "/compiler.jar" -> body = modern;
+                    case "/libs.zip" -> {
+                        universalRequests.incrementAndGet();
+                        body = universal;
+                    }
+                    case "/platform.zip" -> {
+                        platformRequests.incrementAndGet();
+                        body = trimmed;
+                    }
+                    case "/preview.zip" -> {
+                        downloads.incrementAndGet();
+                        body = preview;
+                    }
+                    case "/slow", "/stall" -> {
+                        exchange.sendResponseHeaders(200, 8 * 65536);
+                        try (exchange) {
+                            for (var i = 0; i < 8; i++) {
+                                exchange.getResponseBody().write(new byte[65536]);
+                                exchange.getResponseBody().flush();
+                                Thread.sleep(path.equals("/slow") ? 100 : 1200);
+                            }
+                        } catch (InterruptedException _) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return;
+                    }
+                    case "/limited", "/error/gdcc/actions/artifacts" -> {
+                        exchange.getResponseHeaders().add("X-RateLimit-Remaining", "0");
+                        exchange.sendResponseHeaders(path.equals("/limited") ? 403 : 500, -1);
+                        exchange.close();
+                        return;
+                    }
+                    case "/gdcc-jre/releases/tags/1.0.1", "/bad/gdcc-jre/releases/tags/1.0.1" -> {
+                        var release = new JsonObject();
+                        var assets = new JsonArray();
+                        for (var platform : List.of("linux-x64", "linux-aarch64", "windows-x64", "windows-aarch64", "macos-x64", "macos-aarch64")) {
+                            var asset = new JsonObject();
+                            asset.addProperty("name", "gdcc-jre-1.0.1-" + platform + (platform.startsWith("windows") ? ".zip" : ".tar.gz"));
+                            asset.addProperty("browser_download_url", base + (platform.equals(host) ? "runtime.zip" : "missing"));
+                            asset.addProperty("size", runtimeBytes.length);
+                            assets.add(asset);
+                        }
+                        var sums = new JsonObject();
+                        sums.addProperty("name", "SHA256SUMS");
+                        sums.addProperty("browser_download_url", base + (path.startsWith("/bad/") ? "bad/" : "") + "SHA256SUMS");
+                        assets.add(sums);
+                        release.add("assets", assets);
+                        body = release.toString().getBytes(StandardCharsets.UTF_8);
+                    }
                     case "/runtime.zip" -> {
                         exchange.sendResponseHeaders(200, runtimeBytes.length);
                         for (var offset = 0; offset < runtimeBytes.length; offset += 65536) {
@@ -152,7 +246,7 @@ class EditorAddonSetupEngineTest {
                             exchange.getResponseBody().flush();
                             try {
                                 Thread.sleep(2);
-                            } catch (InterruptedException exception) {
+                            } catch (InterruptedException _) {
                                 Thread.currentThread().interrupt();
                                 break;
                             }
@@ -161,27 +255,54 @@ class EditorAddonSetupEngineTest {
                         return;
                     }
                     case "/SHA256SUMS" ->
-                            body = (sha256(runtimeBytes).toUpperCase(Locale.ROOT) + "  gdcc-jre-1.0.0-windows-x64.zip\n").getBytes(StandardCharsets.UTF_8);
+                            body = (sha256(runtimeBytes).toUpperCase(Locale.ROOT) + "  " + runtimeFile + "\n").getBytes(StandardCharsets.UTF_8);
                     case "/bad/SHA256SUMS" ->
-                            body = ("0".repeat(64) + "  gdcc-jre-1.0.0-windows-x64.zip\n").getBytes(StandardCharsets.UTF_8);
-                    case "/gdcc/releases" -> {
+                            body = ("0".repeat(64) + "  " + runtimeFile + "\n").getBytes(StandardCharsets.UTF_8);
+                    case "/gdcc/releases", "/filtered/gdcc/releases" -> {
                         var count = exchange.getRequestURI().getQuery().endsWith("page=2") ? 1 : 20;
-                        var releases = new com.google.gson.JsonArray();
+                        var releases = new JsonArray();
+                        var digest = sha256(modern);
                         for (var index = 0; index < count; index++) {
                             var identifier = index + (count == 1 ? 20 : 0);
                             var release = JsonParser.parseString("""
                                     {"id":%d,"tag_name":"v1.%d","name":"Fixture %d","published_at":"2026-10-17T09:30:00Z","assets":[
                                       {"name":"gdcc.jar","browser_download_url":"%sredirect","digest":"sha256:%s"},
                                       {"name":"gdcc-libs.zip","browser_download_url":"%slibs.zip"}]}
-                                    """.formatted(identifier, identifier, identifier, base, sha256(jar), base));
+                                    """.formatted(identifier, identifier, identifier, base, digest, base));
+                            if (path.startsWith("/filtered") && count == 20) {
+                                release.getAsJsonObject().addProperty("prerelease", true);
+                            }
+                            if (identifier < 2) {
+                                var assets = release.getAsJsonObject().getAsJsonArray("assets");
+                                var platformLib = assets.get(1).deepCopy().getAsJsonObject();
+                                platformLib.addProperty("name", "gdcc-libs-" + host + ".zip");
+                                platformLib.addProperty("browser_download_url", base + "platform.zip");
+                                assets.add(platformLib);
+                                if (identifier == 1) {
+                                    assets.add(assets.remove(1));
+                                }
+                            }
                             releases.add(release);
                         }
                         body = releases.toString().getBytes(StandardCharsets.UTF_8);
                     }
-                    case "/gdcc/actions/artifacts" -> body = """
-                            {"artifacts":[{"id":123,"name":"gdcc-jar-and-libs","expired":false,"created_at":"2026-10-17T09:30:00Z",
-                            "workflow_run":{"head_branch":"feature/setup","head_sha":"abcdef123456"}}]}
-                            """.getBytes(StandardCharsets.UTF_8);
+                    case "/gdcc/actions/artifacts", "/old/gdcc/actions/artifacts", "/empty/gdcc/actions/artifacts",
+                         "/expired/gdcc/actions/artifacts", "/fresh/gdcc/actions/artifacts" -> {
+                        var query = exchange.getRequestURI().getQuery();
+                        var name = "gdcc-jar-and-libs" + (path.startsWith("/old") ? "" : "-" + host);
+                        var entries = new JsonArray();
+                        if (query.startsWith("name=" + name + "&") && !path.startsWith("/empty")) {
+                            var ids = path.startsWith("/fresh") ? List.of(126)
+                                    : query.endsWith("page=2") ? List.of(124) : List.of(120, 121, 123, 125);
+                            for (var id : ids) {
+                                entries.add(JsonParser.parseString("""
+                                        {"id":%d,"name":"%s","expired":%s,"created_at":"2026-10-17T09:%02d:00Z",
+                                        "workflow_run":{"id":%d,"head_branch":"feature/setup","head_sha":"abcdef123456"}}
+                                        """.formatted(id, name, id == 125 || path.startsWith("/expired"), id - 90, id == 121 ? 2 : 1)));
+                            }
+                        }
+                        body = ("{\"artifacts\":" + entries + "}").getBytes(StandardCharsets.UTF_8);
+                    }
                     default -> {
                         body = "not found".getBytes(StandardCharsets.UTF_8);
                         exchange.sendResponseHeaders(404, body.length);
@@ -198,6 +319,7 @@ class EditorAddonSetupEngineTest {
             try {
                 var config = new JsonObject();
                 config.addProperty("api", base);
+                config.addProperty("host", host);
                 config.addProperty("java", Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java").toString().replace('\\', '/'));
                 if (distributionSmoke) {
                     assertEquals("d2a44cfb6762e270b37c8394aa006747db58bf6c9d7405c1d0825ef12b541877", sha256(Files.readAllBytes(windowsRuntime)));
@@ -233,7 +355,13 @@ class EditorAddonSetupEngineTest {
                         "native_coroutine_bridge", "proxy_initialization", "java_parser", "java_process", "java_scan", "java_check_stays", "header_alignment", "next_navigation", "load_more_item", "action_layout", "action_alignment",
                         "process_timeout", "user_cancellation", "safe_paths", "manual_proxy", "environment_proxy", "jar_metadata", "zip_traversal",
                         "release_pagination", "release_dates", "nightly_link", "preview_dates", "release_install", "preview_nested_libraries",
-                        "local_import_reuse", "local_dependency_sentinel", "missing_dependency_dialog", "checksum_failure", "cache_inventory"));
+                        "local_import_reuse", "local_dependency_sentinel", "missing_dependency_dialog", "checksum_failure", "cache_inventory",
+                        "asset_selection", "filtered_release", "universal_install", "repair_install", "preview_merge",
+                        "fallback_page", "expired", "empty_tab", "tab_status", "api_error", "reopened",
+                        "cache_filter", "reject_import", "import_changed", "slow_progress", "stall_cleanup", "rate_limit"));
+                if (linux) {
+                    expected.addAll(List.of("wrong_arch", "linux_jre", "linux_reuse", "linux_checksum"));
+                }
                 if (distributionSmoke) {
                     expected.addAll(List.of("real_windows_jre", "real_linux_tar", "jre_publish", "jre_reuse", "jre_repair", "download_window_bounds", "all_java_list", "download_size", "jre_phases", "jre_copy_reuse", "jre_changed_checksum", "locked_jre_copy", "incomplete_runtime_hidden", "hidden_cleanup"));
                 }
@@ -245,6 +373,9 @@ class EditorAddonSetupEngineTest {
                     assertTrue(step.getAsJsonObject().get("ok").getAsBoolean(), step + "\n" + output);
                 }
                 assertEquals(expected, actual, output);
+                assertEquals(2, downloads.get(), "one request per distinct preview");
+                assertEquals(2, platformRequests.get(), "initial install and one repair");
+                assertEquals(1, universalRequests.get(), "only the release without platform assets");
                 // Godot 4.5 on Unix may log ECHILD when asked to poll a PID it already reaped.
                 var fixturePid = Long.parseLong(Files.readAllLines(launchProbe).getFirst());
                 var fixtureProcess = ProcessHandle.of(fixturePid).filter(ProcessHandle::isAlive);
@@ -260,9 +391,13 @@ class EditorAddonSetupEngineTest {
     }
 
     private static byte[] jar(byte[] mainClass) throws Exception {
+        return jar(mainClass, "lib/runtime.jar");
+    }
+
+    private static byte[] jar(byte[] mainClass, String classPath) throws Exception {
         var manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, "lib/runtime.jar");
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
         manifest.getMainAttributes().put(Attributes.Name.MAIN_CLASS, "FixtureMain");
         var bytes = new ByteArrayOutputStream();
         try (var archive = new JarOutputStream(bytes, manifest)) {
@@ -298,7 +433,7 @@ class EditorAddonSetupEngineTest {
     private static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (java.security.NoSuchAlgorithmException exception) {
+        } catch (NoSuchAlgorithmException exception) {
             throw new AssertionError(exception);
         }
     }
@@ -502,14 +637,17 @@ class EditorAddonSetupEngineTest {
                 check_step("release_pagination", release.get("entries", []).size() == 20 and release.get("more", false) and second.get("entries", []).size() == 1 and not second.get("more", true), service.last_error)
                 check_step("release_dates", release["entries"][0]["label"].ends_with("2026-10-17"))
                 var previews: Dictionary = await Setup.await_result(service.compiler_page(true, 1))
-                check_step("nightly_link", previews.get("entries", []).size() == 1 and previews["entries"][0]["url"] == "https://nightly.link/script-gd/gdcc/actions/artifacts/123.zip", str(previews))
+                check_step("nightly_link", previews.get("entries", []).size() == 2 and previews["entries"][0]["url"] == "https://nightly.link/script-gd/gdcc/actions/artifacts/123.zip", str(previews))
                 var preview_label: String = previews["entries"][0]["label"]
                 check_step("preview_dates", preview_label.begins_with("feature/setup · abcdef12 · ") and not preview_label.contains("T09:") and not preview_label.ends_with("Z") and not preview_label.contains(" / "), preview_label)
                 var installed: Dictionary = await Setup.await_result(service.install_compiler(release["entries"][0]))
                 check_step("release_install", GdccInstallUtil.check_dependencies(installed) and installed.get("path", "").begins_with(service.cache_root), service.last_error)
-                var preview_entry := {"id": "actions-123", "url": config["api"] + "preview.zip", "archive": true}
+                var preview_entry: Dictionary = previews["entries"][0]
+                preview_entry["url"] = config["api"] + "preview.zip"
                 var preview_install: Dictionary = await Setup.await_result(service.install_compiler(preview_entry))
-                check_step("preview_nested_libraries", GdccInstallUtil.check_dependencies(preview_install), service.last_error)
+                var reused_preview: Dictionary = await Setup.await_result(service.install_compiler(preview_entry))
+                check_step("preview_nested_libraries", GdccInstallUtil.check_dependencies(preview_install) and preview_install == reused_preview
+                        and not FileAccess.file_exists(str(preview_install["path"]).get_base_dir().path_join("gdcc-1.2.3-libs.zip")), service.last_error)
                 var imported: Dictionary = await Setup.await_result(service.import_compiler(ProjectSettings.globalize_path("res://fixture/compiler.jar")))
                 var imported_again: Dictionary = await Setup.await_result(service.import_compiler(ProjectSettings.globalize_path("res://fixture/compiler.jar")))
                 check_step("local_import_reuse", GdccInstallUtil.check_dependencies(imported) and GdccInstallUtil.check_dependencies(imported_again) and imported["path"] == imported_again["path"], service.last_error)
@@ -530,6 +668,138 @@ class EditorAddonSetupEngineTest {
                 var rejected: Dictionary = await Setup.await_result(service.install_compiler(corrupted))
                 check_step("checksum_failure", rejected.is_empty() and not DirAccess.dir_exists_absolute(service.cache_root.path_join("compilers/corrupted")), service.last_error)
                 check_step("cache_inventory", service.cached_compilers().size() == 3)
+                var suffix: String = "-" + config["host"]
+                var versions: Array = release["entries"]
+                check_step("asset_selection", versions[0]["libraries"]["name"] == "gdcc-libs" + suffix + ".zip"
+                        and versions[1]["libraries"] == versions[0]["libraries"] and versions[2]["libraries"]["name"] == "gdcc-libs.zip"
+                        and versions[0]["id"].ends_with(suffix) and preview_entry["id"].ends_with(suffix)
+                        and remote_list.is_selected(0))
+                service.set_busy(false)
+                service.api_base = config["api"] + "filtered/"
+                dialog._close()
+                dialog.open_setup()
+                while dialog._busy:
+                    await get_tree().process_frame
+                service._proxies = {}
+                dialog._show_step(1)
+                while dialog._busy:
+                    await get_tree().process_frame
+                var more: bool = remote_list.item_count == 1 and remote_list.get_item_text(0) == "Load more" and not dialog._status.text.contains("No releases")
+                if more:
+                    remote_list.item_selected.emit(0)
+                    while dialog._busy:
+                        await get_tree().process_frame
+                check_step("filtered_release", more and remote_list.is_selected(0) and dialog._entries[0][0]["id"] == "release-20", dialog._status.text)
+                service.api_base = config["api"]
+                var generic: Dictionary = await Setup.await_result(service.install_compiler(versions[2]))
+                var payload := "lib/justclang-1.jar"
+                var universal_lib: String = str(generic.get("path", "")).get_base_dir().path_join(payload)
+                var host_lib: String = installed["path"].get_base_dir().path_join(payload)
+                check_step("universal_install", FileAccess.get_file_as_bytes(universal_lib) == FileAccess.get_file_as_bytes("res://compat/compilers/universal/" + payload)
+                        and FileAccess.get_file_as_bytes(host_lib) == FileAccess.get_file_as_bytes("res://compat/compilers/host/" + payload))
+                var foreign := ProjectSettings.globalize_path("res://compat/compilers/other/" + payload)
+                var replaced := DirAccess.copy_absolute(foreign, host_lib) == OK
+                var repair: Dictionary = await Setup.await_result(service.install_compiler(versions[0]))
+                var reused_repair: Dictionary = await Setup.await_result(service.install_compiler(versions[0]))
+                check_step("repair_install", replaced and not repair.is_empty() and repair == reused_repair
+                        and GdccInstallUtil.check_dependencies(repair) and FileAccess.get_file_as_bytes(host_lib) == FileAccess.get_file_as_bytes(foreign), service.last_error)
+                if not repair.is_empty():
+                    installed = repair
+                service.PAGE_SIZE = 4
+                dialog._tabs.current_tab = 1
+                while dialog._busy:
+                    await get_tree().process_frame
+                var choices: ItemList = dialog._lists[1]
+                var ordered: bool = choices.is_selected(0) and choices.item_count == 3 and dialog._entries[1][1]["id"] == "actions-121" + suffix
+                choices.select(1)
+                choices.item_selected.emit(1)
+                choices.select(2)
+                choices.item_selected.emit(2)
+                while dialog._busy:
+                    await get_tree().process_frame
+                check_step("preview_merge", ordered and choices.item_count == 2 and choices.is_selected(1)
+                        and dialog._entries[1][0]["id"] == "actions-124" + suffix, str(dialog._entries[1]))
+                service.api_base = config["api"] + "old/"
+                var old: Dictionary = await Setup.await_result(service.compiler_page(true, 1))
+                var older: Dictionary = await Setup.await_result(service.compiler_page(true, 2))
+                check_step("fallback_page", old["entries"][0]["id"] == "actions-123" and older["entries"][0]["id"] == "actions-124")
+                service.api_base = config["api"] + "expired/"
+                var expired: Dictionary = await Setup.await_result(service.compiler_page(true, 1))
+                check_step("expired", expired["entries"].is_empty() and not expired["more"])
+                service.api_base = config["api"] + "empty/"
+                dialog.open_setup()
+                while dialog._busy:
+                    await get_tree().process_frame
+                service._proxies = {}
+                dialog._show_step(1)
+                while dialog._busy:
+                    await get_tree().process_frame
+                check_step("empty_tab", choices.item_count == 0 and dialog._status.text.contains("No previews"), dialog._status.text)
+                service.api_base = config["api"]
+                dialog._tabs.current_tab = 0
+                var locked_tabs: bool = dialog._tabs.is_tab_disabled(1)
+                while dialog._busy:
+                    await get_tree().process_frame
+                var released: bool = not dialog._tabs.is_tab_disabled(1) and dialog._status.text.contains("Select a version")
+                dialog._tabs.current_tab = 1
+                check_step("tab_status", locked_tabs and released and dialog._status.text.contains("No previews"))
+                service.api_base = config["api"] + "error/"
+                service.last_error = ""
+                var failed: Dictionary = await Setup.await_result(service.compiler_page(true, 1))
+                check_step("api_error", failed.is_empty() and service.last_error.contains("500"), service.last_error)
+                dialog._close()
+                service.api_base = config["api"] + "fresh/"
+                dialog.open_setup()
+                while dialog._busy:
+                    await get_tree().process_frame
+                service._proxies = {}
+                dialog._show_step(1)
+                while dialog._busy:
+                    await get_tree().process_frame
+                var fresh: bool = choices.item_count == 1 and choices.is_selected(0) and dialog._entries[1][0]["url"].ends_with("/126.zip")
+                if fresh:
+                    dialog._entries[1][0]["url"] = config["api"] + "preview.zip"
+                    await dialog._install_selected()
+                check_step("reopened", fresh and str(dialog._selected_jar.get("path", "")).contains("actions-126" + suffix), service.last_error)
+                service.api_base = config["api"]
+                service.cache_root = ProjectSettings.globalize_path("res://compat")
+                var cache := service.cache_root.path_join("compilers")
+                dialog._refresh_installed(cache.path_join("other/gdcc.jar"))
+                var visible := dialog._installed_versions.map(func(item): return item["path"].get_base_dir().get_file())
+                visible.sort()
+                check_step("cache_filter", visible == ["host", "legacy", "universal"] and dialog._selected_jar.is_empty(), str(visible))
+                var invalid := true
+                for kind in ["other", "missing", "wrong"]:
+                    var refused: Dictionary = await Setup.await_result(service.import_compiler(cache.path_join(kind + "/gdcc.jar")))
+                    invalid = invalid and refused.is_empty() and service.last_error.contains("JustClang")
+                check_step("reject_import", invalid)
+                var one: Dictionary = await Setup.await_result(service.import_compiler(cache.path_join("host/gdcc.jar")))
+                var two: Dictionary = await Setup.await_result(service.import_compiler(cache.path_join("universal/gdcc.jar")))
+                check_step("import_changed", not one.is_empty() and not two.is_empty() and one["path"] != two["path"])
+                service.cache_root = original_cache
+                service.download_stall_msec = 450
+                var slow: Dictionary = await Setup.await_result(service.fetch(config["api"] + "slow", original_cache.path_join("slow")))
+                check_step("slow_progress", not slow.is_empty(), service.last_error)
+                var stall: Dictionary = await Setup.await_result(service.install_compiler({"id":"stall", "url":config["api"] + "stall", "archive":true}))
+                check_step("stall_cleanup", stall.is_empty() and service.last_error.contains("stalled")
+                        and DirAccess.get_directories_at(original_cache.path_join("staging")).is_empty(), service.last_error)
+                service.download_stall_msec = 60000
+                await Setup.await_result(service.fetch(config["api"] + "limited", ""))
+                check_step("rate_limit", service.last_error.contains("rate limit"), service.last_error)
+                service.set_busy(true)
+                if OS.get_name() == "Linux":
+                    var wrong: String = ProjectSettings.globalize_path("res://wrong-java")
+                    var wrong_info: Dictionary = await Setup.await_result(service.inspect_java(wrong))
+                    check_step("wrong_arch", wrong_info.get("major") == 25 and not wrong_info["usable"] and not await Setup.await_result(service.check_java(wrong)))
+                    var runtime: String = await Setup.await_result(service.install_jre())
+                    check_step("linux_jre", runtime.ends_with("/jre/bin/java") and await Setup.await_result(service.check_java(runtime)), service.last_error)
+                    service.download_size = 0
+                    var again: String = await Setup.await_result(service.install_jre())
+                    check_step("linux_reuse", again == runtime and service.download_size == 0)
+                    service.api_base = config["api"] + "bad/"
+                    var mismatch: String = await Setup.await_result(service.install_jre())
+                    check_step("linux_checksum", mismatch.is_empty() and service.last_error.contains("SHA-256"), service.last_error)
+                    service.api_base = config["api"]
                 if config.has("windows_runtime"):
                     var windows_output := ProjectSettings.globalize_path("res://runtime-windows")
                     var windows_error: Variant = await Setup.await_result(service.work(func() -> int: return GdccInstallUtil.extract_zip(config["windows_runtime"], windows_output)))

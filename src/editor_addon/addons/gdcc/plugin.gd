@@ -210,7 +210,7 @@ func _enter_tree() -> void:
         ProjectSettings.set_setting(ProjectManagerScript.SETTING_C_COMPILER_KIND, "AUTO")
     ProjectSettings.set_initial_value(ProjectManagerScript.SETTING_C_COMPILER_KIND, "AUTO")
     ProjectSettings.add_property_info({"name": ProjectManagerScript.SETTING_C_COMPILER_KIND,
-            "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO,ZIG_CC,TINY_CC"})
+            "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO,JUSTCLANG,ZIG_CC,TINY_CC"})
 
     # 4) Server launcher (single-flight coordinator shared by project manager and service;
     #    its busy reports point at this plugin's coordinator — see `_report_busy`).

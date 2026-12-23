@@ -12,8 +12,9 @@
 
 ## 1. 范围与职责边界
 
-- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 zig 与 tinycc 双实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(optimizationLevel)` 提供 API 层的级别默认（debug→tcc、release→zig）。
+- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 JustClang、zig 与 tinycc 三种实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(targetPlatform)` 按目标平台提供默认值（六个桌面目标使用 JustClang，其余使用 Zig），与优化级别无关。
 - `ZigCcCompiler`：`CCompiler` 的 zig 实现——逐 TU（translation unit）编译为 object + 一次链接的两阶段构建，含 zig 缓存、PCH、并行、取消与日志合并。
+- `JustClangCompiler`：内置 Clang/LLD，见 §3.4。
 - `TinyCcCompiler`：`CCompiler` 的 tinycc 实现——libtcc 经 FFM 在 JVM 进程内逐 TU 产 object（`TCC_OUTPUT_OBJ`，按 TU 内容寻址缓存）并由新 state 一次链接；无子进程、无 PCH、无 PDB。bundle 安装、FFM 生命周期、对象缓存、取消与平台合同的事实源为 `tinycc_compiler_implementation.md`。
 - `ZigUtil`：zig 工具链发现（`findZig`）与版本探测（`findZigVersion`）。
 - 不变边界：`CCompiler` 接口签名、`CProjectBuilder` 输入收集顺序、generated-file 集合与发布合同、runtime 源码及其宏配置（如 `MCO_USE_ASM` 锁定）、API module 级串行合同均不因构建系统内部演进而改变。
@@ -83,10 +84,12 @@ macOS 禁用 LTO 的原因是 Zig 0.15.2 的驱动不为 Mach-O 启用 LLD，而
 - Windows 声明 target 统一为 `x86_64-windows-gnu` / `aarch64-windows-gnu`，不依赖 MSVC SDK。GDExtension C 边界与 Godot Windows 加载器依据见 `doc/gdcc_c_backend.md` 的 Windows ABI。
 - CI 与完整分发固定使用 Zig 0.15.2。Zig 0.16.0 存在 Windows GNU/LTO `zigc` weak-symbol 链接 bug（`frexpf`/`frexpl`/`modfl` 等 undefined；[Zig #31958](https://codeberg.org/ziglang/zig/issues/31958)），不应概括为 GNU ABI 不支持 LTO。该工具链限制不改变公共 LTO 策略。
 - android/web-wasm32 的失败是 sysroot/runtime 限制（android 需 NDK/Bionic；wasm 上 minicoro 锁定 `MCO_USE_ASM` 按设计 fail loudly），与 LTO 无关：二者的 LTO 决策保持默认（RELEASE 取 `-flto=thin`），真实构建显式跳过或仅做 `-c` 编译。web 的 Emscripten 后端是独立 post-MVP 项目，不属于 zig 后端职责。
-- `macos-x86-64` / `macos-aarch64` 产出 `lib<name>.dylib`，不启用 LTO（见 §3.2）。Zig 0.15.2 自带 Darwin libc 链接桩；当前编辑器插件的 C ABI/系统库依赖可从 Linux x64 和 Windows x64 交叉链接，不需要额外 Darwin sysroot。这不保证额外 Apple framework 的链接。两种架构的无 LTO 命令和 RELEASE `-O2` 由 `ZigCcCompilerCommandTest` 覆盖，macOS AArch64 的真实交叉构建由编辑器插件四平台分发入口覆盖；`ZigCcCompilerCrossTargetSmokeTest` 聚焦 Linux/Windows 的 LTO 链接。
+- `macos-x86-64` / `macos-aarch64` 产出 `lib<name>.dylib`，不启用 LTO（见 §3.2）。Zig 0.15.2 自带 Darwin libc 链接桩；当前编辑器插件的 C ABI/系统库依赖可从 Linux x64 和 Windows x64 交叉链接，不需要额外 Darwin sysroot。这不保证额外 Apple framework 的链接。两种架构的无 LTO 命令和 RELEASE `-O2` 由 `ZigCcCompilerCommandTest` 覆盖，插件五平台分发使用 JustClang，不能验证 Zig 的 macOS 交叉链接；`ZigCcCompilerCrossTargetSmokeTest` 聚焦 Linux/Windows 的 LTO 链接。
 - zig cc 拒绝透传 `-Wl,--thinlto-cache-dir`/`-fthinlto-cache-dir`，因此 ThinLTO 链接后端无法跨构建缓存；不直接驱动 `zig ld.lld`（见 §9 后续方向）。
 
-### 3.4 TinyCC 管线差异登记
+### 3.4 进程内后端差异登记
+
+`JustClangCompiler` 在项目锁内串行使用 Clang/LLD。Debug 缓存 `.o`，Release 缓存 ThinLTO `.bc`，使用 `CObjectCache` 的独立 `justclang-obj` 目录；引擎失效需重启。选择、取消、符号及缓存见 [JustClang 合同](justclang_compiler_implementation.md)。以下为 TinyCC 差异。
 
 `TinyCcCompiler` 与 zig 管线同为逐 TU object + 一次链接的两阶段构建，但编译与链接均为 JVM 进程内 libtcc FFM 调用，不派生子进程。相对本章其余合同的差异：
 
@@ -158,7 +161,7 @@ PCH 的完整合同（key 组成、布局、自愈协议）以 `doc/gdcc_c_backe
 - 类级并行（`src/test/resources/junit-platform.properties`）：全局默认 `same_thread`，仅 `@Execution(ExecutionMode.CONCURRENT)` 标注类进入 fork-join 池，fixed parallelism=4（可经 `-Djunit.jupiter.execution.parallel.config.fixed.parallelism=N` 覆盖）。当前标注类：`ZigCcCompilerCrossTargetSmokeTest`（多 target 以 `@ParameterizedTest` 逐 target 拆分）、`ZigCcCompilerFailureTest`、`ZigCcCompilerIncrementalIntegrationTest`、`ZigCcCompilerPchIntegrationTest`、`GodotEditorHotReloadIntegrationTest`、`RpcCompileHttpIntegrationTest`。明确不并行：`ZigCcCompilerParallelTest`、`TinyCcCompilerParallelTest` 与 `ApiZigCcCompilerCancellationTest`（时序/取消语义敏感）及全部 fake/纯 Java 测试。
 - 并行安全约定：并发类必须逐方法 `@TempDir`、无静态可变状态；Godot 校验不得使用共享 `test_project` 目录（复制 fixture 到独立目录）。共享 include 树（`GDCC_SHARED_INCLUDE`）被多个并发类同时提取是允许且常见的：提取按内容比较跳过一致文件，覆写经 `FileUtil.moveReplacing`（Windows 瞬态句柄竞争退避重试）保证并发安全。
 - 吞吐量测试：`GdScriptBenchmarkCompileTest` 标注 `@Tag("throughput")`，test 任务默认 `excludeTags("throughput")`，本地经 `-PrunThroughputTests=true` 显式开启。
-- 锚点测试类：命令级 `ZigCcCompilerCommandTest`（纯 Java）、`ZigCcCompilerPchTest`/`ZigCcCompilerPchKeyTest`（fake）、`ZigCcCompilerFailureTest`/`ZigCcCompilerIncrementalIntegrationTest`/`ZigCcCompilerCrossTargetSmokeTest`/`ZigCcCompilerPchIntegrationTest`（真 zig）、`ZigCcCompilerProjectLockTest`、`ZigCcCompilerParallelTest`、`CProcessRegistryTest`、`ApiZigCcCompilerCancellationTest`、`ZigUtilTest`。tinycc 侧：`TinyCcCompilerTest`/`TinyCcCompilerIntegrationTest`/`TinyCcCompilerStabilityTest`/`TinyCcLibraryTest`/`TinyCcCliGateTest`/`TinyCcBundleAdmissionGateTest`（真 bundle/CLI 门控）、`TinyCcCompilerNativeFakeTest`/`TinyCcObjCacheTest`/`TinyCcBundleTest`（纯 Java/fake）、`TinyCcCompilerParallelTest`、`MinicoroTlsIsolationParityTest`、`MinicoroTlsUnloadReclaimTest`、`CrossBackendProjectLockTest`、`CrossBackendIncludeStabilityTest`（各测试的平台范围见 `tinycc_compiler_implementation.md`）。
+- 锚点测试类：`JustClangCompilerTest`、`JustClangCompilerIntegrationTest`、`JustClangRuntimeTest`；命令级 `ZigCcCompilerCommandTest`（纯 Java）、`ZigCcCompilerPchTest`/`ZigCcCompilerPchKeyTest`（fake）、`ZigCcCompilerFailureTest`/`ZigCcCompilerIncrementalIntegrationTest`/`ZigCcCompilerCrossTargetSmokeTest`/`ZigCcCompilerPchIntegrationTest`（真 zig）、`ZigCcCompilerProjectLockTest`、`ZigCcCompilerParallelTest`、`CProcessRegistryTest`、`ApiZigCcCompilerCancellationTest`、`ZigUtilTest`。tinycc 侧：`TinyCcCompilerTest`/`TinyCcCompilerIntegrationTest`/`TinyCcCompilerStabilityTest`/`TinyCcLibraryTest`/`TinyCcCliGateTest`/`TinyCcBundleAdmissionGateTest`（真 bundle/CLI 门控）、`TinyCcCompilerNativeFakeTest`/`CObjectCacheTest`/`TinyCcBundleTest`（纯 Java/fake）、`TinyCcCompilerParallelTest`、`MinicoroTlsIsolationParityTest`、`MinicoroTlsUnloadReclaimTest`、`CrossBackendProjectLockTest`、`CrossBackendIncludeStabilityTest`（各测试的平台范围见 `tinycc_compiler_implementation.md`）。
 
 ## 9. 性能参考（本开发机，zig 0.16.0）
 

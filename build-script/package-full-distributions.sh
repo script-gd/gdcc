@@ -140,7 +140,7 @@ find_distribution_zip() {
 
     while IFS= read -r path; do
         matches+=("$path")
-    done < <(find "$DIST_DIR" -maxdepth 1 -type f -name "gdcc-*-$platform.zip" ! -name "*-full.zip" | sort)
+    done < <(find "$DIST_DIR" -maxdepth 1 -type f -name "gdcc-*-$platform.zip" ! -name "gdcc-*-libs-*.zip" ! -name "*-full.zip" | sort)
 
     if [[ "${#matches[@]}" -eq 0 ]]; then
         printf 'error: no distribution zip found for platform %s in %s\n' "$platform" "$DIST_DIR" >&2

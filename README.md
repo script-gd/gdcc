@@ -31,7 +31,7 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
 - Safer compiled artifacts: attackers cannot recover source code through decompilation, protecting your intellectual property.
 - Faster runtime performance, approaching that of GDExtension modules written in C/C++.
 - Hot update / hot reload support: after modifying code in the Godot editor, click "Build" to recompile and hot-reload into the running Godot engine.
-- Lightning-fast compilation: with the built-in fast compilation backend, GDCC's incremental compile time for ~3000 lines of GDScript is typically under 0.2 seconds.
+- Debug and Release use embedded Clang on supported targets and cache unchanged translation units.
 - First-class cross-compilation support: build GDExtension modules for Windows, Linux, macOS, and more from a single platform.
 - Compiled artifacts have no dependency on GDCC or any other runtime library — they run directly on the vanilla Godot engine.
 - 100% transparent, open-source, and verifiable, with over 5000 automated tests ensuring compilation correctness. Moreover, GDCC's Godot editor plugin is compiled by the GDCC compiler itself~
@@ -50,12 +50,14 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
 
 Download GDCC from the [GitHub Releases](https://github.com/script-gd/gdcc/releases) page.
 
+Upgrade the plugin first. For manual installation, extract `gdcc-<version>-libs-<host>.zip` beside `gdcc-<version>.jar` so `lib/` is next to the JAR. Match the **host**, not the build target: `linux`, `macos` or `windows` plus `x64` or `aarch64` (e.g. `linux-x64`). The universal `-libs.zip` remains available for older plugins. Use Java 25+ matching the editor architecture. Linux hosts require Ubuntu 20.04 or equivalent (glibc 2.31 and system `libstdc++`). Windows ARM64 is untested and cannot build native extensions for that target.
+
 The most convenient way to use GDCC is through the GDCC editor plugin:
 1. Open the "Asset Library" page, search for "GDCC", and click Install
 ![asset_store_ui](./asset/asset_store_ui.png)
 2. (Optional) If you cannot connect to the network, you can manually download the plugin package from the [GitHub Releases](https://github.com/script-gd/gdcc/releases) page, then open the "Asset Library" page, click the "Import" button in the top-right corner, select the downloaded `zip` file, and confirm the import
 3. Click the "Project" tab in the top toolbar, open the "Project Settings" page, go to the "Plugins" tab, and enable the GDCC editor plugin
-4. A "GDCC" tab will appear in the bottom dock; open it and follow the configuration wizard to install (the initial setup requires about 60MB of disk space)
+4. Open the GDCC dock and follow the setup wizard. The first Clang build extracts about 181 MB into the system cache in addition to the installed tools.
 5. Once installed, you can create a new `.gd3` script, write code, and click the "Build" button in the top-right corner to compile GDScript into a GDExtension module and hot-reload it into the Godot engine
 
 You can also install the GDCC platform packages for command-line or CI/CD use; download and extract them to any directory.

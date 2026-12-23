@@ -181,8 +181,8 @@ files through them.
 does not trigger compilation.
 
 `availableCCompilerKinds()` is module-independent: it reports which `CompileOptions.cCompilerKind`
-values can actually start a native build on this host (zig discoverability, tinycc bundle
-presence). The probe is read-only and side-effect-free — it never compiles, installs a bundle, or
+values have the necessary host resources (JustClang native entry, Zig executable or TinyCC bundle).
+The probe is read-only and side-effect-free — it never compiles, installs a bundle, or
 loads native code — so it stays cheap enough for backend pickers to poll.
 
 Top-level canonical name mapping keeps the frontend contract: the map is passed to `FrontendModule`
@@ -244,11 +244,9 @@ idempotent. In order, it:
    completion path, and release the module gate exactly like an explicit `cancelCompileTask(...)`.
 3. Joins runner threads with a bounded total budget; tasks still alive after the budget are logged
    as a warning instead of blocking shutdown forever. Native build cancellation is cooperative:
-   zig runners destroy their subprocesses on interruption and die promptly, while tinycc runners
-   only notice at cooperative checkpoints (lock waits, translation-unit boundaries, the cache
-   self-heal recompile, and the final output — see `../backend/tinycc_compiler_implementation.md`
-   §6), so a tinycc round can take longer to wind down (it always finishes the active native call
-   first).
+   Zig interrupts subprocesses. JustClang and TinyCC check cancellation while waiting for locks and
+   between native calls. The active translation unit or link must finish first; a large Release link
+   can take tens of seconds. A cancellation request is not proof that the module gate has been released.
 
 After `close()` returns, the instance rejects new work: state-mutating methods (`createModule`,
 `deleteModule`, all VFS writes/links/deletes, `setCompileOptions`, `setTopLevelCanonicalNameMap`,
@@ -326,7 +324,7 @@ For directories and links, `path()` and `virtualPath()` are the same virtual pat
 - `TargetPlatform targetPlatform`
 - `boolean strictMode`
 - `String outputMountRoot`
-- `CCompilerKind cCompilerKind` (`ZIG_CC` or `TINY_CC`)
+- `CCompilerKind cCompilerKind` (`JUSTCLANG`, `ZIG_CC` or `TINY_CC`)
 
 Defaults:
 
@@ -338,11 +336,10 @@ Defaults:
 - project path: `null`
 - C compiler: `null` (automatic)
 
-`cCompilerKind == null` means automatic selection by optimization level: `DEBUG` builds use the
-in-process tinycc backend (no toolchain discovery or subprocess overhead) and `RELEASE` builds use
-the zig backend (tinycc has no meaningful optimizer). An explicit kind always wins over this
-level-based default. On the wire the field may be absent or explicitly `null`; both forms mean
-automatic, while an unknown enum name is rejected like every other enum field.
+`cCompilerKind == null` selects JustClang for Linux, Windows and macOS x86-64/ARM64 targets,
+otherwise Zig, in both Debug and Release. An explicit kind wins. Missing and explicit `null` are
+equivalent; unknown enum names are rejected. Selection does not guarantee host availability or
+successful linking. See [compiler selection](../backend/justclang_compiler_implementation.md).
 
 `projectPath == null` is accepted while configuring a module, but compilation fails with
 `CONFIGURATION_FAILED` until a project path is set.

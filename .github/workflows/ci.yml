@@ -8,6 +8,8 @@ on:
       - "src/test/**"
       - "src/editor_addon/**"
       - "build-script/**"
+      - "build.gradle.kts"
+      - "gradle/**"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -159,7 +161,8 @@ jobs:
             echo "ZIG=${zig_exe}" >> "${GITHUB_ENV}"
           fi
 
-      - name: Install Godot
+      - &install-godot
+        name: Install Godot
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -178,7 +181,7 @@ jobs:
               godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_win64.exe.zip"
               godot_bin_rel="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_win64.exe"
               ;;
-            macOS-ARM64)
+            macOS-ARM64|macOS-X64)
               godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_macos.universal.zip"
               godot_bin_rel="Godot.app/Contents/MacOS/Godot"
               ;;
@@ -257,7 +260,7 @@ jobs:
             ./gradlew test --no-daemon --info --console=plain
           fi
 
-      - name: Build and package editor addon (four platforms, Release)
+      - name: Build and package editor addon (five platforms, Release)
         if: matrix.id == 'linux-x64-editor-addon'
         run: ./gradlew buildAddonAllPlatform --args=--package --no-daemon --info --console=plain
 
@@ -280,31 +283,74 @@ jobs:
             exit 1
           fi
 
-          if [[ ! -s "build/libs/gdcc-${version}.jar" ]]; then
-            echo "Missing gdcc jar: build/libs/gdcc-${version}.jar" >&2
-            exit 1
-          fi
-
-          if [[ ! -d build/libs/lib ]]; then
-            echo "Missing runtime library directory: build/libs/lib" >&2
-            exit 1
-          fi
-
-          rm -f "build/libs/gdcc-${version}-libs.zip"
-          (
-            cd build/libs
-            zip -qr "gdcc-${version}-libs.zip" lib
-          )
+          ./gradlew packageAllLibs --no-daemon --info --console=plain
           java -jar "build/libs/gdcc-${version}.jar" --version
+          for platform in universal linux-x64 linux-aarch64 windows-x64 windows-aarch64 macos-x64 macos-aarch64; do
+            dir="build/preview/$platform"
+            mkdir -p "$dir"
+            suffix="-$platform"
+            if [[ "$platform" == universal ]]; then suffix=""; fi
+            cp "build/libs/gdcc-${version}.jar" "$dir/"
+            cp "build/distributions/gdcc-${version}-libs${suffix}.zip" "$dir/gdcc-${version}-libs.zip"
+          done
+          # The old installer limits the outer Actions archive to 128 MiB.
+          (cd build/preview/universal && zip -q ../universal.zip *.jar *.zip)
+          test "$(stat -c %s build/preview/universal.zip)" -lt 134217728
 
-      - name: Upload jar and runtime libraries
+      - name: Upload universal compiler
         if: matrix.upload_jar
         uses: actions/upload-artifact@v7
         with:
           name: gdcc-jar-and-libs
-          path: |
-            build/libs/gdcc-*.jar
-            build/libs/gdcc-*-libs.zip
+          path: build/preview/universal/
+          if-no-files-found: error
+
+      - name: Upload linux-x64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-linux-x64
+          path: build/preview/linux-x64/
+          if-no-files-found: error
+
+      - name: Upload linux-aarch64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-linux-aarch64
+          path: build/preview/linux-aarch64/
+          if-no-files-found: error
+
+      - name: Upload windows-x64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-windows-x64
+          path: build/preview/windows-x64/
+          if-no-files-found: error
+
+      - name: Upload windows-aarch64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-windows-aarch64
+          path: build/preview/windows-aarch64/
+          if-no-files-found: error
+
+      - name: Upload macos-x64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-macos-x64
+          path: build/preview/macos-x64/
+          if-no-files-found: error
+
+      - name: Upload macos-aarch64 compiler
+        if: matrix.upload_jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-macos-aarch64
+          path: build/preview/macos-aarch64/
           if-no-files-found: error
 
       - name: Upload test report
@@ -314,3 +360,45 @@ jobs:
           name: gdcc-test-report-${{ matrix.id }}
           path: build/reports/tests/test
           if-no-files-found: error
+
+  package-smoke:
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: linux-x64}
+          - {os: ubuntu-24.04-arm, platform: linux-aarch64}
+          - {os: windows-latest, platform: windows-x64}
+          - {os: macos-15-intel, platform: macos-x64}
+          - {os: macos-latest, platform: macos-aarch64}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - *install-godot
+      - uses: actions/download-artifact@v7
+        with:
+          name: gdcc-jar-and-libs-${{ matrix.platform }}
+          path: build/smoke
+      - uses: actions/download-artifact@v7
+        with:
+          name: gdcc-editor-addon
+          path: build/smoke
+      - name: Compile and load Debug and Release using gdcc-jre
+        working-directory: build/smoke
+        run: |
+          set -euo pipefail
+          root="gdcc-jre-1.0.1-${{ matrix.platform }}"
+          url="https://github.com/script-gd/gdcc-jre/releases/download/1.0.1/$root"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            curl -fL --retry 3 "$url.zip" -o runtime.zip
+            unzip -q runtime.zip
+          else
+            curl -fL --retry 3 "$url.tar.gz" -o runtime.tar.gz
+            tar xzf runtime.tar.gz
+          fi
+          bash ../../build-script/package-smoke.sh "$root/jre/bin/java" gdcc_editor_addon.zip
