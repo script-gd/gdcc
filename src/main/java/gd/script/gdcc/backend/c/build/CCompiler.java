@@ -16,8 +16,8 @@ public interface CCompiler {
             @NotNull TargetPlatform targetPlatform
     ) throws IOException;
 
-    /// Symbol-stripping shape: backends that cannot strip (or never emit debug info) keep their
-    /// historical behavior by falling through to the base method.
+    /// Symbol-stripping shape: backends that cannot strip (or never emit debug info) inherit this
+    /// default, which ignores the flag.
     default CCompileResult compile(
             @NotNull Path projectDir,
             @NotNull List<Path> includeDirs,

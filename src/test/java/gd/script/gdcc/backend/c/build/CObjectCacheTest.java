@@ -45,7 +45,7 @@ class CObjectCacheTest {
     @Test
     void tinyCcKeepsExistingV2Entries() throws IOException {
         Assumptions.assumeTrue(File.separatorChar == '/');
-        // Captured from the original v2 writer. The absolute path itself is part of the key.
+        // Pins the v2 key format so existing TinyCC entries stay valid. The absolute path itself is part of the key.
         assertEquals("ad69d6adff086971497cd9e18fab49b9", CObjectCache.TINY_CC.requireKey(
                 Path.of("/gdcc-cache-fixture/a.c"), "int a;".getBytes(StandardCharsets.UTF_8),
                 List.of(Path.of("/gdcc-cache-fixture/inc")), List.of("tree"), "abc\n", TargetPlatform.LINUX_X86_64));

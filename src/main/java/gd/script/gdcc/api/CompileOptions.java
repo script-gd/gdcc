@@ -66,8 +66,8 @@ public record CompileOptions(
         outputMountRoot = normalizeOutputMountRoot(outputMountRoot);
     }
 
-    /// Constructor for the shape predating backend selection: no explicit C compiler, which
-    /// resolves through the target-based default in [effectiveCCompilerKind].
+    /// Constructor without an explicit C compiler, which resolves through the target-based default
+    /// in [effectiveCCompilerKind].
     public CompileOptions(
             @NotNull GodotVersion godotVersion,
             @Nullable Path projectPath,
@@ -79,7 +79,7 @@ public record CompileOptions(
         this(godotVersion, projectPath, optimizationLevel, targetPlatform, strictMode, outputMountRoot, null);
     }
 
-    /// Constructor for the shape predating symbol stripping. Each backend keeps its default symbols.
+    /// Constructor without a symbol-stripping request. Each backend keeps its default symbols.
     public CompileOptions(
             @NotNull GodotVersion godotVersion,
             @Nullable Path projectPath,

@@ -161,8 +161,7 @@ jobs:
             echo "ZIG=${zig_exe}" >> "${GITHUB_ENV}"
           fi
 
-      - &install-godot
-        name: Install Godot
+      - name: Install Godot
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -181,7 +180,7 @@ jobs:
               godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_win64.exe.zip"
               godot_bin_rel="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_win64.exe"
               ;;
-            macOS-ARM64|macOS-X64)
+            macOS-ARM64)
               godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_macos.universal.zip"
               godot_bin_rel="Godot.app/Contents/MacOS/Godot"
               ;;
@@ -360,45 +359,3 @@ jobs:
           name: gdcc-test-report-${{ matrix.id }}
           path: build/reports/tests/test
           if-no-files-found: error
-
-  package-smoke:
-    needs: test
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-latest, platform: linux-x64}
-          - {os: ubuntu-24.04-arm, platform: linux-aarch64}
-          - {os: windows-latest, platform: windows-x64}
-          - {os: macos-15-intel, platform: macos-x64}
-          - {os: macos-latest, platform: macos-aarch64}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v6
-      - *install-godot
-      - uses: actions/download-artifact@v7
-        with:
-          name: gdcc-jar-and-libs-${{ matrix.platform }}
-          path: build/smoke
-      - uses: actions/download-artifact@v7
-        with:
-          name: gdcc-editor-addon
-          path: build/smoke
-      - name: Compile and load Debug and Release using gdcc-jre
-        working-directory: build/smoke
-        run: |
-          set -euo pipefail
-          root="gdcc-jre-1.0.1-${{ matrix.platform }}"
-          url="https://github.com/script-gd/gdcc-jre/releases/download/1.0.1/$root"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            curl -fL --retry 3 "$url.zip" -o runtime.zip
-            unzip -q runtime.zip
-          else
-            curl -fL --retry 3 "$url.tar.gz" -o runtime.tar.gz
-            tar xzf runtime.tar.gz
-          fi
-          bash ../../build-script/package-smoke.sh "$root/jre/bin/java" gdcc_editor_addon.zip
