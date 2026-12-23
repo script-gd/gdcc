@@ -17,8 +17,7 @@ public interface CCompiler {
     ) throws IOException;
 
     /// Symbol-stripping shape: backends that cannot strip (or never emit debug info) keep their
-    /// historical behavior by falling through to the base method; only [ZigCcCompiler] acts on
-    /// `stripNativeSymbols`.
+    /// historical behavior by falling through to the base method.
     default CCompileResult compile(
             @NotNull Path projectDir,
             @NotNull List<Path> includeDirs,

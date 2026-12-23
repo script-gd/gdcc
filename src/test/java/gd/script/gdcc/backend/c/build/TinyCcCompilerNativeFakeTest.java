@@ -206,16 +206,16 @@ class TinyCcCompilerNativeFakeTest {
             assertEquals(List.of(includeA.toString(), includeB.toString()), state.includePathsSeen,
                     "include paths are added to OBJ states in input order");
         }
-        assertEquals(List.of(tuA.toString()), fake.states.get(0).filesSeen);
+        assertEquals(List.of(tuA.toString()), fake.states.getFirst().filesSeen);
         assertEquals(List.of(tuB.toString()), fake.states.get(1).filesSeen);
-        var link = fake.states.get(2);
+        var link = fake.states.getLast();
         assertEquals(List.of("setErrorHandler", "setLibPath", "setOptions", "setOutputType", "addFile", "addFile", "outputFile", "delete"), link.calls);
         assertEquals(TinyCcLibrary.TCC_OUTPUT_DLL, link.outputTypeSeen);
         assertEquals(expectedLinkOptions(host), link.optionsSeen);
         assertTrue(link.includePathsSeen.isEmpty(), "the link state consumes objects and needs no include paths");
         assertEquals(expectedOutput.toString(), link.outputPathSeen);
         // Both OBJ outputs went through the cache temp name and were published as final entries.
-        var cacheDir = TinyCcObjCache.objectDirectory(tempDir.resolve("compiler-cache"));
+        var cacheDir = CObjectCache.TINY_CC.objectDirectory(tempDir.resolve("compiler-cache"));
         try (var stream = Files.list(cacheDir)) {
             var entries = stream.map(path -> path.getFileName().toString()).sorted().toList();
             assertEquals(2, entries.size(), () -> "both misses must publish one entry each: " + entries);
@@ -226,15 +226,15 @@ class TinyCcCompilerNativeFakeTest {
         var cacheRoot = tempDir.resolve("compiler-cache");
         assertTrue(link.filesSeen.stream().allMatch(file -> file.endsWith(".o") && !file.startsWith(cacheRoot.toString())),
                 () -> "freshly compiled TUs link from round-exclusive temps: " + link.filesSeen);
-        assertTrue(Files.isRegularFile(TinyCcObjCache.finalPath(cacheRoot, keyOf(tuA, List.of(includeA, includeB), bundleRoot, host))),
+        assertTrue(Files.isRegularFile(CObjectCache.TINY_CC.finalPath(cacheRoot, keyOf(tuA, List.of(includeA, includeB), bundleRoot, host))),
                 "the miss was published under its content key");
         assertTrue(fake.arenaAliveAtLastDelete);
         assertFalse(fake.roundArena.scope().isAlive());
     }
 
     private static @NotNull String keyOf(@NotNull Path tu, @NotNull List<Path> includeDirs, @NotNull Path bundleRoot, @NotNull TargetPlatform host) throws IOException {
-        return TinyCcObjCache.requireKey(tu, Files.readAllBytes(tu), includeDirs,
-                TinyCcObjCache.hashIncludeTrees(includeDirs),
+        return CObjectCache.TINY_CC.requireKey(tu, Files.readAllBytes(tu), includeDirs,
+                CObjectCache.hashIncludeTrees(includeDirs),
                 Files.readString(bundleRoot.resolve(TinyCcBundle.VERSION_FILE_NAME)), host);
     }
 
@@ -395,7 +395,7 @@ class TinyCcCompilerNativeFakeTest {
         // the round links the round-exclusive temp artifact and keeps compiling.
         var cacheRoot = tempDir.resolve("compiler-cache");
         Files.createDirectories(cacheRoot);
-        Files.writeString(cacheRoot.resolve(TinyCcObjCache.OBJ_DIR_NAME), "not a directory");
+        Files.writeString(cacheRoot.resolve(CObjectCache.TINY_CC.directoryName()), "not a directory");
         var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         var compiler = newCompiler(bundleRoot, created, _ -> {
         });
@@ -435,7 +435,7 @@ class TinyCcCompilerNativeFakeTest {
         var fake = created.get();
         assertNotNull(fake);
         assertEquals(1, fake.states.size(), "no recompile state may be created after the callback failure");
-        assertTrue(Files.isRegularFile(TinyCcObjCache.finalPath(tempDir.resolve("compiler-cache"),
+        assertTrue(Files.isRegularFile(CObjectCache.TINY_CC.finalPath(tempDir.resolve("compiler-cache"),
                 keyOf(tu, List.of(), bundleRoot, host))), "the entry must not be evicted on a callback failure");
     }
 
@@ -465,7 +465,7 @@ class TinyCcCompilerNativeFakeTest {
         var fake = created.get();
         assertNotNull(fake);
         assertEquals(1, fake.states.size(), "no recompile state may be created once cancellation is pending");
-        assertTrue(Files.isRegularFile(TinyCcObjCache.finalPath(tempDir.resolve("compiler-cache"),
+        assertTrue(Files.isRegularFile(CObjectCache.TINY_CC.finalPath(tempDir.resolve("compiler-cache"),
                 keyOf(tu, List.of(), bundleRoot, host))), "the entry must not be evicted on the cancellation path");
     }
 
@@ -478,7 +478,7 @@ class TinyCcCompilerNativeFakeTest {
         // atomic move fails — the round must still link the round-exclusive temp artifact.
         var key = keyOf(tu, List.of(), bundleRoot, host);
         var cacheRoot = tempDir.resolve("compiler-cache");
-        Files.createDirectories(TinyCcObjCache.finalPath(cacheRoot, key).resolve("child"));
+        Files.createDirectories(CObjectCache.TINY_CC.finalPath(cacheRoot, key).resolve("child"));
         var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         var compiler = newCompiler(bundleRoot, created, _ -> {
         });

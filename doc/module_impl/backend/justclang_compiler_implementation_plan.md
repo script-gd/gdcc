@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-- 状态：待实施；上游准入（阶段 0）已通过，阶段 1 与阶段 6A 可以开始。本文是该特性的唯一计划文档，全部验收后按 §9 转为事实源文档并删除。
+- 状态：阶段 0–4 已通过，阶段 5、6A、6B、7 尚未实施。本文是该特性的唯一计划文档，全部验收后按 §9 转为事实源文档并删除。
 - 范围：`gd.script.gdcc.backend.c.build` 包、API/CLI/RPC 编译选项、`src/editor_addon`、Gradle 与发布脚本、GitHub workflows。
 - 上游：[script-gd/justclang](https://github.com/script-gd/justclang)。依赖版本固定为 `0.2.2`（commit `520e67d`，LLVM/Clang/LLD 22.1.8），本文的上游事实以该版本为准。
 - 编辑器插件使用的 JRE：[script-gd/gdcc-jre](https://github.com/script-gd/gdcc-jre)，固定为 `1.0.1`。
@@ -151,7 +151,7 @@ compile(projectDir, includeDirs, cFiles, outputBaseName, opt, target, strip)
   ├─ 获取项目构建锁（可中断）
   ├─ 计算各 TU 的缓存键
   ├─ 逐 TU：检查中断 → 命中则直接用；否则编译到临时文件 → 落盘 → 原子改名
-  ├─ 取得引擎锁 → 复查中断与失效标志 → 检查输出盘剩余空间 → 删除旧产物 → 链接到最终路径
+  ├─ 取得引擎锁 → 复查中断与失效标志 → 检查输出盘剩余空间 → 复查中断 → 删除旧产物 → 链接到最终路径
   ├─ 引擎因本次链接失效 → 清除本轮使用的缓存命中项
   └─ 校验产物存在 → 返回 [共享库, 可选 PDB]
 ```
@@ -199,9 +199,9 @@ Debug 与 Release 使用同一套编译器和链接器，工程在两种配置�
 
 - 位置：`<cacheRoot>/justclang-obj/<key>.o`（Debug）或 `<key>.bc`（Release），`cacheRoot` 沿用 `CCompilerCacheRoot`。
 - 键在 tinycc 现有输入（目标、include 顺序与整树哈希、TU 绝对路径与内容、同目录头文件）之外，再加入：
-  - justclang 依赖版本。由 `generateVersionResource` 写入 `gdcc-version.properties` 的 `justclang` 字段，经 `GdccVersion.Info` 读取。
+  - justclang 依赖版本。由 `generateVersionResource` 写入 `gdcc-version.properties` 的 `justclang` 字段，经 `GdccVersion.Info` 读取。直接运行编译后的类而缺少版本资源时，`unknown` 不能区分工具链，本轮不读写持久 TU 缓存。
   - 完整的编译参数列表。它区分了优化级别、调试信息和输出形式。
-- 发布前对临时文件执行 `FileChannel.force(true)`，再 `ATOMIC_MOVE`；命中要求普通文件且长度大于 0。原因见 2.3：空文件会得到缺少入口的“成功”产物，截断的位码会让引擎失效，而掉电可能留下这样的文件。
+- 发布前对临时文件执行 `FileChannel.force(true)`，再 `ATOMIC_MOVE`；命中要求可读的非空普通文件。权限变化可使只读元数据成功而链接器打不开文件，此时重新编译。空文件会得到缺少入口的“成功”产物，截断的位码会让引擎失效，见 2.3。
 - 只有本轮链接返回 `canRunAgain == false` 时，才删除本轮命中的缓存条目，不在本轮重试。这样即使外部拷贝或恢复缓存留下了截断的文件，重启后也会重新编译，而不会每次都使引擎失效。
 - 普通链接失败（例如缺少符号）不删除缓存。缓存根可由多个项目共享，另一个项目可能已命中同一条目并在排队等待链接，此时删除会让它因找不到输入而失败。引擎失效时没有这个问题：同一 JVM 中的其他项目已经无法链接。
 - 共享同一缓存根的另一个 JVM 仍可能恰好在命中后、链接前遇到上述删除。结果是一次普通链接失败，重新构建即恢复；这一窗口接受为残余风险。
@@ -212,7 +212,7 @@ Debug 与 Release 使用同一套编译器和链接器，工程在两种配置�
 
 - 每个 JVM 只持有一个 `JustClang` 实例，首次编译时创建，使用上游默认缓存目录。`open()` 抛出的 `IOException`、`LinkageError`、`RuntimeException` 都转为普通构建失败，并提示可改用 `--backend zig`；失败不缓存，下一轮可重试。
 - 任意调用返回 `canRunAgain == false` 后置失效标志，本轮失败信息在原始诊断后追加：`The in-process Clang engine must be restarted; restart the GDCC server or process.` 后续轮次直接返回同一提示，不再进入 native。
-- 可用性探测只检查两点：类路径中存在当前宿主的 native 条目；引擎未失效。宿主由 `TargetPlatform.getNativePlatform()` 映射得到，没有对应项（如 Linux RISC-V）时返回 `false`；不调用上游的 `Target.host()`，它对这类宿主抛异常，会使整个后端列表查询失败。探测不解压、不加载 native。因此失效后 RPC 的 `server.availableCCompilerKinds` 不再列出 `JUSTCLANG`。
+- 可用性探测通过依赖自身的 `Target.class` 查找宿主 native 条目，兼容 classpath 与 JPMS；引擎失效时返回 `false`。`TargetPlatform.getNativePlatform()` 无法识别宿主（如 Linux ppc64le）或没有目标映射（如 Linux RISC-V）时，Clang 不可用，但不影响其他后端的查询。探测不解压、不加载 native。失效后 RPC 的 `server.availableCCompilerKinds` 不再列出 `JUSTCLANG`。
 
 ### D6 锁与取消
 
@@ -331,14 +331,14 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 3. [x] 六个目标的位码都含 `GLOBALVAL_SUMMARY_BLOCK`（用 `llvm-bcanalyzer` 检查），且不是 `FULL_LTO_GLOBALVAL_SUMMARY_BLOCK`；不带 `-flto=thin` 的同源位码不含该块，作为负对照。只检查内联不够：普通位码会走 Full LTO，同样能内联。
 4. [x] 六个目标都发生跨 TU 内联：`a.c` 中的导出函数调用 `b.c` 的隐藏函数，链接产物中不再有该调用。
 
-### 阶段 1：依赖与模块接线
+### 阶段 1：依赖与模块接线（已完成）
 
 改动（`build.gradle.kts`、`gradle/` 已获授权）：
 
-- [ ] 添加 `implementation("com.github.script-gd:justclang:0.2.2")`；下文用 `<jv>` 表示该版本号。
-- [ ] `module-info.java` 添加 `requires gd.script.justclang;`。
-- [ ] `generateVersionResource` 写入 `justclang=<jv>`；`GdccVersion.Info` 增加对应字段，缺失时为 `unknown`。版本号在构建脚本中只定义一次。
-- [ ] 确认 `extraJavaModuleInfo` 接受该自动模块；若拒绝，再添加映射。
+- [x] 添加 `implementation("com.github.script-gd:justclang:0.2.2")`；下文用 `<jv>` 表示该版本号。
+- [x] `module-info.java` 添加 `requires gd.script.justclang;`。
+- [x] `generateVersionResource` 写入 `justclang=<jv>`；`GdccVersion.Info` 增加对应字段，缺失时为 `unknown`。版本号在构建脚本中只定义一次。
+- [x] 确认 `extraJavaModuleInfo` 接受该自动模块；若拒绝，再添加映射。
 
 验收（G1）：
 
@@ -346,20 +346,22 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 2. `build/libs/lib` 含完整的 justclang jar，主 jar 的 `Class-Path` 含同名条目。
 3. 不使用 justclang 时，`--version` 不解压也不加载 native。
 
-### 阶段 2：Debug 编译器与缓存
+G1 实测（Linux x64，Java 25）：`classes jar` 成功，无需额外模块映射。主 jar 的清单引用 `lib/justclang-0.2.2.jar`，含六个宿主条目（113,450,630 字节）。指定空的 HOME 和 XDG 缓存运行 `--version` 输出 gdcc 0.0.4，未创建缓存，JVM 动态库加载日志中无 justclang。
+
+### 阶段 2：Debug 编译器与缓存（已完成）
 
 改动：
 
-- [ ] 从 `TinyCcObjCache` 提取 `CObjectCache`。tinycc 的键文档逐字节不变，已有缓存继续有效。
-- [ ] 新增 `JustClangEngine`、`JustClangCompiler`，实现 D4–D8 的 Debug 部分。
-- [ ] `TargetPlatform` 增加到 justclang `Target` 的映射。
-- [ ] `CCompilerKind` 增加 `JUSTCLANG`，放在枚举首位；`CProjectBuilder` 注册编译器与探测。
-- [ ] `CObjectCache` 的落盘与非空检查同时用于 tinycc。
-- [ ] 开放显式选择，默认规则不变：
+- [x] 从 `TinyCcObjCache` 提取 `CObjectCache`。tinycc 的键文档逐字节不变，已有缓存继续有效。已用提取前的 v2 实测键验证。
+- [x] 新增 `JustClangEngine`、`JustClangCompiler`，由 `JustClangSession` 管理进程引擎，完成 D4–D8 的 Debug 部分。先编译到项目私有 `obj/justclang/`，再暂存到缓存目录并强制落盘、原子发布；即使发布失败也有可链接的本轮文件。
+- [x] `TargetPlatform` 增加到 justclang `Target` 的映射。五个目标实际构建与导出检查通过；冷、热、改 `entry.c` 分别为 0/5、5/0、4/1（命中/未命中）。
+- [x] `CCompilerKind` 增加 `JUSTCLANG`，放在枚举首位；`CProjectBuilder` 注册编译器与探测。
+- [x] `CObjectCache` 的落盘与非空检查同时用于 tinycc。缓存、TinyCC 假引擎、并发与稳定性等测试 79 通过，1 项 macOS 专用用例跳过。
+- [x] 开放显式选择，阶段 2 验证时默认规则不变（选择、CLI、RPC、TinyCC 与 Zig 等 10 类测试 139/139 通过）：
   - CLI `--backend` 接受 `justclang`、`zig`、`tcc`；`clang` 仍为非法值，避免与系统 clang 混淆。
   - `GodotProjectConfig` 接受 `JUSTCLANG`。
   - 两处的帮助文本和错误信息同步更新。
-- [ ] 阶段 3 完成前，显式选择 justclang 的 Release 构建返回明确失败，不得改用其他优化方式。
+- [x] 阶段 2 的临时 Release 拒绝行为与锁、失效、缓存降级等共 13 个假引擎用例通过；阶段 3 改为正式 ThinLTO 路径。
 
 `buildLog` 首行为 `[gdcc] clang object cache: <h> hits, <m> misses`；降级时为 `[gdcc] clang object cache unavailable this round: <reason>`。之后是原始诊断。没有 `Command:` 段。
 
@@ -386,14 +388,16 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 3. 开发机上，对 §2.1 的小型工程，仅修改 `entry.c` 的 `nativeCompile` 中位数 ≤ 1 s（预热后 5 次）。另记录插件工程的数据，不设上限。
 4. `ProjectCompileEndToEndTest` 增加显式传入 `--backend justclang` 的 Debug 用例并通过，并完成一次编辑器热重载。
 
-### 阶段 3：Release ThinLTO
+G2 实测（Linux x64，Godot 4.5.2）：`EXECUTABLE` 的四线程协程隔离与 HRX 重绑定、TinyCC 和 Clang 各 1100 次卸载、显式 `--backend justclang` 启动器及编辑器热重载通过。独立 JVM、空项目缓存、已解压工具链，按 `CBuildResult.timing().nativeCompile()` 计时：小工程首次 3884 ms，改 `entry.c` 预热一次后五次为 249、260、243、231、236 ms，中位 243 ms；插件工程（约 6.94 MB `entry.c`）首次 10781 ms，单文件改动 7429 ms。
+
+### 阶段 3：Release ThinLTO（已完成）
 
 依赖阶段 2。
 
 改动：
 
-- [ ] Release 走 D2 路径，位码以 `.bc` 缓存。
-- [ ] 实现 Windows PDB 产物。
+- [x] Release 走 D2 路径，位码以 `.bc` 缓存。LLVM 14 `llvm-bcanalyzer` 在五个目标各 5 个 TU 及 Windows 去符号模式的另 5 个 TU 中确认 ThinLTO 摘要，每个目标不带 `-flto=thin` 的同源 `entry.c` 对照均无摘要。
+- [x] 实现 Windows PDB 产物。五目标 Debug/Release 格式与导出、Windows PDB/去符号切换、Linux `.symtab` 正反例及交替缓存通过。Godot 4.5.2 加载 Release 产物并在重载时取消挂起的协程。
 
 测试：
 
@@ -401,7 +405,7 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 - 参数测试断言 Release 编译含 `-O2` 与 `CLtoMode.THIN.cliFlag()`，链接不含任何 ThinLTO 缓存参数。
 - 集成测试对各目标做一次 Release 构建并检查格式与导出，Linux 同样检查 `.symtab`；对宿主产物做一次 Godot 加载。
 - Debug 与 Release 交替构建，两者缓存互不命中。
-- `GdScriptBenchmarkMain` 增加后端参数，利用 `GdScriptBenchmarkRunner` 已有的编译器注入点，并按后端输出独立报告。现有入口固定使用 zig，直接运行两次得不到对比。`CProjectInfo` 五参数构造保持固定 `ZIG_CC`。
+- [x] Benchmark Suite 默认使用内嵌 JustClang，只有显式 `--backend zig` 才探测并使用 Zig。报告按 `report-<后端>-<目标架构>-<优化模式>.json` 命名，简报追加 `-min` 后缀。无参入口与显式 `--backend justclang` 共用同一组报告；`CProjectInfo` 五参数构造保持固定 `ZIG_CC`。阶段验收时 Runner 测试 40/40，两个后端的 `collection/array_mutation.gd` 试跑均通过。
 
 验收（G3）：
 
@@ -413,14 +417,18 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
    - 除 `Integer loop` 外若还有用例不可测，先查明原因再作结论。
 4. 对 §2.1 的小型工程，仅修改 `entry.c` 的 Release `nativeCompile` 中位数 ≤ 3 s。插件工程的全量 Release 耗时不超过同机 zig 的 1.5 倍。
 
-### 阶段 4：切换默认
+G3 小工程 `nativeCompile`：首次 7730 ms，单文件改动预热后五次 981、1001、968、941、1133 ms，中位 981 ms。插件工程同机串行、独立 JVM、各自全新项目缓存，Release 全量 justclang 46113 ms、Zig 54845 ms，比值 0.841。
+
+G3 运行时对比（Linux x64，Godot 4.5.2，Zig 0.16.0）：同机串行执行两次完整 `benchmark`。两份报告的 14 项路径和采样配置一一对应，均为 `passed`，均值全部为正，无排除项。编译版 `mean_body_ns` 的 justclang/Zig 几何平均为 **0.98571**，单项最高为 `Integer loop`（3795.0 / 3543.6 ns，1.071）。首次运行因外层命令超时只完成 10 项，未计入。
+
+### 阶段 4：切换默认（已完成）
 
 依赖 G2、G3。
 
 改动：
 
-- [ ] `defaultFor` 改为 D1；更新 `CompileOptions` 与 `CCompilerKind` 的文档注释。
-- [ ] 更新 CLI 帮助中关于默认后端的说明。
+- [x] `defaultFor` 改为 D1；更新 `CompileOptions` 与 `CCompilerKind` 的文档注释。目标矩阵、显式覆盖、真实元数据编译、CLI、启动器、RPC 和显式 TinyCC 打包等 13 类测试 136/136 通过。
+- [x] 更新 CLI 帮助中关于默认后端的说明。已用打包后的 `java -jar … --help` 确认支持值、目标范围和 Debug/Release 共用默认规则。
 
 测试：
 
@@ -437,6 +445,19 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 2. 显式 `ZIG_CC`、`TINY_CC` 行为不变。
 3. `RpcPackagedJustClangIntegrationTest` 在没有 zig 的环境中实际执行并通过，默认 Debug 与 Release 构建都由 justclang 完成。
 4. 宿主库无法加载时返回普通构建失败，信息包含加载错误和 `--backend zig` 提示，服务进程继续响应。
+
+G4 实测（Linux x64）：本机 `/usr/local/bin/zig` 指向 `/usr/local/zig/zig`。已有 TinyCC bundle 构建完成后，用 `bwrap` 仅在测试进程中隐藏 `/usr/local/zig`，不改系统安装。`RpcPackagedJustClangIntegrationTest` 2/2 通过、0 跳过：实际后端列表含 JUSTCLANG、不含 ZIG_CC，自动 Debug 与 Release 均走 Clang；将解压目录占为普通文件时得到 `BUILD_FAILED` 和 `--backend zig` 提示，服务继续响应，移除阻碍后同进程重试成功。
+
+#### 阶段 1–4 审阅回归
+
+`review-expert-a` 与 `review-expert-c` 已独立复审通过，无待修复的中高风险问题。保留 `GdccVersion.Info` 的三参公开构造以兼容旧调用者；生成版本测试直接核对实际加载的 justclang jar。
+
+- 共享缓存对象可读性：在 Linux 上移除已有对象的读取权限，原本显示命中而 LLD 报权限错误；现在改为未命中并重编成功。缺少版本资源的类目录启动不再复用 `unknown` 条目，完整和裁剪依赖两次试验都成功降级。
+- 空间预检期间取消：原本会进入链接；现在中断位保留，链接未执行，旧库未删除。
+- 探测：同一套 jar 通过模块路径启动从漏报变为列出 `JUSTCLANG`；模拟未映射的 Linux ppc64le 时不再抛出异常，仍列出 `ZIG_CC`。
+- 无外部 LLVM 工具：将构建和格式检查从外部工具检查中拆出。修复前隐藏 LLVM 后两个负例失败、五个目标用例跳过；修复后相同条件下，含五目标 Debug 和 Release 的 100 项测试全部通过。
+- 恢复外部 LLVM 工具并仅对测试进程隐藏系统 Zig：导出、符号表、位码正反例、冷热与交替缓存、两种优化级别的编辑器热重载及打包 RPC 共 15 项全部通过，0 跳过。
+- 复测小工程单文件改动：Debug 196、252、215、237、194 ms（中位 215 ms）；Release 915、914、985、1058、971 ms（中位 971 ms）。
 
 ### 阶段 5：裁剪、打包、发布与 CI
 
@@ -606,6 +627,7 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 
 - [ ] 新增 `justclang_compiler_implementation.md`，只记录当前事实与长期合同，并接管编译器选择规则；删除本文。
 - [ ] `tinycc_compiler_implementation.md` §1：定位改为可选后端，选择规则改为引用新文档。
+- [ ] 将 `tinycc_compiler_implementation.md` 和 `backend_build_system_implementation.md` 的 `TinyCcObjCache`、`TinyCcObjCacheTest` 引用更新为 `CObjectCache`、`CObjectCacheTest`，补入 JustClang 的测试入口。
 - [ ] `backend_build_system_implementation.md`：组件表、后端差异与缓存章节。
 - [ ] `doc/gdcc_c_backend.md`：缓存与 `stripNativeSymbols` 说明。
 - [ ] `../api/rpc_api_implementation.md`、`../api/json_rpc_service_implementation.md`：枚举值、默认规则、取消延迟；`json_rpc_service_implementation.md` 中插件构建入口的 zig 说明与平台列表。
@@ -616,9 +638,12 @@ Linux 产物保留函数名，可用于回溯和性能分析，但没有 DWARF�
 ## 10. 验证命令
 
 ```bash
-./gradlew classes --no-daemon --info --console=plain
-script/run-gradle-targeted-tests.sh --tests CObjectCacheTest,TinyCcObjCacheTest,JustClangCompilerTest
-script/run-gradle-targeted-tests.sh --tests JustClangCompilerIntegrationTest,MinicoroTlsUnloadReclaimTest
+./gradlew classes jar --no-daemon --info --console=plain
+script/run-gradle-targeted-tests.sh --tests CObjectCacheTest,TinyCcCompilerNativeFakeTest,JustClangCompilerTest
+script/run-gradle-targeted-tests.sh --tests JustClangCompilerIntegrationTest,JustClangRuntimeTest,MinicoroTlsIsolationParityTest,MinicoroTlsUnloadReclaimTest
+script/run-gradle-targeted-tests.sh --tests ProjectCompileEndToEndTest,GodotEditorHotReloadIntegrationTest.justClangDebugReloadPreservesInstancePropertiesAndRunsNewCode,GodotEditorHotReloadIntegrationTest.justClangReleaseCancelsPendingCoroutinesOnReload
+./gradlew benchmark --args="--backend justclang" --no-daemon --info --console=plain
+./gradlew benchmark --args="--backend zig" --no-daemon --info --console=plain
 script/run-gradle-targeted-tests.sh --tests CProjectBuilderCompilerSelectionTest,CrossBackendIncludeStabilityTest,RpcJsonCodecTest,GdccCommandInputTest
 script/run-gradle-targeted-tests.sh --tests ApiCompileOptionsTest,ApiCompileClassMetadataTest,RpcPackagedTinyCcIntegrationTest,RpcPackagedJustClangIntegrationTest
 ./gradlew packageAllLibs packageDistribution --no-daemon --info --console=plain

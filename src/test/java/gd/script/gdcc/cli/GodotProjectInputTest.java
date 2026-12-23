@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,8 +32,9 @@ class GodotProjectInputTest {
         assertEquals(COptimizationLevel.DEBUG, input.config().optimizationLevel());
         assertFalse(input.config().strictMode());
         assertNull(input.config().cCompilerKind());
-        assertEquals(projectFile.toRealPath(), input.projectFile());
-        assertEquals(projectFile.toRealPath().getParent(), input.projectRoot());
+        var realPath = projectFile.toRealPath();
+        assertEquals(realPath, input.projectFile());
+        assertEquals(realPath.getParent(), input.projectRoot());
     }
 
     @Test
@@ -49,8 +51,17 @@ class GodotProjectInputTest {
 
         assertEquals(List.of("addons/gdcc/*", "generated/*"), input.config().excludedGlobs());
         assertEquals(COptimizationLevel.RELEASE, input.config().optimizationLevel());
-        assertEquals(true, input.config().strictMode());
+        assertTrue(input.config().strictMode());
         assertEquals(CCompilerKind.ZIG_CC, input.config().cCompilerKind());
+    }
+
+    @Test
+    void readsBundledClangSelection(@TempDir Path tempDir) throws IOException {
+        var project = writeProject(tempDir, "Clang", """
+                [gdcc]
+                build/c_compiler_kind="JUSTCLANG"
+                """);
+        assertEquals(CCompilerKind.JUSTCLANG, GodotProjectInput.load(project).config().cCompilerKind());
     }
 
     @Test
@@ -184,7 +195,7 @@ class GodotProjectInputTest {
         // Same project name, different roots → same readable prefix, different identity hash.
         assertTrue(firstInput.identity().startsWith("GdccTest_"));
         assertTrue(otherInput.identity().startsWith("GdccTest_"));
-        assertTrue(!firstInput.identity().equals(otherInput.identity()));
+        assertNotEquals(firstInput.identity(), otherInput.identity());
     }
 
     @Test

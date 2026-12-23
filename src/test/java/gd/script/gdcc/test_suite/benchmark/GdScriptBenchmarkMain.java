@@ -1,6 +1,7 @@
 package gd.script.gdcc.test_suite.benchmark;
 
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.ZigCcCompiler;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 
 import java.util.List;
@@ -11,10 +12,11 @@ public final class GdScriptBenchmarkMain {
     }
 
     static void main(String... args) throws Exception {
-        Objects.requireNonNull(args);
-        requireZig();
+        var runner = runnerFor(args);
+        if (runner.usesZig()) {
+            requireZig();
+        }
         requireGodotBinary();
-        var runner = new GdScriptBenchmarkRunner();
         runner.resetReport();
         var scriptPaths = runner.listBenchmarkResourcePaths();
         if (scriptPaths.isEmpty()) {
@@ -22,7 +24,23 @@ public final class GdScriptBenchmarkMain {
         }
 
         runBenchmarkCases(runner, scriptPaths);
-        System.out.println("[gdcc-benchmark] report=" + GdScriptBenchmarkRunner.reportPath().toAbsolutePath());
+        System.out.println("[gdcc-benchmark] report=" + runner.outputPath().toAbsolutePath());
+    }
+
+    static GdScriptBenchmarkRunner runnerFor(String... args) {
+        Objects.requireNonNull(args);
+        if (args.length == 0) {
+            return new GdScriptBenchmarkRunner();
+        }
+        if (args.length == 2 && args[0].equals("--backend")) {
+            return switch (args[1]) {
+                case "justclang" -> new GdScriptBenchmarkRunner();
+                case "zig" ->
+                        new GdScriptBenchmarkRunner(Thread.currentThread().getContextClassLoader(), new ZigCcCompiler());
+                default -> throw new IllegalArgumentException("Expected --backend justclang or --backend zig");
+            };
+        }
+        throw new IllegalArgumentException("Usage: benchmark [--backend justclang|zig]");
     }
 
     private static void runBenchmarkCases(GdScriptBenchmarkRunner runner, List<String> scriptPaths) throws Exception {

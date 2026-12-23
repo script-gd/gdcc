@@ -10,6 +10,7 @@ open module gdcc {
     requires org.jetbrains.annotations;
     requires jAstyle;
     requires gdparser;
+    requires gd.script.justclang;
 
     provides org.slf4j.spi.SLF4JServiceProvider with GdccSlf4jServiceProvider;
 }

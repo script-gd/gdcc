@@ -3,7 +3,6 @@ package gd.script.gdcc.rpc;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.CompileOptions;
@@ -19,13 +18,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -301,7 +298,7 @@ class JsonRpcDispatcherTest {
             api.putFile("demo", "/src/file" + index + ".gd", "class_name BusyDemo" + index + "\nextends RefCounted\n");
         }
         var taskId = api.compile("demo");
-        awaitTaskState(taskId, CompileTaskSnapshot.State.RUNNING);
+        awaitTaskRunning(taskId);
         try {
             var duplicateCompile = dispatcher.dispatch(request(
                     "compile.start", params("moduleId", "demo"), new JsonPrimitive(1)
@@ -414,7 +411,7 @@ class JsonRpcDispatcherTest {
     void mapsUnexpectedRuntimeFailureToInternalError() {
         var failing = new JsonRpcMethodRegistry(Map.of(
                 "test.boom",
-                (api, codec, params) -> {
+                (_, _, _) -> {
                     throw new IllegalStateException("boom");
                 }
         ));
@@ -432,7 +429,7 @@ class JsonRpcDispatcherTest {
         // Domain exceptions outside the pinned -3200x table are internal errors, not client faults.
         var failing = new JsonRpcMethodRegistry(Map.of(
                 "test.domain",
-                (api, codec, params) -> {
+                (_, _, _) -> {
                     throw new CodegenException("domain boom");
                 }
         ));
@@ -609,14 +606,13 @@ class JsonRpcDispatcherTest {
 
         // Explicit kind: the whole snapshot is replaced and echoed with the selection applied.
         var withKind = optionsSetParams();
-        withKind.getAsJsonObject("compileOptions").addProperty("cCompilerKind", "TINY_CC");
-        var echo = dispatcher.dispatch(request("options.set", withKind, new JsonPrimitive(1)));
-        assertFalse(echo.has("error"), () -> "options.set must succeed: " + echo);
-        assertEquals(
-                "TINY_CC",
-                echo.getAsJsonObject("result").get("cCompilerKind").getAsString()
-        );
-        assertEquals(CCompilerKind.TINY_CC, api.getCompileOptions("demo").cCompilerKind());
+        for (var kind : CCompilerKind.values()) {
+            withKind.getAsJsonObject("compileOptions").addProperty("cCompilerKind", kind.name());
+            var echo = dispatcher.dispatch(request("options.set", withKind, new JsonPrimitive(1)));
+            assertFalse(echo.has("error"), () -> "options.set must succeed: " + echo);
+            assertEquals(kind.name(), echo.getAsJsonObject("result").get("cCompilerKind").getAsString());
+            assertEquals(kind, api.getCompileOptions("demo").cCompilerKind());
+        }
 
         // Missing member: binds as "auto" (null) and serializes back as an explicit null.
         var withoutKind = optionsSetParams();
@@ -718,21 +714,21 @@ class JsonRpcDispatcherTest {
         );
     }
 
-    private void awaitTaskState(long taskId, CompileTaskSnapshot.State expected) {
+    private void awaitTaskRunning(long taskId) {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (System.nanoTime() < deadline) {
             var snapshot = api.getCompileTask(taskId);
-            if (snapshot.state() == expected) {
+            if (snapshot.state() == CompileTaskSnapshot.State.RUNNING) {
                 return;
             }
             if (snapshot.completed()) {
                 throw new AssertionError(
-                        "Task " + taskId + " completed before reaching " + expected + ": " + snapshot.state()
+                        "Task " + taskId + " completed before reaching RUNNING: " + snapshot.state()
                 );
             }
             sleepBriefly();
         }
-        throw new AssertionError("Task " + taskId + " did not reach " + expected + " within the deadline");
+        throw new AssertionError("Task " + taskId + " did not reach RUNNING within the deadline");
     }
 
     private void awaitTaskTerminal(long taskId) {

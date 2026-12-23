@@ -3,12 +3,16 @@ package gd.script.gdcc.test_suite.benchmark;
 import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.CBuildResult;
 import gd.script.gdcc.backend.c.build.CCompiler;
+import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.JustClangCompiler;
 import gd.script.gdcc.backend.c.build.ScriptResourceSpec;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.TinyCcCompiler;
+import gd.script.gdcc.backend.c.build.ZigCcCompiler;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
@@ -28,6 +32,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,17 +43,21 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
 
 import static java.time.Duration.ofNanos;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Godot-backed benchmark harness for `src/test/test_suite/benchmark`.
 ///
@@ -57,8 +67,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /// - `# gdcc-benchmark:` directives are parsed on the Java side and stripped before scripts are
 ///   installed into the project.
 /// - Godot emits one machine-readable line per measured sample.
-/// - Java validates, aggregates, and persists the structured result into one merged
-///   `tmp/test/.../report.json` file.
+/// - Java merges the results for each backend, target architecture and optimization level.
 public final class GdScriptBenchmarkRunner {
     public static final String SCRIPT_RESOURCE_ROOT = "benchmark/script";
     public static final String INTERPRETER_RESOURCE_ROOT = "benchmark/interpreter";
@@ -93,6 +102,7 @@ public final class GdScriptBenchmarkRunner {
     static final String BENCHMARK_OUTPUT_NOT_CONTAINS_DIRECTIVE = "output_not_contains=";
 
     private static final Path WORK_ROOT = Path.of("tmp/test/test_suite/benchmark");
+    private static final COptimizationLevel OPTIMIZATION = COptimizationLevel.RELEASE;
     private static final Path RUNTIME_PROJECT_TEMPLATE_DIR = Path.of("test_project");
     private static final int DEFAULT_ITERATIONS = 1_000;
     private static final int DEFAULT_WARMUPS = 3;
@@ -106,10 +116,11 @@ public final class GdScriptBenchmarkRunner {
     private final @NotNull ClassLoader loader;
     private final @NotNull GdScriptParserService parser;
     private final @NotNull FrontendLoweringPassManager loweringPassManager;
-    private final @Nullable CCompiler cCompiler;
+    private final @NotNull CCompiler cCompiler;
+    private final @Nullable CCompilerKind compilerKind;
 
     public GdScriptBenchmarkRunner() {
-        this(Thread.currentThread().getContextClassLoader(), null);
+        this(Thread.currentThread().getContextClassLoader());
     }
 
     public GdScriptBenchmarkRunner(@NotNull ClassLoader loader) {
@@ -118,7 +129,14 @@ public final class GdScriptBenchmarkRunner {
 
     GdScriptBenchmarkRunner(@NotNull ClassLoader loader, @Nullable CCompiler cCompiler) {
         this.loader = Objects.requireNonNull(loader);
-        this.cCompiler = cCompiler;
+        this.cCompiler = Objects.requireNonNullElseGet(cCompiler, JustClangCompiler::new);
+        // Injected test compilers have no registered kind or toolchain to discover.
+        compilerKind = switch (this.cCompiler) {
+            case JustClangCompiler _ -> CCompilerKind.JUSTCLANG;
+            case ZigCcCompiler _ -> CCompilerKind.ZIG_CC;
+            case TinyCcCompiler _ -> CCompilerKind.TINY_CC;
+            default -> null;
+        };
         parser = new GdScriptParserService();
         loweringPassManager = new FrontendLoweringPassManager();
     }
@@ -206,7 +224,7 @@ public final class GdScriptBenchmarkRunner {
         var runResult = runner.run(runOptions);
         var outputValidationStart = System.nanoTime();
         var combinedOutput = runResult.combinedOutput();
-        var reportPath = reportPath();
+        var reportPath = outputPath();
         BenchmarkReport report;
         try {
             assertStopSignalSeen(scriptResourcePath, runResult);
@@ -250,12 +268,27 @@ public final class GdScriptBenchmarkRunner {
         return WORK_ROOT.resolve("runtime").resolve(sanitizeCaseName(stripExtension(scriptResourcePath)));
     }
 
-    static @NotNull Path reportPath() {
-        return WORK_ROOT.resolve("report.json");
+    boolean usesZig() {
+        return compilerKind == CCompilerKind.ZIG_CC;
+    }
+
+    @NotNull Path outputPath() {
+        return outputPath(TargetPlatform.getNativePlatform(), OPTIMIZATION);
+    }
+
+    @NotNull Path outputPath(@NotNull TargetPlatform target, @NotNull COptimizationLevel optimization) {
+        var backend = switch (compilerKind) {
+            case JUSTCLANG -> "justclang";
+            case ZIG_CC -> "zig";
+            case TINY_CC -> "tcc";
+            case null -> "custom";
+        };
+        return WORK_ROOT.resolve("report-%s-%s-%s.json".formatted(backend,
+                target.architecture.name().toLowerCase(Locale.ROOT), optimization.name().toLowerCase(Locale.ROOT)));
     }
 
     void resetReport() throws IOException {
-        Files.deleteIfExists(reportPath());
+        Files.deleteIfExists(outputPath());
     }
 
     static @NotNull GodotGdextensionTestRunner.RunOptions defaultRunOptions() {
@@ -267,7 +300,7 @@ public final class GdScriptBenchmarkRunner {
         );
     }
 
-    static @NotNull BenchmarkReport parseCaseOutput(
+    @NotNull BenchmarkReport parseCaseOutput(
             @NotNull String scriptResourcePath,
             @NotNull BenchmarkConfig expectedConfig,
             @NotNull GodotGdextensionTestRunner.GodotRunResult runResult,
@@ -324,7 +357,7 @@ public final class GdScriptBenchmarkRunner {
         );
     }
 
-    static @NotNull BenchmarkReport failedReport(
+    @NotNull BenchmarkReport failedReport(
             @NotNull String scriptResourcePath,
             @NotNull BenchmarkConfig config,
             @NotNull GodotGdextensionTestRunner.GodotRunResult runResult,
@@ -454,8 +487,9 @@ public final class GdScriptBenchmarkRunner {
                 caseName,
                 GodotVersion.V451,
                 projectDir,
-                COptimizationLevel.RELEASE,
-                targetPlatform
+                OPTIMIZATION,
+                targetPlatform,
+                Objects.requireNonNullElse(compilerKind, CCompilerKind.JUSTCLANG)
         );
         var projectInfoDuration = elapsedSince(projectInfoStart);
 
@@ -472,7 +506,7 @@ public final class GdScriptBenchmarkRunner {
         var codegenPrepareDuration = elapsedSince(codegenPrepareStart);
 
         var builderCreateStart = System.nanoTime();
-        var builder = cCompiler == null ? new CProjectBuilder() : new CProjectBuilder(cCompiler);
+        var builder = new CProjectBuilder(cCompiler);
         var builderCreateDuration = elapsedSince(builderCreateStart);
 
         var projectBuildStart = System.nanoTime();
@@ -566,7 +600,7 @@ public final class GdScriptBenchmarkRunner {
                         )
                 ),
                 null,
-                COptimizationLevel.RELEASE
+                OPTIMIZATION
         );
     }
 
@@ -744,7 +778,7 @@ public final class GdScriptBenchmarkRunner {
 
     private static void clearDirectory(@NotNull Path dir) throws IOException {
         try (var walk = Files.walk(dir)) {
-            for (var path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+            for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 if (path.equals(dir)) {
                     continue;
                 }
@@ -963,7 +997,7 @@ public final class GdScriptBenchmarkRunner {
     }
 
     private static @NotNull List<String> deduplicateWarnings(@NotNull List<String> warnings) {
-        return new ArrayList<>(new java.util.LinkedHashSet<>(warnings));
+        return new ArrayList<>(new LinkedHashSet<>(warnings));
     }
 
     private static double mean(long @NotNull [] values) {
@@ -1026,11 +1060,9 @@ public final class GdScriptBenchmarkRunner {
         return numerator / denominator;
     }
 
-    private static @NotNull BenchmarkReport.EnvironmentSummary currentEnvironment() {
-        // The report captures the host/toolchain snapshot once per run so persisted benchmark JSON
-        // can be compared later without guessing which binaries or optimization level were used.
+    private @NotNull BenchmarkReport.EnvironmentSummary currentEnvironment() {
         var godotBinary = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
-        var zig = ZigUtil.findZig();
+        var zig = usesZig() ? ZigUtil.findZig() : null;
         return new BenchmarkReport.EnvironmentSummary(
                 System.getProperty("os.name"),
                 System.getProperty("os.arch"),
@@ -1039,7 +1071,7 @@ public final class GdScriptBenchmarkRunner {
                 GodotVersion.V451.version,
                 zig == null ? null : zig.toAbsolutePath().toString().replace('\\', '/'),
                 TargetPlatform.getNativePlatform().name(),
-                COptimizationLevel.RELEASE.name()
+                OPTIMIZATION.name()
         );
     }
 

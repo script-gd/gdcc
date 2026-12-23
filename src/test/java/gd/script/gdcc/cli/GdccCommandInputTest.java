@@ -458,15 +458,14 @@ class GdccCommandInputTest {
     void backendOptionSelectsCompilerKindAndDefaultsToAuto(@TempDir Path tempDir) throws IOException {
         var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
 
-        // No --backend: the stored options carry no explicit kind; the level-based default
-        // (debug → tinycc) applies at build time.
+        // Pin a supported cross-target so the assertion is independent of the test host.
         var defaulted = new Terminal();
         var defaultedExitCode = defaulted.command().commandLine().execute(
-                "-o", tempDir.resolve("build/demo_auto").toString(), source.toString());
+                "--target", "linux-x86-64", "-o", tempDir.resolve("build/demo_auto").toString(), source.toString());
         assertEquals(0, defaultedExitCode);
         var defaultedOptions = defaulted.api.getCompileOptions("demo_auto");
         assertNull(defaultedOptions.cCompilerKind());
-        assertEquals(CCompilerKind.TINY_CC, defaultedOptions.effectiveCCompilerKind());
+        assertEquals(CCompilerKind.JUSTCLANG, defaultedOptions.effectiveCCompilerKind());
 
         var tcc = new Terminal();
         var tccExitCode = tcc.command().commandLine().execute(
@@ -480,6 +479,11 @@ class GdccCommandInputTest {
                 "--backend", "ZIG", "-o", tempDir.resolve("build/demo_zig").toString(), source.toString());
         assertEquals(0, zigExitCode);
         assertEquals(CCompilerKind.ZIG_CC, zig.api.getCompileOptions("demo_zig").cCompilerKind());
+
+        var clang = new Terminal();
+        assertEquals(0, clang.command().commandLine().execute(
+                "--backend", "JustClang", "-o", tempDir.resolve("build/demo_clang").toString(), source.toString()));
+        assertEquals(CCompilerKind.JUSTCLANG, clang.api.getCompileOptions("demo_clang").cCompilerKind());
     }
 
     @Test

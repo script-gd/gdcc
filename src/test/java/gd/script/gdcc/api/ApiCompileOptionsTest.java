@@ -20,9 +20,10 @@ class ApiCompileOptionsTest {
         var api = new API();
         api.createModule("demo", "Demo");
 
+        var projectPath = Path.of("tmp", "demo-build");
         var updatedOptions = new CompileOptions(
                 GodotVersion.V451,
-                Path.of("tmp", "demo-build"),
+                projectPath,
                 COptimizationLevel.RELEASE,
                 TargetPlatform.WEB_WASM32,
                 true,
@@ -32,7 +33,7 @@ class ApiCompileOptionsTest {
         var returned = api.setCompileOptions("demo", updatedOptions);
 
         assertEquals(updatedOptions, returned);
-        assertEquals(Path.of("tmp", "demo-build"), returned.projectPath());
+        assertEquals(projectPath, returned.projectPath());
         assertEquals(COptimizationLevel.RELEASE, returned.optimizationLevel());
         assertEquals(TargetPlatform.WEB_WASM32, returned.targetPlatform());
         assertEquals("/artifacts", returned.outputMountRoot());
@@ -117,37 +118,30 @@ class ApiCompileOptionsTest {
     }
 
     @Test
-    void compilerKindIsAutoByDefaultAndResolvesByOptimizationLevel() {
-        // The compatibility constructor (and the canonical one given an explicit null) leaves the
-        // backend undecided; the level-based default resolves debug to tinycc and release to zig.
-        var debugAuto = new CompileOptions(
-                GodotVersion.V451, null, COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64, false, "/build");
-        assertNull(debugAuto.cCompilerKind());
-        assertEquals(CCompilerKind.TINY_CC, debugAuto.effectiveCCompilerKind());
-
-        var releaseAuto = new CompileOptions(
-                GodotVersion.V451, null, COptimizationLevel.RELEASE, TargetPlatform.LINUX_X86_64, false, "/build");
-        assertNull(releaseAuto.cCompilerKind());
-        assertEquals(CCompilerKind.ZIG_CC, releaseAuto.effectiveCCompilerKind());
-
-        var explicitNull = new CompileOptions(
-                GodotVersion.V451, null, COptimizationLevel.RELEASE, TargetPlatform.LINUX_X86_64, false, "/build", null);
-        assertNull(explicitNull.cCompilerKind());
-        assertEquals(CCompilerKind.ZIG_CC, explicitNull.effectiveCCompilerKind());
-
-        // An explicit kind wins over the level-based default on both levels.
-        var zigOnDebug = new CompileOptions(
-                GodotVersion.V451, null, COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64, false, "/build",
-                CCompilerKind.ZIG_CC);
-        assertEquals(CCompilerKind.ZIG_CC, zigOnDebug.effectiveCCompilerKind());
-        var tinyCcOnRelease = new CompileOptions(
-                GodotVersion.V451, null, COptimizationLevel.RELEASE, TargetPlatform.LINUX_X86_64, false, "/build",
-                CCompilerKind.TINY_CC);
-        assertEquals(CCompilerKind.TINY_CC, tinyCcOnRelease.effectiveCCompilerKind());
-
-        // The bootstrap profile is debug + auto, i.e. the tinycc backend.
-        assertNull(CompileOptions.defaults().cCompilerKind());
-        assertEquals(CCompilerKind.TINY_CC, CompileOptions.defaults().effectiveCCompilerKind());
+    void automaticCompilerDependsOnTargetNotOptimizationOrHost() {
+        var defaults = CompileOptions.defaults();
+        assertNull(defaults.cCompilerKind());
+        for (var platform : TargetPlatform.values()) {
+            var expected = switch (platform) {
+                case LINUX_X86_64, LINUX_AARCH64, WINDOWS_X86_64, WINDOWS_AARCH64, MACOS_X86_64, MACOS_AARCH64 ->
+                        CCompilerKind.JUSTCLANG;
+                case LINUX_RISCV64, ANDROID_X86_64, ANDROID_AARCH64, WEB_WASM32 -> CCompilerKind.ZIG_CC;
+            };
+            if (platform == defaults.targetPlatform()) {
+                assertEquals(expected, defaults.effectiveCCompilerKind());
+            }
+            for (var level : COptimizationLevel.values()) {
+                var auto = new CompileOptions(GodotVersion.V451, null, level, platform, false, "/build");
+                var explicitNull = new CompileOptions(GodotVersion.V451, null, level, platform, false, "/build", null);
+                assertEquals(auto, explicitNull);
+                assertNull(auto.cCompilerKind());
+                assertEquals(expected, auto.effectiveCCompilerKind(), platform + " " + level);
+                for (var explicit : CCompilerKind.values()) {
+                    var options = new CompileOptions(GodotVersion.V451, null, level, platform, false, "/build", explicit);
+                    assertEquals(explicit, options.effectiveCCompilerKind(), platform + " " + level);
+                }
+            }
+        }
     }
 
     @Test

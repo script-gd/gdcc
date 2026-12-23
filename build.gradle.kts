@@ -12,6 +12,8 @@ apply(from = "gradle/tinycc.gradle.kts")
 group = "gd.script"
 version = "0.0.4"
 
+// The runtime artifact and the compiler identity used for object reuse must move together.
+val justclangVersion = "0.2.2"
 val generatedVersionResources = layout.buildDirectory.dir("generated/resources/gdccVersion")
 val runtimeLibDir = layout.buildDirectory.dir("libs/lib")
 val launcherProjectDir = layout.projectDirectory.dir("src/launcher/zig")
@@ -61,12 +63,15 @@ dependencies {
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
     implementation("com.github.SuperIceCN:gdparser:0.8.0")
+    implementation("com.github.script-gd:justclang:$justclangVersion")
 }
 
 tasks.test {
     dependsOn(tasks.jar)
     doFirst {
         systemProperty("gdcc.test.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+        // The named module also requires compile-only annotations, absent from the shipped lib/.
+        systemProperty("gdcc.test.modulePath", configurations.compileClasspath.get().asPath)
     }
     useJUnitPlatform {
         // Throughput-tagged tests (real release builds of the benchmark suite) are excluded by
@@ -98,6 +103,7 @@ val benchmark by tasks.registering(JavaExec::class) {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.test_suite.benchmark.GdScriptBenchmarkMain")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 val buildAddonNative by tasks.registering(JavaExec::class) {
@@ -142,6 +148,7 @@ val generateVersionResource by tasks.registering {
                 version=$version
                 branch=$branch
                 commit=$commit
+                justclang=$justclangVersion
                 """.trimIndent() + System.lineSeparator(),
             Charsets.UTF_8
         )

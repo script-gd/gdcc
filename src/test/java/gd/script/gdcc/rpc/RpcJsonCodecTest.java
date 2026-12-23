@@ -402,7 +402,7 @@ class RpcJsonCodecTest {
         );
         assertEnumWireValues(
                 CCompilerKind.class,
-                Map.of(CCompilerKind.ZIG_CC, "ZIG_CC", CCompilerKind.TINY_CC, "TINY_CC")
+                Map.of(CCompilerKind.JUSTCLANG, "JUSTCLANG", CCompilerKind.ZIG_CC, "ZIG_CC", CCompilerKind.TINY_CC, "TINY_CC")
         );
         assertEnumWireValues(
                 TargetPlatform.class,

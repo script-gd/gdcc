@@ -24,7 +24,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /// ([TinyCcLibrary]). One round compiles each translation unit with its own fresh `TCCState`
 /// into an object file (`TCC_OUTPUT_OBJ` — libtcc always emits ELF objects, so the extension
 /// is `.o` on every platform) and then links all objects with another fresh `TCC_OUTPUT_DLL`
-/// state into the shared library. Objects are content-addressed in [TinyCcObjCache]: a TU
+/// state into the shared library. Objects are content-addressed in [CObjectCache]: a TU
 /// whose key hits is never recompiled, a miss compiles to a unique temp name and publishes
 /// atomically.
 ///
@@ -220,7 +220,7 @@ public class TinyCcCompiler implements CCompiler {
             var cacheRoot = cacheRootResolver.resolve(projectDir);
             var bundleVersion = Files.readString(bundleRoot.resolve(TinyCcBundle.VERSION_FILE_NAME), StandardCharsets.UTF_8);
             // Hash each include tree once per round, not once per TU.
-            var includeTreeHashes = TinyCcObjCache.hashIncludeTrees(includeDirs);
+            var includeTreeHashes = CObjectCache.hashIncludeTrees(includeDirs);
             var keys = new ArrayList<@Nullable String>(cFiles.size());
             for (var cFile : cFiles) {
                 final byte[] content;
@@ -230,7 +230,7 @@ public class TinyCcCompiler implements CCompiler {
                     keys.add(null);
                     continue;
                 }
-                keys.add(TinyCcObjCache.requireKey(cFile, content, includeDirs, includeTreeHashes, bundleVersion, targetPlatform));
+                keys.add(CObjectCache.TINY_CC.requireKey(cFile, content, includeDirs, includeTreeHashes, bundleVersion, targetPlatform));
             }
             return new CachePlan(cacheRoot, keys, null);
         } catch (IOException | RuntimeException e) {
@@ -265,7 +265,7 @@ public class TinyCcCompiler implements CCompiler {
                 }
                 var key = cachePlan.available() ? cachePlan.keys().get(i) : null;
                 if (key != null) {
-                    var hit = TinyCcObjCache.findHit(cachePlan.requireCacheRoot(), key);
+                    var hit = CObjectCache.TINY_CC.findHit(cachePlan.requireCacheRoot(), key);
                     if (hit != null) {
                         log.hits++;
                         objects.add(new LinkedObject(hit, key));
@@ -334,7 +334,7 @@ public class TinyCcCompiler implements CCompiler {
                         log.misses++;
                         var rejectedKey = Objects.requireNonNull(objects.get(rejectedHit).cacheKey());
                         try {
-                            TinyCcObjCache.evict(cachePlan.requireCacheRoot(), rejectedKey);
+                            CObjectCache.TINY_CC.evict(cachePlan.requireCacheRoot(), rejectedKey);
                         } catch (IOException e) {
                             log.degradeOnce("could not evict the rejected cache entry: " + e.getMessage());
                         }
@@ -516,18 +516,18 @@ public class TinyCcCompiler implements CCompiler {
             if (callbackProblem != null) {
                 return TuOutcome.failure(callbackProblem);
             }
-            if (!Files.isRegularFile(objectOut)) {
-                return TuOutcome.failure(FAILED_PREFIX + "tcc_output_file reported success but " + objectOut + " was not created");
+            if (!Files.isRegularFile(objectOut) || objectOut.toFile().length() == 0) {
+                return TuOutcome.failure(FAILED_PREFIX + "tcc_output_file reported success but " + objectOut + " was not created or is empty");
             }
             if (key == null) {
                 return new TuOutcome(objectOut, null, null);
             }
             try {
                 var cacheRoot = cachePlan.requireCacheRoot();
-                var cacheTemp = TinyCcObjCache.newTempObjectPath(cacheRoot, key);
+                var cacheTemp = CObjectCache.TINY_CC.newTempObjectPath(cacheRoot, key);
                 try {
                     Files.copy(objectOut, cacheTemp, StandardCopyOption.REPLACE_EXISTING);
-                    TinyCcObjCache.publish(cacheRoot, key, cacheTemp);
+                    CObjectCache.TINY_CC.publish(cacheRoot, key, cacheTemp);
                 } catch (IOException | RuntimeException e) {
                     deleteQuietly(cacheTemp);
                     throw e;

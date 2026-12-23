@@ -20,7 +20,7 @@ import java.util.Objects;
 /// @param optimizationLevel `gdcc/build/optimization_level` — `DEBUG`/`RELEASE`; default `DEBUG`.
 /// @param strictMode        `gdcc/build/strict_mode` — default `false`.
 /// @param cCompilerKind     `gdcc/build/c_compiler_kind` — `AUTO` (stored as `null`, the API's
-///                          automatic selection), `ZIG_CC` or `TINY_CC`; default `AUTO`.
+///                          automatic selection), `JUSTCLANG`, `ZIG_CC` or `TINY_CC`; default `AUTO`.
 record GodotProjectConfig(
         @NotNull String projectName,
         @NotNull List<String> excludedGlobs,
@@ -156,10 +156,11 @@ record GodotProjectConfig(
         if (entry.value() instanceof GodotConfigFile.StringValue stringValue) {
             return switch (stringValue.text()) {
                 case "AUTO" -> null;
+                case "JUSTCLANG" -> CCompilerKind.JUSTCLANG;
                 case "ZIG_CC" -> CCompilerKind.ZIG_CC;
                 case "TINY_CC" -> CCompilerKind.TINY_CC;
                 default -> throw new GodotConfigException(
-                        origin + ": 'gdcc/build/c_compiler_kind' must be AUTO, ZIG_CC or TINY_CC, got '"
+                        origin + ": 'gdcc/build/c_compiler_kind' must be AUTO, JUSTCLANG, ZIG_CC or TINY_CC, got '"
                                 + stringValue.text() + "'"
                 );
             };

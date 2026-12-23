@@ -4,46 +4,31 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 
-/// Content-addressed per-TU object cache for the tcc backend: `<cacheRoot>/tcc-obj/<key>.o`.
-/// A hit skips the TU's compilation entirely; a miss compiles to a unique same-directory temp
-/// name and atomically publishes it.
-///
-/// Key obligation (single point, keep complete — a missing input is a wrong hit): format
-/// version, bundle `VERSION` content (compiler identity), the fixed compilation inputs
-/// (`-std=c11` + object output semantics), `TargetPlatform`, the include directories in `-I`
-/// order (normalized absolute path + whole-tree content hash), the TU's normalized absolute
-/// path (`STT_FILE`/`__FILE__` bake it into the object bytes), the TU content, and the TU
-/// directory's top-level `*.h` files (name + content, sorted) — quote-includes resolve next to
-/// the including file, so generated headers like `entry.h` are real compilation inputs even
-/// though they never appear in `includeDirs`. The optimization level is deliberately absent:
-/// tcc has no effective optimization pipeline, so DEBUG and RELEASE rounds share entries.
-/// `bundleRoot` and host system headers never enter the key.
-///
-/// Publication is atomic-only: `ATOMIC_MOVE` + `REPLACE_EXISTING` (last-writer-wins for
-/// cross-process same-key writers); an [java.nio.file.AtomicMoveNotSupportedException]
-/// propagates so the caller degrades — a non-atomic overwrite of the final path is forbidden
-/// because a half-written entry would be consumed by the regular-file hit check.
-final class TinyCcObjCache {
-
-    /// Bumped when the key document shape changes, invalidating every earlier entry. v2 added
-    /// the TU-adjacent header section.
-    static final String KEY_FORMAT_VERSION = "gdcc-tcc-obj-v2";
-    static final String OBJ_DIR_NAME = "tcc-obj";
-    /// SHA-256 truncated to 16 bytes (32 hex chars) — same shape as the zig PCH key.
+/// Content-addressed translation units, shared by the two in-process compilers.
+/// The format and fixed inputs are part of the key, not just the directory layout:
+/// the same source may produce native objects or LLVM bitcode with incompatible flags.
+record CObjectCache(@NotNull String directoryName, @NotNull String extension,
+                    @NotNull String format, @NotNull String fixedInputs) {
+    // Preserve the v2 document byte for byte. TinyCC does not vary its flags by optimization level.
+    static final CObjectCache TINY_CC = new CObjectCache("tcc-obj", ".o", "gdcc-tcc-obj-v2", "-std=c11|obj");
     private static final int KEY_HASH_BYTES = 16;
-    /// `.o` on every platform: libtcc emits ELF objects even for PE targets.
-    private static final String OBJ_EXTENSION = ".o";
 
-    private TinyCcObjCache() {
+    static @NotNull CObjectCache justClang(@NotNull List<String> arguments, boolean bitcode) {
+        // NUL cannot occur in a native argument; whitespace and newlines can occur in include paths.
+        return new CObjectCache("justclang-obj", bitcode ? ".bc" : ".o", "gdcc-justclang-obj-v1",
+                (bitcode ? "bitcode" : "obj") + "\0" + String.join("\0", arguments));
     }
 
     /// Hashes every include directory tree once per round; the results feed [requireKey] via
@@ -60,20 +45,18 @@ final class TinyCcObjCache {
         return hashes;
     }
 
-    /// Computes the content key for one TU. `tuContent` is read by the caller (a TU read
-    /// failure degrades to a plain miss, not a cache outage); `includeTreeHashes` comes from
-    /// [hashIncludeTrees] (its failure degrades the whole round to cacheless); a TU-adjacent
-    /// header read failure surfaces as [IOException] with the same round-level degradation.
-    static @NotNull String requireKey(@NotNull Path tuFile, byte @NotNull [] tuContent, @NotNull List<Path> includeDirs,
-                                      @NotNull List<String> includeTreeHashes, @NotNull String bundleVersion,
-                                      @NotNull TargetPlatform targetPlatform) throws IOException {
+    /// Use the same normalized absolute paths as the native compiler: the input name can be
+    /// embedded in the object by `__FILE__`. Include order controls header resolution.
+    @NotNull String requireKey(@NotNull Path tuFile, byte @NotNull [] tuContent, @NotNull List<Path> includeDirs,
+                               @NotNull List<String> includeTreeHashes, @NotNull String compilerVersion,
+                               @NotNull TargetPlatform targetPlatform) throws IOException {
         if (includeDirs.size() != includeTreeHashes.size()) {
             throw new IllegalArgumentException("includeTreeHashes must parallel includeDirs");
         }
         var normalizedTu = tuFile.toAbsolutePath().normalize();
         var document = new StringBuilder();
-        document.append("format=").append(KEY_FORMAT_VERSION).append('\n');
-        document.append("fixed-inputs=-std=c11|obj\n");
+        document.append("format=").append(format).append('\n');
+        document.append("fixed-inputs=").append(fixedInputs).append('\n');
         document.append("target=").append(targetPlatform.name()).append('\n');
         for (var i = 0; i < includeDirs.size(); i++) {
             var dir = includeDirs.get(i).toAbsolutePath().normalize();
@@ -82,10 +65,10 @@ final class TinyCcObjCache {
         }
         document.append("tu-path=").append(normalizedTu).append('\n');
         var digest = CContentHash.newSha256();
-        // Every section is length-prefixed: the bundle VERSION and the TU content are
+        // Every section is length-prefixed: the compiler version and the TU content are
         // multi-line blobs whose boundaries must never blur into the single-line fields.
         CContentHash.updateLengthPrefixed(digest, document.toString().getBytes(StandardCharsets.UTF_8));
-        CContentHash.updateLengthPrefixed(digest, bundleVersion.getBytes(StandardCharsets.UTF_8));
+        CContentHash.updateLengthPrefixed(digest, compilerVersion.getBytes(StandardCharsets.UTF_8));
         CContentHash.updateLengthPrefixed(digest, tuContent);
         hashTuAdjacentHeaders(digest, normalizedTu);
         return HexFormat.of().formatHex(digest.digest(), 0, KEY_HASH_BYTES);
@@ -95,7 +78,7 @@ final class TinyCcObjCache {
     /// directory's top-level headers are compilation inputs that `includeDirs` never cover.
     /// Their sorted names and contents join the key; a read failure degrades the round (the
     /// headers may be generated and simply absent when the TU never quote-includes).
-    private static void hashTuAdjacentHeaders(@NotNull java.security.MessageDigest digest, @NotNull Path normalizedTu) throws IOException {
+    private static void hashTuAdjacentHeaders(@NotNull MessageDigest digest, @NotNull Path normalizedTu) throws IOException {
         var tuDir = normalizedTu.getParent();
         final List<Path> headers;
         if (tuDir == null || !Files.isDirectory(tuDir)) {
@@ -114,41 +97,51 @@ final class TinyCcObjCache {
         }
     }
 
-    /// Hit check: the entry is consumed only when it exists as a regular file. Any lookup
-    /// problem (missing root, unreadable directory) reports a plain miss.
-    static @Nullable Path findHit(@NotNull Path cacheRoot, @NotNull String key) {
+    /// An empty file is a miss, not a valid input: LLD can silently ignore it.
+    @Nullable Path findHit(@NotNull Path cacheRoot, @NotNull String key) {
         var entry = finalPath(cacheRoot, key);
-        return Files.isRegularFile(entry) ? entry : null;
+        try {
+            return Files.isRegularFile(entry) && Files.isReadable(entry) && Files.size(entry) > 0 ? entry : null;
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
-    /// Unique same-directory temp name (`<key>.tmp-<random>.o`) for this round's miss output:
+    /// Unique same-directory temp name (`<key>.tmp-<random>.<ext>`) for this round's miss output:
     /// the `.o` extension steers libtcc's link-time `guess_filetype` toward the object class,
     /// and the random infix keeps the temp path distinct from the final path and from other
     /// rounds. Creates the cache directory on first use.
-    static @NotNull Path newTempObjectPath(@NotNull Path cacheRoot, @NotNull String key) throws IOException {
+    @NotNull Path newTempObjectPath(@NotNull Path cacheRoot, @NotNull String key) throws IOException {
         var directory = Files.createDirectories(objectDirectory(cacheRoot));
-        return Files.createTempFile(directory, key + ".tmp-", OBJ_EXTENSION);
+        return Files.createTempFile(directory, key + ".tmp-", extension);
     }
 
-    /// Atomically publishes a verified temp object as `<key>.o`, replacing any same-key entry
+    /// Atomically publishes a verified temp object under its content key, replacing any same-key entry
     /// (concurrent writers race last-writer-wins with interchangeable content).
-    static @NotNull Path publish(@NotNull Path cacheRoot, @NotNull String key, @NotNull Path tempObject) throws IOException {
+    @NotNull Path publish(@NotNull Path cacheRoot, @NotNull String key, @NotNull Path tempObject) throws IOException {
         var entry = finalPath(cacheRoot, key);
+        // An empty input silently loses symbols; a torn input can invalidate the in-process linker.
+        try (var file = FileChannel.open(tempObject, StandardOpenOption.WRITE)) {
+            if (file.size() == 0) {
+                throw new IOException("Empty compiler output: " + tempObject);
+            }
+            file.force(true);
+        }
         Files.move(tempObject, entry, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         return entry;
     }
 
     /// Drops a cached entry after the linker rejected it (poisoning/external tampering), so the
     /// self-heal recompile starts from a clean slot.
-    static void evict(@NotNull Path cacheRoot, @NotNull String key) throws IOException {
+    void evict(@NotNull Path cacheRoot, @NotNull String key) throws IOException {
         Files.deleteIfExists(finalPath(cacheRoot, key));
     }
 
-    static @NotNull Path objectDirectory(@NotNull Path cacheRoot) {
-        return cacheRoot.resolve(OBJ_DIR_NAME);
+    @NotNull Path objectDirectory(@NotNull Path cacheRoot) {
+        return cacheRoot.resolve(directoryName);
     }
 
-    static @NotNull Path finalPath(@NotNull Path cacheRoot, @NotNull String key) {
-        return objectDirectory(cacheRoot).resolve(key + OBJ_EXTENSION);
+    @NotNull Path finalPath(@NotNull Path cacheRoot, @NotNull String key) {
+        return objectDirectory(cacheRoot).resolve(key + extension);
     }
 }
