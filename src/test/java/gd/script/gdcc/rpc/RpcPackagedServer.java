@@ -47,7 +47,12 @@ final class RpcPackagedServer {
         for (var key : List.of("GDCC_TINYCC_HOME", "GDCC_TINYCC_TCC", "ZIG", "ZIG_HOME", "ZIG_ROOT", "zig", "Path", "path")) {
             environment.remove(key);
         }
-        environment.put("PATH", tempDir.resolve("empty-bin").toString());
+        var bin = Files.createDirectory(tempDir.resolve("bin"));
+        if (host.isMacOS()) {
+            // libtcc uses posix_spawnp for ad-hoc signing. Expose only the system signer, not the host toolchain.
+            Files.createSymbolicLink(bin.resolve("codesign"), Path.of("/usr/bin/codesign"));
+        }
+        environment.put("PATH", bin.toString());
         environment.put("HOME", home.toString());
         environment.put("LOCALAPPDATA", home.toString());
         environment.put("USERPROFILE", home.toString());

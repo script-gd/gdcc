@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// TLS unload-reclaim gate for the coroutine runtime. A real DSO carrying the TLS machinery is dlopen'd,
 /// exercised and dlclose'd 1100 times inside one host process — beyond both glibc's
-/// PTHREAD_KEYS_MAX (1024) and Darwin's (512). On the pthread-key path (TinyCC aarch64) a leaked key
+/// PTHREAD_KEYS_MAX (1024) and Darwin's (512). On the pthread-key path a leaked key
 /// aborts the process before the final round, so survival past the ceiling is the leak proof
 /// there; on the native-TLS path no pthread keys are allocated, and the rounds instead
 /// prove unload correctness and destructor execution. The host additionally asserts per round
@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// destructors — minicoro's key cleanup among them — executed every time.
 ///
 /// The DSO also reports which TLS storage it was built with, and the test pins that against the
-/// platform contract (pthread key on TinyCC aarch64, native TLS otherwise), so a selection-chain
+/// platform contract (pthread key on macOS and TinyCC aarch64, native TLS otherwise), so a selection-chain
 /// regression cannot pass silently on either architecture.
 ///
 /// Windows is out of scope (no dlfcn; DLL image lifetimes follow different rules). The gate is
@@ -59,7 +59,8 @@ class MinicoroTlsUnloadReclaimTest {
         Assumptions.assumeTrue(zig != null, "zig is required to build the host loader");
         Assumptions.assumeTrue(tcc != null, "the tinycc CLI is required to build the DSO leg");
 
-        verifyUnload(host, compileDso(host), host.architecture == HardwareArchitecture.AARCH64 ? "pthread" : "native");
+        verifyUnload(host, compileDso(host),
+                host.isMacOS() || host.architecture == HardwareArchitecture.AARCH64 ? "pthread" : "native");
     }
 
     @Test
@@ -70,7 +71,7 @@ class MinicoroTlsUnloadReclaimTest {
         var result = new JustClangCompiler().compile(sharedDir, List.of(RuntimeProbeToolchain.GDCC_INCLUDE_DIR),
                 List.of(source), "clang_tls", COptimizationLevel.DEBUG, host);
         assertTrue(result.success(), result::buildLog);
-        verifyUnload(host, result.artifacts().getFirst(), "native");
+        verifyUnload(host, result.artifacts().getFirst(), host.isMacOS() ? "pthread" : "native");
     }
 
     private static void verifyUnload(TargetPlatform host, Path dso, String expectedPath) throws IOException, InterruptedException {

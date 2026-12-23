@@ -115,6 +115,8 @@ class JustClangCompilerIntegrationTest {
                 assertEquals(0xfeedfacf, bytes.getInt(0));
                 assertEquals(target == TargetPlatform.MACOS_AARCH64 ? 0x0100000c : 0x01000007, bytes.getInt(4));
                 assertEquals(6, bytes.getInt(12)); // MH_DYLIB
+                // dyld keeps images with MH_HAS_TLV_DESCRIPTORS resident even after dlclose.
+                assertEquals(0, bytes.getInt(24) & 0x00800000, target + " " + level + " must be unloadable");
             } else {
                 assertEquals(0x464c457f, bytes.getInt(0));
                 assertEquals(target == TargetPlatform.LINUX_AARCH64 ? 183 : 62, bytes.getShort(18));

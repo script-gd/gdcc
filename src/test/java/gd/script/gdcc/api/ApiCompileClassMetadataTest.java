@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,9 @@ class ApiCompileClassMetadataTest {
             api.putFile("demo", "/src/hero.gd3", "@icon('hero.svg')\nclass_name Hero\nextends Node\n",
                     label, "/host/hero.gd3");
             var analysis = api.analyze("demo");
-            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+            // Unlike the recording-compiler cases, this cold build can queue behind other
+            // native work in the shared Clang session. Use the packaged-build time budget.
+            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"), Duration.ofMinutes(2));
             assertTrue(result.success(), () -> result.failureMessage() + "\n" + result.buildLog());
             assertTrue(result.buildLog().startsWith("[gdcc] clang object cache"), result::buildLog);
             assertTrue(Files.isRegularFile(result.artifacts().getFirst()));
