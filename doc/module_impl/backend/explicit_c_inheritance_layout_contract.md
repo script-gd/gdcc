@@ -25,10 +25,10 @@
 ### 核心实现落点
 
 - GDCC wrapper struct 布局：
-  - `src/main/c/codegen/template_451/entry.h.ftl`
+  - `src/main/c/codegen/template/entry.h.ftl`
 - per-class object pointer helper 与 create/bind 链路：
-  - `src/main/c/codegen/template_451/entry.c.ftl`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/template/entry.c.ftl`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 - 模块类 base-before-derived 拓扑顺序（struct 定义与 ClassDB 注册共用）：
   - `src/main/java/gd/script/gdcc/backend/c/gen/CCodegen.java`
     - `computeInheritanceClassOrder(...)`

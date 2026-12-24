@@ -1,7 +1,7 @@
 # GDCC Runtime Library
 
 This document is the current fact source for the C backend runtime library shipped under
-`src/main/c/codegen/include_451`. It replaces the historical `gdextension-lite` naming note:
+`src/main/c/codegen/include_common/gdcc` and versioned `include_<version>/godot` trees. It replaces the historical `gdextension-lite` naming note:
 GDCC no longer vendors or compiles `gdextension-lite`; generated projects compile the current
 module `entry.c` plus the runtime `.c` translation units `godot/godot_binding.c`,
 `gdcc/minicoro.c` and `gdcc/gdcc_coroutine.c`, and include the `godot/**` and `gdcc/**`
@@ -11,7 +11,7 @@ helper trees extracted by `CProjectBuilder`.
 
 ### `godot/**`
 
-The `godot` subtree is generated, versioned Godot 4.5.1 binding support. Files in this subtree
+The `godot` subtree contains generated bindings for the selected Godot target (4.5.1 or 4.8.0). Files in this subtree
 use public `godot_*` wrapper names, but the implementation is owned by GDCC.
 
 - `gdextension/gdextension_interface.h`: the upstream GDExtension C ABI header used as the
@@ -669,7 +669,7 @@ tree, so the new files need no extra extraction rules.
 ## Binding Generator Overview
 
 `gd.script.gdcc.backend.c.gen.binding.GodotBindingTool` owns the versioned runtime generation flow.
-The currently supported version is Godot `4.5.1`.
+It supports Godot `4.5.1` (default) and `4.8.0` (also accepted as `4.8`).
 
 - `generate-abi-support` reads `extension_api.json` and writes the ABI declaration headers:
   macros, global enums/constants, built-in sizes/layout/types, native structures and `godot_abi.h`.
@@ -732,7 +732,7 @@ Fixed bindings are wrappers that are always part of the runtime-provided symbol 
 Godot version. They exist for backend infrastructure that needs a stable small surface outside the
 generic built-in and utility generators.
 
-For Godot `4.5.1`, `Godot451FixedBindings` currently generates these categories:
+Both targets use the same `FixedGodotBindings` declarations:
 
 - singleton getters:
   - `godot_Engine_singleton`
@@ -740,6 +740,12 @@ For Godot `4.5.1`, `Godot451FixedBindings` currently generates these categories:
 - fixed singleton/class methods:
   - `godot_Engine_is_editor_hint`
   - `godot_ClassDB_is_parent_class`
+  - `godot_ClassDB_class_exists`
+  - `godot_ClassDB_class_has_method`
+  - `godot_ClassDB_class_has_signal`
+  - `godot_ClassDB_class_has_integer_constant`
+  - `godot_ClassDB_class_has_enum`
+  - `godot_ClassDB_class_get_property_getter`
   - `godot_Object_call`
   - `godot_Object_get`
   - `godot_Object_set`
@@ -752,8 +758,8 @@ For Godot `4.5.1`, `Godot451FixedBindings` currently generates these categories:
   - `godot_Object_NOTIFICATION_POSTINITIALIZE`
   - `godot_Object_NOTIFICATION_PREDELETE`
 
-The source list lives in `Godot451FixedBindings.FUNCTIONS`; the C bodies are emitted from
-`Godot451FixedBindings.appendDefinitions(...)` through helpers on `FixedGodotBindings.FixedRenderer`.
+The source list lives in `FixedGodotBindings.FUNCTIONS`. `FixedGodotBindings.appendDefinitions(...)`
+uses `FixedRenderer` to emit C bodies against the selected target's API.
 `FixedGodotBindings.symbols(api)` feeds both generator validation and the default
 runtime-provided symbol set.
 
@@ -766,10 +772,9 @@ names that start with `godot_`: default runtime-provided symbols are accepted; n
 
 When adding a new fixed binding:
 
-1. Add a `FixedFunction` entry to the version-specific fixed source list, currently
-   `Godot451FixedBindings.FUNCTIONS`.
-2. Add the matching emitted C body in `Godot451FixedBindings.appendDefinitions(...)`.
-3. Regenerate or update `godot_fixed_binding.h` and `godot_fixed_binding.c`.
+1. Add a `FixedFunction` entry to the shared `FixedGodotBindings.FUNCTIONS` list.
+2. Ensure `FixedGodotBindings.appendDefinitions(...)` emits its C body.
+3. Regenerate `godot_fixed_binding.h` and `godot_fixed_binding.c` for both targets.
 4. Add or update focused tests that cover the symbol metadata and emitted C behavior.
 5. Run `GodotBindingTool check-fixed` for the helper/template roots, or the equivalent targeted
    test, so handwritten `godot_*` references are still covered by the provided symbol set.
@@ -783,7 +788,7 @@ When adding a handwritten runtime helper whose C name starts with `godot_`:
 1. Prefer not to use the `godot_` prefix unless the helper is intentionally part of the
    runtime-provided Godot wrapper surface. GDCC-owned helpers should normally use `gdcc_*`.
 2. If it is intentionally runtime-provided, define it in the runtime headers/sources and add the C
-   function name to `GodotBindingProvidedSymbols.GDCC_HELPER_C_FUNCTION_NAMES`.
+   function name to `GodotBindingProvidedSymbols.GDCC_RUNTIME_C_FUNCTION_NAMES`.
 3. Add coverage proving generated code can call the helper without producing a module-local wrapper
    and that `check-fixed` does not report it missing.
 

@@ -181,7 +181,7 @@ DTO codec 规则：
 - record 按组件名序列化为 JSON 对象。
 - 枚举序列化为其 Java `name()` 字符串；params 中的未知枚举名以 `-32602` 失败。
   wire 值有意与 CLI 参数拼写（`cli_implementation.md`）不同：`godotVersion` 为
-  `"V451"`，`optimizationLevel` 为 `"DEBUG"` 或 `"RELEASE"`，`targetPlatform` 为
+  `"V451"`（默认）或 `"V480"`，`optimizationLevel` 为 `"DEBUG"` 或 `"RELEASE"`，`targetPlatform` 为
   `"WINDOWS_X86_64"`、`"WINDOWS_AARCH64"`、`"LINUX_X86_64"`、`"LINUX_AARCH64"`、
   `"LINUX_RISCV64"`、`"MACOS_X86_64"`、`"MACOS_AARCH64"`、`"ANDROID_X86_64"`、
   `"ANDROID_AARCH64"`、`"WEB_WASM32"` 之一。`cCompilerKind` 为 `"JUSTCLANG"`、`"ZIG_CC"` 或

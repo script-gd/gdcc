@@ -764,7 +764,7 @@ public class CCodegen implements Codegen {
         }
         if (CClassMetadataSupport.isMetadataAccessor(metadataJsonByClass, clazz, func)) {
             // Class metadata: the LIR stub only exists so registration/validation treat
-            // `_gdcc_get_metadata` as an ordinary static function; the C body is intrinsic
+        // `_gdcc_get_metadata_<class>` as an ordinary static function; the C body is intrinsic
             // (function-local `static` cache + JSON lazy parse cannot be expressed in LIR).
             return CClassMetadataSupport.renderAccessorBody(metadataJsonByClass.get(clazz.getName()));
         }
@@ -1146,18 +1146,21 @@ public class CCodegen implements Codegen {
     /// Module-wide C file-scope symbol conflict validation. Collects the
     /// symbols this backend is responsible for — static backing variables, per-class static
     /// defaults/initializers entries, all `${class}_${func}` functions (including synthesized
-    /// getter/setter/init helpers), property-init apply helpers, and the template-fixed per-class
+    /// getter/setter/init helpers), binding entries, property-init apply helpers, and the template-fixed per-class
     /// machinery symbols — and fails fast on any duplicate, reporting both emission sources.
     /// Coroutine/lambda helper families keep their existing risk level and are not re-spelled here.
     private void validateFileScopeSymbolsDisjoint() {
         var symbolSources = new HashMap<String, String>();
-        // Fixed module-level symbols emitted by entry.c/entry.h themselves; a user class named
+        // Fixed module-level symbols visible in entry.c; a user class named
         // e.g. `gdextension` with a function `entry` would otherwise collide with the exported
         // entry point without being reported here.
         registerFileScopeSymbol(symbolSources, "gdextension_entry", "GDExtension entry point (entry.c.ftl)");
         registerFileScopeSymbol(symbolSources, "initialize", "module initialize callback (entry.c.ftl)");
         registerFileScopeSymbol(symbolSources, "deinitialize", "module deinitialize callback (entry.c.ftl)");
         registerFileScopeSymbol(symbolSources, "class_library", "class library storage (entry.h.ftl)");
+        registerFileScopeSymbol(symbolSources, "gdcc_bound_entry", "engine method entry type");
+        registerFileScopeSymbol(symbolSources, "gdcc_class_call_virtual_entry", "engine virtual callback");
+        registerFileScopeSymbol(symbolSources, "gdcc_class_member_taken", "registration guard (gdcc_bind.h)");
         // Lifecycle flag enumerators (anonymous enum in entry.h.ftl): enum constants live in
         // the ordinary file-scope identifier namespace, so a user function/global with the
         // same generated name must fail early — member/property names stay legal.
@@ -1173,7 +1176,7 @@ public class CCodegen implements Codegen {
             for (var suffix : List.of(
                     "_class_bind_methods", "_class_create_instance", "_class_free_instance",
                     "_class_constructor", "_class_destructor", "_class_notification",
-                    "_class_get_virtual_with_data", "_class_call_virtual_with_data",
+                    "_class_get_virtual_with_data",
                     "_class_binding_callbacks", "_object_ptr", "_set_object_ptr")) {
                 registerFileScopeSymbol(symbolSources, className + suffix, "class machinery of '" + className + "'");
             }
@@ -1183,14 +1186,35 @@ public class CCodegen implements Codegen {
             if (helper.vtablePlanner().introducesSlot(className)) {
                 registerFileScopeSymbol(symbolSources, helper.renderVtableAccessorName(className),
                         "vtable accessor of '" + className + "'");
+                for (var entry : helper.vtablePlanner().slots(className)) {
+                    var slot = entry.slot();
+                    if (slot.introducerClassName().equals(className)) {
+                        var dispatch = helper.renderDispatchEntryName(slot);
+                        var source = "dispatch entry of '" + className + "." + slot.methodName() + "'";
+                        registerFileScopeSymbol(symbolSources, dispatch, source);
+                        registerFileScopeSymbol(symbolSources, dispatch + "_call", source);
+                        registerFileScopeSymbol(symbolSources, dispatch + "_ptrcall", source);
+                    }
+                }
             }
             for (var function : classDef.getFunctions()) {
-                registerFileScopeSymbol(symbolSources, className + "_" + function.getName(),
-                        "function '" + className + "." + function.getName() + "'");
-                if (!function.isHidden() && !function.isLambda() && helper.countDefaultSlots(function) > 0) {
+                var method = function.getName();
+                registerFileScopeSymbol(symbolSources, className + "_" + method,
+                        "function '" + className + "." + method + "'");
+                // A synthetic default helper such as A__default_run$bound can alias the
+                // binding entry for A__default.run, despite '$' being illegal in source names.
+                if (!helper.needsBoundEntry(classDef, function)) {
+                    continue;
+                }
+                registerFileScopeSymbol(symbolSources, helper.renderBoundEntryName(className, method),
+                        "bound entry of '" + className + "." + method + "'");
+                if (helper.needsEditorFrameGate(classDef, function)) {
+                    registerVirtualEntrySymbols(symbolSources, classDef, method);
+                }
+                if (helper.countDefaultSlots(function) > 0) {
                     registerFileScopeSymbol(symbolSources,
                             helper.renderDefaultUserdataInstanceName(classDef, function),
-                            "default userdata of '" + className + "." + function.getName() + "'");
+                            "default userdata of '" + className + "." + method + "'");
                 }
             }
             var hasStaticProperties = false;
@@ -1218,6 +1242,8 @@ public class CCodegen implements Codegen {
                         "static initializers entry of '" + className + "'");
             }
             if (helper.onreadyPlan().classPlan(className).chainHasOnreadyInitializer()) {
+                // An inherited initializer needs a composite callback even without a local _ready.
+                registerVirtualEntrySymbols(symbolSources, classDef, "_ready");
                 registerFileScopeSymbol(symbolSources,
                         helper.renderOnreadyChainApplyHelperName(className),
                         "onready chain apply helper of '" + className + "'");
@@ -1243,6 +1269,17 @@ public class CCodegen implements Codegen {
                     helper.renderOnreadyInitializeHelperName(rootPlan.rootClassName()),
                     "onready entry-initialization helper of root '" + rootPlan.rootClassName() + "'");
         }
+    }
+
+    private void registerVirtualEntrySymbols(
+            @NotNull Map<String, String> symbolSources,
+            @NotNull LirClassDef owner,
+            @NotNull String method
+    ) {
+        var entry = helper.renderVirtualEntryName(owner, method);
+        var source = "virtual entry of '" + owner.getName() + "." + method + "'";
+        registerFileScopeSymbol(symbolSources, entry, source);
+        registerFileScopeSymbol(symbolSources, entry + "_ptrcall", source);
     }
 
     private static void registerFileScopeSymbol(
@@ -1311,7 +1348,7 @@ public class CCodegen implements Codegen {
                     "hrxIdentities", hrxCatalog.identities(),
                     "hrxRebindEntries", hrxCatalog.rebindEntries()
             );
-            var cSrc = TemplateLoader.renderFromClasspath("template_451/entry.c.ftl", cTplCtx);
+            var cSrc = TemplateLoader.renderFromClasspath("template/entry.c.ftl", cTplCtx);
             usageSession.commit(templateUsageBuffer);
             var usedEngineMethods = usageSession.engineMethods();
             var usedEngineConstructors = usageSession.engineConstructors();
@@ -1338,7 +1375,7 @@ public class CCodegen implements Codegen {
                     "usedModuleLocalBindings", usedModuleLocalBindings
             );
             var engineMethodBindsSrc = TemplateLoader.renderFromClasspath(
-                    "template_451/engine_method_binds.h.ftl",
+                    "template/engine_method_binds.h.ftl",
                     bindTplCtx
             );
             var objectFatPtrTypesTplCtx = Map.of(
@@ -1348,7 +1385,7 @@ public class CCodegen implements Codegen {
                     "objectFatPtrSpecs", objectFatPtrSpecs
             );
             var objectFatPtrTypesSrc = TemplateLoader.renderFromClasspath(
-                    "template_451/object_fat_ptr_types.h.ftl",
+                    "template/object_fat_ptr_types.h.ftl",
                     objectFatPtrTypesTplCtx
             );
             var hTplCtx = Map.of(
@@ -1357,7 +1394,7 @@ public class CCodegen implements Codegen {
                     "headerGuardPrefix", headerGuardPrefix,
                     "inheritanceOrderedClassDefs", inheritanceOrderedClassDefs
             );
-            var hSrc = TemplateLoader.renderFromClasspath("template_451/entry.h.ftl", hTplCtx);
+            var hSrc = TemplateLoader.renderFromClasspath("template/entry.h.ftl", hTplCtx);
             cSrc = CCodeFormatter.format(cSrc);
             engineMethodBindsSrc = CCodeFormatter.format(engineMethodBindsSrc);
             objectFatPtrTypesSrc = CCodeFormatter.format(objectFatPtrTypesSrc);

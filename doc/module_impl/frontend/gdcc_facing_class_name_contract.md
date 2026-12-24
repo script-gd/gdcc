@@ -226,13 +226,13 @@ Godot-facing surface 继续直接消费 canonical class name，但这不是一�
 这层 surface 负责把 gdcc class identity 注册进 Godot，并让后续绑定与 attach 使用同一个名字：
 
 - extension class 注册
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_classdb_register_extension_class5(...)`
 - method / property owner class
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_StringName* class_name = GD_STATIC_SN(...)`
 - instance attach
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_object_set_instance(...)`
 
 当前合同：

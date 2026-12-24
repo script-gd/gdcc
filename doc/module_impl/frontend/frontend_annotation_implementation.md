@@ -24,7 +24,7 @@
 
 - 本文档覆盖 annotation 的 attachment、skeleton/LIR 承载、usage 校验与 backend 渲染合同；通用的 phase owner 划分、恢复约定与诊断 category 规范以 `frontend_rules.md` 与 `diagnostic_manager.md` 为准。
 - 合同变化时必须同步：本文档、`FrontendAnnotationCollector` / `FrontendExportAnnotationSupport` / `FrontendAnnotationUsageAnalyzer` / `CGenHelper` 的类级 `///` 注释，以及 §6 的测试锚点。
-- Godot 行为基线固定为 `4.5.1-stable`（与 `template_451` / `include_451` 对齐）；新版本 Godot 的注解行为（如 `@export_multiline` 的 hint 参数）不得提前引入。
+- Godot 行为基线固定为 `4.5.1-stable`（两个目标共用语言语义）；新版本 Godot 的注解行为（如 `@export_multiline` 的 hint 参数）不得提前引入。
 
 ## 2. 当前支持面
 

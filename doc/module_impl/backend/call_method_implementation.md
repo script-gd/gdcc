@@ -22,9 +22,9 @@
 - 分派与签名解析：`src/main/java/gd/script/gdcc/backend/c/gen/insn/BackendMethodCallResolver.java`
 - 调用发射与生命周期托管：`src/main/java/gd/script/gdcc/backend/c/gen/CBodyBuilder.java`
 - 模板/运行时辅助：
-  - `src/main/c/codegen/template_451/engine_method_binds.h.ftl`
-  - `src/main/c/codegen/template_451/entry.c.ftl`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/template/engine_method_binds.h.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 
 ### 已实现分派模式
 

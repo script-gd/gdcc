@@ -10,7 +10,7 @@
   - `src/main/java/gd/script/gdcc/scope/ClassRegistry.java`
   - `src/main/java/gd/script/gdcc/scope/VirtualMethodInfo.java`
   - `src/main/java/gd/script/gdcc/backend/c/gen/CGenHelper.java`
-  - `src/main/c/codegen/template_451/entry.c.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
   - `src/test/java/gd/script/gdcc/frontend/sema/analyzer/FrontendVirtualOverrideAnalyzerTest.java`
   - `src/test/java/gd/script/gdcc/frontend/sema/analyzer/FrontendCompileCheckAnalyzerTest.java`
   - `src/test/java/gd/script/gdcc/test_suite/GdScriptEngineVirtualOverrideRuntimeTest.java`

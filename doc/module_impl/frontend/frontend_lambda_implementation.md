@@ -24,8 +24,8 @@
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/lir/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-  - `src/main/c/codegen/include_451/gdcc/**`
-  - `src/main/c/codegen/template_451/**`
+  - `src/main/c/codegen/include_common/gdcc/**`
+  - `src/main/c/codegen/template/**`
   - `src/test/java/gd/script/gdcc/frontend/**`
   - `src/test/java/gd/script/gdcc/lir/**`
   - `src/test/java/gd/script/gdcc/backend/**`
@@ -637,10 +637,10 @@ match 内嵌套 lambda 已转正。
 - `src/main/java/gd/script/gdcc/frontend/lowering/cfg/item/LambdaConstructItem.java`
 - `src/main/java/gd/script/gdcc/lir/insn/ConstructLambdaInsn.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/ConstructInsnGen.java`
-- `src/main/c/codegen/include_451/gdcc/gdcc_callable.h`
-- `src/main/c/codegen/template_451/func.ftl`
-- `src/main/c/codegen/template_451/entry.h.ftl`
-- `src/main/c/codegen/template_451/entry.c.ftl`
+- `src/main/c/codegen/include_common/gdcc/gdcc_callable.h`
+- `src/main/c/codegen/template/func.ftl`
+- `src/main/c/codegen/template/entry.h.ftl`
+- `src/main/c/codegen/template/entry.c.ftl`
 
 ### 10.2 Godot
 

@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Runtime smoke for the production `template_451/onready_lookup.ftl` fragment: the same
+/// Runtime smoke for the production `template/onready_lookup.ftl` fragment: the same
 /// lookup code that lands in `entry.c` is rendered through the real `CGenHelper` model,
 /// compiled with the real `gdcc_string_name.h` `GD_STATIC_SN` machinery (never a test
 /// imitation of the macro), and executed against a counting fake engine. The probe
@@ -83,7 +83,7 @@ class GdccOnreadyLookupRuntimeSmokeTest {
             registry.addGdccClass(classDef);
         }
         var helper = new CGenHelper(new CodegenContext(projectInfo, registry), classes);
-        return TemplateLoader.renderFromClasspath("template_451/onready_lookup.ftl", Map.of("helper", helper));
+        return TemplateLoader.renderFromClasspath("template/onready_lookup.ftl", Map.of("helper", helper));
     }
 
     private static LirPropertyDef onreadyInt(String name) {

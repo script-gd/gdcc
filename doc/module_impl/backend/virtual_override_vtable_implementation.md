@@ -50,7 +50,7 @@
 
 ## 3. vtable C 布局合同
 
-模板落点：`src/main/c/codegen/template_451/entry.h.ftl`（typedef / 根字段 / accessor 声明）、`entry.c.ftl`（trampoline / 实例 / accessor 定义）；渲染单一发布点为 `CGenHelper` 的 "Vtable symbols and layout" 区段（模板禁止本地拼写这些符号）。
+模板落点：`src/main/c/codegen/template/entry.h.ftl`（typedef / 根字段 / accessor 声明）、`entry.c.ftl`（trampoline / 实例 / accessor 定义）；渲染单一发布点为 `CGenHelper` 的 "Vtable symbols and layout" 区段（模板禁止本地拼写这些符号）。
 
 - **vtable typedef**：只有 `introducesSlot(C)` 的类拥有 `gdcc_<C>_vtable` typedef；父表**按值嵌入为首成员**（vtable `_super` 链，跳过 pass-through 与仅覆写类），typedef 按 base-before-derived 序生成（父表先完整）。继承 slot 只在引入者层段声明一次，经 `->_super` 前缀链到达。slot 函数指针签名以 introducer 的方法 C 签名为准（self 为 introducer fat 类型）。禁止"扁平复制字段再跨类型 cast"（strict-aliasing UB，且违反布局合同的偏移 0 真实首成员条款）。
 - **根类 `_vtable` 字段**：仅当层级含至少一个 slot 时，根类结构体在 `GDExtensionObjectPtr _object;` 之后插入 `const void* _vtable;`；物理上只存在于根段，子类经 wrapper 偏移 0 嵌入共享。`const void*` 回避空 struct 可移植性与 typedef 顺序问题。

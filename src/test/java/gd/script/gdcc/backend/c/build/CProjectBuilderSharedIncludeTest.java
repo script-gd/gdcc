@@ -33,7 +33,7 @@ public class CProjectBuilderSharedIncludeTest {
     public void initProjectSyncsSharedIncludeAndSkipsProjectInclude(@TempDir Path tempDir) throws IOException {
         var workspaceDir = tempDir.resolve("workspace");
         var projectDir = workspaceDir.resolve("project-a");
-        var sharedIncludeDir = workspaceDir.resolve("shared-include");
+        var sharedIncludeDir = workspaceDir.resolve("shared-include/451");
         Files.createDirectories(projectDir);
         Files.createDirectories(sharedIncludeDir.resolve("gdcc"));
         Files.writeString(sharedIncludeDir.resolve("gdcc/gdcc_helper.h"), "BROKEN");
@@ -57,7 +57,7 @@ public class CProjectBuilderSharedIncludeTest {
     public void buildProjectUsesSharedIncludePaths(@TempDir Path tempDir) throws IOException {
         var workspaceDir = tempDir.resolve("workspace");
         var projectDir = workspaceDir.resolve("project-a");
-        var sharedIncludeDir = workspaceDir.resolve("shared-include");
+        var sharedIncludeDir = workspaceDir.resolve("shared-include/451");
         Files.createDirectories(projectDir);
         Files.createDirectories(sharedIncludeDir);
 
@@ -97,7 +97,7 @@ public class CProjectBuilderSharedIncludeTest {
     public void buildProjectWithModuleLocalBindingKeepsNativeInputsStable(@TempDir Path tempDir) throws IOException {
         var workspaceDir = tempDir.resolve("workspace");
         var projectDir = workspaceDir.resolve("project-a");
-        var sharedIncludeDir = workspaceDir.resolve("shared-include");
+        var sharedIncludeDir = workspaceDir.resolve("shared-include/451");
         Files.createDirectories(projectDir);
         Files.createDirectories(sharedIncludeDir);
 
@@ -148,7 +148,7 @@ public class CProjectBuilderSharedIncludeTest {
     public void ignoreSharedIncludeForcesProjectLocalInclude(@TempDir Path tempDir) throws IOException {
         var workspaceDir = tempDir.resolve("workspace");
         var projectDir = workspaceDir.resolve("project-a");
-        var sharedIncludeDir = workspaceDir.resolve("shared-include");
+        var sharedIncludeDir = workspaceDir.resolve("shared-include/451");
         Files.createDirectories(projectDir);
         Files.createDirectories(sharedIncludeDir);
 
@@ -204,13 +204,13 @@ public class CProjectBuilderSharedIncludeTest {
 
         assertTrue(result.success());
         assertTrue(Files.isDirectory(envIncludeDir));
-        assertTrue(Files.isRegularFile(envIncludeDir.resolve("godot/godot_binding.c")));
+        assertTrue(Files.isRegularFile(envIncludeDir.resolve("451/godot/godot_binding.c")));
         assertFalse(Files.exists(projectDir.resolve("include")));
-        assertFalse(Files.exists(siblingIncludeDir.resolve("godot/godot_binding.c")));
+        assertFalse(Files.exists(siblingIncludeDir.resolve("451/godot/godot_binding.c")));
         assertEquals(
                 List.of(
-                        envIncludeDir.toAbsolutePath().normalize().resolve("gdcc"),
-                        envIncludeDir.toAbsolutePath().normalize().resolve("godot")
+                        envIncludeDir.toAbsolutePath().normalize().resolve("451/gdcc"),
+                        envIncludeDir.toAbsolutePath().normalize().resolve("451/godot")
                 ),
                 compiler.includeDirs()
         );
@@ -230,7 +230,7 @@ public class CProjectBuilderSharedIncludeTest {
         builder.initProject(projectInfo);
 
         assertFalse(Files.exists(projectDir.resolve("include")));
-        assertTrue(Files.isRegularFile(siblingIncludeDir.resolve("godot/godot_binding.c")));
+        assertTrue(Files.isRegularFile(siblingIncludeDir.resolve("451/godot/godot_binding.c")));
     }
 
     @Test
@@ -252,7 +252,7 @@ public class CProjectBuilderSharedIncludeTest {
         builder.initProject(projectInfo);
 
         assertFalse(Files.exists(projectDir.resolve("include")));
-        assertTrue(Files.isRegularFile(siblingIncludeDir.resolve("godot/godot_binding.c")));
+        assertTrue(Files.isRegularFile(siblingIncludeDir.resolve("451/godot/godot_binding.c")));
     }
 
     @Test
@@ -283,9 +283,30 @@ public class CProjectBuilderSharedIncludeTest {
         return new CProjectBuilder(compiler, Map.of());
     }
 
+    @Test
+    void alternatingProjectsKeepTheirOwnAbiInTheSameSharedRoot(@TempDir Path root) throws IOException {
+        var shared = root.resolve("headers");
+        var compiler = new CapturingCompiler();
+        var builder = new CProjectBuilder(compiler, Map.of(CProjectBuilder.SHARED_INCLUDE_ENV, shared.toString()));
+        for (var version : List.of(GodotVersion.V451, GodotVersion.V480, GodotVersion.V451)) {
+            var project = Files.createDirectories(root.resolve("project-" + version.version));
+            var info = new CProjectInfo("testproj", version, project, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+            assertTrue(builder.buildProject(info, prepareCodegenWithFunction(info)).success());
+            var include = shared.resolve(version.getShortVersion());
+            assertEquals(List.of(include.resolve("gdcc"), include.resolve("godot")), compiler.includeDirs());
+        }
+        var abi451 = shared.resolve("451/godot/godot_abi.h");
+        var abi480 = shared.resolve("480/godot/godot_abi.h");
+        assertNotEquals(-1L, Files.mismatch(abi451, abi480));
+        for (var version : List.of("451", "480")) {
+            var expected = Path.of("src/main/c/codegen/include_" + version + "/godot/godot_abi.h");
+            assertEquals(-1L, Files.mismatch(expected, shared.resolve(version + "/godot/godot_abi.h")));
+        }
+    }
+
     private static @NotNull CCodegen prepareCodegen(@NotNull CProjectInfo projectInfo) throws IOException {
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(projectInfo.godotVersion());
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         codegen.prepare(context, new LirModule(projectInfo.projectName(), List.of()));
         return codegen;
@@ -293,7 +314,7 @@ public class CProjectBuilderSharedIncludeTest {
 
     private static @NotNull CCodegen prepareCodegenWithFunction(@NotNull CProjectInfo projectInfo) throws IOException {
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(projectInfo.godotVersion());
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         var clazz = new LirClassDef("ModuleLocalBuildInputSmoke", "RefCounted");
         var function = new LirFunctionDef("touch_module_local");

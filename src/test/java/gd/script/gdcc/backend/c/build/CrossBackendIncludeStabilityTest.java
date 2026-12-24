@@ -60,7 +60,7 @@ class CrossBackendIncludeStabilityTest {
                 Map.of()
         );
         var host = TargetPlatform.getNativePlatform();
-        var includeRoot = builder.resolveIncludeRoot(projectDir);
+        var includeRoot = builder.resolveIncludeRoot(projectDir, GodotVersion.V451);
 
         Map<String, FileFingerprint> snapshot = null;
         var sequence = List.of(CCompilerKind.ZIG_CC, CCompilerKind.TINY_CC, CCompilerKind.ZIG_CC, CCompilerKind.TINY_CC, CCompilerKind.ZIG_CC);

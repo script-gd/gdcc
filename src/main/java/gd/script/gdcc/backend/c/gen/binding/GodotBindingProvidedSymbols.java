@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.gen.binding;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
@@ -12,14 +13,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /// Narrow facade that exposes the runtime-provided `godot_*` symbol universe to usage collectors.
 ///
 /// The concrete interface/builtin/utility/fixed generators stay package-private in `binding`; the
 /// `usage` subpackage only needs their C function-name snapshot for module-local de-duplication.
 public final class GodotBindingProvidedSymbols {
-    private static final @NotNull String INTERFACE_HEADER_RESOURCE =
-            "/include_451/godot/gdextension/gdextension_interface.h";
     private static final @NotNull List<String> GDCC_RUNTIME_C_FUNCTION_NAMES = List.of(
             "godot_new_Nil",
             "godot_new_Nil_with_Variant",
@@ -42,14 +42,15 @@ public final class GodotBindingProvidedSymbols {
             "godot_new_Projection_with_float_float_float_float_float_float_float_float_float_float_float_float_float_float_float_float",
             "godot_Variant_call"
     );
-    private static volatile Set<String> defaultRuntimeProvidedCFunctionNames;
+    private static final ConcurrentHashMap<GodotVersion, Set<String>> RUNTIME_SYMBOLS = new ConcurrentHashMap<>();
 
     private GodotBindingProvidedSymbols() {
     }
 
     public static @NotNull Set<String> forRegistry(@NotNull ClassRegistry registry) {
         Objects.requireNonNull(registry);
-        var provided = new LinkedHashSet<>(defaultRuntimeProvidedCFunctionNames());
+        var provided = new LinkedHashSet<>(RUNTIME_SYMBOLS.computeIfAbsent(registry.godotVersion(),
+                GodotBindingProvidedSymbols::collectRuntimeSymbols));
         for (var utility : registry.getExtensionUtilityFunctionList()) {
             if (utility.name() != null && !utility.name().isBlank()) {
                 provided.add("godot_" + GodotBindingSupport.cIdentifier(utility.name()));
@@ -75,26 +76,12 @@ public final class GodotBindingProvidedSymbols {
         return Set.copyOf(provided);
     }
 
-    private static @NotNull Set<String> defaultRuntimeProvidedCFunctionNames() {
-        var cached = defaultRuntimeProvidedCFunctionNames;
-        if (cached != null) {
-            return cached;
-        }
-        synchronized (GodotBindingProvidedSymbols.class) {
-            cached = defaultRuntimeProvidedCFunctionNames;
-            if (cached == null) {
-                cached = collectDefaultRuntimeProvidedCFunctionNames();
-                defaultRuntimeProvidedCFunctionNames = cached;
-            }
-            return cached;
-        }
-    }
-
-    private static @NotNull Set<String> collectDefaultRuntimeProvidedCFunctionNames() {
+    private static @NotNull Set<String> collectRuntimeSymbols(@NotNull GodotVersion version) {
         try {
-            var api = ExtensionApiLoader.loadDefault();
+            var api = ExtensionApiLoader.loadVersion(version);
+            var header = "/include_" + version.getShortVersion() + "/godot/gdextension/gdextension_interface.h";
             var provided = new LinkedHashSet<String>();
-            for (var function : GodotInterfaceGenerator.parseInterfaceFunctions(readResource(INTERFACE_HEADER_RESOURCE))) {
+            for (var function : GodotInterfaceGenerator.parseInterfaceFunctions(readResource(header))) {
                 provided.add(function.wrapperName());
             }
             provided.add("godot_initialize_interface");
@@ -110,7 +97,7 @@ public final class GodotBindingProvidedSymbols {
             provided.addAll(GDCC_RUNTIME_C_FUNCTION_NAMES);
             return Set.copyOf(provided);
         } catch (IOException exception) {
-            throw new IllegalStateException("Failed to load default Godot binding provided set", exception);
+            throw new IllegalStateException("Failed to load Godot binding symbols for " + version.version, exception);
         }
     }
 

@@ -12,8 +12,8 @@
 - 范围：
   - `src/main/java/gd/script/gdcc/backend/c/**`（packed 存储映射与调用发射）
   - `src/main/java/gd/script/gdcc/frontend/**`（写回 route 分流）
-  - `src/main/c/codegen/include_451/gdcc/gdcc_packed_ref.h`
-  - `src/main/c/codegen/include_451/gdcc/intrinsic/for_packed_array_iter.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_packed_ref.h`
+  - `src/main/c/codegen/include_common/gdcc/intrinsic/for_packed_array_iter.h`
   - `src/test/resources/packed_ref_semantics/**`
   - `src/test/java/gd/script/gdcc/backend/c/build/packedref/**`
 - 更新时间：2026-09-25

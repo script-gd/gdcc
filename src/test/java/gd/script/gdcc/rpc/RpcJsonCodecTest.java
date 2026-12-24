@@ -394,7 +394,7 @@ class RpcJsonCodecTest {
         // Wire values are the Java `name()`s, deliberately unlike the CLI argument spellings.
         assertEnumWireValues(
                 GodotVersion.class,
-                Map.of(GodotVersion.V451, "V451")
+                Map.of(GodotVersion.V451, "V451", GodotVersion.V480, "V480")
         );
         assertEnumWireValues(
                 COptimizationLevel.class,

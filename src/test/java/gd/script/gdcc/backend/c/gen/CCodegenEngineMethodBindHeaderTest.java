@@ -44,7 +44,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit bind header for exact engine methods only and switch non-vararg entry calls to helpers")
     void generateShouldEmitBindHeaderForExactEngineMethodsOnlyAndSwitchNonVarargEntryCallsToHelpers() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var gdccPing = newVoidFunction("ping");
         gdccPing.createAndAddVariable("self", new GdObjectType("Worker"));
@@ -173,7 +173,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit bind header for exact engine property accessors")
     void generateShouldEmitBindHeaderForExactEnginePropertyAccessors() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var accessProperties = newVoidFunction("access_window_properties");
         accessProperties.createAndAddVariable("window", new GdObjectType("Window"));
@@ -226,7 +226,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("helper and accessor names should stay stable when only bind hashes change")
     void helperAndAccessorNamesShouldStayStableWhenOnlyBindHashesChange() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
         var callCount = newVoidFunction("call_count");
         callCount.createAndAddVariable("probe", new GdObjectType("Probe"));
         callCount.createAndAddVariable("count", GdIntType.INT);
@@ -275,7 +275,7 @@ class CCodegenEngineMethodBindHeaderTest {
                 "(GDExtensionInt)1721LL"
         );
         assertFalse(newHeader.contains("(GDExtensionInt)72LL"), newHeader);
-        // The `_gdcc_get_metadata` payload embeds a wall-clock `compiled_at`, so the
+        // The `_gdcc_get_metadata_<class>` payload embeds a wall-clock `compiled_at`, so the
         // stability contract is asserted modulo that single known-varying field.
         assertEquals(normalizeCompiledAt(oldEntry), normalizeCompiledAt(newEntry));
     }
@@ -287,7 +287,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit empty bind header when no exact engine method is used")
     void generateShouldEmitEmptyBindHeaderWhenNoExactEngineMethodIsUsed() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var gdccPing = newVoidFunction("ping");
         gdccPing.createAndAddVariable("self", new GdObjectType("Worker"));
@@ -334,7 +334,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit constructor wrappers without polluting exact engine method usage")
     void generateShouldEmitConstructorWrappersWithoutPollutingExactEngineMethodUsage() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var constructNode = newVoidFunction("construct_node");
         constructNode.createAndAddVariable("node", new GdObjectType("Node"));
@@ -377,7 +377,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit non-vararg helpers with ptrcall slot contract and static helper without receiver")
     void generateShouldEmitNonVarargHelpersWithPtrcallSlotContractAndStaticHelperWithoutReceiver() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callLink = newVoidFunction("call_link");
         callLink.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -475,7 +475,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should materialize enum and bitfield ptrcall slots inside helper bodies")
     void generateShouldMaterializeEnumAndBitfieldPtrcallSlotsInsideHelperBodies() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callConfigure = newVoidFunction("call_configure");
         callConfigure.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -533,7 +533,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should zero initialize destroyable ptrcall return carriers")
     void generateShouldZeroInitializeDestroyablePtrcallReturnCarriers() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callName = newVoidFunction("call_name");
         callName.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -564,7 +564,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should emit vararg helpers with guarded unpack and helper-owned cleanup only")
     void generateShouldEmitVarargHelpersWithGuardedUnpackAndHelperOwnedCleanupOnly() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callMix = newVoidFunction("call_mix");
         callMix.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -700,7 +700,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should own vararg RefCounted object return before temporary Variant destroy")
     void generateShouldOwnVarargObjectReturnBeforeVariantDestroy() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callMake = newVoidFunction("call_make");
         callMake.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -746,7 +746,7 @@ class CCodegenEngineMethodBindHeaderTest {
     @Test
     @DisplayName("generate should normalize mixed vararg fixed prefix surface before helper-owned pack and cleanup")
     void generateShouldNormalizeMixedVarargFixedPrefixSurfaceBeforeHelperOwnedPackAndCleanup() {
-        var hostClass = newClass("Worker", "RefCounted");
+        var hostClass = newWorkerClass();
 
         var callDispatch = newVoidFunction("call_dispatch");
         callDispatch.createAndAddVariable("probe", new GdObjectType("Probe"));
@@ -930,8 +930,8 @@ class CCodegenEngineMethodBindHeaderTest {
         );
     }
 
-    private static @NotNull LirClassDef newClass(@NotNull String name, @NotNull String superName) {
-        return new LirClassDef(name, superName, false, false, Map.of(), List.of(), List.of(), List.of());
+    private static @NotNull LirClassDef newWorkerClass() {
+        return new LirClassDef("Worker", "RefCounted");
     }
 
     private static @NotNull LirFunctionDef newVoidFunction(@NotNull String name) {

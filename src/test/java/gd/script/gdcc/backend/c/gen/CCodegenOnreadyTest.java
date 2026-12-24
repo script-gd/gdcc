@@ -382,8 +382,8 @@ class CCodegenOnreadyTest {
 
     /// A contract-valid occupant of the reserved `_onready_field_default_` slot — the shape
     /// reused across sessions — which the negative cases mutate into malformed variants.
-    private static LirFunctionDef newValidDefaultOccupant(String ownerClassName) {
-        return newHiddenIntInit(ownerClassName, "_onready_field_default_onready_source", 1);
+    private static LirFunctionDef newValidDefaultOccupant() {
+        return newHiddenIntInit("OnreadyHost", "_onready_field_default_onready_source", 1);
     }
 
     private static LirInstruction<Phase.Lir> firstInstructionOfEntry(LirFunctionDef func) {
@@ -1083,43 +1083,27 @@ class CCodegenOnreadyTest {
         classNamed(module, "StepA").addFunction(newVoidMethod("StepA", "_ready"));
         var cCode = generatedEntryC(newPreparedCodegen(module).generate());
 
-        // get_virtual: the `_ready` special case returns the composite impl's real
-        // address BEFORE any own-function match or the parent fallthrough.
         var stepAGetVirtual = functionBodyByPrefix(cCode, "void* StepA_class_get_virtual_with_data(");
         assertOrderedIn(stepAGetVirtual,
                 "GD_STATIC_SN(u8\"_ready\")",
-                "return (void*)&StepA__gdcc_onready_ready;",
-                "return (void*)StepA__ready;");
+                "return (void*)&StepA__ready$virtual;");
+        assertFalse(stepAGetVirtual.contains("StepA__ready$bound"), stepAGetVirtual);
         var stepCGetVirtual = functionBodyByPrefix(cCode, "void* StepC_class_get_virtual_with_data(");
         assertOrderedIn(stepCGetVirtual,
-                "return (void*)&StepC__gdcc_onready_ready;",
+                "return (void*)&StepC__ready$virtual;",
                 "return StepB_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);");
 
-        // call_virtual: the composite address is matched and dispatched directly —
-        // before the own loop and the parent fallthrough, never through ptrcall.
-        var stepCCallVirtual = functionBodyByPrefix(cCode, "void StepC_class_call_virtual_with_data(");
-        assertOrderedIn(stepCCallVirtual,
-                "p_virtual_call_userdata == &StepC__gdcc_onready_ready",
-                "StepC__gdcc_onready_ready((StepC*)p_instance);",
-                "(void)p_args;",
-                "(void)r_ret;",
-                "return;",
-                "StepB_class_call_virtual_with_data(");
-        var stepACallVirtual = functionBodyByPrefix(cCode, "void StepA_class_call_virtual_with_data(");
-        assertOrderedIn(stepACallVirtual,
-                "p_virtual_call_userdata == &StepA__gdcc_onready_ready",
-                "StepA__gdcc_onready_ready((StepA*)p_instance);",
-                "return;",
-                "p_virtual_call_userdata == &StepA__ready");
-
+        for (var cls : List.of("StepA", "StepC")) {
+            var adapter = functionBodyByPrefix(cCode, "void " + cls + "__ready$virtual_ptrcall(");
+            assertTrue(adapter.contains(cls + "__gdcc_onready_ready(p_instance);"), adapter);
+        }
         // Chain-free classes: no `_ready` special case and no composite reference —
         // the inherited normal fallback stays the only exit.
         for (var cls : List.of("CleanParent", "StepStandalone")) {
             var getVirtual = functionBodyByPrefix(cCode, "void* " + cls + "_class_get_virtual_with_data(");
             assertFalse(getVirtual.contains("__gdcc_onready_ready"), getVirtual);
             assertTrue(getVirtual.contains("return NULL;"), getVirtual);
-            var callVirtual = functionBodyByPrefix(cCode, "void " + cls + "_class_call_virtual_with_data(");
-            assertFalse(callVirtual.contains("__gdcc_onready_ready"), callVirtual);
+            assertFalse(getVirtual.contains("__ready$virtual"), getVirtual);
         }
         // A non-`_ready` virtual lookup on a chain class still falls through to the
         // parent chain unchanged.
@@ -1552,7 +1536,7 @@ class CCodegenOnreadyTest {
         var noPostCheck = (Consumer<LirClassDef>) _ -> {
         };
         Consumer<LirClassDef> nonHidden = host -> {
-            var occupant = newValidDefaultOccupant("OnreadyHost");
+            var occupant = newValidDefaultOccupant();
             occupant.setHidden(false);
             host.addFunction(occupant);
         };
@@ -1564,12 +1548,12 @@ class CCodegenOnreadyTest {
             host.addFunction(shell);
         };
         Consumer<LirClassDef> wrongReturn = host -> {
-            var occupant = newValidDefaultOccupant("OnreadyHost");
+            var occupant = newValidDefaultOccupant();
             occupant.setReturnType(GdFloatType.FLOAT);
             host.addFunction(occupant);
         };
         Consumer<LirClassDef> invalidEntry = host -> {
-            var occupant = newValidDefaultOccupant("OnreadyHost");
+            var occupant = newValidDefaultOccupant();
             occupant.setEntryBlockId("bogus");
             host.addFunction(occupant);
         };
@@ -1586,7 +1570,7 @@ class CCodegenOnreadyTest {
             host.addFunction(occupant);
         };
         Consumer<LirClassDef> extraParam = host -> {
-            var occupant = newValidDefaultOccupant("OnreadyHost");
+            var occupant = newValidDefaultOccupant();
             occupant.addParameter(new LirParameterDef("extra", GdIntType.INT, null, occupant));
             host.addFunction(occupant);
         };
@@ -1595,7 +1579,7 @@ class CCodegenOnreadyTest {
         Consumer<LirClassDef> wrongSelfType = host ->
                 host.addFunction(newDefaultOccupantWithSelfParam("self", new GdObjectType("Node")));
         Consumer<LirClassDef> staticFlag = host -> {
-            var occupant = newValidDefaultOccupant("OnreadyHost");
+            var occupant = newValidDefaultOccupant();
             occupant.setStatic(true);
             host.addFunction(occupant);
         };
@@ -1609,8 +1593,8 @@ class CCodegenOnreadyTest {
             f.setLambda(false);
         };
         Consumer<LirClassDef> duplicate = host -> {
-            host.addFunction(newValidDefaultOccupant("OnreadyHost"));
-            host.addFunction(newValidDefaultOccupant("OnreadyHost"));
+            host.addFunction(newValidDefaultOccupant());
+            host.addFunction(newValidDefaultOccupant());
         };
         return Stream.of(
                 Arguments.of("non_hidden", nonHidden, noPostCheck),
@@ -1635,7 +1619,7 @@ class CCodegenOnreadyTest {
     }
 
     private static LirFunctionDef newValidDefaultOccupantAdded(LirClassDef host) {
-        var occupant = newValidDefaultOccupant("OnreadyHost");
+        var occupant = newValidDefaultOccupant();
         host.addFunction(occupant);
         return occupant;
     }
@@ -1780,11 +1764,11 @@ class CCodegenOnreadyTest {
         assertTrue(exception.getMessage().contains("special function flags"), exception.getMessage());
     }
 
-    private static void assertGenerateRejectsLostSourceProvenance(
-            LirClassDef host,
-            String moduleName
-    ) throws IOException {
-        var module = new LirModule(moduleName, List.of(host));
+    @Test
+    @DisplayName("frozen eligible property that loses its source initFunc should fail generation")
+    void generateShouldRejectEligiblePropertyWithClearedSourceInit() throws IOException {
+        var host = newOnreadyHostClass();
+        var module = new LirModule("onready_init_cleared_module", List.of(host));
         var codegen = newPreparedCodegen(module);
         var onreadySource = propertyOf(host, "onready_source");
         onreadySource.setInitFunc(null);
@@ -1801,13 +1785,6 @@ class CCodegenOnreadyTest {
             assertNull(function.getBasicBlock("__prepare__"), function.getName());
             assertNull(function.getBasicBlock("__finally__"), function.getName());
         }
-    }
-
-    @Test
-    @DisplayName("frozen eligible property that loses its source initFunc should fail generation")
-    void generateShouldRejectEligiblePropertyWithClearedSourceInit() throws IOException {
-        assertGenerateRejectsLostSourceProvenance(newOnreadyHostClass(),
-                "onready_init_cleared_module");
     }
 
     @Test
@@ -1854,7 +1831,7 @@ class CCodegenOnreadyTest {
         // Self-alias: the eligible property's own initFunc spells the reserved slot name and
         // a valid hidden helper by that name exists — the alias scan must still reject it.
         var selfAlias = newOnreadyHostClass();
-        var selfOccupant = newValidDefaultOccupant("OnreadyHost");
+        var selfOccupant = newValidDefaultOccupant();
         selfAlias.addFunction(selfOccupant);
         propertyOf(selfAlias, "onready_source").setInitFunc("_onready_field_default_onready_source");
         var selfModule = new LirModule("onready_alias_self_module", List.of(selfAlias));
@@ -1868,7 +1845,7 @@ class CCodegenOnreadyTest {
 
         // Sibling-alias: another property's initFunc points at the reserved slot name.
         var siblingAlias = newOnreadyHostClass();
-        var siblingOccupant = newValidDefaultOccupant("OnreadyHost");
+        var siblingOccupant = newValidDefaultOccupant();
         siblingAlias.addFunction(siblingOccupant);
         propertyOf(siblingAlias, "plain_source").setInitFunc("_onready_field_default_onready_source");
         var siblingModule = new LirModule("onready_alias_sibling_module", List.of(siblingAlias));

@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.gen.binding;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
@@ -7,6 +8,8 @@ import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -22,9 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GodotBuiltinGeneratorTest {
-    @Test
-    void generateBuiltinSupportShouldWriteStableStage2Files(@TempDir Path tempDir) throws IOException {
-        var api = ExtensionApiLoader.loadDefault();
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void generateBuiltinSupportShouldWriteStableStage2Files(GodotVersion version, @TempDir Path tempDir) throws IOException {
+        var api = ExtensionApiLoader.loadVersion(version);
 
         GodotBuiltinGenerator.generateBuiltinSupport(api, tempDir);
         var firstSnapshot = snapshot(tempDir);
@@ -32,6 +36,11 @@ class GodotBuiltinGeneratorTest {
         var secondSnapshot = snapshot(tempDir);
 
         assertEquals(firstSnapshot, secondSnapshot);
+        var root = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot");
+        for (var file : firstSnapshot.entrySet()) {
+            assertEquals(Files.readString(root.resolve(file.getKey())).replace("\r\n", "\n"),
+                    file.getValue().replace("\r\n", "\n"), file.getKey());
+        }
         assertEquals(
                 Map.of(
                         "godot_builtin.h", firstSnapshot.get("godot_builtin.h"),
@@ -268,13 +277,14 @@ class GodotBuiltinGeneratorTest {
         );
     }
 
-    @Test
-    void renderBuiltinSupportShouldKeepCheckedInVarargWrappersInSync() throws IOException {
-        var api = ExtensionApiLoader.loadDefault();
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void renderBuiltinSupportShouldKeepCheckedInVarargWrappersInSync(GodotVersion version) throws IOException {
+        var api = ExtensionApiLoader.loadVersion(version);
         var files = GodotBuiltinGenerator.renderBuiltinSupport(api);
         var header = files.get("godot_builtin.h").replace("\r\n", "\n");
         var source = files.get("godot_builtin.c").replace("\r\n", "\n");
-        var checkedInRoot = Path.of("src/main/c/codegen/include_451/godot");
+        var checkedInRoot = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot");
         // Checked-in files may use CRLF depending on git autocrlf; normalize before comparing.
         var checkedInHeader = Files.readString(checkedInRoot.resolve("godot_builtin.h")).replace("\r\n", "\n");
         var checkedInSource = Files.readString(checkedInRoot.resolve("godot_builtin.c")).replace("\r\n", "\n");
@@ -459,24 +469,8 @@ class GodotBuiltinGeneratorTest {
 
     @Test
     void symbolHelperShouldRejectSameCNameWithDifferentSignature() {
-        var left = symbol(
-                "godot_conflict",
-                "void",
-                List.of(new GodotBindingSymbol.Parameter(
-                        "self",
-                        "godot_String *",
-                        GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR
-                ))
-        );
-        var right = symbol(
-                "godot_conflict",
-                "void",
-                List.of(new GodotBindingSymbol.Parameter(
-                        "self",
-                        "const godot_String *",
-                        GodotBindingSymbol.Abi.CONST_TYPE_PTR
-                ))
-        );
+        var left = conflictSymbol("godot_String *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR);
+        var right = conflictSymbol("const godot_String *", GodotBindingSymbol.Abi.CONST_TYPE_PTR);
 
         var failure = assertThrows(
                 IllegalStateException.class,
@@ -490,18 +484,17 @@ class GodotBuiltinGeneratorTest {
         );
     }
 
-    private static @NotNull GodotBindingSymbol symbol(
-            @NotNull String cFunctionName,
-            @NotNull String returnType,
-            @NotNull List<GodotBindingSymbol.Parameter> parameters
+    private static @NotNull GodotBindingSymbol conflictSymbol(
+            @NotNull String selfType,
+            @NotNull GodotBindingSymbol.Abi abi
     ) {
         return new GodotBindingSymbol(
                 GodotBindingSymbol.Family.BUILTIN,
                 "String",
                 "conflict",
-                cFunctionName,
-                returnType,
-                parameters,
+                "godot_conflict",
+                "void",
+                List.of(new GodotBindingSymbol.Parameter("self", selfType, abi)),
                 false,
                 null,
                 List.of()

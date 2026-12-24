@@ -34,11 +34,11 @@
   - `src/main/java/gd/script/gdcc/backend/c/gen/CGenHelper.java`
     - `renderCallWrapperDestroyStmt(...)`
 - method binding metadata / runtime gate / wrapper cleanup：
-  - `src/main/c/codegen/template_451/entry.h.ftl`
+  - `src/main/c/codegen/template/entry.h.ftl`
 - property registration metadata：
-  - `src/main/c/codegen/template_451/entry.c.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
 - property helper surface：
-  - `src/main/c/codegen/include_451/gdcc/gdcc_bind.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_bind.h`
 
 ### 当前已锁定的实现结论
 
@@ -172,9 +172,9 @@
   - `CGenHelper.renderCallWrapperDestroyStmt(...)`
   - `gdcc_make_property_full(...)`
   - `gdcc_bind_property_full(...)`
-  - `include_451/gdcc/gdcc_intrinsic.h` 中的 wrapper-only inbound materialization helper
-  - `template_451/entry.h.ftl`
-  - `template_451/entry.c.ftl`
+  - `include_common/gdcc/gdcc_intrinsic.h` 中的 wrapper-only inbound materialization helper
+  - `template/entry.h.ftl`
+  - `template/entry.c.ftl`
 - 不允许在新的 generator/template 中再次散落硬编码分支去“顺手修 `Variant` ABI”
 - property registration 的 `class_name` 槽位形态已固定：
   - Object property 一律携带 property 类型类名（裸 `@export` 的 Resource/Node 另有 hint 配套；非 export 的 Object property 同样发布类名），非 Object property 为空串

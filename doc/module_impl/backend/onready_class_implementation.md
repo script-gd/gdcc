@@ -14,9 +14,9 @@
   - `src/main/java/gd/script/gdcc/backend/c/gen/CBodyBuilder.java`
   - `src/main/java/gd/script/gdcc/backend/c/gen/COnreadyPlan.java`
   - `src/main/java/gd/script/gdcc/lir/LirPropertyDef.java`（`initializerSynthesizedByBackend` provenance 标记）
-  - `src/main/c/codegen/template_451/entry.c.ftl`
-  - `src/main/c/codegen/template_451/entry.h.ftl`
-  - `src/main/c/codegen/template_451/onready_lookup.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
+  - `src/main/c/codegen/template/entry.h.ftl`
+  - `src/main/c/codegen/template/onready_lookup.ftl`
   - `src/main/java/gd/script/gdcc/frontend/sema/analyzer/FrontendAnnotationUsageAnalyzer.java`
   - `src/main/java/gd/script/gdcc/frontend/sema/FrontendSyntheticPropertyHelperSupport.java`
 - 关联文档：

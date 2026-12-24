@@ -144,6 +144,7 @@ public final class FrontendClassSkeletonBuilder {
             );
         }
         validateStaticPropertyHierarchyConflicts(pendingStaticPropertyChecks, classRegistry, diagnosticManager, analysisData);
+        FrontendMemberCollisionCheck.check(sourceClassRelations, classRegistry, analysisData, diagnosticManager);
         // The failed-const mask is complete exactly once — before scope analysis builds scopes —
         // so it is published as one immutable snapshot instead of a mutable side table.
         analysisData.publishRejectedClassConstants(rejectedClassConstants);
@@ -1811,8 +1812,7 @@ public final class FrontendClassSkeletonBuilder {
     /// Rejects a source `static var` whose name collides with any property on the inheritance
     /// chain (static or instance, GDCC or engine). Godot treats such redeclaration as an error,
     /// and silently keeping it would let the subclass binding shadow the shared static storage
-    /// owner. Only the new static declaration surface is constrained; the existing shadowing
-    /// behavior of non-static properties stays untouched.
+    /// owner. Instance properties use the separate ClassDB member namespace check.
     ///
     /// Recovery mirrors the engine-signal shadow rule: diagnostic + remove the property from the
     /// class skeleton + skip the source subtree, so scope publication never sees the member.

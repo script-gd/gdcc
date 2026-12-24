@@ -202,12 +202,13 @@ setting `GDCC_SHARED_C_COMPILER_CACHE`, for example `tmp/test/shared-compiler-ca
 creates that directory when it is missing. If the variable is blank, invalid, points to a file, or
 cannot be created, the backend falls back to its default project-local cache selection.
 
-The same suite can share one runtime include tree by setting `GDCC_SHARED_INCLUDE`, for example
-`tmp/test/shared-include`. The builder creates that directory when it is missing and extracts the
-runtime headers and sources there so every case uses the same `-I` paths. Blank,
-invalid, file, or uncreatable values fall back to sibling `shared-include/` or the per-project
-`include/` directory. `CProjectBuilder.setIgnoreSharedInclude(true)` still forces a project-local
-tree.
+Set `GDCC_SHARED_INCLUDE=tmp/test/shared-include` to share runtime headers and sources across
+cases. Do not append the version yourself: the builder creates `tmp/test/shared-include/451/`
+for Godot 4.5.1 and `tmp/test/shared-include/480/` for Godot 4.8.0. Each has its own `gdcc/` and
+`godot/` include paths so one target cannot overwrite the other's headers. Blank or unusable
+values fall back to an existing sibling `shared-include/` with the same version subdirectories,
+then to the project's unversioned `include/`. `CProjectBuilder.setIgnoreSharedInclude(true)`
+forces the latter.
 
 ## Running the Suite
 

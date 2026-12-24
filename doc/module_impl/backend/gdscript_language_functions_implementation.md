@@ -93,7 +93,7 @@
 
 ## 5. runtime helper：`gdscript_builtins.h`
 
-`src/main/c/codegen/include_451/gdcc/gdscript_builtins.h` 为 header-only（static inline，模式对齐 `gdcc_helper.h`），编译源清单 `CProjectBuilder.GDCC_RUNTIME_SOURCE_PATHS` 只列 `.c` 文件，header-only helper 不需要改构建脚本。当前函数清单：
+`src/main/c/codegen/include_common/gdcc/gdscript_builtins.h` 为 header-only（static inline，模式对齐 `gdcc_helper.h`），编译源清单 `CProjectBuilder.GDCC_RUNTIME_SOURCE_PATHS` 只列 `.c` 文件，header-only helper 不需要改构建脚本。当前函数清单：
 
 - `gdcc_assert_failed(const godot_String *message_or_null, const char *func, const char *file, int line)`：`assert` 失败打印通道（§6.3）。
 - `gdcc_len(const godot_Variant *value)`：按 Variant 类型分派。结构为两层——per-type helper（`gdcc_len_string`/`gdcc_len_string_name`/`gdcc_len_array`/`gdcc_len_dictionary`/`gdcc_len_packed_*_array`，接受具体载荷指针）加 `gdcc_len` 动态分派（unpack → 分派 → destroy）；类型编译期已知时后续可由 intrinsic 通道静态直调对应 per-type helper，跳过 Variant 类型检查与临时解包。未支持类型 `GDCC_PRINT_RUNTIME_ERROR` 后返回 `0`。
@@ -201,7 +201,7 @@ $res    = call_method "load" $rl_tmp $path;
 - LIR：`enums/GdInstruction.java`（`ASSERT`）、`lir/insn/AssertInsn.java`、`lir/parser/ParsedLirInstruction.java`（`ASSERT` 分支）
 - frontend：`scope/ClassRegistry.java`（合成注册表与查询面）、`frontend/sema/analyzer/support/FrontendExpressionSemanticSupport.java`（一等引用禁令、range arity、preload 解析）、`frontend/sema/analyzer/FrontendCompileCheckAnalyzer.java`、`frontend/sema/analyzer/FrontendTypeCheckAnalyzer.java`（assert message 校验）、`frontend/sema/analyzer/FrontendLoopControlFlowAnalyzer.java`、`frontend/lowering/cfg/FrontendCfgGraphBuilder.java`、`frontend/lowering/cfg/item/SequenceItem.java`、`frontend/lowering/cfg/item/AssertItem.java`、`frontend/lowering/pass/body/FrontendSequenceItemInsnLoweringProcessors.java`（assert processor、`isSyntheticLoadCall` 改写、`classifyOpaqueExpression`）、`frontend/lowering/pass/body/FrontendOpaqueExprInsnLoweringProcessors.java`（preload processor）、`frontend/lowering/pass/body/FrontendCfgNodeInsnLoweringProcessors.java`（branch 侧 truthiness 调用方）、`frontend/lowering/FrontendBodyLoweringSupport.java`（`materializeTruthinessToBool`）、`frontend/lowering/pass/body/FrontendBodyLoweringSession.java`（`allocateGdScriptLanguageFunctionTemp`）
 - backend：`backend/c/gen/CGenHelper.java`（`resolveUtilityCall`、`requireGdScriptLanguageFunctionCName`）、`backend/c/gen/CBodyBuilder.java`（`emitAssertGuard`）、`backend/c/gen/CCodegen.java`（注册 `AssertInsnGen`）、`backend/c/gen/insn/AssertInsnGen.java`、`backend/c/gen/insn/CallGlobalInsnGen.java`（复用，无特判）
-- runtime：`src/main/c/codegen/include_451/gdcc/gdscript_builtins.h`、`src/main/c/codegen/include_451/gdcc/gdcc_helper.h`（include 接入点）
+- runtime：`src/main/c/codegen/include_common/gdcc/gdscript_builtins.h`、`src/main/c/codegen/include_common/gdcc/gdcc_helper.h`（include 接入点）
 
 ## 11. 测试基线
 

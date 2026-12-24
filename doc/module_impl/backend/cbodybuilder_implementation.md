@@ -15,8 +15,8 @@
 - 代码范围：
   - `src/main/java/gd/script/gdcc/backend/c/gen/`
   - `src/main/java/gd/script/gdcc/backend/c/gen/insn/`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
-  - `src/main/c/codegen/template_451/entry.c.ftl`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/template/entry.c.ftl`
 - 规范关系：
   - 上游语义文档：`doc/gdcc_c_backend.md`、`doc/gdcc_ownership_lifecycle_spec.md`
   - 本文提供 CBodyBuilder 及相关生成器的实现侧“可执行语义”与“工程约束”。

@@ -9,7 +9,7 @@
 
 - 状态：Implemented / Maintained
 - 范围：
-  - `src/main/c/codegen/include_451/godot/**` 的静态 runtime binding support
+  - `src/main/c/codegen/include_<短版本号>/godot/**` 的静态 runtime binding support
   - `GodotBindingTool` 的 ABI / interface / builtin / utility / fixed wrapper 生成
   - `GodotBindingUsageSession` 的模块级使用集收集
   - `engine_method_binds.h` 中的 exact engine helper、engine constructor wrapper 和
@@ -67,8 +67,8 @@ native input。
 
 ## 静态 Runtime Binding 分层
 
-`src/main/c/codegen/include_451/godot/**` 是版本化 Godot 4.5.1 binding support。
-该目录由 `GodotBindingTool` 生成或维护，当前分层如下：
+`src/main/c/codegen/` 下的 `include_451/godot/` 和 `include_480/godot/` 分别对应 Godot 4.5.1 和 4.8.0。
+两套绑定由 `GodotBindingTool` 按目标版本生成，分层如下：
 
 - ABI support：
   - `godot_macros.h`
@@ -99,7 +99,7 @@ native input。
     `(fixed + argc == 0) ? NULL : args` 调用（utility 走缓存指针，builtin 走
     `GDCC_BUILTIN_METHOD_VOID/RETURN`），避免 `argc==0` 时的零长度 VLA
 - fixed wrappers：
-  - 输入为版本化源码清单，当前是 `Godot451FixedBindings`
+  - 两个目标共用 `FixedGodotBindings.FUNCTIONS`，按目标 API 解析方法绑定
   - 输出为 `godot_fixed_binding.h/.c`
   - 用于 runtime/helper/template 需要、但不由 interface/builtin/utility 全量集合提供的
     小型稳定 wrapper surface
@@ -134,7 +134,7 @@ native input。
 `EngineMethodUsageSession`，engine object constructor 使用 `EngineConstructorUsageSession`，
 都不归入 `ModuleLocalGodotBinding`。
 
-`src/main/c/codegen/include_451/gdcc/gdcc_builtin_ctor.h` 是 GDCC-owned builtin
+`src/main/c/codegen/include_common/gdcc/gdcc_builtin_ctor.h` 是 GDCC-owned builtin
 constructor helper surface。它补齐 Extension API metadata 已声明、但
 `godot_builtin.h/.c` 生成器当前跳过的 constructor helper，例如 `godot_new_int_with_int`，
 并集中承载 Transform/Basis/Projection flat-float constructor shim。生成的 `entry.h`
@@ -163,9 +163,9 @@ constructor helper surface。它补齐 Extension API metadata 已声明、但
 
 新增固定 wrapper 时：
 
-1. 维护目标版本对应的 fixed source list，当前是 `Godot451FixedBindings.FUNCTIONS`。
-2. 在 `Godot451FixedBindings.appendDefinitions(...)` 中提供匹配 C body。
-3. 更新 `godot_fixed_binding.h/.c`。
+1. 在共享的 `FixedGodotBindings.FUNCTIONS` 中添加声明。
+2. 确认 `FixedGodotBindings.appendDefinitions(...)` 生成匹配的 C 函数体。
+3. 分别为两个目标重新生成 `godot_fixed_binding.h/.c`。
 4. 用 focused tests 覆盖 symbol metadata 与 emitted C 行为。
 5. 通过 `check-fixed` 或等价测试确认 handwritten helper/template 里的 `godot_*` 引用仍在
    provided set 中。

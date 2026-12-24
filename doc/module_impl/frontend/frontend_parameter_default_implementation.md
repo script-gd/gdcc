@@ -277,6 +277,6 @@ C 模板层细节的事实源为 `godot_binding_implementation.md` 的参数默�
 - compile gate：`FrontendCompileCheckAnalyzer`（`walkCallableBody`）
 - lowering context/物化：`FunctionLoweringContext`、`FrontendLoweringFunctionPreparationPass`、`FrontendLoweringBuildCfgPass`、`FrontendLoweringBodyInsnPass`、`FrontendCfgGraphBuilder`（`buildPropertyInitializer`）
 - backend 补全：`CallMethodInsnGen`（`validateFixedArgsAndCompleteDefaults` / `materializeFunctionDefault`）、`CGenHelper`（`collectBindingData` / `countDefaultSlots` / `renderFuncBindName` / `renderDefaultUserdataTypeName` / `renderDefaultUserdataInstanceName`）、`BindingData`
-- binding 模板：`src/main/c/codegen/template_451/entry.h.ftl`（call/ptrcall wrapper、userdata typedef）、`entry.c.ftl`（file-scope userdata 实例与注册点）、`func.ftl`
+- binding 模板：`src/main/c/codegen/template/entry.h.ftl`（call/ptrcall wrapper、userdata typedef）、`entry.c.ftl`（file-scope userdata 实例与注册点）、`func.ftl`
 - 测试锚点：`FrontendParameterDefaultMetadataOwnerTest`、`FrontendCompileCheckAnalyzerTest`、`FrontendLoweringFunctionPreparationPassTest`、`FrontendLoweringBuildCfgPassTest`、`FrontendLoweringBodyInsnPassTest`、`CallMethodInsnGenTest`、`CallStaticMethodInsnGenTest`、`CGenHelperTest`、`CCodegenTest`、`FrontendLoweringToCProjectBuilderIntegrationTest`、test_suite `default_args/` 资源对
 - Godot 参照：`godotengine/godot` `core/extension/gdextension.cpp`（`GDExtensionMethodBind::call` 原样转发 argc、不做默认值填充）、`modules/gdscript/gdscript_parser.cpp` / `gdscript_analyzer.cpp` / `gdscript_compiler.cpp` / `gdscript_vm.cpp`

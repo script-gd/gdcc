@@ -32,18 +32,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class PackedRefStorageModelSmokeTest {
 
     private static final Path GODOT_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/godot").toAbsolutePath().normalize();
-    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
     private static final Path WORK_DIR = Path.of("tmp/test/packed_ref_storage_model_smoke").toAbsolutePath().normalize();
 
     private static Path zig;
-    private static Path sharedDir;
     private static Path godotBindingObj;
 
     @BeforeAll
     static void compileRuntimeObjects() throws IOException, InterruptedException {
         zig = ZigUtil.findZig();
         Assumptions.assumeTrue(zig != null, "Zig executable is required for packed storage-model C smoke tests");
-        sharedDir = Files.createDirectories(WORK_DIR.resolve("shared"));
+        var sharedDir = Files.createDirectories(WORK_DIR.resolve("shared"));
         // godot_binding.c is the unity TU (it includes godot_interface.c / godot_builtin.c /
         // godot_utility.c / godot_fixed_binding.c), so it alone carries the whole binding surface.
         godotBindingObj = compileObject(zig, GODOT_INCLUDE_DIR.resolve("godot_binding.c"), sharedDir.resolve("godot_binding.o"));

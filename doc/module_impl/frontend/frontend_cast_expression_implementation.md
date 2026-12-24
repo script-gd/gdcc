@@ -13,7 +13,7 @@
   - `src/main/java/gd/script/gdcc/lir/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
   - `src/main/java/gd/script/gdcc/util/type/ExplicitCast*.java`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
   - 对应的 frontend、LIR、backend 与 test-suite 测试
 - 关联文档：
   - `doc/gdcc_low_ir.md`
@@ -213,7 +213,7 @@ local/property initializer、assignment RHS、return、fixed call argument、con
 - `src/main/java/gd/script/gdcc/frontend/lowering/pass/body/FrontendSequenceItemInsnLoweringProcessors.java`
 - `src/main/java/gd/script/gdcc/lir/insn/BuiltinCastInsn.java` / `ObjectCastInsn.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/BuiltinCastInsnGen.java` / `ObjectCastInsnGen.java`
-- `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+- `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 
 ## 8. 回归锚点
 

@@ -2,7 +2,7 @@
 
 ## 0. 文档状态
 
-- 状态：**计划，未实施**。代码仍只支持 4.5.1 目标。
+- 状态：**步骤 1–3 已完成，独立审阅与复审通过。4.8 上保留 §7.3 的四项已知编辑器基线，步骤 4–8 尚未实施。**
 - 本文是实施计划。实施完成后，长期合同并入各模块文档（清单见 §6 步骤 8），本文改写为双目标版本的事实源。
 - 关联文档：
     - [`virtual_override_vtable_implementation.md`](virtual_override_vtable_implementation.md)：vtable 规划、布局与 engine virtual 转发（§3、§5、§8 将被改写）。
@@ -264,8 +264,9 @@ PCH 缓存和 TU 缓存的键已包含头文件内容，不需要加版本分量
 
 - `gdcc_bind_method*` 注册前，若运行引擎不低于 4.8 且名字已被占用，就打印一条包含类名和方法名的警告并返回。
 - 引擎版本用 `get_godot_version2` 取得，它从 4.5 起提供，两个目标都能用。低于 4.8 时不查询，注册行为与现状相同。
+- 4.8 及以上在每个类注册后先查一次 `ClassDB.class_exists`。热重载改变原生父类时，引擎会提示重启并拒绝该类，但注册接口没有返回值。若类不存在，跳过该类的成员绑定，避免 `class_has_enum` 为每个方法报 `Parameter "type" is null`，也不把拒绝注册误报为成员撞名。
 - 是否占用由 ClassDB 查询：`class_has_method`、`class_has_signal`、`class_has_integer_constant`、`class_has_enum`，以及 `class_get_property_getter` 返回非空。查询对象是正在注册的类本身，它创建时已继承祖先的全部成员。热重载时成员表同样是新建的，不会残留上一版本的条目。
-- 这五个方法加入固定绑定，两版 API 中的 hash 相同。
+- 上述类存在性查询和五个成员查询均使用固定绑定，各方法的 hash 在两版 API 中相同。
 
 判断放在运行时而不是编译期，原因是同一个 4.5.1 产物要在两种引擎上运行，而 4.5 的 API 数据不包含 4.8 新增的成员。
 
@@ -400,13 +401,15 @@ API 导出中没有的隐藏成员（下划线开头的引擎内部方法，如 
 
 ### 步骤 1：分发入口、vtable 双列与元数据方法改名
 
+进展：两列与统一入口已接入，元数据改名和插件检查已完成。4.5.2 元数据、擦除和项目端到端试跑 9 项通过（含三层链、内部类及没有元数据的扩展类）。审阅前的 4.5.2 回归共 27 个测试类、539 项，538 通过，只有要求 4.6+ 的 `lspLookupProxiesHoverAndDefinition` 按预期跳过。4.8 引擎回归 347 项，343 通过、0 跳过，仅 §7.3 的 4 个编辑器基线用例失败。两次回归均使用 4.5.1 目标。
+
 元数据改名与分发必须一起交付，否则 4.8 上仍会有撞名。
 
 改动：
 
 - `CGenHelper`：在 vtable 区段旁新增“绑定入口”区段，作为 `$bound`、`$dispatch`、`$virtual` 符号、userdata 表达式与注册角色的唯一发布点；`renderVtableInstanceInitializer` 直接输出两列。模板中重复三处的“有默认值取 `$default_ud`，否则取实现地址”收敛到这里。
 - `entry.h.ftl`、`entry.c.ftl`：按 §3.2 到 §3.4 修改，删除每类的 `_class_call_virtual_with_data`。
-- `CCodegen.validateFileScopeSymbolsDisjoint`：移除 `_class_call_virtual_with_data` 后缀；登记 `gdcc_bound_entry` 与 `gdcc_class_call_virtual_entry` 两个固定符号。含 `$` 的符号不可能与用户标识符冲突，且其前缀 `<C>_<m>` 已登记，不再单独登记。
+- `CCodegen.validateFileScopeSymbolsDisjoint`：移除 `_class_call_virtual_with_data` 后缀；登记 `gdcc_bound_entry` 与 `gdcc_class_call_virtual_entry`，步骤 2 另登记 `gdcc_class_member_taken`。按实际生成条件登记 `$bound`、`$dispatch`、`$virtual` 及相应的 `_call`、`_ptrcall` 适配函数。源码标识符不能含 `$`，但合成函数可以：`Probe.score(bound: int = 1)` 的默认值辅助函数与 `Probe__default.score()` 的绑定入口都会生成 `Probe__default_score$bound`。
 - `CClassMetadataSupport`：按 §3.7 生成名字。`FrontendSyntheticPropertyHelperSupport` 的保留前缀提示文字同步新形式。
 - `gdcc_class_name_eraser.gd3`：先用 `class_has_method` 检查，再读取元数据。
 
@@ -419,7 +422,8 @@ API 导出中没有的隐藏成员（下划线开头的引擎内部方法，如 
 
 新增测试：
 
-- `CBoundEntryCodegenTest`：三层链上引入者注册 `$dispatch`、覆写者不注册、兄弟分支与无关方法注册 `$bound`；默认值 userdata；协程方法的入口指向 start thunk 包装；`_init` 不注册；覆写 `ScriptLanguageExtension._init` 时生成 `$bound` 且 `get_virtual` 引用它；`_process` 的 `$virtual` 只出现在非 tool 类。
+- `CBoundEntryCodegenTest`：普通方法和协程的三层链上引入者注册 `$dispatch`、覆写者不注册、兄弟分支与无关方法注册 `$bound`；分开验证默认值 userdata、`_init` 不注册及非 tool `_process` 的 `$virtual`。协程启动和返回结果由下面的脚本实测。
+- `CBoundEntryRuntimeTest`：编译完整生成的 C，直接调用 `get_virtual` 验证 `ScriptLanguageExtension` 和两种 `PhysicsServer*Extension` 的 `_init` 命中本类 `$bound`，普通构造器和未知方法不命中。使用 `entry` 作为 slot 引入类名、`userdata` 作为带 `@onready` 的子类名，覆盖分发函数和 `_ready` 适配函数中的 typedef 遮蔽。
 - 运行时夹具 `runtime/virtual/dispatch_from_script_static_type.gd`，分三组：
     - 传入全部参数：以父类类型、子类类型、`Variant`、`call()`、`Callable` 五种方式调用普通方法和协程覆写，都得到子类实现。
     - 动态缺参：以 `Variant`、`call()`、`Callable` 三种方式调用，都由子类的默认值补齐。
@@ -430,18 +434,20 @@ API 导出中没有的隐藏成员（下划线开头的引擎内部方法，如 
 
 验收：
 
-- [ ] 上述测试与 `CallMethodInsnGenTest`、`CVtablePlannerTest`、`CallMethodInsnGenEngineInheritanceTest`、`GdScriptEngineVirtualOverrideRuntimeTest`、`GdScriptUnitTestCompileRunnerTest` 在 4.5.2 上全部通过。
-- [ ] 同一批引擎测试在 4.8 上通过，输出中 `already has member` 计数为 0。唯一允许的失败是 `CallGlobalInsnGenEngineTest` 的 `char(0)`，它在步骤 7 解决。
-- [ ] `EditorAddon*` 引擎测试在 4.5.2 上 0 失败；在 4.8 上除 §7.3 的 4 个用例外全部通过。
-- [ ] `direct_calls` 场景的方法体与改动前逐字节相同，证明内部调用没有新增间接。
-- [ ] 三种 C 编译后端都能编译生成代码（现有各后端集成测试通过）。
+- [x] 上述测试与 `CallMethodInsnGenTest`、`CVtablePlannerTest`、`CallMethodInsnGenEngineInheritanceTest`、`GdScriptEngineVirtualOverrideRuntimeTest`、`GdScriptUnitTestCompileRunnerTest` 在 4.5.2 上全部通过。审阅后的原生入口、注册角色、绑定与构建补测共 173 项，全部通过、0 跳过。最后修正 `_ready` 适配函数后，4.5.2 批次通过原生探针 1 项、onready 生成 79 项、引擎虚函数 20 项，4.8 上同一组引擎虚函数 20 项全部通过。
+- [x] 同一批引擎测试在 4.8 上通过，输出中 `already has member` 计数为 0。唯一允许的失败是 `CallGlobalInsnGenEngineTest` 的 `char(0)`，它在步骤 7 解决。
+- [x] `EditorAddon*` 引擎测试在 4.5.2 上 0 失败；在 4.8 上除 §7.3 的 4 个用例外全部通过。
+- [x] `direct_calls` 场景的 13 个用户方法体与改动前逐字节相同，内部调用没有新增间接。该对照在启用步骤 2 的父子 static 同名诊断之前完成。
+- [x] 三种 C 编译后端都能编译生成代码（现有各后端集成测试通过）。
 
 ### 步骤 2：消除撞名引起的热重载崩溃
+
+进展：已接入用户成员检查，生成 20 项固定绑定，运行时按实际引擎版本检查类是否存在及成员占用。`check-fixed` 扫描实际目录时另发现头文件名、宏拼接前缀、接口初始化函数及引擎枚举值误报，已区分预处理片段并补齐实际提供的符号，扫描通过。
 
 改动：
 
 - 前端新增独立的成员撞名检查类，由 `FrontendClassSkeletonBuilder` 在成员填充完成后调用。本步骤只实现 §4.4.1，不依赖版本轴。`frontend_rules.md` 与 `diagnostic_manager.md` 同步，并写明信号之间同名的现有合同不变。
-- 固定绑定表增加 §4.3 的五个 ClassDB 查询，用绑定工具重新生成 `godot_fixed_binding.h/.c`。`FixedGodotBindingsTest` 断言的符号全集从 14 个变为 19 个，同步更新。
+- 固定绑定表增加 §4.3 的六个 ClassDB 查询，用绑定工具重新生成 `godot_fixed_binding.h/.c`。`FixedGodotBindingsTest` 断言的符号全集从 14 个变为 20 个，同步更新。
 - 手写运行时头文件中增加占用检查；`entry.h.ftl` 的 `gdcc_bind_method*` 在注册前调用它。
 
 新增测试：
@@ -453,15 +459,17 @@ API 导出中没有的隐藏成员（下划线开头的引擎内部方法，如 
 
 验收：
 
-- [ ] 前端用例通过，诊断定位到子类声明，文本包含两侧类名与成员种类。`CompletionServiceTest` 与 `FrontendClassSkeletonTest` 不修改断言即通过。
-- [ ] `src/test/test_suite` 全部夹具与编辑器插件源码编译时不出现新诊断。
-- [ ] `FixedGodotBindingsTest` 通过，`check-fixed` 不报告缺失符号。
-- [ ] 热重载用例在两个引擎上都完成 20 次重载，进程正常退出。4.8 上每个撞名方法都有警告，输出不含 `already has member`。
-- [ ] 去掉检查后，同一用例在 4.8 上第一次加载就对每个撞名方法报 `already has member`，证明用例有效。不以崩溃作为判据，因为崩溃发生在第几次重载并不固定。
-- [ ] 对撞名方法，`ClassDB.class_has_method(C, m, true)` 在 4.5.2 上仍为真，证明注册行为没有改变；在 4.8 上为假。
-- [ ] 步骤 1 的运行时夹具在 4.8 上不出现撞名警告，证明没有误报。
+- [x] 前端用例通过，诊断定位到子类声明，文本包含两侧类名与成员种类。`CompletionServiceTest` 与 `FrontendClassSkeletonTest` 不修改断言即通过。
+- [x] `src/test/test_suite` 全部夹具与编辑器插件源码编译时不出现新增撞名诊断。4.5.2 回归覆盖 253 个单元脚本及清单校验、14 个 benchmark 编译、插件 `.gd3` 整体编译。
+- [x] `FixedGodotBindingsTest` 通过，`check-fixed` 不报告缺失符号。
+- [x] 热重载用例在两个引擎上都完成 20 次重载，进程正常退出。4.8 上每个撞名方法都有警告，输出不含 `already has member`。修正分发入口后，两版引擎的 60 个运行时脚本和 2 个热重载用例分别全部通过。
+- [x] 对照：步骤 1 产物未加检查，同一用例（`src/test/resources/collision` 的 8 个撞名方法）在 4.8 上第一次加载就对每个撞名方法报 `already has member`，证明用例有效。不以崩溃作为判据，因为崩溃发生在第几次重载并不固定。
+- [x] 对撞名方法，`ClassDB.class_has_method(C, m, true)` 在 4.5.2 上仍为真，证明注册行为没有改变；在 4.8 上为假。
+- [x] 步骤 1 的运行时夹具在 4.8 上不出现撞名警告，证明没有误报。
 
 ### 步骤 3：版本轴与资源布局
+
+进展：目录按独立批次移动，未执行 Git 提交。已从 4.8 官方二进制导出 API 和接口头，生成六组绑定；版本识别、共享头分目录和 RPC 枚举已接入。独立 JustClang 探针在 4.8 上加载成功，校验了 `Vector2.inverse()` 的数值、`Basis.is_orthonormal()` 正反例及 `AccessibilityServer.is_supported()`。探针使用手写描述文件，产品描述文件的版本选择仍在步骤 4。迁移后包含双版本原生编译、生成物一致性、前端诊断及共享目录交替构建的定向测试共 464 项通过、0 跳过。
 
 改动：
 
@@ -477,21 +485,22 @@ API 导出中没有的隐藏成员（下划线开头的引擎内部方法，如 
 
 - `CProjectBuilderSharedIncludeTest`：断言的共享路径加版本子目录。
 - `RpcJsonCodecTest`：`GodotVersion` 的协议取值表是全集断言，加入 `V480`；`json_rpc_service_implementation.md` 的枚举取值表同步。
-- `FixedGodotBindingsTest`：接口头推断的正反用例改用新布局；对 `Godot451FixedBindings` 实现类的断言改为对两个版本的符号集合与生成结果断言。
+- `FixedGodotBindingsTest`：接口头推断的正反用例改用新布局；验证两个版本的符号集合和生成结果，不依赖特定版本的实现类。
 - `GodotBindingToolAbiSupportTest`：不支持版本的用例改用两个版本之外的取值。
 
 新增测试：
 
-- `ExtensionApiLoader` 先后加载两个版本，联合类型映射不冲突，两份 `ClassRegistry` 互不影响。
+- `ExtensionApiLoader` 先后加载两个版本，联合类型映射不冲突，两份 `ClassRegistry` 互不影响；交替验证仅在 4.8 接口头提供的 `godot_mem_alloc2`，避免 API 的 builtin 符号掩盖缓存串用。
+- `check-fixed` 拒绝不存在或非目录的扫描根，避免旧路径在迁移后空扫描通过。
 - 生成物与仓库一致性断言（`GodotBuiltinGeneratorTest`、`FixedGodotBindingsTest`、`GodotInterfaceGeneratorTest`）对两个版本参数化。
 - 两个目标的工程共用同一个共享目录并交替构建，各自的 `godot_abi.h` 内容正确。
 
 验收：
 
-- [ ] 纯移动提交前后，同一工程生成的 `entry.*` 与抽取出的头文件逐字节相同（元数据时间戳除外）。
-- [ ] 4.5.1 目标的生成物没有变化。
-- [ ] `check-fixed` 在省略 `--header` 时对两个版本都通过。
-- [ ] `Vector2.inverse()`、`Basis.is_orthonormal()`、`AccessibilityServer` 用 `V480` 编译成功；用 `V451` 编译时报“找不到成员”，不进入代码生成。
+- [x] 纯移动前后用同一三层覆写工程对照：4 个生成文件及 46 个抽取文件逐字节相同（仅忽略 `compiled_at`）。旧版 `HashSet` 在不同 JVM 启动方式下会改变包装函数顺序，已改用声明收集顺序。对照两侧使用相同的有序渲染器。
+- [x] 对比步骤 2 的版本，4.5.1 的 18 个绑定生成文件逐字节一致。Variant 转换表沿用仓库已有顺序，避免 `Map.ofEntries` 跨进程随机重排声明和定义。
+- [x] `check-fixed` 在省略 `--header` 时对两个版本都通过。
+- [x] `Vector2.inverse()`、`Basis.is_orthonormal()`、`AccessibilityServer` 用 `V480` 编译成功；用 `V451` 编译时报“找不到成员”，不进入代码生成。
 
 ### 步骤 4：CLI、API 与描述文件
 

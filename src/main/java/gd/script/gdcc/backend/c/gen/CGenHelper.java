@@ -48,7 +48,8 @@ public final class CGenHelper {
     private final @NotNull CBuiltinBuilder builtinBuilder;
     private final @NotNull CIntrinsicManager intrinsicManager;
     private final @NotNull OperatorResolver operatorResolver = new OperatorResolver();
-    private final @NotNull Set<BindingData> bindingDataSet = new HashSet<>();
+    // Wrapper emission follows declaration order, not JVM-specific type hash iteration.
+    private final @NotNull Set<BindingData> bindingDataSet = new LinkedHashSet<>();
     /// The authoritative module class list, borrowed — not copied: read once while the plan
     /// captures it (production forces the capture during prepare, standalone helpers on first
     /// onready query); never re-read once the plan exists.
@@ -2068,6 +2069,59 @@ public final class CGenHelper {
         return gdObjectType.getTypeName() + "_object_ptr";
     }
 
+    // ==== Engine binding entries ====
+
+    public boolean needsBoundEntry(@NotNull ClassDef owner, @NotNull FunctionDef function) {
+        // Constructors are not ClassDB methods, but several native extension classes have a virtual _init.
+        return !function.isHidden() && !function.isLambda()
+                && (!"_init".equals(function.getName()) || checkVirtualMethod(owner, function));
+    }
+
+    public @NotNull String renderBoundEntryName(@NotNull String owner, @NotNull String method) {
+        return owner + "_" + method + "$bound";
+    }
+
+    public @NotNull String renderBoundUserdata(@NotNull ClassDef owner, @NotNull FunctionDef function) {
+        return countDefaultSlots(function) > 0
+                ? "&" + renderDefaultUserdataInstanceName(owner, function)
+                : owner.getName() + "_" + function.getName();
+    }
+
+    public @NotNull String renderDispatchEntryName(@NotNull CVtablePlanner.VtableSlot slot) {
+        return slot.introducerClassName() + "_" + slot.methodName() + "$dispatch";
+    }
+
+    /// Empty means no registration. A method bind inherited from the slot introducer must work
+    /// even when Godot resolves it statically against the base class.
+    public @NotNull String renderRegistrationEntry(@NotNull ClassDef owner, @NotNull FunctionDef function) {
+        var name = function.getName();
+        if (function.isHidden() || function.isLambda() || "_init".equals(name)) {
+            return "";
+        }
+        var entry = findVtableSlot(owner.getName(), name).orElse(null);
+        if (entry == null || !entry.finalOverriderClassName().equals(owner.getName())) {
+            return renderBoundEntryName(owner.getName(), name);
+        }
+        return entry.slot().introducerClassName().equals(owner.getName()) ? renderDispatchEntryName(entry.slot()) : "";
+    }
+
+    public boolean needsEditorFrameGate(@NotNull ClassDef owner, @NotNull FunctionDef function) {
+        return isNonToolFrameCallback(owner, function.getName()) && needsBoundEntry(owner, function)
+                && checkVirtualMethod(owner, function);
+    }
+
+    private static boolean isNonToolFrameCallback(@NotNull ClassDef owner, @NotNull String method) {
+        return !owner.isTool() && ("_process".equals(method) || "_physics_process".equals(method));
+    }
+
+    /// Only engine callbacks run the onready composite or suppress non-tool editor frames.
+    /// Explicit calls must still reach the ordinary bound entry.
+    public @NotNull String renderVirtualEntryName(@NotNull ClassDef owner, @NotNull String method) {
+        var special = isNonToolFrameCallback(owner, method)
+                || ("_ready".equals(method) && onreadyPlan().classPlan(owner.getName()).chainHasOnreadyInitializer());
+        return special ? owner.getName() + "_" + method + "$virtual" : renderBoundEntryName(owner.getName(), method);
+    }
+
     // ==== Vtable symbols and layout ====
     //
     // Single publication point for every vtable-facing symbol/expression the entry templates
@@ -2338,6 +2392,10 @@ public final class CGenHelper {
                 builder.append(", ");
             }
             builder.append(".m_").append(entry.slot().methodName()).append(" = ").append(renderVtableSlotEntryValue(entry));
+            // The engine wrapper and the internal typed implementation must agree on the owner.
+            builder.append(", .b_").append(entry.slot().methodName()).append(" = ")
+                    .append(entry.abstractHole() ? CVtablePlanner.VTABLE_NULL_SYMBOL
+                            : "&" + renderBoundEntryName(entry.finalOverriderClassName(), entry.slot().methodName()));
             first = false;
         }
         return builder.append(" }").toString();

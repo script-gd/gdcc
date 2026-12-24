@@ -2,6 +2,7 @@ package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.backend.ProjectBuilder;
 import gd.script.gdcc.backend.c.gen.CCodegen;
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.util.ResourceExtractor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -21,7 +22,6 @@ import java.util.function.BooleanSupplier;
 import static java.time.Duration.ofNanos;
 
 public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, CBuildResult> {
-    private static final String INCLUDE_RESOURCE_DIR = "include_451";
     private static final String PROJECT_INCLUDE_DIR_NAME = "include";
     private static final String SHARED_INCLUDE_DIR_NAME = "shared-include";
     static final String SHARED_INCLUDE_ENV = "GDCC_SHARED_INCLUDE";
@@ -128,17 +128,17 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     @Override
     public void initProject(@NotNull CProjectInfo projectInfo) throws IOException {
         var projectPath = projectInfo.projectPath();
-        var includeRoot = resolveIncludeRoot(projectPath);
-        extractRuntimeIncludes(includeRoot);
+        var includeRoot = resolveIncludeRoot(projectPath, projectInfo.godotVersion());
+        extractRuntimeIncludes(includeRoot, projectInfo.godotVersion());
     }
 
     @Override
     public CBuildResult buildProject(@NotNull CProjectInfo projectInfo, @NotNull CCodegen codegen) throws IOException {
         var totalStart = System.nanoTime();
         var projectPath = projectInfo.projectPath();
-        var includeRoot = resolveIncludeRoot(projectPath);
+        var includeRoot = resolveIncludeRoot(projectPath, projectInfo.godotVersion());
         var includeStart = System.nanoTime();
-        extractRuntimeIncludes(includeRoot);
+        extractRuntimeIncludes(includeRoot, projectInfo.godotVersion());
         var includeDuration = elapsedSince(includeStart);
 
         var codegenStart = System.nanoTime();
@@ -213,15 +213,7 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
         return new CBuildResult(compileResult, generatedFiles, timing);
     }
 
-    @NotNull Path resolveIncludeRoot(@NotNull Path projectPath) {
-        return resolveIncludeRoot(projectPath, ignoreSharedInclude, environment);
-    }
-
-    static @NotNull Path resolveIncludeRoot(
-            @NotNull Path projectPath,
-            boolean ignoreSharedInclude,
-            @NotNull Map<String, String> environment
-    ) {
+    @NotNull Path resolveIncludeRoot(@NotNull Path projectPath, @NotNull GodotVersion version) {
         var normalizedProjectPath = projectPath.toAbsolutePath().normalize();
         if (ignoreSharedInclude) {
             return normalizedProjectPath.resolve(PROJECT_INCLUDE_DIR_NAME);
@@ -230,7 +222,7 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
         var envIncludeValue = environment.get(SHARED_INCLUDE_ENV);
         if (envIncludeValue != null && !envIncludeValue.isBlank()) {
             try {
-                var envIncludeDir = Path.of(envIncludeValue).toAbsolutePath().normalize();
+                var envIncludeDir = Path.of(envIncludeValue).toAbsolutePath().normalize().resolve(version.getShortVersion());
                 Files.createDirectories(envIncludeDir);
                 if (Files.isDirectory(envIncludeDir)) {
                     return envIncludeDir;
@@ -247,18 +239,23 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
 
         var sharedInclude = projectParent.resolve(SHARED_INCLUDE_DIR_NAME);
         if (Files.isDirectory(sharedInclude)) {
-            return sharedInclude.toAbsolutePath().normalize();
+            return sharedInclude.resolve(version.getShortVersion());
         }
         return normalizedProjectPath.resolve(PROJECT_INCLUDE_DIR_NAME);
     }
 
-    private void extractRuntimeIncludes(@NotNull Path includeRoot) throws IOException {
+    private void extractRuntimeIncludes(@NotNull Path includeRoot, @NotNull GodotVersion version) throws IOException {
+        // Shared targets need separate destinations, but C sources see the same two include paths.
+        extractIncludeTree("include_common", GDCC_INCLUDE_DIR_NAME, includeRoot);
+        extractIncludeTree("include_" + version.getShortVersion(), GODOT_INCLUDE_DIR_NAME, includeRoot);
+    }
+
+    private void extractIncludeTree(String resourceRoot, String tree, Path includeRoot) throws IOException {
         var loader = getClass().getClassLoader();
-        var resources = ResourceExtractor.listResourceFilesRecursively(INCLUDE_RESOURCE_DIR, loader).stream()
-                .filter(resource -> resource.startsWith(GDCC_INCLUDE_DIR_NAME + "/")
-                        || resource.startsWith(GODOT_INCLUDE_DIR_NAME + "/"))
+        var resources = ResourceExtractor.listResourceFilesRecursively(resourceRoot, loader).stream()
+                .filter(resource -> resource.startsWith(tree + "/"))
                 .toList();
-        ResourceExtractor.extractSpecific(INCLUDE_RESOURCE_DIR, resources, includeRoot, loader);
+        ResourceExtractor.extractSpecific(resourceRoot, resources, includeRoot, loader);
     }
 
     private static @NotNull Duration elapsedSince(long startNanos) {

@@ -14,8 +14,8 @@
     - `src/main/java/gd/script/gdcc/backend/c/gen/fatptr/CObjectFatPtrCollector.java`
     - `src/main/java/gd/script/gdcc/backend/c/gen/CBodyBuilder.java`
     - `src/main/java/gd/script/gdcc/backend/c/gen/CGenHelper.java`
-    - `src/main/c/codegen/template_451/object_fat_ptr_types.h.ftl`
-    - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+    - `src/main/c/codegen/template/object_fat_ptr_types.h.ftl`
+    - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 - 关联文档：
     - `doc/gdcc_c_backend.md`
     - `doc/gdcc_runtime_lib.md`

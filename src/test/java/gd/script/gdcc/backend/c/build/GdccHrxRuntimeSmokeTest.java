@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Skipped via assumption when no zig is on the machine.
 class GdccHrxRuntimeSmokeTest {
     private static final Path GODOT_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/godot").toAbsolutePath().normalize();
-    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
 
     @TempDir
     private static Path sharedDir;

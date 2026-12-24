@@ -13,8 +13,8 @@
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/lir/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-  - `src/main/c/codegen/template_451/entry.h.ftl`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/template/entry.h.ftl`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
   - 对应的 frontend、LIR、backend 与 test-suite 测试
 - 关联文档：
   - `doc/module_impl/frontend/frontend_rules.md`
@@ -290,7 +290,7 @@ not enough arguments for format string
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/OperatorResolver.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/OperatorInsnGen.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/CGenHelper.java`
-- `src/main/c/codegen/template_451/entry.h.ftl`
+- `src/main/c/codegen/template/entry.h.ftl`
 
 ---
 

@@ -97,7 +97,7 @@ class ProjectCompileEndToEndTest {
 
     /// Interpreted driver run as a `-s` SceneTree script after the editor scan registered the
     /// published extension. It verifies ClassDB registration, cross-file calls (explicit `.gd` →
-    /// `.gd3` → `.gd3`), the compiled `_gdcc_get_metadata` source fields, absence of the unlisted
+    /// `.gd3` → `.gd3`), the compiled `_gdcc_get_metadata_<class>` source fields, absence of the unlisted
     /// `.gd`'s class, and a Godot-`ConfigFile` load/save/reload round-trip of the descriptor —
     /// which is exactly the format contract the editor addon relies on. The unique pass marker is
     /// printed only when every check held; failures go to `push_error` plus a non-zero quit.
@@ -163,7 +163,7 @@ class ProjectCompileEndToEndTest {
                 quit(0 if _ok else 1)
 
             func _check_metadata(native: String, res_path: String) -> void:
-                var md: Variant = ClassDB.class_call_static(native, "_gdcc_get_metadata")
+                var md: Variant = ClassDB.class_call_static(native, "_gdcc_get_metadata_" + native)
                 _check(md is Dictionary, native + " metadata dictionary")
                 if not (md is Dictionary):
                     return

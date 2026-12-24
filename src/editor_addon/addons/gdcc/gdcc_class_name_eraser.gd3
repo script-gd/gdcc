@@ -226,7 +226,7 @@ func _parse_base_token_into(rest: String, result: Dictionary) -> void:
 ## conditions must hold: the class exists in ClassDB; it is an EXTENSION class (core/editor
 ## collisions like `class_name Node` keep their error to push a rename); the compiled class
 ## carries gdcc metadata whose source path proves it was compiled from THIS file (the
-## `_gdcc_get_metadata` accessor, read through ClassDB); and the registered parent
+## `_gdcc_get_metadata_<class>` accessor, read through ClassDB); and the registered parent
 ## matches the declared base. Any missing fact answers false — never erase on uncertainty.
 func _class_name_erasure_allowed(path: String, class_name_text: String, base: String, base_resolvable: bool) -> bool:
     if not base_resolvable:
@@ -254,7 +254,12 @@ func _class_name_erasure_probe(path: String, class_name_text: String, base: Stri
         expected_base = "RefCounted"
     if ClassDB.get_parent_class(class_name_text) != expected_base:
         return false
-    var metadata: Variant = ClassDB.class_call_static(class_name_text, "_gdcc_get_metadata")
+    # Older libraries and foreign extensions have no accessor. Calling a missing
+    # static method aborts the current script function on Godot 4.8.
+    var accessor: StringName = StringName("_gdcc_get_metadata_" + class_name_text)
+    if not ClassDB.class_has_method(class_name_text, accessor):
+        return false
+    var metadata: Variant = ClassDB.class_call_static(class_name_text, accessor)
     if not (metadata is Dictionary):
         return false
     var gdcc_section: Variant = metadata.get("gdcc")

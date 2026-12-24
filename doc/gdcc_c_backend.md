@@ -20,14 +20,15 @@ Blank values, invalid paths, files, or paths that cannot be created fall back to
 project-location behavior: use the project parent's `shared-compiler-cache` directory when it
 already exists, otherwise use the project's own `compiler-cache` directory.
 
-`CProjectBuilder` can share one runtime include tree across projects the same way. If
-`GDCC_SHARED_INCLUDE` is set to a usable directory path, the builder creates that directory when
-necessary and extracts `include_451` `gdcc/**` / `godot/**` there for `-I` and the fixed runtime
-TUs. `setIgnoreSharedInclude(true)` still forces the project-local `include/` directory. Blank
-values, invalid paths, files, or paths that cannot be created fall back to the existing
-project-location behavior: use the project parent's `shared-include` directory when it already
-exists, otherwise use the project's own `include` directory. Relative env values are resolved
-against the process working directory.
+`CProjectBuilder` shares runtime headers and sources only across projects targeting the same ABI.
+Set `GDCC_SHARED_INCLUDE` to the **parent** directory. The builder creates `451/` for Godot 4.5.1
+or `480/` for Godot 4.8.0 underneath it. Each contains `gdcc/` from `include_common/gdcc/` and
+`godot/` from the matching `include_<version>/godot/`. Both `-I` paths and the runtime translation
+units use that target's tree. Relative paths resolve against the process working directory.
+
+If the setting is blank or unusable, an existing `shared-include/` beside the project is used
+with the same `451/` or `480/` layout. Otherwise the builder uses the project's unversioned
+`include/` directory. `setIgnoreSharedInclude(true)` forces this local layout.
 
 ### PCH Cache
 
@@ -254,7 +255,7 @@ keep one source tree compilable by both toolchains and are part of the current c
   captures, call_func wrapper transit) use only `godot_new_Variant_with_Variant(...)`. The single exception is
   the same-family `as` cast, which deliberately produces an independent COW copy through whitelist (d)
   (`new_copy`) instead of sharing identity (see below).
-- The whitelisted struct boundaries are centralized as named helpers in `include_451/gdcc/gdcc_packed_ref.h`:
+- The whitelisted struct boundaries are centralized as named helpers in `include_common/gdcc/gdcc_packed_ref.h`:
   - (a) ptrcall ABI boundary, both directions: inbound `gdcc_packed_<slug>_variant_from_struct` materializes the
     raw struct argument slot into a Variant (destroyed after the call); outbound `gdcc_packed_<slug>_struct_from_variant`
     copies the returned Variant back into the caller's raw struct slot.

@@ -411,7 +411,7 @@ backend 必须提供并使用 `ModuleLocalGodotBinding.singleton(lookupName, ret
 
 ### 8.4 Provided vs module-local 边界
 
-- fixed wrapper 继续由 `FixedGodotBindings` / `Godot451FixedBindings` 生成到 `godot_fixed_binding.h/.c`，
+- 两个目标的 fixed wrapper 均由 `FixedGodotBindings` 生成到各自的 `godot_fixed_binding.h/.c`，
   并通过 `GodotBindingProvidedSymbols.forRegistry(...)` 进入 runtime-provided C function name set
 - 不要把 `godot_Engine_singleton()` / `godot_ClassDB_singleton()` 这类 fixed singleton wrapper 复制进
   `ModuleLocalGodotBinding` 的 module header 输出

@@ -11,7 +11,7 @@
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/lir/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
   - 对应的 frontend、LIR、backend 与 test-suite 测试
 - 关联文档：
   - `doc/gdcc_low_ir.md`
@@ -200,7 +200,7 @@ runtime helper 的完整 ABI 说明以 `doc/gdcc_runtime_lib.md` 和 `gdcc_helpe
   - 二次消费 `TypeTestFoldUtil`、路径分派和 fail-closed 校验
 - `src/main/java/gd/script/gdcc/backend/c/gen/CCodegen.java`
   - 注册 `IsInstanceOfInsnGen`
-- `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+- `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
   - Object、typed Array 和 typed Dictionary runtime helpers
 
 ## 9. 回归锚点

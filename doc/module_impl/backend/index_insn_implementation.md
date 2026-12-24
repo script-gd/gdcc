@@ -245,7 +245,7 @@ LIR 侧统一标记接口：`IndexingInstruction extends LirInstruction`。
 | GdInstruction | `src/main/java/gd/script/gdcc/enums/GdInstruction.java` |
 | 参考实现（Operator） | `src/main/java/gd/script/gdcc/backend/c/gen/insn/OperatorInsnGen.java` |
 | 参考实现（Construct） | `src/main/java/gd/script/gdcc/backend/c/gen/insn/ConstructInsnGen.java` |
-| C Helper 头文件 | `src/main/c/codegen/include_451/gdcc/gdcc_helper.h` |
+| C Helper 头文件 | `src/main/c/codegen/include_common/gdcc/gdcc_helper.h` |
 | GDExtension 声明 | `src/main/c/codegen/include_451/godot/gdextension/gdextension_interface.h` |
 
 ---

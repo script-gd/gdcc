@@ -1,5 +1,6 @@
 package gd.script.gdcc.scope;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.TypeParsingException;
 import gd.script.gdcc.gdextension.*;
 import gd.script.gdcc.scope.resolver.ScopeTypeParsers;
@@ -122,7 +123,15 @@ public final class ClassRegistry implements Scope {
     private final Map<String, Map<String, VirtualMethodInfo>> virtualMethodsByClassName = new ConcurrentHashMap<>();
     private final Map<String, Map<String, VirtualMethodInfo>> engineVirtualMethodsByClassName = new ConcurrentHashMap<>();
 
+    private final @NotNull GodotVersion godotVersion;
+
+    public @NotNull GodotVersion godotVersion() {
+        return godotVersion;
+    }
+
     public ClassRegistry(@NotNull ExtensionAPI api) {
+        // Synthetic API fragments used for analysis may have no recognizable version header.
+        godotVersion = Objects.requireNonNullElse(GodotVersion.find(api.header()), GodotVersion.V451);
         for (var bc : api.builtinClasses()) {
             if (bc != null && bc.name() != null) {
                 indexExtensionMetadata(builtinByName, bc.name(), bc, "builtin_classes");

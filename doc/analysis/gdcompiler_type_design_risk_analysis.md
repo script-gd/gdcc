@@ -81,7 +81,7 @@
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/PackUnpackVariantInsnGen.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/CallMethodInsnGen.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/BackendMethodCallResolver.java`
-- `src/main/c/codegen/template_451/func.ftl`
+- `src/main/c/codegen/template/func.ftl`
 
 ### 2.3 上游 Godot 参考线索
 
@@ -424,7 +424,7 @@ public sealed interface GdCompilerType extends GdType
 - `CBodyBuilder`：needs-address、RHS prepare、non-object assignment、discard、return、temp destroy。
 - `CIntrinsicManager` 与具体 `CIntrinsicFunction`：注册和 narrow type contract。
 - 普通 call/property/operator/index instruction generators：禁止 compiler-only 类型进入 Godot/Variant/engine path。
-- runtime `src/main/c/codegen/include_451/gdcc/**`：新增手写 helper 声明/实现。
+- runtime `src/main/c/codegen/include_common/gdcc/**`：新增手写 helper 声明/实现。
 - `doc/gdcc_lir_intrinsic.md`：新增 intrinsic catalog。
 - `doc/gdcc_type_system.md`、`doc/gdcc_low_ir.md`、`doc/gdcc_c_backend.md`、`doc/gdcc_runtime_lib.md`：同步 compiler-only 边界。
 

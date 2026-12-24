@@ -24,7 +24,7 @@ public final class FrontendSyntheticPropertyHelperSupport {
     /// with the hidden `LirFunctionDef` materialized per defaulted `Parameter`.
     public static final @NotNull String PARAMETER_DEFAULT_PREFIX = "_default_";
     /// Compiler-owned namespace for backend-synthesized class metadata accessors
-    /// (`_gdcc_get_metadata`) and any future `_gdcc_*` member the compiler injects.
+    /// (`_gdcc_get_metadata_<class>`) and any future `_gdcc_*` member the compiler injects.
     /// Member-level sibling of the class-level `_gdcc_coro_state_` reservation
     /// (`FrontendClassNameContract`): a source member under this prefix would collide with the
     /// synthesized symbol at C codegen and at ClassDB method registration.
@@ -88,7 +88,7 @@ public final class FrontendSyntheticPropertyHelperSupport {
                     + prefix
                     + "' and will be skipped; the '"
                     + GDCC_INTERNAL_PREFIX
-                    + "' prefix is compiler-owned for synthesized members such as '_gdcc_get_metadata'";
+                    + "' prefix is compiler-owned for synthesized members such as '_gdcc_get_metadata_<class>'";
             case ONREADY_FIELD_DEFAULT_PREFIX -> Objects.requireNonNull(memberKind, "memberKind must not be null")
                     + " '"
                     + trimmedName

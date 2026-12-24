@@ -24,6 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GodotBindingToolAbiSupportTest {
     @Test
+    void rejectsUnsupportedTargetBeforeWritingHeaders(@TempDir Path tempDir) {
+        var output = tempDir.resolve("headers");
+        assertThrows(IllegalArgumentException.class, () -> GodotBindingTool.run(new String[]{
+                "generate-abi-support", "--gde", "4.7.0", "--out", output.toString()
+        }));
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
     void generateAbiSupportShouldProduceStableStage1AHeaders(@TempDir Path tempDir) throws IOException {
         var api = ExtensionApiLoader.loadDefault();
 

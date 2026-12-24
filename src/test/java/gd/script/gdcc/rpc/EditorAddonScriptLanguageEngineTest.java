@@ -210,7 +210,7 @@ class EditorAddonScriptLanguageEngineTest {
                     "new_version_same_diag_fires", "non_current_tab_dropped",
                     "popup_deferral", "endpoint_retarget_closed", "endpoint_retarget_recover",
                     "endpoint_persists_after_toggle", "status_area", "survived")),
-            // Compile-time `_gdcc_get_metadata` readback through ClassDB
+            // Compile-time `_gdcc_get_metadata_<class>` readback through ClassDB
             // (incl. the nested class and the cache-isolation rule), the class_name erasure
             // admission matrix and rewrite/mapping shapes (whitebox), then end-to-end on a
             // per-case compiled fixture: no `hides a native class` pseudo-error, gdcc
@@ -3499,14 +3499,14 @@ class EditorAddonScriptLanguageEngineTest {
                     var subject_abs := ProjectSettings.globalize_path(subject_path)
                 
                     # --- Metadata readback through ClassDB (the runtime consumption
-                    # contract): the compiled fixture class answers `_gdcc_get_metadata` with the
+                    # contract): the compiled fixture class answers `_gdcc_get_metadata_<class>` with the
                     # exact source facts the compile was fed. ---
                     var meta_ok: bool = ClassDB.class_exists("Gd3Phase7Subject") \\
                             and ClassDB.class_get_api_type("Gd3Phase7Subject") == 2 \\
-                            and ClassDB.class_has_method("Gd3Phase7Subject", "_gdcc_get_metadata")
+                            and ClassDB.class_has_method("Gd3Phase7Subject", "_gdcc_get_metadata_Gd3Phase7Subject")
                     var meta: Variant = null
                     if meta_ok:
-                        meta = ClassDB.class_call_static("Gd3Phase7Subject", "_gdcc_get_metadata")
+                        meta = ClassDB.class_call_static("Gd3Phase7Subject", "_gdcc_get_metadata_Gd3Phase7Subject")
                     var gdcc: Dictionary = {}
                     if meta is Dictionary:
                         gdcc = meta.get("gdcc", {})
@@ -3525,13 +3525,13 @@ class EditorAddonScriptLanguageEngineTest {
                     # Nested class metadata (canonical registration name, dotted source name) and
                     # cache isolation: mutating one returned Dictionary must not leak into the
                     # next call's answer (the C side returns a deep copy of its parse cache).
-                    var inner_meta: Variant = ClassDB.class_call_static("Gd3Phase7Subject__sub__Inner", "_gdcc_get_metadata")
+                    var inner_meta: Variant = ClassDB.class_call_static("Gd3Phase7Subject__sub__Inner", "_gdcc_get_metadata_Gd3Phase7Subject__sub__Inner")
                     var inner_ok: bool = inner_meta is Dictionary \\
                             and str(inner_meta.get("gdcc", {}).get("source_name", "")) == "Gd3Phase7Subject.Inner" \\
                             and str(inner_meta.get("gdcc", {}).get("source_res_path", "")) == subject_path
                     if meta is Dictionary:
                         meta["gdcc"]["injected"] = true
-                        var again: Variant = ClassDB.class_call_static("Gd3Phase7Subject", "_gdcc_get_metadata")
+                        var again: Variant = ClassDB.class_call_static("Gd3Phase7Subject", "_gdcc_get_metadata_Gd3Phase7Subject")
                         inner_ok = inner_ok and again is Dictionary and not again.get("gdcc", {}).has("injected")
                     _step("metadata_inner_and_cache", inner_ok)
                 
@@ -3555,6 +3555,20 @@ class EditorAddonScriptLanguageEngineTest {
                     var v_no_header: Dictionary = service.lsp_safe_text(subject_path, "extends Node\\n")
                     matrix_ok = matrix_ok and v_no_header.get("erased", true) == false \\
                             and str(v_no_header["text"]) == "extends Node\\n"
+                    for level in ["Mid", "Leaf"]:
+                        var child: String = "Gd3Phase7" + level
+                        var base: String = "Gd3Phase7Subject" if level == "Mid" else "Gd3Phase7Mid"
+                        var child_path: String = "res://src/phase7_" + level.to_lower() + ".gd3"
+                        var child_src: String = "class_name " + child + "\\nextends " + base + "\\n"
+                        var child_meta: Dictionary = ClassDB.class_call_static(child, "_gdcc_get_metadata_" + child)
+                        matrix_ok = matrix_ok and child_meta.gdcc.source_path == ProjectSettings.globalize_path(child_path) \\
+                            and service.lsp_safe_text(child_path, child_src).erased \\
+                            and not service.lsp_safe_text(subject_path, child_src).erased
+                    # Coroutine states are real extension classes without source metadata.
+                    var state := "_gdcc_coro_state_Gd3Phase7Leaf__coro__pause"
+                    matrix_ok = matrix_ok and ClassDB.class_exists(state) and ClassDB.class_get_api_type(state) == 2 \\
+                        and not ClassDB.class_has_method(state, "_gdcc_get_metadata_" + state) \\
+                        and not service.lsp_safe_text(subject_path, "class_name " + state + "\\nextends RefCounted\\n").erased
                     _step("admission_matrix", matrix_ok)
                 
                     # --- Rewrite forms, bidirectional mapping (code points), and scanner traps. ---
@@ -5562,7 +5576,7 @@ class EditorAddonScriptLanguageEngineTest {
         }
     }
 
-    /// Acceptance: every compiled class answers `_gdcc_get_metadata`
+    /// Acceptance: every compiled class answers `_gdcc_get_metadata_<class>`
     /// through ClassDB with its provenance (source paths, dotted source name, module, version),
     /// and the LSP sync view erases `class_name` exactly when the ClassDB class proves to be
     /// compiled from the file being edited — killing the unsuppressible `hides a native class`
@@ -6038,12 +6052,27 @@ class EditorAddonScriptLanguageEngineTest {
         // sides, but baking the '/' form here keeps the metadata byte-identical to what
         // `ProjectSettings.globalize_path` reports.
         var subjectAbsolute = subjectFile.toAbsolutePath().normalize().toString().replace('\\', '/');
+        var sources = new ArrayList<EditorAddonProjectInstaller.FixtureSource>();
+        sources.add(new EditorAddonProjectInstaller.FixtureSource(
+                "/src/phase7_subject.gd3", "res://src/phase7_subject.gd3", subjectAbsolute, subjectSource));
+        var base = "Gd3Phase7Subject";
+        for (var level : List.of("Mid", "Leaf")) {
+            var name = "Gd3Phase7" + level;
+            var path = "src/phase7_" + level.toLowerCase(Locale.ROOT) + ".gd3";
+            var source = "class_name " + name + "\nextends " + base + "\n";
+            if (level.equals("Leaf")) {
+                source += "\nfunc pause() -> void:\n    await ready\n";
+            }
+            var file = projectDir.resolve(path);
+            Files.writeString(file, source);
+            sources.add(new EditorAddonProjectInstaller.FixtureSource("/" + path, "res://" + path,
+                    file.toAbsolutePath().normalize().toString().replace('\\', '/'), source));
+            base = name;
+        }
         var result = EditorAddonProjectInstaller.compileFixtureLibrary(
                 caseDir.resolve("fixture-build"), TargetPlatform.getNativePlatform(),
                 "gd3_phase7_fixture", "Gd3 Phase7 Fixture",
-                List.of(new EditorAddonProjectInstaller.FixtureSource(
-                        "/src/phase7_subject.gd3", "res://src/phase7_subject.gd3",
-                        subjectAbsolute, subjectSource)));
+                sources);
         assertEquals(CompileResult.Outcome.SUCCESS, result.outcome(),
                 () -> "phase7 fixture build failed: " + result.failureMessage()
                         + "\nbuild log:\n" + result.buildLog());

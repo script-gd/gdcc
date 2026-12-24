@@ -43,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// the assembler forms tcc rejects (`jmpq`, `.type name @function` without the comma).
 class CPortabilitySurfaceTest {
     private static final Path CODEGEN_ROOT = Path.of("src/main/c/codegen");
-    private static final Path INCLUDE_ROOT = CODEGEN_ROOT.resolve("include_451");
-    private static final Path TEMPLATE_ROOT = CODEGEN_ROOT.resolve("template_451");
+    private static final Path INCLUDE_ROOT = CODEGEN_ROOT.resolve("include_common");
+    private static final Path TEMPLATE_ROOT = CODEGEN_ROOT.resolve("template");
 
     private static final Pattern NULLPTR_TOKEN = Pattern.compile("\\bnullptr\\b");
     private static final Pattern INT128_TOKEN = Pattern.compile("\\b__int128\\b");
@@ -57,7 +57,7 @@ class CPortabilitySurfaceTest {
     @Test
     void includeAndTemplateTreesShouldCarryNoC23OnlyCodeTokens() throws IOException {
         var scannedFiles = 0;
-        for (var root : List.of(INCLUDE_ROOT, TEMPLATE_ROOT)) {
+        for (var root : List.of(INCLUDE_ROOT, CODEGEN_ROOT.resolve("include_451"), CODEGEN_ROOT.resolve("include_480"), TEMPLATE_ROOT)) {
             try (var walk = Files.walk(root)) {
                 for (var file : walk.filter(Files::isRegularFile).sorted().toList()) {
                     var name = file.getFileName().toString();

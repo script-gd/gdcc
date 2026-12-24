@@ -30,6 +30,8 @@
     </#if>
 </#macro>
 
+static void gdcc_class_call_virtual_entry(GDExtensionClassInstancePtr p_instance, GDExtensionConstStringNamePtr p_name, void* p_virtual_call_userdata, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_ret);
+
 <#-- Static property backing variables (file-scope shared storage): zero-initialized at -->
 <#-- program load; every value write goes through the module lifecycle sections or the -->
 <#-- load/store_static gens, all via CBodyBuilder slot-write semantics. -->
@@ -150,7 +152,7 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
         creation_info.recreate_instance_func = ${classDef.name}_class_recreate_instance;
         creation_info.free_instance_func = ${classDef.name}_class_free_instance;
         creation_info.get_virtual_call_data_func = ${classDef.name}_class_get_virtual_with_data;
-        creation_info.call_virtual_with_data_func = ${classDef.name}_class_call_virtual_with_data;
+        creation_info.call_virtual_with_data_func = gdcc_class_call_virtual_entry;
         creation_info.notification_func = ${classDef.name}_class_notification;
         godot_classdb_register_extension_class5(class_library,
                                                 GD_STATIC_SN(u8"${classDef.name}"), GD_STATIC_SN(u8"${classDef.superName}"),
@@ -287,7 +289,7 @@ static void ${helper.renderStaticInitializersSymbol(classDef.name)}(void) {
      the typedef's def0..defK layout. -->
 <#list module.classDefs as classDef>
 <#list classDef.functions as function>
-    <#if !function.hidden && !function.lambda && helper.countDefaultSlots(function) gt 0>
+    <#if helper.needsBoundEntry(classDef, function) && helper.countDefaultSlots(function) gt 0>
 static ${helper.renderDefaultUserdataTypeName(classDef, function)} ${helper.renderDefaultUserdataInstanceName(classDef, function)} = {
     ${classDef.name}_${function.name},
     <#list function.parameters as parameter>
@@ -296,6 +298,71 @@ static ${helper.renderDefaultUserdataTypeName(classDef, function)} ${helper.rend
         </#if>
     </#list>
 };
+    </#if>
+</#list>
+</#list>
+
+<#-- Bound entries: every method keeps its own class's wrappers and userdata. -->
+<#list module.classDefs as classDef>
+<#list classDef.functions as function>
+    <#if helper.needsBoundEntry(classDef, function)>
+static const gdcc_bound_entry ${helper.renderBoundEntryName(classDef.name, function.name)} = {
+    call${helper.renderFuncBindName(classDef, function)}, ptrcall${helper.renderFuncBindName(classDef, function)},
+    (void*)${helper.renderBoundUserdata(classDef, function)}
+};
+    </#if>
+</#list>
+</#list>
+
+<#-- The engine virtual channel speaks the same entry protocol. Only behaviour that must stay out -->
+<#-- of explicit calls (editor frame-loop gate, onready composite) needs an entry of its own. -->
+<#list module.classDefs as classDef>
+<#if helper.onreadyPlan().classPlan(classDef.name).chainHasOnreadyInitializer()>
+static void ${helper.renderVirtualEntryName(classDef, "_ready")}_ptrcall(void* userdata, GDExtensionClassInstancePtr p_instance, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_return) {
+    (void)userdata; (void)p_args; (void)r_return;
+    ${helper.renderOnreadyReadyHelperName(classDef.name)}(p_instance);
+}
+static const gdcc_bound_entry ${helper.renderVirtualEntryName(classDef, "_ready")} = { NULL, ${helper.renderVirtualEntryName(classDef, "_ready")}_ptrcall, NULL };
+</#if>
+<#list classDef.functions as function>
+<#if helper.needsEditorFrameGate(classDef, function)>
+static void ${helper.renderVirtualEntryName(classDef, function.name)}_ptrcall(void* userdata, GDExtensionClassInstancePtr p_instance, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_return) {
+    if (gdcc_is_editor_hint()) {
+        return;
+    }
+    ptrcall${helper.renderFuncBindName(classDef, function)}(userdata, p_instance, p_args, r_return);
+}
+static const gdcc_bound_entry ${helper.renderVirtualEntryName(classDef, function.name)} = {
+    NULL, ${helper.renderVirtualEntryName(classDef, function.name)}_ptrcall,
+    (void*)${helper.renderBoundUserdata(classDef, function)}
+};
+</#if>
+</#list>
+</#list>
+
+static void gdcc_class_call_virtual_entry(GDExtensionClassInstancePtr p_instance, GDExtensionConstStringNamePtr p_name, void* p_virtual_call_userdata, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_ret) {
+    (void)p_name;
+    const gdcc_bound_entry* entry = p_virtual_call_userdata;
+    entry->ptrcall_func(entry->userdata, p_instance, p_args, r_ret);
+}
+
+<#-- Signature-independent forwarding, registered by slot introducers. Selection precedes the -->
+<#-- wrapper body, so argc checks, default filling and coroutine shaping are the overrider's. -->
+<#list module.classDefs as classDef>
+<#list helper.vtablePlanner().slots(classDef.name) as slotEntry>
+    <#if slotEntry.slot.introducerClassName == classDef.name>
+        <#assign dispatchName = helper.renderDispatchEntryName(slotEntry.slot)>
+static void ${dispatchName}_call(void* userdata, GDExtensionClassInstancePtr p_instance, const GDExtensionConstVariantPtr* p_args, GDExtensionInt p_argument_count, GDExtensionVariantPtr r_return, GDExtensionCallError* r_error) {
+    (void)userdata;
+    const gdcc_bound_entry* entry = ${helper.renderVtableAccessorName(classDef.name)}(p_instance)->b_${slotEntry.slot.methodName};
+    entry->call_func(entry->userdata, p_instance, p_args, p_argument_count, r_return, r_error);
+}
+static void ${dispatchName}_ptrcall(void* userdata, GDExtensionClassInstancePtr p_instance, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_return) {
+    (void)userdata;
+    const gdcc_bound_entry* entry = ${helper.renderVtableAccessorName(classDef.name)}(p_instance)->b_${slotEntry.slot.methodName};
+    entry->ptrcall_func(entry->userdata, p_instance, p_args, r_return);
+}
+static const gdcc_bound_entry ${dispatchName} = { ${dispatchName}_call, ${dispatchName}_ptrcall, NULL };
     </#if>
 </#list>
 </#list>
@@ -326,16 +393,23 @@ static const ${helper.renderVtableInstanceTypeName(classDef.name)} ${helper.rend
 <#list module.classDefs as classDef>
 void ${classDef.name}_class_bind_methods() {
     godot_StringName* class_name = GD_STATIC_SN(u8"${classDef.name}");
+    GDExtensionGodotVersion2 version;
+    godot_get_godot_version2(&version);
+    godot_ClassDB* member_db = NULL;
+    if (version.major > 4 || (version.major == 4 && version.minor >= 8)) {
+        member_db = godot_ClassDB_singleton();
+        // Class registration returns void even when a parent change requires a restart.
+        // Querying members of the rejected class would emit a second error for every method.
+        if (!godot_ClassDB_class_exists(member_db, class_name)) {
+            return;
+        }
+    }
     // Methods
     <#list classDef.functions as function>
-        <#if !function.hidden && !function.lambda>
-            <#if helper.countDefaultSlots(function) gt 0>
-                <#-- The bind helper keeps its existing `void* function` formal and receives &ud. -->
-                <#assign implArg = "&" + helper.renderDefaultUserdataInstanceName(classDef, function)>
-            <#else>
-                <#assign implArg = classDef.name + "_" + function.name>
-            </#if>
-    gdcc_bind_method${helper.renderFuncBindName(classDef, function)}(class_name, GD_STATIC_SN(u8"${function.name}"), ${implArg}<#if function.parameters?size gt function.static?then(0, 1)>,<#else>);</#if>
+        <#assign boundEntry = helper.renderRegistrationEntry(classDef, function)>
+        <#if boundEntry?has_content>
+    gdcc_bind_method${helper.renderFuncBindName(classDef, function)}(class_name, GD_STATIC_SN(u8"${function.name}"), &${boundEntry}, member_db,
+            (const char*)u8"gdcc: skipping registration of ${classDef.name}.${function.name}: member name already taken"<#if function.parameters?size gt function.static?then(0, 1)>,<#else>);</#if>
             <#list function.parameters as parameter>
                 <#if parameter.name != "self">
                     GD_STATIC_SN(u8"${parameter.name}"), GDEXTENSION_VARIANT_TYPE_${parameter.type.gdExtensionType.name()}<#if parameter_has_next>,<#else>);</#if>
@@ -653,20 +727,14 @@ void* ${classDef.name}_class_get_virtual_with_data(void* p_class_userdata, GDExt
     (void)p_hash;
     // Bind virtual methods
     <#if helper.onreadyPlan().classPlan(classDef.name).chainHasOnreadyInitializer()>
-    <#-- A chain class takes over `_ready` entirely: the composite impl runs the whole -->
-    <#-- chain (constructor-complete only) and forwards the user body. Returned as a -->
-    <#-- real impl address — the same userdata protocol class the loops below use. -->
     if (godot_StringName_op_equal_StringName(p_name, GD_STATIC_SN(u8"_ready"))) {
-        return (void*)&${helper.renderOnreadyReadyHelperName(classDef.name)};
+        return (void*)&${helper.renderVirtualEntryName(classDef, "_ready")};
     }
     </#if>
     <#list classDef.functions as function>
-        <#if helper.checkVirtualMethod(classDef, function)>
-            <#-- Virtual dispatch must hand the ptrcall wrapper the same userdata protocol as
-                 ClassDB registration: the shared per-method default userdata for default-carrying
-                 overrides, the raw impl address otherwise. -->
+        <#if helper.needsBoundEntry(classDef, function) && helper.checkVirtualMethod(classDef, function) && !(function.name == "_ready" && helper.onreadyPlan().classPlan(classDef.name).chainHasOnreadyInitializer())>
             if (godot_StringName_op_equal_StringName(p_name, GD_STATIC_SN(u8"${function.name}"))) {
-                return (void*)<#if helper.countDefaultSlots(function) gt 0>&${helper.renderDefaultUserdataInstanceName(classDef, function)}<#else>${classDef.name}_${function.name}</#if>;
+                return (void*)&${helper.renderVirtualEntryName(classDef, function.name)};
             }
         </#if>
     </#list>
@@ -677,52 +745,6 @@ void* ${classDef.name}_class_get_virtual_with_data(void* p_class_userdata, GDExt
     return ${classDef.superName}_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);
     <#else>
     return NULL;
-    </#if>
-}
-
-void ${classDef.name}_class_call_virtual_with_data(GDExtensionClassInstancePtr p_instance,
-                                                     GDExtensionConstStringNamePtr p_name,
-                                                     void* p_virtual_call_userdata,
-                                                     const GDExtensionConstTypePtr* p_args,
-                                                     GDExtensionTypePtr r_ret) {
-    (void)p_name;
-    // Call virtual methods
-    <#if helper.onreadyPlan().classPlan(classDef.name).chainHasOnreadyInitializer()>
-    <#-- The userdata returned by the `_ready` branch above is the composite impl's -->
-    <#-- real address: dispatch it directly — its signature takes the wrapper pointer, -->
-    <#-- not the engine's ptrcall form. -->
-    if (p_virtual_call_userdata == &${helper.renderOnreadyReadyHelperName(classDef.name)}) {
-        ${helper.renderOnreadyReadyHelperName(classDef.name)}((${classDef.name}*)p_instance);
-        (void)p_args;
-        (void)r_ret;
-        return;
-    }
-    </#if>
-    <#list classDef.functions as function>
-        <#if helper.checkVirtualMethod(classDef, function)>
-            if (p_virtual_call_userdata == <#if helper.countDefaultSlots(function) gt 0>&${helper.renderDefaultUserdataInstanceName(classDef, function)}<#else>&${classDef.name}_${function.name}</#if>) {
-                <#-- GDExtension registration has no tool-script flag, so the editor suppression of
-                     frame-loop callbacks is gated here: non-tool classes skip `_process` /
-                     `_physics_process` while in the editor (Godot placeholder parity, frame-loop
-                     part only); tool classes emit no check at all. The gate stays inside the
-                     userdata-matched branch so non-frame-loop virtuals (`_ready`, ...) still run. -->
-                <#if !classDef.tool && (function.name == "_process" || function.name == "_physics_process")>
-                if (gdcc_is_editor_hint()) {
-                    return;
-                }
-                </#if>
-                ptrcall${helper.renderFuncBindName(classDef, function)}(p_virtual_call_userdata, p_instance, p_args, r_ret);
-                return;
-            }
-        </#if>
-    </#list>
-    <#if helper.checkGdccClassByName(classDef.superName)>
-    <#-- No own branch matched: the userdata may come from a GDCC parent's get_virtual (parent
-         impl address or parent default userdata instance), so forward to the parent dispatch.
-         The engine always invokes the most-derived instance's callback, hence the chain must
-         fall through level by level; (Parent*)p_instance is layout-legal via offset-0 embedding.
-         Runs after every own branch so the editor gates stay inside their own-hit branches. -->
-    ${classDef.superName}_class_call_virtual_with_data(p_instance, p_name, p_virtual_call_userdata, p_args, r_ret);
     </#if>
 }
 

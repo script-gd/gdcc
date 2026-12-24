@@ -5,6 +5,8 @@ import gd.script.gdcc.gdextension.ExtensionAPI;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,47 +18,53 @@ public final class GodotBindingSupport {
             "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
             "union", "unsigned", "void", "volatile", "while", "with"
     );
-    private static final @NotNull Map<String, String> VARIANT_ENUMS = Map.ofEntries(
-            Map.entry("Nil", "GDEXTENSION_VARIANT_TYPE_NIL"),
-            Map.entry("bool", "GDEXTENSION_VARIANT_TYPE_BOOL"),
-            Map.entry("int", "GDEXTENSION_VARIANT_TYPE_INT"),
-            Map.entry("float", "GDEXTENSION_VARIANT_TYPE_FLOAT"),
-            Map.entry("String", "GDEXTENSION_VARIANT_TYPE_STRING"),
-            Map.entry("Vector2", "GDEXTENSION_VARIANT_TYPE_VECTOR2"),
-            Map.entry("Vector2i", "GDEXTENSION_VARIANT_TYPE_VECTOR2I"),
-            Map.entry("Rect2", "GDEXTENSION_VARIANT_TYPE_RECT2"),
-            Map.entry("Rect2i", "GDEXTENSION_VARIANT_TYPE_RECT2I"),
-            Map.entry("Vector3", "GDEXTENSION_VARIANT_TYPE_VECTOR3"),
-            Map.entry("Vector3i", "GDEXTENSION_VARIANT_TYPE_VECTOR3I"),
-            Map.entry("Transform2D", "GDEXTENSION_VARIANT_TYPE_TRANSFORM2D"),
-            Map.entry("Vector4", "GDEXTENSION_VARIANT_TYPE_VECTOR4"),
-            Map.entry("Vector4i", "GDEXTENSION_VARIANT_TYPE_VECTOR4I"),
-            Map.entry("Plane", "GDEXTENSION_VARIANT_TYPE_PLANE"),
-            Map.entry("Quaternion", "GDEXTENSION_VARIANT_TYPE_QUATERNION"),
-            Map.entry("AABB", "GDEXTENSION_VARIANT_TYPE_AABB"),
-            Map.entry("Basis", "GDEXTENSION_VARIANT_TYPE_BASIS"),
-            Map.entry("Transform3D", "GDEXTENSION_VARIANT_TYPE_TRANSFORM3D"),
-            Map.entry("Projection", "GDEXTENSION_VARIANT_TYPE_PROJECTION"),
-            Map.entry("Color", "GDEXTENSION_VARIANT_TYPE_COLOR"),
-            Map.entry("StringName", "GDEXTENSION_VARIANT_TYPE_STRING_NAME"),
-            Map.entry("NodePath", "GDEXTENSION_VARIANT_TYPE_NODE_PATH"),
-            Map.entry("RID", "GDEXTENSION_VARIANT_TYPE_RID"),
-            Map.entry("Object", "GDEXTENSION_VARIANT_TYPE_OBJECT"),
-            Map.entry("Callable", "GDEXTENSION_VARIANT_TYPE_CALLABLE"),
-            Map.entry("Signal", "GDEXTENSION_VARIANT_TYPE_SIGNAL"),
-            Map.entry("Dictionary", "GDEXTENSION_VARIANT_TYPE_DICTIONARY"),
-            Map.entry("Array", "GDEXTENSION_VARIANT_TYPE_ARRAY"),
-            Map.entry("PackedByteArray", "GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY"),
-            Map.entry("PackedInt32Array", "GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY"),
-            Map.entry("PackedInt64Array", "GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY"),
-            Map.entry("PackedFloat32Array", "GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY"),
-            Map.entry("PackedFloat64Array", "GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT64_ARRAY"),
-            Map.entry("PackedStringArray", "GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY"),
-            Map.entry("PackedVector2Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY"),
-            Map.entry("PackedVector3Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY"),
-            Map.entry("PackedColorArray", "GDEXTENSION_VARIANT_TYPE_PACKED_COLOR_ARRAY"),
-            Map.entry("PackedVector4Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR4_ARRAY")
-    );
+    private static final @NotNull Map<String, String> VARIANT_ENUMS = variantEnums();
+
+    // Preserve the published 4.5.1 conversion order across generator JVMs. Map.ofEntries
+    // randomizes traversal, which reshuffles both declarations and definitions on regeneration.
+    private static Map<String, String> variantEnums() {
+        var enums = new LinkedHashMap<String, String>();
+        enums.put("Nil", "GDEXTENSION_VARIANT_TYPE_NIL");
+        enums.put("Object", "GDEXTENSION_VARIANT_TYPE_OBJECT");
+        enums.put("AABB", "GDEXTENSION_VARIANT_TYPE_AABB");
+        enums.put("PackedFloat32Array", "GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY");
+        enums.put("StringName", "GDEXTENSION_VARIANT_TYPE_STRING_NAME");
+        enums.put("Basis", "GDEXTENSION_VARIANT_TYPE_BASIS");
+        enums.put("Projection", "GDEXTENSION_VARIANT_TYPE_PROJECTION");
+        enums.put("Rect2i", "GDEXTENSION_VARIANT_TYPE_RECT2I");
+        enums.put("Signal", "GDEXTENSION_VARIANT_TYPE_SIGNAL");
+        enums.put("Callable", "GDEXTENSION_VARIANT_TYPE_CALLABLE");
+        enums.put("String", "GDEXTENSION_VARIANT_TYPE_STRING");
+        enums.put("NodePath", "GDEXTENSION_VARIANT_TYPE_NODE_PATH");
+        enums.put("PackedVector2Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY");
+        enums.put("Vector3i", "GDEXTENSION_VARIANT_TYPE_VECTOR3I");
+        enums.put("PackedInt64Array", "GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY");
+        enums.put("PackedVector4Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR4_ARRAY");
+        enums.put("Dictionary", "GDEXTENSION_VARIANT_TYPE_DICTIONARY");
+        enums.put("PackedStringArray", "GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY");
+        enums.put("PackedFloat64Array", "GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT64_ARRAY");
+        enums.put("Quaternion", "GDEXTENSION_VARIANT_TYPE_QUATERNION");
+        enums.put("Plane", "GDEXTENSION_VARIANT_TYPE_PLANE");
+        enums.put("Transform3D", "GDEXTENSION_VARIANT_TYPE_TRANSFORM3D");
+        enums.put("Array", "GDEXTENSION_VARIANT_TYPE_ARRAY");
+        enums.put("RID", "GDEXTENSION_VARIANT_TYPE_RID");
+        enums.put("PackedColorArray", "GDEXTENSION_VARIANT_TYPE_PACKED_COLOR_ARRAY");
+        enums.put("Rect2", "GDEXTENSION_VARIANT_TYPE_RECT2");
+        enums.put("Vector4", "GDEXTENSION_VARIANT_TYPE_VECTOR4");
+        enums.put("Vector3", "GDEXTENSION_VARIANT_TYPE_VECTOR3");
+        enums.put("Vector2i", "GDEXTENSION_VARIANT_TYPE_VECTOR2I");
+        enums.put("float", "GDEXTENSION_VARIANT_TYPE_FLOAT");
+        enums.put("Vector2", "GDEXTENSION_VARIANT_TYPE_VECTOR2");
+        enums.put("Color", "GDEXTENSION_VARIANT_TYPE_COLOR");
+        enums.put("PackedVector3Array", "GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY");
+        enums.put("PackedByteArray", "GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY");
+        enums.put("int", "GDEXTENSION_VARIANT_TYPE_INT");
+        enums.put("PackedInt32Array", "GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY");
+        enums.put("Vector4i", "GDEXTENSION_VARIANT_TYPE_VECTOR4I");
+        enums.put("Transform2D", "GDEXTENSION_VARIANT_TYPE_TRANSFORM2D");
+        enums.put("bool", "GDEXTENSION_VARIANT_TYPE_BOOL");
+        return Collections.unmodifiableMap(enums);
+    }
 
     private GodotBindingSupport() {
     }

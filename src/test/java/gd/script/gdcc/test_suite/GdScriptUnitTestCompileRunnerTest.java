@@ -213,6 +213,7 @@ public class GdScriptUnitTestCompileRunnerTest {
             "runtime/virtual/dispatch_control_flow.gd",
             "runtime/virtual/dispatch_coroutine_override.gd",
             "runtime/virtual/dispatch_deep_chain.gd",
+            "runtime/virtual/dispatch_from_script_static_type.gd",
             "runtime/virtual/dispatch_pass_through.gd",
             "runtime/virtual/dispatch_sibling_branch.gd",
             "runtime/virtual/dispatch_template_method.gd",

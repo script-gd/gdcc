@@ -39,7 +39,7 @@ native 输入顺序固定（`CProjectBuilder.buildProject()` 内联收集）：
 4. `<includeRoot>/gdcc/gdcc_coroutine.c`；
 5. `<includeRoot>/gdcc/gdcc_hrx.c`。
 
-include 目录为 `<includeRoot>/gdcc` 与 `<includeRoot>/godot`。include root 解析优先级：`CProjectBuilder.setIgnoreSharedInclude(true)` 强制项目本地 `include/`（测试隔离缝）；否则若 `GDCC_SHARED_INCLUDE` 指向可用路径则创建并使用该目录（相对路径按进程 cwd 规范化为绝对路径）；再否则项目父目录存在 `shared-include/` 则用之，最后回退项目内 `include/`。空白值、无效路径、文件、无法创建的路径均跳过环境变量并回退。runtime 资源从 classpath `include_451` 的 `gdcc/**`、`godot/**` 提取，`initProject()` 与每次 `buildProject()` 都执行；提取按内容比较，内容一致时不替换文件（保持 mtime 稳定，见 §4.4），内容变化时经临时文件 + atomic replace 替换（Windows 上的瞬态句柄竞争由 `FileUtil.moveReplacing` 的有界退避重试吸收）。
+include 目录为 `<includeRoot>/gdcc` 与 `<includeRoot>/godot`。include root 解析优先级：`CProjectBuilder.setIgnoreSharedInclude(true)` 强制项目本地 `include/`（测试隔离缝）；否则若 `GDCC_SHARED_INCLUDE` 指向可用路径则创建并使用该目录（相对路径按进程 cwd 规范化为绝对路径）；再否则项目父目录存在 `shared-include/` 则用之，最后回退项目内 `include/`。空白值、无效路径、文件、无法创建的路径均跳过环境变量并回退。共享目录下再按短版本号使用 `451/` 或 `480/`，防止不同目标并发覆盖；项目本地 `include/` 不分版本。runtime 资源从 classpath `include_common/gdcc/**` 和 `include_<短版本号>/godot/**` 提取，`initProject()` 与每次 `buildProject()` 都执行；提取按内容比较，内容一致时不替换文件（保持 mtime 稳定，见 §4.4），内容变化时经临时文件 + atomic replace 替换（Windows 上的瞬态句柄竞争由 `FileUtil.moveReplacing` 的有界退避重试吸收）。
 
 `TinyCcCompiler` 的轮次结构（锁序、FFM 状态生命周期、缓存与自愈、日志/取消形态）见 `tinycc_compiler_implementation.md`；§3-§7 的命令、并行、进程注册表、buildLog 合并与产物合同以 zig 管线为描述对象，tinycc 管线的差异汇总于 §3.4。
 

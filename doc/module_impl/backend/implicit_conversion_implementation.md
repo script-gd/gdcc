@@ -299,10 +299,10 @@ surface 调用 GDCC 生成方法的路径，不经过 frontend lowering，因此
   - 只维护入站 wrapper-local materialization
   - 优先消费前置 gate 已缓存的 runtime type expression
   - nullable `typeExpr` fallback 只用于没有 cached type expression 的调用点，并会重新生成 `godot_variant_get_type(...)`
-- `src/main/c/codegen/template_451/entry.h.ftl`
+- `src/main/c/codegen/template/entry.h.ftl`
   - 为非 `Variant` 参数生成 `argN_type`
   - gate 与 unpack 复用同一个 `argN_type`
-- `src/main/c/codegen/include_451/gdcc/gdcc_intrinsic.h`
+- `src/main/c/codegen/include_common/gdcc/gdcc_intrinsic.h`
   - 提供 `gdcc_new_Vector2_from_call_arg_variant(...)`
   - 提供 `gdcc_new_Vector3_from_call_arg_variant(...)`
   - 提供 `gdcc_new_Vector4_from_call_arg_variant(...)`
