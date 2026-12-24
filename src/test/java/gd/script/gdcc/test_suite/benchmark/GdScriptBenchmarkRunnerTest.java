@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -310,7 +311,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("must-appear"));
     }
 
@@ -498,7 +499,7 @@ class GdScriptBenchmarkRunnerTest {
                 List.of("godot", "--headless")
         );
 
-        var report = GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output);
+        var report = new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output);
 
         assertEquals(1, report.schemaVersion());
         assertEquals(1, report.cases().size());
@@ -548,7 +549,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var summary = GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output).cases().getFirst();
+        var summary = new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output).cases().getFirst();
         var compiled = Objects.requireNonNull(summary.compiled());
         var interpreter = Objects.requireNonNull(summary.interpreter());
 
@@ -586,8 +587,34 @@ class GdScriptBenchmarkRunnerTest {
     }
 
     @Test
-    void reportPathShouldBeMergedAndUnderBenchmarkWorkRoot() {
-        assertEquals(Path.of("tmp/test/test_suite/benchmark/report.json"), GdScriptBenchmarkRunner.reportPath());
+    void reportPathUsesTheEffectiveBackendAndNativeReleaseTarget() {
+        var root = Path.of("tmp/test/test_suite/benchmark");
+        var arch = TargetPlatform.getNativePlatform().architecture.name().toLowerCase(Locale.ROOT);
+        var defaultReport = root.resolve("report-justclang-" + arch + "-release.json");
+        assertEquals(defaultReport, GdScriptBenchmarkMain.runnerFor().outputPath());
+        assertEquals(defaultReport, new GdScriptBenchmarkRunner(getClass().getClassLoader()).outputPath());
+        for (var backend : List.of("zig", "justclang")) {
+            assertEquals(root.resolve("report-" + backend + "-" + arch + "-release.json"),
+                    GdScriptBenchmarkMain.runnerFor("--backend", backend).outputPath());
+        }
+    }
+
+    @Test
+    void reportNamesDistinguishArchitectureAndOptimizationIndependently() {
+        var runner = GdScriptBenchmarkMain.runnerFor("--backend", "justclang");
+        var root = Path.of("tmp/test/test_suite/benchmark");
+        assertEquals(root.resolve("report-justclang-x86_64-release.json"),
+                runner.outputPath(TargetPlatform.LINUX_X86_64, COptimizationLevel.RELEASE));
+        assertEquals(root.resolve("report-justclang-aarch64-release.json"),
+                runner.outputPath(TargetPlatform.LINUX_AARCH64, COptimizationLevel.RELEASE));
+        assertEquals(root.resolve("report-justclang-aarch64-debug.json"),
+                runner.outputPath(TargetPlatform.LINUX_AARCH64, COptimizationLevel.DEBUG));
+    }
+
+    @Test
+    void rejectsUnknownOrMissingBenchmarkBackend() {
+        assertThrows(IllegalArgumentException.class, () -> GdScriptBenchmarkMain.runnerFor("--backend", "clang"));
+        assertThrows(IllegalArgumentException.class, () -> GdScriptBenchmarkMain.runnerFor("--backend"));
     }
 
     @Test
@@ -609,7 +636,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("baseline_us"));
         assertTrue(error.getMessage().contains("nope"));
     }
@@ -634,7 +661,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("Duplicate benchmark header"));
     }
 
@@ -657,7 +684,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("Unknown benchmark path"));
     }
 
@@ -680,7 +707,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("Unexpected header case"));
     }
 
@@ -722,7 +749,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("pass marker"));
     }
 
@@ -746,7 +773,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("Expected 2 benchmark samples"));
     }
 
@@ -769,7 +796,7 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var error = assertThrows(AssertionError.class, () -> GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
+        var error = assertThrows(AssertionError.class, () -> new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output));
         assertTrue(error.getMessage().contains("behavior check failed"));
     }
 
@@ -784,7 +811,7 @@ class GdScriptBenchmarkRunnerTest {
                 "stderr boom",
                 List.of("godot", "--headless")
         );
-        var report = GdScriptBenchmarkRunner.failedReport(
+        var report = new GdScriptBenchmarkRunner().failedReport(
                 "algorithm/int_loop.gd",
                 new GdScriptBenchmarkRunner.BenchmarkConfig(
                         "Integer loop",
@@ -800,6 +827,7 @@ class GdScriptBenchmarkRunnerTest {
         );
 
         var caseSummary = report.cases().getFirst();
+        assertNull(report.environment().zig());
         assertEquals("failed", caseSummary.status());
         assertTrue(Objects.requireNonNull(caseSummary.failure()).contains("Missing benchmark pass marker"));
         assertFalse(caseSummary.passMarkerSeen());
@@ -972,17 +1000,20 @@ class GdScriptBenchmarkRunnerTest {
 
     @Test
     void appendReportCaseShouldMergeCasesIntoSingleReport(@TempDir Path tempDir) throws Exception {
-        var reportPath = tempDir.resolve("report.json");
+        var output = GdScriptBenchmarkMain.runnerFor().outputPath(TargetPlatform.LINUX_X86_64, COptimizationLevel.RELEASE);
+        var reportPath = tempDir.resolve(output.getFileName());
+        var environment = new BenchmarkReport.EnvironmentSummary(
+                "Linux", "x86_64", "25", "/tmp/godot", "4.5.1", null, "LINUX_X86_64", "RELEASE");
         var firstReport = new BenchmarkReport(
                 1,
                 "2026-06-15T00:00:00Z",
-                new BenchmarkReport.EnvironmentSummary("Linux", "x86_64", "25", "/tmp/godot", "4.5.1", "/tmp/zig", "LINUX_X86_64", "RELEASE"),
+                environment,
                 List.of(passedCaseSummary("algorithm/int_loop.gd", "Integer loop", 50_000))
         );
         var secondReport = new BenchmarkReport(
                 1,
                 "2026-06-15T00:01:00Z",
-                new BenchmarkReport.EnvironmentSummary("Linux", "x86_64", "25", "/tmp/godot", "4.5.1", "/tmp/zig", "LINUX_X86_64", "RELEASE"),
+                environment,
                 List.of(passedCaseSummary("math/newton_sqrt.gd", "Newton sqrt", 10_000))
         );
 
@@ -996,7 +1027,8 @@ class GdScriptBenchmarkRunnerTest {
         assertEquals("algorithm/int_loop.gd", cases.get(0).getAsJsonObject().get("case").getAsString());
         assertEquals("math/newton_sqrt.gd", cases.get(1).getAsJsonObject().get("case").getAsString());
         assertEquals(10_000, cases.get(1).getAsJsonObject().getAsJsonObject("config").get("iterations").getAsInt());
-        var minRoot = JsonParser.parseString(Files.readString(tempDir.resolve("report-min.json"))).getAsJsonObject();
+        var minPath = tempDir.resolve("report-justclang-x86_64-release-min.json");
+        var minRoot = JsonParser.parseString(Files.readString(minPath)).getAsJsonObject();
         var minCase = minRoot.getAsJsonArray("cases").get(1).getAsJsonObject();
         assertFalse(minCase.has("pass_marker_seen"));
         assertFalse(minCase.has("command"));
@@ -1064,7 +1096,7 @@ class GdScriptBenchmarkRunnerTest {
                 1000,
                 new GdScriptBenchmarkRunner.OutputExpectations(List.of(), List.of())
         );
-        BenchmarkReportWriter.writeReport(reportPath, GdScriptBenchmarkRunner.failedReport("algorithm/int_loop.gd", config, runResult, output, new AssertionError("Malformed benchmark field `baseline_us`")));
+        BenchmarkReportWriter.writeReport(reportPath, new GdScriptBenchmarkRunner().failedReport("algorithm/int_loop.gd", config, runResult, output, new AssertionError("Malformed benchmark field `baseline_us`")));
 
         var caseObject = JsonParser.parseString(Files.readString(reportPath))
                 .getAsJsonObject()
@@ -1129,11 +1161,12 @@ class GdScriptBenchmarkRunnerTest {
                 """;
         var runResult = new GodotGdextensionTestRunner.GodotRunResult(0, true, false, false, output, "", List.of("godot"));
 
-        var environment = GdScriptBenchmarkRunner.parseCaseOutput("algorithm/int_loop.gd", config, runResult, output).environment();
+        var environment = new GdScriptBenchmarkRunner().parseCaseOutput("algorithm/int_loop.gd", config, runResult, output).environment();
 
         assertEquals(System.getProperty("os.name"), environment.os());
         assertEquals(System.getProperty("os.arch"), environment.arch());
         assertEquals(System.getProperty("java.version"), environment.javaVersion());
+        assertNull(environment.zig());
         assertEquals(TargetPlatform.getNativePlatform().name(), environment.targetPlatform());
         assertEquals(COptimizationLevel.RELEASE.name(), environment.optimization());
     }

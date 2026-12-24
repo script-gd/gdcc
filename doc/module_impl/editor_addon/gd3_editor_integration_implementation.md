@@ -873,8 +873,8 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
 - **构建参数**：项目设置 `gdcc/build/optimization_level`（字符串枚举 `DEBUG`/`RELEASE`，
   默认 `DEBUG`）、`gdcc/build/strict_mode`（bool，默认 false，沿用 API 编译策略字段）、
   `gdcc/build/c_compiler_kind`（默认 `AUTO`）。菜单始终额外保留 **Auto**，其他项仅
-  来自 RPC 的可用后端列表（`ZIG_CC` 显示为 Zig，`TINY_CC` 显示为 Builtin）；Auto 回传
-  null，沿用服务端 Debug→TinyCC、Release→Zig 的规则。未连接到编译服务、无可用后端
+  来自 RPC 的可用后端列表（`JUSTCLANG` → Clang (Builtin)，`ZIG_CC` → Zig，`TINY_CC` → TinyCC (Builtin)）；Auto 回传
+  null，交给服务端选择。当前服务端在支持的桌面目标上使用内置 Clang，其他目标使用 Zig。未连接到编译服务、无可用后端
   或查询失败时 Build 禁用，菜单显示以编辑器警告图标开头的黄色提示；不可用的已保存
   显式选择同样禁用 Build，用户可重新选择 Auto 或可用后端。下拉修改即时更新
   ProjectSettings 并检查 `ProjectSettings.save()` 返回值。构建点击时冻结选择，
@@ -972,38 +972,48 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   编译器配置"；检查 Java 或安装 JRE 成功只启用下一步，不自动跳转。
 - Java 探测：依次检查该项目上次确认的路径、`JAVA`、`JAVA_HOME`、`JDK_HOME`、
   `JRE_HOME`、PATH 以及 Editor Data 中的缓存，去重后列出所有可识别 Java 供用户选择。
-  每个候选通过非阻塞进程管道执行 `--version`（必要时回退 `-version`）；低于 25 的
-  版本仍显示但不可选。管道同时排空 stdout/stderr，有截止时间并只终止自己创建的探测
+  每个候选通过非阻塞进程管道执行 `-XshowSettings:properties -version`；低于 25 或 JVM `os.arch`
+  与编辑器不同的版本不可选（amd64 对应 x86_64，aarch64 对应 arm64）。管道同时排空 stdout/stderr，有截止时间并只终止自己创建的探测
   进程；不存在的可执行文件不发起子进程。
-- JRE 安装：查询 `script-gd/gdcc-jre/releases/latest`，按平台/架构选择 Windows x64
-  ZIP、Linux x64/aarch64 或 macOS aarch64 tar.gz，使用同次发布的 `SHA256SUMS` 强制
+- JRE 安装：查询 `script-gd/gdcc-jre/releases/tags/1.0.1`，Windows 选 ZIP，Linux 与 macOS 选 tar.gz，
+  每个系统均有 x64、aarch64 两个宿主包。使用同次发布的 `SHA256SUMS` 强制
   校验；没有对应资产的平台提示手动选择已有 Java，不猜测其他架构或静默使用模拟器
   版本。
 - 缓存布局：根为 `EditorInterface.get_editor_paths().get_data_dir()/gdcc`（遵循
   Godot 的 Windows/Linux/macOS 和便携模式路径）：
   `runtimes/<发行包完整SHA256>[-<随机后缀>]/jre` 存运行环境，
-  `compilers/release-<id>`、`actions-<id>`、`local-<完整SHA256>` 分离编译器安装。
+  `compilers/release-<id>`、`actions-<id>`（平台包再追加 `-<platform>`）、`local-<组合摘要>` 分离安装。
+  本地标识包含主 JAR 和相邻 lib 中各 JAR 文件名及内容摘要。同一版本的有效缓存直接复用。
+  缓存损坏或宿主不匹配时保留原目录，验证通过的新安装使用 `-repair-<随机后缀>` 并排发布，再次安装复用有效副本。
   读取当前发布的 SHA256SUMS 后先查找同校验和的主目录及复制副本（跳过 `.installing`
   标记目录），实际运行 Java 验证通过即复用，不再下载/解压/建目录；校验和统一小写，
   不按发布名称认定内容相同；原先按发布包命名的缓存不删除（已保存路径仍可扫描选择，
   但不能推断为某一归档校验和）。列表读取 JAR 内 `gdcc-version.properties` 的
   version/branch/commit，不依赖文件名推断版本；下载的发行包验证 manifest Class-Path
-  依赖，本地导入按 gdparser 标志库规则识别依赖。
+  依赖，本地导入保留 gdparser 标志库规则。所有来源都要求 Class-Path 中指定的 JustClang JAR
+  的 `META-INF/justclang/bundle.index` 存在本机 `native` 行（ARM 使用 `arm64`）。旧版未声明该依赖则不检查。
+  缓存和上次选择都经过过滤，不能用相邻其他版本替代。
 - 编译器列表：正式版和预览版标签页各按 20 条分页按需加载；"加载更多"是列表末尾的
   特殊项（选中即请求下一页，不作为独立按钮，不可当作可安装版本）。正式版只列非
-  draft/prerelease 的 `script-gd/gdcc` Releases，同时安装 JAR 与 `-libs.zip`，追加
-  `published_at` 日期；预览版查询 `gdcc-jar-and-libs` Actions artifacts（排除
-  expired），显示分支、commit、按当前系统时区偏移转换的本地日期时间（中文用年月日
+  draft/prerelease 的 `script-gd/gdcc` Releases，优先 `-libs-<platform>.zip`，缺少时用 `-libs.zip`。
+  预览版首查 `gdcc-jar-and-libs-<platform>`，平台未知或第一页没有可用条目时改查 `gdcc-jar-and-libs`，
+  后续页固定同一名称。按 workflow run 跨页保留未过期的最新 artifact，按 `created_at` 倒序；
+  预览页没有未过期条目时停止翻页。正式版按原始条数分页，即使整页均为预发布也可继续加载。
+  首次预选第一项，翻页保留所选 run，重开向导重置列表与分页。
+  忙时禁止切换，各页独立显示状态。预览为空提示改用正式版或本地安装，接口错误单独报告。
+  展示分支、commit、按当前系统时区偏移转换的本地日期时间（中文用年月日
   格式，字段用 `·` 分隔，不以分支名已用的 `/` 作分隔符，不直接显示 ISO 8601 时间戳）。
   预览包经 `https://nightly.link/script-gd/gdcc/actions/artifacts/<整数ID>.zip` 匿名
   下载（nightly.link 已获仓库 Actions 读取授权；插件不收集 Token，也不依赖本机 gh
   登录）；预览压缩包中的嵌套 libs ZIP 同样解压；界面不显示 nightly.link 下载说明。
   "安装所选版本"和"从本地安装"同行，中间显示"或"，按 2:1 分配按钮空间；该操作行位于
   列表滚动区之外、进度区上方，仅在第二步显示。选择本地 JAR 后要求相邻 `lib/` 中存在
-  `gdparser-*.jar`，否则显示错误对话框；满足此标志即认为依赖库已找到，导入时复制
+  `gdparser-*.jar`，否则显示错误对话框；除上述 JustClang 要求外，导入时复制
   lib 中的文件，不逐项拒绝 manifest 中其他缺失项。完成配置前仍实际运行
   `java -jar ... --version`，运行校验失败后不保存启动命令。
-- 下载与解包：下载保持原始字节、有限重定向，直接流式写入 staging；进度显示已下载
+- 下载与解包：API 限时 30 秒，下载文件在连续 60 秒无新字节时取消，无总时限。403/429 且
+  `x-ratelimit-remaining: 0` 时提示稍后重试或本地安装。嵌套 libs ZIP 解压后立即删除。
+  下载保持原始字节、有限重定向，直接流式写入 staging；进度显示已下载
   大小和文件总大小，取消时中止请求/探测进程。哈希、解压和复制在工作线程执行，通过
   插件既有 busy 计数维持帧泵。服务经 `phase_changed` 更新当前阶段（读取发布信息、
   下载、SHA-256 校验、解压、检验解压后的 Java、安装/复制校验、检验安装后的 Java、
@@ -1070,7 +1080,7 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   包含已有引擎翻译的 `Host`、`Port`、`Sync`，避免覆盖通用属性名。设置名称遵循编辑器
   的"本地化设置"开关；`zh_CN` 与 `zh_Hans` 都匹配此简体目录。Godot 4.6+ 切换语言会
   重载并清空属性目录，因此在翻译变化通知中幂等重加同一资源，再由原生 inspector 刷新
-  分类与标签。键名和 `DEBUG`、`RELEASE`、`AUTO`、`ZIG_CC`、`TINY_CC` 等实际存储值保持
+  分类与标签。键名和 `DEBUG`、`RELEASE`、`AUTO`、`JUSTCLANG`、`ZIG_CC`、`TINY_CC` 等实际存储值保持
   不变，不通过翻译枚举提示修改配置格式。
 
 ### 3.12 文件与构建接线
@@ -1088,19 +1098,16 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   直接引用。
 - `buildAddonNative` / `buildAddonAllPlatform` Gradle 任务不变。
 - 分发入口：`./gradlew buildAddonAllPlatform --args=--package --no-daemon --info
-  --console=plain`。独立编译 Windows x86_64、Linux x86_64、Linux AArch64、macOS
-  AArch64 四套 **Release** 库，不覆盖源码目录的手工安装；生成
-  `build/distributions/gdcc_editor_addon.zip`。四套库以 `stripNativeSymbols=true`
-  编译（`-g0` 抑制 zig 在 ELF 目标上默认产生的 DWARF，链接 `-s` 剥离符号表；
-  Windows 轮次在链接前清理早期未剥离构建遗留的同名 `.pdb`），仅此分发路径启用，
-  其余构建保持默认符号输出。ZIP 仅包含
+  --console=plain`。使用 JustClang 独立编译 Windows x86_64、Linux 和 macOS 的 x86_64/AArch64
+  共五套 **Release** 库，每平台限时 15 分钟，记录构建日志首行。只在分发时设置 `stripNativeSymbols=true`，
+  不覆盖源码目录手工安装。`build/distributions/gdcc_editor_addon.zip` 仅包含
   `src/editor_addon/addons/gdcc/` 的运行时内容，路径前缀固定为 `addons/gdcc/`；保留
   解释型 `.gd`、插件配置、翻译和图标，排除已编译的 `.gd3`、其 UID、导入缓存、
-  `.godot/` 和源码目录原有的 `bin/`。重新生成的 `bin/` 仅来自本次四平台构建，
-  `gdcc_for_editor.gdextension` 的八个架构限定 debug/release 键均指向对应 Release 库，
+  `.godot/` 和源码目录原有的 `bin/`。重新生成的 `bin/` 仅来自本次五平台构建，
+  `gdcc_for_editor.gdextension` 的十个架构限定 debug/release 键均指向对应 Release 库，
   并维持 `reloadable = false`。不包含 `src/editor_addon` 项目根或其他 addon 的内容。
 - CI 在 Windows x64 和 Linux x64 分别运行 editor-addon 测试；Linux x64 的专用任务
-  在测试通过后执行上述四平台打包并上传 `gdcc-editor-addon` 工件。`release.yml` 使用
+  在测试通过后执行上述五平台打包并上传 `gdcc-editor-addon` 工件。`release.yml` 使用
   同一入口，将 `gdcc_editor_addon.zip` 加入工件、完整性检查和 GitHub Release 附件。
 - 测试门控：editor-addon 测试以 `@Tag("editor_addon")` 标记、默认排除；
   `-PincludeEditorAddonTest=true` 随全量运行，`-PeditorAddonTestOnly=true` 只跑它们
@@ -1442,10 +1449,16 @@ plugin.gd 侧的完整步骤清单见 §3.6）：
 
 ### 4.9 编译工作流与 Build 部署
 
-**形态**：dock/标题栏的 Build 从 `module.copy` 复制私有诊断模块得到一致快照开始，
+**构建前同步**：通过本地检查后请求一次磁盘扫描，等待上传与删除完成，不等待新的分析、重试、LSP 或大纲。
+已发出的分析返回后扫描；构建跳过输入防抖。每次扫描只用打开且版本与已保存版本不同的 `CodeEdit` 覆盖磁盘，
+包括临时纳入的排除路径。过滤纯文本标签页后按序匹配打开的脚本；待分析不等于未保存。空模块不分析。
+同步后无脚本时写日志并弹窗，分别提示创建 `.gd3` 或检查 `gdcc/sync/excluded_globs`，不复制、不编译、不改时间和失败状态或已部署扩展。
+有脚本时以同步开始时间记录构建，轮询上限 600 秒，替换旧副本前等待取消上限 120 秒。失败按顺序显示非空 `failureMessage`、诊断与 `buildLog`。
+
+**形态**：同步后从 `module.copy` 复制私有诊断模块得到一致快照，
 编译副本，部署动态库到项目 `bin/` 并生成/更新 `bin/gdcc.gdextension`，经引擎扫描
 持久化并加载/重载。方案取舍（调研结论）：第二模块持续同步 = 双份流量 + 双套生命
-周期；直编诊断模块 = 编译持门冻结诊断（≤120s）且打破所有权隔离；**服务端模块复制
+周期；直编诊断模块 = 编译持门冻结诊断且打破所有权隔离；**服务端模块复制
 + 编译副本**零额外同步流量、诊断不冻结、所有权隔离不破、编译输入为显式一致快照——
 采纳。服务端可行性：`ModuleState` 无分析缓存（analyze/compile 每次自冻结源码快照
 重建），模块 = VFS 树 + CompileOptions + 顶层类名映射 + 运行态；VFS 目录节点可变、
@@ -1631,7 +1644,7 @@ LSP 的同步等待是紧凑 `poll` 循环，不是协程）。
   文件 API（`FileAccess`/`DirAccess`）、文本 API（`String.find(0xFFFF 哨兵)`、`substr`、
   分行、`unicode_at`、`PackedInt32Array`、`Color`）、时间/系统（`Time.get_ticks_msec`、
   `OS.get_process_id`）、编辑器类型标注（`EditorInterface`）、`is_instance_valid`。
-- **P0-B native 编译探针**（Zig 门控）：对探针模块执行完整 `compile`，断言产物生成。
+- **P0-B native 编译探针**（JustClang 门控）：对探针模块执行完整 `compile`，断言产物生成。
 - **P0-C 运行时冒烟**（`GODOT_BIN` 门控，非编辑器 `-s` SceneTree 驱动）：加载探针
   扩展，断言 `ClassDB.class_exists` 命中探针类、
   `Engine.register_script_language(ProbeLang.new())` 返回 `OK`、虚函数经
@@ -1982,7 +1995,7 @@ harness 实施期事实：
 | `lookup_suspended` | 各版本验证门槛、真实编辑器符号信号后原资源身份、缓存路径与保存往返 |
 | `auto_indent` | 空白栈精确输出、注释/空行透传、退阶怪癖、from_line 门禁、空格设置切换、from>to 恒等负例 |
 | `syntax_highlighter` | 新页签自动选中、成员扫描计数、24 组逐列颜色断言（注解/类型提示/基类与自有成员/字符串含跨行与 raw/注释标记/数字/关键字）、主题改写即时生效、`.gd` 页签仍用原生高亮器 |
-| `dock_compile` | 真实 RPC 服务 + 真实 zig 构建：固定模块身份与非法字符替换碰撞隔离、未知副本/其他所有者不被删除、卸载释放占用、新会话复用同一身份及目录、Debug/Release 两次真实构建复用同一内部目录、控制字符安全化、两个真实 RPC 服务的构建目录隔离、构建期间诊断仍响应、setup 后改含引号项目名、库字节一致、描述文件配置与实际加载、清单持久化、无效结果不覆盖安装、二次构建后存活实例方法返回值变化、旧 debug/release 条目迁移、单一 OS.arch 条目切换、其他目标保留、真实 Release DLL 在 Debug 编辑器中重载并改变存活实例行为、非法配置类型/未托管描述文件/误包含插件源码/bin 外与目录穿越路径的失败锚点 |
+| `dock_compile` | 真实 RPC 服务 + Clang/Zig 构建：固定模块身份与非法字符替换碰撞隔离、未知副本/其他所有者不被删除、卸载释放占用、新会话复用同一身份及目录、Debug/Release 两次真实构建复用同一内部目录、控制字符安全化、两个真实 RPC 服务的构建目录隔离、构建期间诊断仍响应、setup 后改含引号项目名、库字节一致、描述文件配置与实际加载、清单持久化、无效结果不覆盖安装、二次构建后存活实例方法返回值变化、旧 debug/release 条目迁移、单一 OS.arch 条目切换、其他目标保留、真实 Release DLL 在 Debug 编辑器中重载并改变存活实例行为、非法配置类型/未托管描述文件/误包含插件源码/bin 外与目录穿越路径的失败锚点 |
 | `build_toolbar` | 真实标题栏位置、弹出内容高度、焦点策略、菜单内容、版本/后端查询、Auto 与显式选择持久化、断连/无后端/查询失败提示、重连恢复、查询期间脚本重载与旧端点隔离、启动命令迁移、共享 busy/待启用门、点阵动画节拍、设置导航及启停清理、精简 dock 布局、相对时间边界/定时刷新、忙时清空输出、旧时间元数据读取、保存/构建状态提示（`Build*`/错误图标/悬浮提示/启用失败边界）、双语界面（英文/中文/未支持语言回退、静态控件自动翻译、动态日志、原生悬浮 tooltip、翻译域隔离与卸载/重新启用） |
 | `sync_exclusions` | 默认排除不进模块且不被 LSP 镜像（正对照 `src/test2.gd3` 双通道同步）；真实页签打开排除文件经编辑器 `_validate` 自然纳入并跨对账保留；模拟准入被节流关闭检查逐出；自定义目录形式 glob（无通配符）改设置后不经手动通知即对账删除且镜像 didClose；纯缓冲区源"上传→排除删除→取消排除后无需落盘重新接纳"全链；恢复默认后重新同步；恢复路径回归（页签打开期间被排除保留、模块重建后无需编辑即恢复上传分析） |
 

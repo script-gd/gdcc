@@ -184,6 +184,7 @@ class TinyCcCompilerIntegrationTest {
 
         var builder = new CProjectBuilder(
                 Map.of(
+                        CCompilerKind.JUSTCLANG, new JustClangCompiler(),
                         CCompilerKind.ZIG_CC, new ZigCcCompiler(),
                         CCompilerKind.TINY_CC, new TinyCcCompiler(() -> bundleRoot, TinyCcFfmNative::create)
                 ),

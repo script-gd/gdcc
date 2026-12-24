@@ -1,4 +1,5 @@
 package gd.script.gdcc.backend.c.build;
+
 import java.util.stream.Stream;
 
 import java.io.IOException;
@@ -12,10 +13,12 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.jetbrains.annotations.NotNull;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -64,7 +67,22 @@ public class GodotEditorHotReloadIntegrationTest {
     @Test
     void basicReloadPreservesInstancePropertiesAndRunsNewCode() throws Exception {
         requireToolingOrAbort();
-        var scenario = "basic";
+        runBasicReload("basic", CCompilerKind.ZIG_CC);
+    }
+
+    @Test
+    void justClangDebugReloadPreservesInstancePropertiesAndRunsNewCode() throws Exception {
+        requireClangEditor();
+        runBasicReload("basic_clang", CCompilerKind.JUSTCLANG);
+    }
+
+    private static void requireClangEditor() {
+        Assumptions.assumeTrue(TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64
+                && JustClangCompiler.isAvailable());
+        GodotEditorHotReloadTestSession.requireEditorCapableGodotOrAbort();
+    }
+
+    private static void runBasicReload(String scenario, CCompilerKind compiler) throws Exception {
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
         var moduleName = "hr_e2e_basic";
@@ -74,7 +92,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 moduleName,
                 List.of(new SourceFileSpec(sourceLabel(scenario, "hr_basic.gd"), hrBasicSource(1))),
                 nameMap,
-                buildDir
+                buildDir, COptimizationLevel.DEBUG, compiler
         );
 
         try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
@@ -97,7 +115,7 @@ public class GodotEditorHotReloadIntegrationTest {
                     moduleName,
                     List.of(new SourceFileSpec(sourceLabel(scenario, "hr_basic.gd"), hrBasicSource(2))),
                     nameMap,
-                    buildDir
+                    buildDir, COptimizationLevel.DEBUG, compiler
             );
             session.swapLibrary(requireSharedLibrary(v2));
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE2_MARKER);
@@ -248,7 +266,16 @@ public class GodotEditorHotReloadIntegrationTest {
     @Test
     void pendingCoroutinesAreSilentlyCancelledOnReload() throws Exception {
         requireToolingOrAbort();
-        var scenario = "coroutine";
+        runCoroutineReload("coroutine", COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC);
+    }
+
+    @Test
+    void justClangReleaseCancelsPendingCoroutinesOnReload() throws Exception {
+        requireClangEditor();
+        runCoroutineReload("coroutine_clang", COptimizationLevel.RELEASE, CCompilerKind.JUSTCLANG);
+    }
+
+    private static void runCoroutineReload(String scenario, COptimizationLevel level, CCompilerKind compiler) throws Exception {
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
         var moduleName = "hr_e2e_coro";
@@ -258,7 +285,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 moduleName,
                 List.of(new SourceFileSpec(sourceLabel(scenario, "hr_coro.gd"), hrCoroSource(1))),
                 nameMap,
-                buildDir
+                buildDir, level, compiler
         );
 
         try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
@@ -270,7 +297,7 @@ public class GodotEditorHotReloadIntegrationTest {
                     moduleName,
                     List.of(new SourceFileSpec(sourceLabel(scenario, "hr_coro.gd"), hrCoroSource(2))),
                     nameMap,
-                    buildDir
+                    buildDir, level, compiler
             );
             session.swapLibrary(requireSharedLibrary(v2));
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE2_MARKER);
@@ -1243,6 +1270,12 @@ public class GodotEditorHotReloadIntegrationTest {
             @NotNull Map<String, String> topLevelCanonicalNameMap,
             @NotNull Path buildDir
     ) throws IOException {
+        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC);
+    }
+
+    private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
+                                            Map<String, String> topLevelCanonicalNameMap, Path buildDir,
+                                            COptimizationLevel level, CCompilerKind compiler) throws IOException {
         var parser = new GdScriptParserService();
         var parseDiagnostics = new DiagnosticManager();
         var units = sources.stream()
@@ -1262,8 +1295,9 @@ public class GodotEditorHotReloadIntegrationTest {
                 moduleName,
                 GodotVersion.V451,
                 buildDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                level,
+                TargetPlatform.getNativePlatform(),
+                compiler
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);

@@ -255,11 +255,38 @@ msgstr "编译后端"
 msgid "Auto"
 msgstr "自动"
 
-msgid "Builtin"
-msgstr "内置"
+msgid "Install Java for the editor architecture (%s)."
+msgstr "请安装与编辑器架构（%s）一致的 Java。"
 
-msgid "Auto uses Builtin for Debug and Zig for Release; explicit selections override this rule."
-msgstr "自动模式在调试构建中使用内置后端，在发布构建中使用 Zig；显式选择将覆盖此规则。"
+msgid "The required JustClang JAR is missing or does not support this platform."
+msgstr "缺少指定版本的 JustClang JAR，或该 JAR 不支持当前平台。"
+
+msgid "Download stalled. Check your network or proxy."
+msgstr "下载停滞，请检查网络或代理。"
+
+msgid "GitHub rate limit reached. Try again later or install from a local file."
+msgstr "GitHub 访问次数已达上限，请稍后重试或从本地安装。"
+
+msgid "No previews available. Artifacts may be missing or expired. Use a release or install locally."
+msgstr "没有找到可用的预览版，构建产物可能不存在或已过期，请改用正式版或从本地安装。"
+
+msgid "No releases available. Use a preview or install locally."
+msgstr "没有找到可用的正式版，请改用预览版或从本地安装。"
+
+msgid "No scripts to compile. GDCC recognizes .gd3 files. Create a .gd3 script or rename a .gd script to .gd3."
+msgstr "没有找到需要编译的脚本。gdcc 通过 .gd3 后缀名识别需要编译的脚本，请新建 .gd3 脚本文件，或将 .gd 脚本文件重命名为 .gd3。"
+
+msgid "All .gd3 scripts are excluded. Check gdcc/sync/excluded_globs."
+msgstr "所有 .gd3 脚本均已排除，请检查 gdcc/sync/excluded_globs 设置。"
+
+msgid "Clang (Builtin)"
+msgstr "Clang（内置）"
+
+msgid "TinyCC (Builtin)"
+msgstr "TinyCC（内置）"
+
+msgid "Auto uses built-in Clang on supported platforms and Zig elsewhere."
+msgstr "自动模式在支持的平台使用内置 Clang，其他平台使用 Zig。"
 
 msgid "Configuration"
 msgstr "配置"

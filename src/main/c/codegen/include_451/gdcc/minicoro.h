@@ -431,13 +431,11 @@ extern "C" {
 #ifndef MCO_THREAD_LOCAL
   #ifdef MCO_NO_MULTITHREAD
     #define MCO_THREAD_LOCAL
-  #elif defined(__TINYC__) && defined(__aarch64__) && !defined(_WIN32)
-    /* gdcc patch: tcc's native TLS is unsafe for a DSO on aarch64 — on ELF its local-exec
-       model makes the loaded image alias the host executable's TLS slots, and its Mach-O
-       target has no TLV support at all — so mco_current_co goes through the pthread-key
-       accessors below instead. This branch sits ahead of the generic chain so the selection
-       cannot silently drift with tcc's threads-related predefined macros. x86_64 keeps
-       __thread: the defect is aarch64-specific and that path is verified working. */
+  #elif defined(__APPLE__) || (defined(__TINYC__) && defined(__aarch64__) && !defined(_WIN32))
+    /* gdcc patch: dyld never unloads images with MH_HAS_TLV_DESCRIPTORS, even for a
+       plain pointer without a TLS destructor. Use a pthread key so dlclose can run
+       the image destructors. TinyCC also needs this on aarch64 ELF: its local-exec
+       TLS model aliases the host executable's slots in a dynamically loaded library. */
     #define MCO_USE_PTHREAD_TLS
     #define MCO_THREAD_LOCAL
   #else
@@ -460,8 +458,8 @@ extern "C" {
   #endif
 #endif
 
-/* gdcc patch guard: under tcc a real TLS branch above must win (pthread key on aarch64,
-   __thread elsewhere); degrading to MCO_NO_MULTITHREAD is a silent thread-safety regression,
+/* gdcc patch guard: under tcc a real TLS branch above must win; degrading to
+   MCO_NO_MULTITHREAD is a silent thread-safety regression,
    so fail the compile instead. */
 #if defined(__TINYC__) && defined(MCO_NO_MULTITHREAD)
   #error "minicoro requires thread-local state under tcc; MCO_NO_MULTITHREAD is not supported"
@@ -583,8 +581,8 @@ static MCO_FORCE_INLINE size_t _mco_align_forward(size_t addr, size_t align) {
 
 /* Variable holding the current running coroutine per thread. */
 #ifdef MCO_USE_PTHREAD_TLS
-/* gdcc patch: pthread-key storage behind accessors (see the MCO_THREAD_LOCAL chain for why
-   __thread is unsafe here). Every pthread failure aborts: a half-initialized key would corrupt
+/* gdcc patch: pthread-key storage behind accessors (see the MCO_THREAD_LOCAL selection).
+   Every pthread failure aborts: a half-initialized key would corrupt
    mco_running() silently, so the path is fail-closed. The destructor deletes the key on image
    unload; it is spelled __attribute((destructor)) because glibc headers may macro-erase the
    __attribute__ identifier when tcc does not advertise __GNUC__ — without it the key would

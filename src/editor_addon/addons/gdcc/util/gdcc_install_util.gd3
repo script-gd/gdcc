@@ -14,6 +14,27 @@ static func platform_token(system: String, architecture: String) -> String:
     return systems[system] + "-" + architectures[architecture]
 
 
+static func java_architecture(output: String) -> String:
+    var found := RegEx.create_from_string(r"(?m)^\h*os\.arch\h*=\h*(\S+)").search(output)
+    if found == null:
+        return ""
+    var arch := found.get_string(1)
+    return {"amd64": "x86_64", "aarch64": "arm64"}.get(arch, arch)
+
+
+static func merge_previews(entries: Array) -> Array:
+    # A rerun can publish a replacement on another page. GitHub timestamps are UTC ISO strings.
+    var runs := {}
+    for entry in entries:
+        var key: String = entry["run"]
+        if not runs.has(key) or entry["created_at"] > runs[key]["created_at"]:
+            runs[key] = entry
+    var result := runs.values()
+    result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+        return a["created_at"] > b["created_at"])
+    return result
+
+
 static func java_major(output: String) -> int:
     var pattern := RegEx.create_from_string(r'(?m)^(?:openjdk|java)(?: version)?\s+"?(\d+)(?:\.(\d+))?(?:[.\s"+-]|$)')
     var found := pattern.search(output.strip_edges())
@@ -56,8 +77,28 @@ static func jar_info(path: String) -> Dictionary:
     return {} if info["version"].is_empty() else info
 
 
+static func supports_host(info: Dictionary) -> bool:
+    # The main JAR chooses the exact version. A stale sibling JAR cannot satisfy Class-Path.
+    for dependency in info.get("dependencies", []):
+        if not str(dependency).get_file().match("justclang-*.jar"):
+            continue
+        var path := str(info["path"]).get_base_dir().path_join(dependency)
+        if not FileAccess.file_exists(path) or check_zip_size(path) != OK:
+            return false
+        var zip := ZIPReader.new()
+        if zip.open(path) != OK:
+            return false
+        var index := "META-INF/justclang/bundle.index"
+        var contents := zip.read_file(index).get_string_from_utf8() if zip.file_exists(index) else ""
+        zip.close()
+        var host := platform_token(OS.get_name(), Engine.get_architecture_name()).replace("aarch64", "arm64")
+        if host.is_empty() or not contents.contains("\nnative\t" + host + "\t"):
+            return false
+    return true
+
+
 static func check_dependencies(info: Dictionary) -> bool:
-    if info.is_empty():
+    if info.is_empty() or not supports_host(info):
         return false
     if info.get("local", false):
         return has_gdparser_library(info["path"])
@@ -359,8 +400,18 @@ static func copy_jar(source: String, destination: String) -> Dictionary:
     copied["local"] = true
     if not check_dependencies(copied):
         return {}
-    copied["sha256"] = FileAccess.get_sha256(target)
-    return copied if str(copied["sha256"]).length() == 64 else {}
+    # Platform distributions deliberately share identical main JARs.
+    var identity := FileAccess.get_sha256(target)
+    if identity.length() != 64:
+        return {}
+    for name in DirAccess.get_files_at(output_libraries):
+        if name.ends_with(".jar"):
+            var digest := FileAccess.get_sha256(output_libraries.path_join(name))
+            if digest.length() != 64:
+                return {}
+            identity += name.sha256_text() + digest
+    copied["sha256"] = identity.sha256_text()
+    return copied
 
 
 static func parse_windows_proxy(text: String) -> Dictionary:

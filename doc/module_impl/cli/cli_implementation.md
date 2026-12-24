@@ -102,11 +102,15 @@ gdcc game/project.godot [options] [explicit.gd ...]
 - `--gde <version>`：Godot GDExtension API 版本。当前唯一支持值是 `4.5.1`。
 - `--opt` / `--optimize <level>`：C backend 编译优化等级。支持 `debug`、`release`，默认 `debug`。
 - `--target <platform>`：C backend 目标平台。默认 native host platform。
-- `--backend <backend>`：C 编译器后端。支持 `zig`、`tcc`；省略时按优化等级自动选择（debug→tcc、release→zig）。
+- `--backend <backend>`：支持 `justclang`、`zig`、`tcc`。省略时读取项目设置，自动选择只看目标平台。
 - `--project <project.godot>`：Godot 项目文件。文件模式下，仅当所有输入脚本的最近 `project.godot` 都是该文件时，成功编译后生成
   `.gdextension` metadata 文件。项目模式下该选项只允许指向同一个 `project.godot`，且不额外生成 sidecar metadata。
 - `-v` / `--verbose`：可重复传入的 verbosity flag。`-v` 为 level 1，`-vv` 为 level 2。
 - `-V` / `--version`：输出编译器构建版本信息并退出，不创建 API module 或 compile task。
+
+`packageAllLibs` 生成通用 `gdcc-<v>-libs.zip` 与六个按宿主裁剪的 `gdcc-<v>-libs-<platform>.zip`。
+解压使 `lib/` 与同版本主 JAR 同级。宿主名为 `linux`、`macos` 或 `windows` 加 `-x64` 或 `-aarch64`。
+三个启动器包及对应 full 包使用裁剪版，保留交叉编译资源；full 另含 JRE、Zig。Windows ARM64 未经运行测试且无法构建本机扩展。
 
 示例：
 
@@ -190,11 +194,11 @@ launcher 会先扫描 `gdcc-*.*.*-update.jar`；若恰好存在一个 update jar
 `--enable-native-access=ALL-UNNAMED`，用于进程内 TinyCC 的 FFM 调用。gdparser 在 `lib/`
 中作为纯 Java JAR 分发，launcher 不传解析器原生资源路径。
 
-launcher 使用自身可执行文件同级目录作为本地工具链优先搜索根，不使用用户当前工作目录作为本地搜索根。启动 Java 前会优先检查同级的 `java`、`java/bin/java`、`jre/bin/java`、`jdk/bin/java`，随后才检查 Java 环境变量、`PATH` 与常见系统位置，并且只接受 `java --version` 报告为 25 或更高版本的运行时。launcher 还会优先检查同级的 `zig`、`zig/zig`、`zig/bin/zig`；若找到 Zig 可执行文件，会在传给 JVM 的环境中设置 `ZIG_HOME=<zig-executable-dir>`，使 Java 侧 `ZigUtil` 可以优先复用分发包旁边的 Zig。找不到 Zig 不再导致启动失败（zig 发现已降级为可选，`--backend tcc` 可在无 zig 环境完成编译）；若找不到 Java 25+，launcher 仍以错误退出。launcher 错误文本支持英文与中文，会根据 `LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE` 中的首个受支持语言环境选择翻译；Windows 在环境变量未命中时会使用系统 UI 语言偏好，再回退到用户 locale。不支持的语言环境回退英文。Windows 控制台错误输出使用 UTF-16 console API，避免非 UTF-8 代码页下中文错误文本乱码；重定向输出仍保留 UTF-8 字节。
+launcher 使用自身可执行文件同级目录作为本地工具链优先搜索根，不使用用户当前工作目录作为本地搜索根。启动 Java 前会优先检查同级的 `java`、`java/bin/java`、`jre/bin/java`、`jdk/bin/java`，随后才检查 Java 环境变量、`PATH` 与常见系统位置，并且只接受 `java --version` 报告为 25 或更高版本的运行时。launcher 还会优先检查同级的 `zig`、`zig/zig`、`zig/bin/zig`；若找到 Zig 可执行文件，会在传给 JVM 的环境中设置 `ZIG_HOME=<zig-executable-dir>`，使 Java 侧 `ZigUtil` 可以优先复用分发包旁边的 Zig。找不到 Zig 不再导致启动失败（zig 发现已降级为可选，`--backend justclang` 可在无 zig 环境完成编译）；若找不到 Java 25+，launcher 仍以错误退出。launcher 错误文本支持英文与中文，会根据 `LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE` 中的首个受支持语言环境选择翻译；Windows 在环境变量未命中时会使用系统 UI 语言偏好，再回退到用户 locale。不支持的语言环境回退英文。Windows 控制台错误输出使用 UTF-16 console API，避免非 UTF-8 代码页下中文错误文本乱码；重定向输出仍保留 UTF-8 字节。
 
 Windows Java 常见系统位置包括 `%ProgramW6432%`、`%ProgramFiles%`、`%ProgramFiles(x86)%` 下的常见 JDK vendor 目录，以及 `%USERPROFILE%/.jdks` 和 `%LOCALAPPDATA%/Programs/Java` 下的一层 JDK 目录。
 
-native 构建环境合同按后端不同：zig 后端使用 zig 自带 sysroot，构建自给；TinyCC bundle 矩阵由 Java 25 构建器调用 Zig 交叉构建，不需构建机的目标 SDK，但 TinyCC 运行时仍需目标机开发头/CRT/库（Linux 为 glibc 开发环境，macOS 为标准 CLT SDK）。两后端产物在 Linux 上均动态链接 glibc，部署兼容性以实测动态依赖为准。每个主 JAR 在 `gdcc/tinycc-bundle/<platformKey>/` 同时携带 Windows x86_64、Linux x86_64、Linux aarch64、macOS aarch64 四套完整 bundle，zip 随该 JAR 分发；运行时按本机平台从 classpath 校验并安装到 `<OS.get_cache_dir()>/gdcc/tinycc/<key>/`（系统缓存根与 Godot 对齐，macOS 使用 `$HOME/Library/Caches`，Linux 支持 `XDG_CACHE_HOME`），不要求设置 `GDCC_TINYCC_HOME`。该变量仍是显式覆盖且优先级不变，平台回退与安装合同详见 `../backend/tinycc_compiler_implementation.md` §4.2。
+native 构建环境合同按后端不同：JustClang 内置宿主库和交叉编译资源，zig 后端使用 zig 自带 sysroot，构建自给；TinyCC bundle 矩阵由 Java 25 构建器调用 Zig 交叉构建，不需构建机的目标 SDK，但 TinyCC 运行时仍需目标机开发头/CRT/库（Linux 为 glibc 开发环境，macOS 为标准 CLT SDK）。三种后端产物在 Linux 上均动态链接 glibc，部署兼容性以实测动态依赖为准。每个主 JAR 在 `gdcc/tinycc-bundle/<platformKey>/` 同时携带 Windows x86_64、Linux x86_64、Linux aarch64、macOS aarch64 四套完整 bundle，zip 随该 JAR 分发；运行时按本机平台从 classpath 校验并安装到 `<OS.get_cache_dir()>/gdcc/tinycc/<key>/`（系统缓存根与 Godot 对齐，macOS 使用 `$HOME/Library/Caches`，Linux 支持 `XDG_CACHE_HOME`），不要求设置 `GDCC_TINYCC_HOME`。该变量仍是显式覆盖且优先级不变，平台回退与安装合同详见 `../backend/tinycc_compiler_implementation.md` §4.2。
 
 `processResources` 依赖四平台 `buildTinyccBundle`，完整矩阵成功后统一发布至
 `build/tinycc-bundle/` 并复制到主 JAR。平台 zip 打包前仍确认其对应平台 MANIFEST 存在；
@@ -445,15 +449,15 @@ new CompileOptions(
 
 `--backend` 规则：
 
-- 接受 `zig` 与 `tcc`，大小写不敏感；`zig` 映射到 `CCompilerKind.ZIG_CC`，`tcc` 映射到 `CCompilerKind.TINY_CC`。
-- 省略时 `cCompilerKind` 为 `null`（自动）：`debug` 构建走 tcc，`release` 构建走 zig。
+- 接受 `justclang`、`zig`、`tcc`，大小写不敏感，分别映射 `JUSTCLANG`、`ZIG_CC`、`TINY_CC`。
+- 自动时 Linux、Windows、macOS 的 x86-64/ARM64 目标使用内置 JustClang，其他目标使用 Zig，不区分 Debug 与 Release。显式值不回退。
 - unsupported `--backend` 在 API state mutation 和 compile task 创建前返回 usage error。
 
 项目模式规则：
 
 - `gdcc/build/optimization_level`（`DEBUG`/`RELEASE`，缺省 `DEBUG`）、`gdcc/build/strict_mode`
-  （bool，缺省 false）与 `gdcc/build/c_compiler_kind`（`AUTO`/`ZIG_CC`/`TINY_CC`，缺省 `AUTO`）
-  提供默认 compile options；`AUTO` 传 `null` 由 API 按优化级别选后端。
+  （bool，缺省 false）与 `gdcc/build/c_compiler_kind`（`AUTO`/`JUSTCLANG`/`ZIG_CC`/`TINY_CC`，缺省 `AUTO`）
+  提供默认 compile options；`AUTO` 传 `null` 由 API 按目标平台选后端。
 - picocli `ParseResult` 区分显式 `--opt`/`--backend` 与声明默认值：显式 CLI 选项覆盖项目设置，
   未显式传入时继承项目值。
 - strictMode 仅来自项目设置，CLI 没有对应 flag。

@@ -16,33 +16,33 @@ import java.util.Objects;
 /// The defaults intentionally match the current backend surface while allowing callers to configure
 /// a module before assigning a concrete local build directory.
 ///
-/// @param godotVersion      Selects the Godot API/ABI surface the compile pipeline should target. The
+/// @param godotVersion       Selects the Godot API/ABI surface the compile pipeline should target. The
 ///                     compile pipeline uses it to load matching extension metadata and keep
 ///                     generated code aligned with that engine version's contracts.
-/// @param projectPath       Local host-filesystem build directory used to materialize generated C sources
+/// @param projectPath        Local host-filesystem build directory used to materialize generated C sources
 ///                    and final native artifacts. This is intentionally distinct from module VFS
 ///                    paths like `/src/main.gd`; `null` means the module has not been assigned a
 ///                    real build directory yet.
-/// @param optimizationLevel Declares whether the backend build should favor debug-oriented or
+/// @param optimizationLevel  Declares whether the backend build should favor debug-oriented or
 ///                          release-oriented output. The API layer stores this as an immutable
 ///                          module snapshot so later build orchestration can map it to compiler and
 ///                          linker flags without inventing a second config container.
-/// @param targetPlatform    Declares the output platform rather than the current host platform. It
+/// @param targetPlatform     Declares the output platform rather than the current host platform. It
 ///                       defaults to the native host, but callers can set cross-targets such as
 ///                       `WEB_WASM32`; backend build code uses it for target triples and output
 ///                       naming.
-/// @param strictMode        Module-level compile policy switch reserved for stricter behavior. It already
+/// @param strictMode         Module-level compile policy switch reserved for stricter behavior. It already
 ///                   round-trips through the API and is passed into codegen context so validation
 ///                   can tighten diagnostics or guard rails without reshaping module state.
-/// @param outputMountRoot   Absolute module-VFS directory under which successful compile outputs will
+/// @param outputMountRoot    Absolute module-VFS directory under which successful compile outputs will
 ///                        be linked back into the virtual filesystem. This must stay a normalized
 ///                        virtual path such as `/__build__` or `/build/demo`, not a host filesystem
 ///                        path.
-/// @param cCompilerKind     Selects the C toolchain backend for native builds. `null` (also the wire
+/// @param cCompilerKind      Selects the C toolchain backend for native builds. `null` (also the wire
 ///                      form of an absent or explicit-null field) leaves the choice to the
-///                      level-based default resolved by [effectiveCCompilerKind].
-/// @param stripNativeSymbols Opt-in native size reduction: the backend suppresses DWARF emission and
-///                      strips the linked artifact's symbol table (`-s`). Boxed so an absent or
+///                      target-based default resolved by [effectiveCCompilerKind].
+/// @param stripNativeSymbols Opt-in native size reduction: suppress debug information and strip
+///                      symbols according to the selected toolchain. Boxed so an absent or
 ///                      explicit-null wire field reads as the `false` default via
 ///                      [isStripNativeSymbols]; only the editor addon distribution packaging sets it.
 public record CompileOptions(
@@ -66,8 +66,8 @@ public record CompileOptions(
         outputMountRoot = normalizeOutputMountRoot(outputMountRoot);
     }
 
-    /// Constructor for the shape predating backend selection: no explicit C compiler, which
-    /// resolves through the level-based default in [effectiveCCompilerKind].
+    /// Constructor without an explicit C compiler, which resolves through the target-based default
+    /// in [effectiveCCompilerKind].
     public CompileOptions(
             @NotNull GodotVersion godotVersion,
             @Nullable Path projectPath,
@@ -79,8 +79,7 @@ public record CompileOptions(
         this(godotVersion, projectPath, optimizationLevel, targetPlatform, strictMode, outputMountRoot, null);
     }
 
-    /// Constructor for the shape predating symbol stripping: no stripping, matching the historical
-    /// default where every native artifact keeps zig's default DWARF output and symbol table.
+    /// Constructor without a symbol-stripping request. Each backend keeps its default symbols.
     public CompileOptions(
             @NotNull GodotVersion godotVersion,
             @Nullable Path projectPath,
@@ -107,13 +106,13 @@ public record CompileOptions(
     }
 
     /// The backend a build actually dispatches to: the explicit [cCompilerKind] when set,
-    /// otherwise the level-based default ([CCompilerKind.defaultFor]).
+    /// otherwise bundled Clang for supported targets or Zig for other targets, regardless of
+    /// optimization level. The wire snapshot retains `null` for automatic selection.
     public @NotNull CCompilerKind effectiveCCompilerKind() {
-        return cCompilerKind != null ? cCompilerKind : CCompilerKind.defaultFor(optimizationLevel);
+        return cCompilerKind != null ? cCompilerKind : CCompilerKind.defaultFor(targetPlatform);
     }
 
-    /// Whether native artifacts should be stripped of DWARF and the linker's symbol table. Absent
-    /// and explicit-null both mean `false`, keeping every pre-existing build byte-identical.
+    /// Requests backend-specific symbol stripping. Absent and explicit-null both mean `false`.
     public boolean isStripNativeSymbols() {
         return Boolean.TRUE.equals(stripNativeSymbols);
     }

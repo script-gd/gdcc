@@ -184,8 +184,9 @@ DTO codec 规则：
   `"V451"`，`optimizationLevel` 为 `"DEBUG"` 或 `"RELEASE"`，`targetPlatform` 为
   `"WINDOWS_X86_64"`、`"WINDOWS_AARCH64"`、`"LINUX_X86_64"`、`"LINUX_AARCH64"`、
   `"LINUX_RISCV64"`、`"MACOS_X86_64"`、`"MACOS_AARCH64"`、`"ANDROID_X86_64"`、
-  `"ANDROID_AARCH64"`、`"WEB_WASM32"` 之一，`cCompilerKind` 为 `"ZIG_CC"` 或
-  `"TINY_CC"`（缺失或显式 `null` 均表示按优化级别自动选择：debug→tcc、release→zig）。
+  `"ANDROID_AARCH64"`、`"WEB_WASM32"` 之一。`cCompilerKind` 为 `"JUSTCLANG"`、`"ZIG_CC"` 或
+  `"TINY_CC"`；缺失或 `null` 时，Debug 和 Release 均对 Linux、macOS、Windows 的 x86-64/ARM64
+  目标选择 JustClang，其他目标选择 Zig。宿主资源缺失时不会静默切换。
   `RpcJsonCodecTest` 钉死该表。
 - `java.nio.file.Path` 序列化为 `Path.toString()`（主机路径文本；暴露策略见 §2.7），
   反序列化经 `Path.of(...)`。
@@ -297,9 +298,8 @@ DTO codec 规则：
   额外 join 整个编译。
 - 测试在端口 `0`（临时端口）启动服务端并读回实际端口。
 - native 构建的取消延迟按后端不同（`rpc_api_implementation.md` §3.7）：zig runner 在中断时
-  销毁子进程、迅速退出；tinycc runner 只在合作式断点响应取消（锁等待、TU 边界、链接期自愈
-  重编前、最终输出前，以 `../backend/tinycc_compiler_implementation.md` §6 为准），进行中的
-  native 调用必然先完成，因此 tinycc 轮次的取消收尾可能更慢。客户端不得假设取消即时生效。
+  销毁子进程。JustClang 和 TinyCC 在锁等待和 native 调用边界响应取消；正在执行的编译或
+  链接必须先结束，大型 Release 链接可能持续数十秒。客户端不得假设取消即时生效。
 
 ### 2.7 安全边界
 
@@ -804,22 +804,19 @@ fixture，列入 §7 后续工作。
      `projectPath` 回传，绝不手写残缺 options 对象（`options.set` 替换整个快照）。
 
 `EditorAddonProjectInstaller` 还提供一个可手动执行的 `main` 入口（IDE 中直接运行，
-需从仓库根目录执行且本机有 zig）：无参数时为本机平台编译并就地安装到
+需从仓库根目录执行，插件库使用内置 JustClang）：无参数时为本机平台编译并就地安装到
 `src/editor_addon/addons/gdcc/`（`bin/` 产物 + `gdcc_for_editor.gdextension`，不写
 `.godot/` 缓存——编辑器打开项目时自行扫描发现扩展）；有参数时按 `TargetPlatform`
 名（大小写/连字符不敏感）为每个平台交叉编译，生成带 arch 限定键
 （`linux.debug.arm64` 等，Godot 架构名）的单一 `.gdextension`。对应 gradle 任务：
 `buildAddonNative`（本机平台）与 `buildAddonAllPlatform`（Windows x86_64 + Linux
-x86_64/AArch64），供真实编辑器手工验收（启用插件 + dock ping + §6.3 的空闲活性
-检查）。编译产物库名为 `gdcc_for_editor`（module id；插件后续将扩展到 RPC 之外的
-编辑器功能，源码的 `class_name GdccRpcClient` 不受库名影响）。Windows 目标统一声明
-`x86_64-windows-gnu` / `aarch64-windows-gnu`，不依赖 MSVC SDK，使用与其他平台一致的
-PCH、逐 TU 编译与单次链接策略。GDExtension 的边界为 C ABI，具体构建合同见
-`backend_build_system_implementation.md`。
+x86_64/AArch64 + macOS x86_64/AArch64）。模块 ID 为 `gdcc_for_editor`。测试夹具仍可使用 Zig；
+首次构建 `processResources` 还需要 Zig 准备 TinyCC 资源。插件本地库本身不调用 Zig，
+采用 [JustClang 构建管线](../backend/justclang_compiler_implementation.md)。
 
 发布插件使用同一入口的 `--package` 模式：
 `./gradlew buildAddonAllPlatform --args=--package --no-daemon --info --console=plain`。
-该模式独立为 Windows x86_64、Linux x86_64/AArch64、macOS AArch64 编译 Release 库，
+该模式独立为 Windows x86_64、Linux x86_64/AArch64、macOS x86_64/AArch64 编译 Release 库，
 生成 `build/distributions/gdcc_editor_addon.zip`，不改变源码目录的手工安装。
 包根为 `addons/gdcc/`，排除 `.gd3` 与其他 addon；debug/release 模式均加载对应 Release 库，
 扩展保持 `reloadable = false`。CI 的 Linux x64 editor-addon 任务和 Release 工作流共用此入口，

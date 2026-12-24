@@ -1,7 +1,9 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.enums.HardwareArchitecture;
+import gd.script.justclang.Target;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
 
@@ -30,6 +32,18 @@ public enum TargetPlatform {
         this.family = family;
         this.architecture = architecture;
         this.zigTarget = zigTarget;
+    }
+
+    @Nullable Target justClangTarget() {
+        return switch (this) {
+            case LINUX_X86_64 -> Target.LINUX_X64;
+            case LINUX_AARCH64 -> Target.LINUX_ARM64;
+            case MACOS_X86_64 -> Target.MACOS_X64;
+            case MACOS_AARCH64 -> Target.MACOS_ARM64;
+            case WINDOWS_X86_64 -> Target.WINDOWS_X64;
+            case WINDOWS_AARCH64 -> Target.WINDOWS_ARM64;
+            case LINUX_RISCV64, ANDROID_AARCH64, ANDROID_X86_64, WEB_WASM32 -> null;
+        };
     }
 
     public boolean isWindows() {

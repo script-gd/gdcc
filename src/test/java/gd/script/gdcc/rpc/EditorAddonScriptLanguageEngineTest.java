@@ -167,7 +167,10 @@ class EditorAddonScriptLanguageEngineTest {
                     "invalid_metadata_preserves_build", "optimization_selection_replaces_current_target",
                     "fixture_resynced", "compile_failure_visible", "recompile_replaces_copy", "fixed_build_paths", "rebuilt_extension_enabled",
                     "diag_still_responsive", "server_build_paths_isolated", "compile_owner_released",
-                    "new_session_reuses_identity", "survived")),
+                    "new_session_reuses_identity", "no_scripts", "empty_module_idle", "excluded_scripts", "opened_exclusion",
+                    "closed_exclusion", "created_disk", "rapid_disk", "mixed_editors", "unsaved", "saved",
+                    "undo_save", "uploaded_buffer", "discard_uploaded", "discard_pending", "background_disk",
+                    "poll_timeout", "delayed_cancel_rebuild", "survived")),
             Map.entry("build_toolbar", List.of(
                     "config", "shared_manager", "toolbar_position", "dock_layout", "dock_minimum_rows", "popup_first_open_size", "popup_reopen_size", "menu_focus",
                     "menu_contents", "saved_changes_marker", "save_failure_unchanged", "build_failure_status",
@@ -1378,7 +1381,7 @@ class EditorAddonScriptLanguageEngineTest {
                     # entries may surface. The non-empty cache assertion pins that gdcc
                     # diagnostics DID exist at this version — a vacuously-clean cache would not
                     # prove suppression.
-                    var broken_src := "class_name DiagPathChild\nextends Node\nfunc broken( -> void:\n    pass\n"
+                    var broken_src := "class_name DiagPathChild\\nextends Node\\nfunc broken( -> void:\\n    pass\\n"
                     lang._validate(broken_src, child_path, true, true, true, true)
                     var broken_cached: bool = await _wait_diag_current(service, child_path, 3, 60.0)
                     var broken_fresh: Array = service.gdcc_diagnostics_for(child_path, 3)
@@ -1430,7 +1433,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var reinstall_ok: bool = service.install(
                             EditorInterface, "127.0.0.1", lsp_port, "127.0.0.1", rpc_port) == OK
                     var rebuild_ok: bool = remnant_ok and reinstall_ok and await _wait_diag_ready(service, 45.0)
-                    var lowering_v2 := lowering_src + "# rebuilt\n"
+                    var lowering_v2 := lowering_src + "# rebuilt\\n"
                     lang._validate(lowering_v2, lowering_path, true, true, true, true)
                     rebuild_ok = rebuild_ok and await _wait_diag_items(service, lowering_path, 2, 60.0)
                     _step("stale_module_rebuild", rebuild_ok,
@@ -1475,9 +1478,9 @@ class EditorAddonScriptLanguageEngineTest {
                     # the consumer is clean while the provider exists and must
                     # gain an error once the provider's class_name vanishes from the module.
                     var provider_path := "res://diag_provider.gd3"
-                    var provider_src := "class_name DiagProvider\nextends Node\n"
+                    var provider_src := "class_name DiagProvider\\nextends Node\\n"
                     var consumer_path := "res://diag_consumer.gd3"
-                    var consumer_src := "class_name DiagConsumer\nextends DiagProvider\n"
+                    var consumer_src := "class_name DiagConsumer\\nextends DiagProvider\\n"
                     _write_text_file(provider_path, provider_src)
                     _write_text_file(consumer_path, consumer_src)
                     service.notify_filesystem_changed()
@@ -1503,26 +1506,24 @@ class EditorAddonScriptLanguageEngineTest {
                     # mirrored and disk-known, so the deletion is distinguishable from an
                     # unsaved buffer-only script (those stay analyzable).
                     var dirty_del_path := "res://diag_dirty_deleted.gd3"
-                    _write_text_file(dirty_del_path, "class_name DiagDirtyDeleted\nextends Node\n")
+                    var saved_src := "class_name DiagDirtyDeleted\\nextends Node\\n"
+                    var unsaved_src := saved_src + "# unsaved\\n"
+                    _write_text_file(dirty_del_path, saved_src)
                     service.notify_filesystem_changed()
                     var dirty_v1_ok: bool = await _wait_diag_current(service, dirty_del_path, 1, 60.0)
-                    lang._validate("class_name DiagDirtyDeleted\nextends Node\n", dirty_del_path,
-                            true, true, true, true)
-                    lang._validate("class_name DiagDirtyDeleted\nextends Node\n# unsaved\n",
-                            dirty_del_path, true, true, true, true)
+                    lang._validate(saved_src, dirty_del_path, true, true, true, true)
+                    lang._validate(unsaved_src, dirty_del_path, true, true, true, true)
                     # Prove the deletion really happened with a dirty buffer pending: the unsaved
                     # edit must have bumped the content version to 2 (same-text notify is a no-op
                     # that returns the existing version).
-                    var dirty_probe: int = service.notify_source_changed(dirty_del_path,
-                            "class_name DiagDirtyDeleted\nextends Node\n# unsaved\n")
+                    var dirty_probe: int = service.notify_source_changed(dirty_del_path, unsaved_src)
                     dirty_v1_ok = dirty_v1_ok and dirty_probe == 2
                     DirAccess.remove_absolute(ProjectSettings.globalize_path(dirty_del_path))
                     service.notify_filesystem_changed()
                     var tombstoned := false
                     var tomb_deadline := Time.get_ticks_msec() + 30000
                     while Time.get_ticks_msec() < tomb_deadline and not tombstoned:
-                        if service.notify_source_changed(dirty_del_path,
-                                "class_name DiagDirtyDeleted\nextends Node\n# unsaved\n") == -1:
+                        if service.notify_source_changed(dirty_del_path, unsaved_src) == -1:
                             var ghost_read: Dictionary = await service._rpc_client \
                                     .read_file(service.get_diag_module_id(),
                                             "/src/diag_dirty_deleted.gd3").completed
@@ -2191,6 +2192,8 @@ class EditorAddonScriptLanguageEngineTest {
                             and not toolbar._build_button.disabled
                     for index in range(1, toolbar._backend.item_count):
                         backend_options = backend_options and toolbar._backend.get_item_metadata(index) == available["result"][index - 1]
+                        var labels := {"JUSTCLANG": "Clang (Builtin)", "TINY_CC": "TinyCC (Builtin)", "ZIG_CC": "Zig"}
+                        backend_options = backend_options and toolbar._backend.get_item_text(index) == labels[available["result"][index - 1]]
                     _step("backend_options", backend_options, str(available))
                     probe.queue_free()
                     toolbar._backend.item_selected.emit(1)
@@ -2280,6 +2283,9 @@ class EditorAddonScriptLanguageEngineTest {
                             and toolbar._last_failure_label.atr(toolbar._last_failure_label.text) == "上次构建失败" \\
                             and toolbar._settings_button.atr(toolbar._settings_button.text) == "GDCC 项目设置" \\
                             and toolbar._backend.atr(toolbar._backend.get_item_text(0)) == "自动" \\
+                            and toolbar._backend.atr("Clang (Builtin)") == "Clang（内置）" \\
+                            and toolbar._backend.atr("TinyCC (Builtin)") == "TinyCC（内置）" \\
+                            and toolbar._backend.atr(toolbar._backend.tooltip_text).contains("内置 Clang") \\
                             and toolbar._optimization.atr(toolbar._optimization.get_item_text(0)) == "调试" \\
                             and toolbar._optimization.atr(toolbar._optimization.get_item_text(1)) == "发布" \\
                             and toolbar._strict_mode.atr(toolbar._strict_mode.text) == "严格模式" \\
@@ -2938,10 +2944,10 @@ class EditorAddonScriptLanguageEngineTest {
                         return
                     # A real compile error must be visible without losing the installed build.
                     var broken_src: String = updated_src.replace("return 2", "return missing_build_symbol")
-                    var broken_upload: Dictionary = await client.put_file(diag_module_id, "/src/compile_probe.gd3", broken_src,
-                            fixture_path, ProjectSettings.globalize_path(fixture_path)).completed
+                    _write_text_file(fixture_path, broken_src)
                     await manager.build_project()
-                    _step("compile_failure_visible", broken_upload["ok"] and manager.last_build_failed \\
+                    _step("compile_failure_visible", dock._log_output.text.contains("compile_probe.gd3") \\
+                            and dock._log_output.text.contains("missing_build_symbol") and manager.last_build_failed \\
                             and toolbar._build_button.text == "Build" \\
                             and not manager.is_building() and toolbar._last_failure_label.visible \\
                             and toolbar._build_button.icon == toolbar.get_theme_icon("StatusError", "EditorIcons") \\
@@ -2949,8 +2955,7 @@ class EditorAddonScriptLanguageEngineTest {
                             and toolbar._build_button.tooltip_text == "Compile GDCC scripts [last build failed]" \\
                             and GDExtensionManager.is_extension_loaded(extension_path) and int(probe.build_value()) == 1,
                             dock._log_output.text)
-                    await client.put_file(diag_module_id, "/src/compile_probe.gd3", updated_src,
-                            fixture_path, ProjectSettings.globalize_path(fixture_path)).completed
+                    _write_text_file(fixture_path, updated_src)
                     # A real Release build must replace the Debug DLL used by this debug editor.
                     ProjectSettings.set_setting("gdcc/build/optimization_level", "RELEASE")
                     toolbar._build_button.pressed.emit()
@@ -3060,8 +3065,137 @@ class EditorAddonScriptLanguageEngineTest {
                     next_dock._exit_tree()
                     next_dock.free()
                     await client.delete_module(next_diag_id).completed
+                    await _build_inputs(manager, toolbar, service, client, fixture_path, fixture_src, extension_path)
                     _step("survived", true)
                 
+                func _script_action(action: String) -> bool:
+                    var editor := EditorInterface.get_script_editor()
+                    for menu in editor.find_children("*", "PopupMenu", true, false):
+                        for idx in menu.item_count:
+                            if menu.get_item_text(idx) == action:
+                                menu.id_pressed.emit(menu.get_item_id(idx))
+                                return true
+                    return false
+
+                func _build_value(manager: Node, expected: int) -> bool:
+                    await manager.build_project()
+                    var deadline := Time.get_ticks_msec() + 20000
+                    while manager.is_building() and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var instance: Object = ClassDB.instantiate("DockCompileProbe")
+                    var value: int = instance.call("build_value")
+                    instance.free()
+                    return not manager.last_build_failed and not manager.is_building() and value == expected
+
+                func _build_inputs(manager: Node, toolbar: Node, service: Node, client: Node, path: String, src: String, extension: String) -> void:
+                    ProjectSettings.set_setting("gdcc/build/c_compiler_kind", "AUTO")
+                    ProjectSettings.set_setting("gdcc/build/optimization_level", "DEBUG")
+                    ProjectSettings.set_setting("gdcc/build/strict_mode", false)
+                    var module_id: String = service.get_diag_module_id()
+                    var warnings: Array = []
+                    manager.no_build_scripts.connect(func(message: String) -> void: warnings.append(message))
+                    var notice: AcceptDialog
+                    for child in toolbar.get_children():
+                        if child is AcceptDialog:
+                            notice = child
+                    manager._set_last_build_failed(true)
+                    var previous: float = manager.last_compile_time
+                    DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+                    var start := Time.get_ticks_msec()
+                    await manager.build_project()
+                    var copy_id: String = manager._compile_module_id(ProjectSettings.get_setting("application/config/name"))
+                    var absent: Dictionary = await client.call_rpc("module.get", {"moduleId": copy_id}).completed
+                    _step("no_scripts", Time.get_ticks_msec() - start < 5000 and warnings.size() == 1 and notice.visible
+                            and notice.dialog_text.contains("rename") and manager.last_compile_time == previous
+                            and manager.last_build_failed and not absent["ok"] and GDExtensionManager.is_extension_loaded(extension), str(warnings))
+                    notice.hide()
+                    var last_round: int = service.diag_channel_status()["last_round_msec"]
+                    # Allow the normal debounce to elapse. Neither a successful empty analysis
+                    # nor a failed one waiting for retry may follow the skipped build.
+                    await get_tree().create_timer(2.0).timeout
+                    var status: Dictionary = service.diag_channel_status()
+                    _step("empty_module_idle", status["ready"] and status["last_failure"] == ""
+                            and status["last_round_msec"] == last_round and not service.scheduler().busy_wanted(), str(status))
+                    _write_text_file(path, src)
+                    ProjectSettings.set_setting(service.EXCLUDED_GLOBS_SETTING, PackedStringArray(["addons/gdcc/*", "compile_probe.gd3"]))
+                    await manager.build_project()
+                    _step("excluded_scripts", warnings.size() == 2 and notice.visible and notice.dialog_text.contains("excluded_globs"))
+                    notice.hide()
+                    var edit := await _open_in_script_editor(path)
+                    _step("opened_exclusion", edit != null and await _build_value(manager, 1))
+                    EditorInterface.get_file_system_dock().file_removed.emit(path)
+                    await manager.build_project()
+                    _step("closed_exclusion", warnings.size() == 3 and notice.visible and notice.dialog_text.contains("excluded_globs"))
+                    notice.hide()
+                    ProjectSettings.set_setting(service.EXCLUDED_GLOBS_SETTING, service.default_excluded_globs())
+                    _write_text_file(path, src.replace("return 1", "return 3"))
+                    _step("created_disk", await _build_value(manager, 3))
+                    _write_text_file(path, src.replace("return 1", "return 4"))
+                    service.notify_filesystem_changed()
+                    var deadline := Time.get_ticks_msec() + 5000
+                    var pending := false
+                    while not pending and Time.get_ticks_msec() < deadline:
+                        var read: Dictionary = await client.read_file(module_id, "/src/compile_probe.gd3").completed
+                        pending = read["ok"] and str(read["result"]).contains("return 4") and service.registry().is_dirty(path)
+                    _write_text_file(path, src.replace("return 1", "return 5"))
+                    _step("rapid_disk", pending and await _build_value(manager, 5))
+                    var editor := EditorInterface.get_script_editor()
+                    _write_text_file("res://aaa_notes.txt", "notes")
+                    if _script_action("Open..."):
+                        for dialog in editor.get_children():
+                            if dialog is EditorFileDialog and dialog.visible:
+                                dialog.hide()
+                                dialog.file_selected.emit("res://aaa_notes.txt")
+                    await get_tree().process_frame
+                    edit = await _open_in_script_editor(path)
+                    var tabs := editor.get_open_script_editors()
+                    if tabs.size() == 2 and tabs[1].get_class() == "TextEditor":
+                        tabs[1].get_parent().move_child(tabs[1], 0)
+                        tabs = editor.get_open_script_editors()
+                    _step("mixed_editors", tabs.size() >= 2 and tabs[0].get_class() == "TextEditor" and edit != null, str(tabs))
+                    if edit == null:
+                        return
+                    # Use Godot's default tab indentation so Save doesn't add an extra undo step.
+                    edit.select_all()
+                    edit.insert_text_at_caret(src.replace("    return 1", "\\treturn 6"))
+                    _step("unsaved", await _build_value(manager, 6))
+                    edit.begin_complex_operation()
+                    edit.set_line(3, "\\treturn 7")
+                    edit.end_complex_operation()
+                    var saved := _script_action("Save")
+                    _step("saved", saved and FileAccess.get_file_as_string(path).contains("return 7") and await _build_value(manager, 7))
+                    edit.undo()
+                    _step("undo_save", edit.text.contains("return 6") and await _build_value(manager, 6), edit.text)
+                    ProjectSettings.set_setting("gdcc/build/optimization_level", "RELEASE")
+                    _step("uploaded_buffer", await _build_value(manager, 6))
+                    EditorInterface.get_file_system_dock().file_removed.emit(path)
+                    _step("discard_uploaded", await _build_value(manager, 7))
+                    edit = await _open_in_script_editor(path)
+                    edit.select_all()
+                    edit.insert_text_at_caret(src.replace("return 1", "return 8"))
+                    EditorInterface.get_file_system_dock().file_removed.emit(path)
+                    _step("discard_pending", await _build_value(manager, 7))
+                    edit = await _open_in_script_editor(path)
+                    await _open_in_script_editor("res://src/test.gd")
+                    _write_text_file(path, src.replace("return 1", "return 9"))
+                    _step("background_disk", service.is_path_open_in_editor(path) and await _build_value(manager, 9))
+                    var control := GdccRpcClient.new()
+                    add_child(control)
+                    control.host = "127.0.0.1"
+                    control.port = int(_config["compile_release_port"])
+                    await control.call_rpc("test.holdUntilCancel", {}).completed
+                    control.queue_free()
+                    manager.build_timeout_msec = 1000
+                    await manager.build_project()
+                    var delayed_id: int = manager._current_task_id
+                    _step("poll_timeout", manager.last_build_failed and delayed_id > 0)
+                    manager.build_timeout_msec = 60000
+                    manager.cancel_timeout_msec = 10000
+                    _write_text_file(path, src.replace("return 1", "return 10"))
+                    var rebuilt := await _build_value(manager, 10)
+                    var old: Dictionary = await client.get_compile_task(delayed_id).completed
+                    _step("delayed_cancel_rebuild", rebuilt and old["ok"] and old["result"]["state"] == "CANCELED")
+
                 func _run_diag_revalidate_mode() -> void:
                     TranslationServer.set_locale("en")
                     var service := _service()
@@ -4131,7 +4265,7 @@ class EditorAddonScriptLanguageEngineTest {
                     typed_ok = typed_ok and int(member_answer.get("type", -1)) == 3
                     var typed_docs: Array = typed_resource._get_documentation()
                     typed_ok = typed_ok and typed_docs.size() == 2 \\
-                            and typed_resource._get_doc_class_name() == StringName("\\\"gd3_lookup_typed.gd3\\\"")
+                            and typed_resource._get_doc_class_name() == StringName("\\"gd3_lookup_typed.gd3\\"")
                     var member_doc_ok := false
                     var method_doc_ok := false
                     var signal_doc_ok := false
@@ -4997,11 +5131,8 @@ class EditorAddonScriptLanguageEngineTest {
                     src += "    multi\\n"
                     src += "    line\\"\\"\\"\\n"
                     src += "    var raw := r\\"raw\\\\n\\"\\n"
-                    # Raw-string anchor for the member scanner: even in raw strings the
-                    # tokenizer consumes `\"` as content (gdscript_tokenizer.cpp string()), so
-                    # `r"foo\""` contains `foo\"` and closes at the LAST quote — the
-                    # declarations below must reach the member map (and line 16 keeps normal
-                    # coloring, since the region closes on line 13).
+                    # Even in a raw string, a backslash-quote pair is content. Only the last
+                    # quote closes the string, so later declarations must reach the member map.
                     src += "const RAW_PATH := r\\"foo\\\\\\"\\"\\n"
                     src += "var tail_anchor := 1\\n"
                     src += "func tail_use() -> int:\\n"
@@ -5062,8 +5193,7 @@ class EditorAddonScriptLanguageEngineTest {
                         [10, 0, "text_editor/theme/highlighting/string_color"],
                         [12, 15, "text_editor/theme/highlighting/string_color"],
                         [12, 20, "text_editor/theme/highlighting/string_color"],
-                        # Raw-string anchor: the region closes on line 13 (tokenizer consumes
-                        # `\"` as raw content), so the member usage on line 16 colors normally.
+                        # The raw string ends on line 13, before the member use on line 16.
                         [16, 11, "text_editor/theme/highlighting/member_variable_color"],
                     ]
                     var mismatches := ""
@@ -5312,7 +5442,23 @@ class EditorAddonScriptLanguageEngineTest {
         config.addProperty("quit_after", 500000);
         var releaseCompile = new CountDownLatch(1);
         var held = new AtomicBoolean();
+        var waitForCancel = new AtomicBoolean();
+        var interrupted = new AtomicBoolean();
         var hooks = CompileTaskHooks.afterSnapshotUpdate(snapshot -> {
+            if (snapshot.stage() == CompileTaskSnapshot.Stage.BUILDING_NATIVE && waitForCancel.compareAndSet(true, false)) {
+                try {
+                    Thread.sleep(20_000);
+                } catch (InterruptedException _) {
+                    // Model a native link that only returns to the cancellation checkpoint later.
+                    interrupted.set(true);
+                    try {
+                        Thread.sleep(750);
+                    } catch (InterruptedException _) {
+                    }
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
             if (snapshot.stage() != CompileTaskSnapshot.Stage.BUILDING_NATIVE || !held.compareAndSet(false, true)) {
                 return;
             }
@@ -5326,12 +5472,15 @@ class EditorAddonScriptLanguageEngineTest {
         var releaseRegistry = new JsonRpcMethodRegistry(Map.of("test.releaseCompile", (_, _, _) -> {
             releaseCompile.countDown();
             return null;
+        }, "test.holdUntilCancel", (_, _, _) -> {
+            waitForCancel.set(true);
+            return null;
         }));
         try (var api = ApiCompileTestSupport.newApi(new CProjectBuilder(), hooks, Clock.systemUTC(),
                 Duration.ofMinutes(30), Duration.ofMinutes(1));
              var otherApi = new API();
              var server = JsonRpcServer.start(new JsonRpcDispatcher(api), "127.0.0.1", 0,
-                JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES);
+                     JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES);
              var otherServer = JsonRpcServer.start(new JsonRpcDispatcher(otherApi), "127.0.0.1", 0,
                      JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES);
              var releaseServer = JsonRpcServer.start(new JsonRpcDispatcher(api, new RpcJsonCodec(), releaseRegistry),
@@ -5343,6 +5492,7 @@ class EditorAddonScriptLanguageEngineTest {
             try {
                 runCase("dock_compile", config);
                 assertTrue(held.get(), "the diagnostics probe must overlap a running native build");
+                assertTrue(interrupted.get(), "the replacement must cancel an active task");
             } finally {
                 releaseCompile.countDown();
             }
@@ -5806,6 +5956,12 @@ class EditorAddonScriptLanguageEngineTest {
         var caseDir = CASE_ROOT.resolve(caseName);
         var projectDir = caseDir.resolve("project");
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
+        if (caseName.equals("dock_compile")) {
+            // Match the shipped addon: its compiled sources must not count as excluded user scripts.
+            for (var file : EditorAddonProjectInstaller.listAddonSources()) {
+                Files.delete(projectDir.resolve(ADDON_PROJECT_DIR.relativize(file)));
+            }
+        }
         // Install over the in-place path so the copy contains exactly one .gdextension (the
         // committed-source one is stale); the editor's own scan and the written extension list
         // agree on it.
@@ -5866,8 +6022,16 @@ class EditorAddonScriptLanguageEngineTest {
     /// subject source lands on disk before the editor boots so the reconciler mirrors it like
     /// any project file.
     private static void installPhase7Fixture(Path projectDir, Path caseDir) throws IOException {
-        var subjectSource = "class_name Gd3Phase7Subject\nextends Node\n\nclass Inner extends RefCounted:\n    pass\n"
-                + "\nfunc outline_erased() -> void:\n    pass\n";
+        var subjectSource = """
+                class_name Gd3Phase7Subject
+                extends Node
+
+                class Inner extends RefCounted:
+                    pass
+
+                func outline_erased() -> void:
+                    pass
+                """;
         var subjectFile = projectDir.resolve("src/phase7_subject.gd3");
         Files.writeString(subjectFile, subjectSource);
         // Godot paths use '/' on every platform; the admission comparison normalizes both
@@ -5909,10 +6073,10 @@ class EditorAddonScriptLanguageEngineTest {
         // The addon install already wrote `.godot/extension_list.cfg` with only its own entry;
         // rewrite it to load BOTH extensions.
         var extensionList = projectDir.resolve(".godot").resolve("extension_list.cfg");
-        Files.writeString(extensionList,
-                "res://addons/gdcc/gdcc_for_editor.gdextension\n"
-                        + "res://addons/gdcc_phase7_fixture/gdcc_phase7_fixture.gdextension\n",
-                StandardCharsets.UTF_8);
+        Files.writeString(extensionList, """
+                res://addons/gdcc/gdcc_for_editor.gdextension
+                res://addons/gdcc_phase7_fixture/gdcc_phase7_fixture.gdextension
+                """, StandardCharsets.UTF_8);
     }
 
     /// Adds the driver plugin to the enabled list (gdcc stays first so load order matches real
@@ -6022,7 +6186,7 @@ class EditorAddonScriptLanguageEngineTest {
 
     private static void assertDriverStepsOk(String caseName, JsonObject summary, String output) {
         var steps = summary.getAsJsonArray("steps");
-        var actualNames = new java.util.ArrayList<String>();
+        var actualNames = new ArrayList<String>();
         for (var step : steps) {
             actualNames.add(step.getAsJsonObject().get("step").getAsString());
         }

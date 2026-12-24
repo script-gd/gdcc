@@ -151,7 +151,14 @@ func service_tick(now: int) -> void:
     var registry: GdccSourceRegistry = service.registry()
     if not registry.has_dirty() and not _analyze_all_pending:
         return
-    if not _flight.is_empty() or _flight_suspended:
+    if not _flight.is_empty() or service.reconciler().build_sync:
+        return
+    if registry.tracked_count() == 0:
+        _analyze_all_pending = false
+        _newly_readable.clear()
+        _last_failure = ""
+        return
+    if _flight_suspended:
         return
     if not service.lifecycle().is_ready() or not service.lifecycle().is_setup_idle() \
             or service.reconciler().is_active():
@@ -193,6 +200,9 @@ func service_tick(now: int) -> void:
 func _pump_flight_upload() -> void:
     var uploads: Array = _flight["uploads"]
     if uploads.is_empty():
+        if service.reconciler().build_sync:
+            _flight = {}
+            return
         service.rpc_client().analyze(service.lifecycle().module_id(), service.analyze_include_lowering) \
                 .completed.connect(_on_flight_analyze_done)
         return

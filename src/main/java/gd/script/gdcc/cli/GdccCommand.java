@@ -129,7 +129,7 @@ public final class GdccCommand implements Callable<Integer> {
     @Option(
             names = "--backend",
             paramLabel = "<backend>",
-            description = "C compiler backend. Supported: zig, tcc. Defaults to tcc for debug builds and zig for release builds."
+            description = "C compiler backend. Supported: justclang, zig, tcc. Defaults to justclang for Linux, Windows and macOS on x86-64 or ARM64, otherwise zig. Same default for debug and release."
     )
     String backend;
 
@@ -472,10 +472,11 @@ public final class GdccCommand implements Callable<Integer> {
     /// that the generic enum parser would derive, so the option gets its own parser.
     private static @NotNull CCompilerKind parseCCompilerKind(@NotNull String value) {
         return switch (StringUtil.requireTrimmedNonBlank(value, "--backend").toLowerCase(Locale.ROOT)) {
+            case "justclang" -> CCompilerKind.JUSTCLANG;
             case "zig" -> CCompilerKind.ZIG_CC;
             case "tcc" -> CCompilerKind.TINY_CC;
             default -> throw new IllegalArgumentException(
-                    "Unsupported --backend value '" + value + "'. Supported values: zig, tcc"
+                    "Unsupported --backend value '" + value + "'. Supported values: justclang, zig, tcc"
             );
         };
     }
@@ -854,7 +855,7 @@ public final class GdccCommand implements Callable<Integer> {
                 + diagnostic.message();
     }
 
-    private @NotNull String formatRange(FrontendRange range) {
+    private @NotNull String formatRange(@Nullable FrontendRange range) {
         if (range == null) {
             return "";
         }

@@ -44,6 +44,7 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     /// caller's interrupt status, so UI/backend pickers can poll freely. Each probe answers
     /// "could a build with this backend start right now", not "will it succeed".
     private static final Map<CCompilerKind, BooleanSupplier> AVAILABILITY_PROBES = Map.of(
+            CCompilerKind.JUSTCLANG, JustClangCompiler::isAvailable,
             CCompilerKind.ZIG_CC, ZigUtil::isZigDiscoverable,
             CCompilerKind.TINY_CC, TinyCcBundle::isHostBundlePresent
     );
@@ -89,9 +90,10 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     }
 
     private static @NotNull Map<CCompilerKind, CCompiler> defaultCompilers() {
-        // Both backends are constructed eagerly; their expensive parts (zig discovery, bundle
+        // Backends are constructed eagerly; their expensive parts (zig discovery, bundle
         // resolution, native loading) stay lazy and only run for the backend a round selects.
         var compilers = new EnumMap<CCompilerKind, CCompiler>(CCompilerKind.class);
+        compilers.put(CCompilerKind.JUSTCLANG, new JustClangCompiler());
         compilers.put(CCompilerKind.ZIG_CC, new ZigCcCompiler());
         compilers.put(CCompilerKind.TINY_CC, new TinyCcCompiler());
         return compilers;

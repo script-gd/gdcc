@@ -164,19 +164,30 @@ public final class ApiCompileTestSupport {
     }
 
     static @NotNull CompileTaskSnapshot awaitTask(@NotNull API api, long taskId) {
-        var deadline = System.currentTimeMillis() + TASK_TIMEOUT_MILLIS;
-        while (System.currentTimeMillis() < deadline) {
+        return awaitTask(api, taskId, Duration.ofMillis(TASK_TIMEOUT_MILLIS));
+    }
+
+    private static @NotNull CompileTaskSnapshot awaitTask(@NotNull API api, long taskId, @NotNull Duration timeout) {
+        var deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
             var snapshot = api.getCompileTask(taskId);
             if (snapshot.completed()) {
                 return snapshot;
             }
+            if (System.nanoTime() - deadline >= 0) {
+                throw new AssertionError("Timed out waiting for compile task " + taskId
+                        + " after " + timeout + " at " + snapshot.stage() + ": " + snapshot.stageMessage());
+            }
             sleepBriefly();
         }
-        throw new AssertionError("Timed out waiting for compile task " + taskId);
     }
 
     static @NotNull CompileResult awaitResult(@NotNull API api, long taskId) {
         return Objects.requireNonNull(awaitTask(api, taskId).result());
+    }
+
+    static @NotNull CompileResult awaitResult(@NotNull API api, long taskId, @NotNull Duration timeout) {
+        return Objects.requireNonNull(awaitTask(api, taskId, timeout).result());
     }
 
     static @NotNull CompileTaskSnapshot awaitSnapshot(

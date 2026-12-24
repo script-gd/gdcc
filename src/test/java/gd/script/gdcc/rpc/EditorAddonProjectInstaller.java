@@ -6,9 +6,10 @@ import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
+import gd.script.gdcc.backend.c.build.JustClangCompiler;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
+import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,26 +27,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/// Installation helper for the editor-addon bootstrap flow, plus a manual `main` entry that
-/// installs the compiled client extension **in place** into `src/editor_addon/addons/gdcc/`
-/// so the addon project can be opened in the Godot editor for manual plugin testing.
+/// Builds the editor addon's `.gd3` sources as a single `gdcc_for_editor` extension with
+/// JustClang. Development installs go into `src/editor_addon/addons/gdcc/`; Release
+/// packaging stages the extension separately so it cannot replace a development build.
 ///
-/// The built library is named `gdcc_for_editor` (the module id), not after the RPC client:
-/// the addon will accumulate more editor-facing features beyond JSON-RPC. The source's
-/// `class_name GdccRpcClient` is unaffected by the library file name.
-///
-/// `main` argument contract: no arguments builds the host platform only; any arguments are
-/// `TargetPlatform` names (dashes/underscores and case are normalized) and every listed
-/// platform is built and registered into one arch-qualified `.gdextension`.
-/// `--package` instead builds the four distribution platforms in Release mode and writes
-/// `build/distributions/gdcc_editor_addon.zip` without changing the source addon installation.
-///
-/// Deliberately separate from `GodotGdextensionTestRunner`: that runner rewrites `main.tscn`
-/// and binds the `test_project`/`root.gd` stop-signal contract, while the bootstrap flow drives
-/// a copied `src/editor_addon` project through `-s` script mode. The generic responsibilities
-/// live here: project copying (excluding `.godot/` caches and project `bin/` outputs), client-library compilation, and
-/// GDExtension installation (`bin/` artifacts + `.gdextension` metadata, with
-/// `.godot/extension_list.cfg` only where a plain runtime launch needs it).
+/// Unlike the game test runner, the installer preserves `main.tscn`. A plain `-s` launch
+/// needs an explicit extension list, while the editor discovers extensions by scanning.
 public final class EditorAddonProjectInstaller {
     static final String MODULE_ID = "gdcc_for_editor";
     static final String EXTENSION_SUB_DIR = "addons/gdcc";
@@ -59,35 +46,30 @@ public final class EditorAddonProjectInstaller {
     private static final Path BUILD_ROOT = Path.of("tmp/editor_addon_build");
     static final List<TargetPlatform> DISTRIBUTION_PLATFORMS = List.of(
             TargetPlatform.WINDOWS_X86_64, TargetPlatform.LINUX_X86_64,
-            TargetPlatform.LINUX_AARCH64, TargetPlatform.MACOS_AARCH64);
-    private static final long COMPILE_TIMEOUT_MINUTES = 5;
+            TargetPlatform.LINUX_AARCH64, TargetPlatform.MACOS_AARCH64, TargetPlatform.MACOS_X86_64);
+    private static final long COMPILE_TIMEOUT_MINUTES = 15;
+
+    static boolean supportsNativeTests() {
+        return JustClangCompiler.isAvailable() && TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64;
+    }
 
     private EditorAddonProjectInstaller() {
     }
 
-    /// Manual entry point: compiles the addon `.gd3` sources and installs them as a
-    /// loadable GDExtension under `src/editor_addon/addons/gdcc/` (`bin/` +
-    /// `gdcc_for_editor.gdextension`). Run it from the repository root (the gradle tasks
-    /// `buildAddonNative` / `buildAddonAllPlatform` wrap this); requires zig. With no
-    /// arguments only the host platform is built; otherwise each argument names a
-    /// `TargetPlatform` to build. The single `--package` argument instead produces the
-    /// four-platform Release distribution. The Godot editor discovers the `.gdextension` through its
-    /// own filesystem scan, so no `extension_list.cfg` is written into the source tree's
-    /// `.godot/` cache.
+    /// Run from the repository root. With no arguments, install for the host. Pass
+    /// `TargetPlatform` names to install multiple architectures, or `--package` alone
+    /// to write the five-platform Release archive `build/distributions/gdcc_editor_addon.zip`.
     static void main(String[] args) throws Exception {
         if (!Files.isDirectory(ADDON_SOURCE_DIR)) {
             System.err.println("Addon source directory not found at " + ADDON_SOURCE_DIR.toAbsolutePath()
                     + " — run this from the repository root.");
             System.exit(1);
         }
-        if (ZigUtil.findZig() == null) {
-            System.err.println("zig not found on PATH or in known locations; cannot build the native library.");
-            System.exit(1);
-        }
         if (args.length == 1 && args[0].equals("--package")) {
             buildDistribution();
             return;
-        } else if (args.length == 0) {
+        }
+        if (args.length == 0) {
             buildNative();
         } else {
             buildPlatforms(parsePlatforms(args));
@@ -111,7 +93,7 @@ public final class EditorAddonProjectInstaller {
         printInstalled(result.artifacts());
     }
 
-    /// Explicit platform set: every platform is cross-compiled by zig and registered with
+    /// Explicit platform set: every platform is cross-compiled by JustClang and registered with
     /// arch-qualified keys in a single `.gdextension`.
     private static void buildPlatforms(List<TargetPlatform> platforms) throws IOException {
         var artifactsByPlatform = new LinkedHashMap<TargetPlatform, List<Path>>();
@@ -133,7 +115,9 @@ public final class EditorAddonProjectInstaller {
         var artifactsByPlatform = new LinkedHashMap<TargetPlatform, List<Path>>();
         for (var platform : DISTRIBUTION_PLATFORMS) {
             System.out.println("Compiling " + ADDON_SOURCE_DIR + "/*.gd3 for " + platform + " (Release) ...");
-            var result = compileClientLibrary(buildDirFor(platform).resolve("release"), platform, COptimizationLevel.RELEASE, true);
+            var result = compileClientLibrary(
+                    buildDirFor(platform).resolve("release"), platform, COptimizationLevel.RELEASE, true);
+            result.buildLog().lines().findFirst().ifPresent(System.out::println);
             requireBuildSuccess(result, platform);
             artifactsByPlatform.put(platform, result.artifacts());
         }
@@ -152,7 +136,7 @@ public final class EditorAddonProjectInstaller {
             Path archive
     ) throws IOException {
         if (!artifactsByPlatform.keySet().equals(new LinkedHashSet<>(DISTRIBUTION_PLATFORMS))) {
-            throw new IOException("Editor addon distribution requires all four platforms: " + DISTRIBUTION_PLATFORMS);
+            throw new IOException("Editor addon distribution requires exactly these platforms: " + DISTRIBUTION_PLATFORMS);
         }
         if (Files.exists(stagingProjectDir)) {
             clearDirectory(stagingProjectDir);
@@ -186,13 +170,13 @@ public final class EditorAddonProjectInstaller {
         }
     }
 
-    private static @org.jetbrains.annotations.NotNull List<TargetPlatform> parsePlatforms(String[] args) {
+    private static @NotNull List<TargetPlatform> parsePlatforms(String[] args) {
         var platforms = new LinkedHashSet<TargetPlatform>();
         for (var arg : args) {
             var normalized = arg.trim().replace('-', '_').toUpperCase(Locale.ROOT);
             try {
                 platforms.add(TargetPlatform.valueOf(normalized));
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException _) {
                 System.err.println("Unknown target platform '" + arg + "'. Valid values: "
                         + Arrays.toString(TargetPlatform.values()));
                 System.exit(1);
@@ -224,7 +208,7 @@ public final class EditorAddonProjectInstaller {
     }
 
     /// Compiles every addon `.gd3` source (see `listAddonSources`) into a native GDExtension
-    /// library under `projectPath` (generated C files and the zig artifact land there; only
+    /// library under `projectPath` (generated C files and the native artifact land there; only
     /// the artifact is copied on installation). The module id fixes the artifact basename
     /// (`libgdcc_for_editor_debug_<arch>.so` on Linux). All sources go into one module so
     /// cross-class references resolve.
@@ -232,21 +216,10 @@ public final class EditorAddonProjectInstaller {
             Path projectPath,
             TargetPlatform targetPlatform
     ) throws IOException {
-        return compileClientLibrary(projectPath, targetPlatform, COptimizationLevel.DEBUG);
+        return compileClientLibrary(projectPath, targetPlatform, COptimizationLevel.DEBUG, false);
     }
 
-    private static CompileResult compileClientLibrary(
-            Path projectPath,
-            TargetPlatform targetPlatform,
-            COptimizationLevel optimizationLevel
-    ) throws IOException {
-        return compileClientLibrary(projectPath, targetPlatform, optimizationLevel, false);
-    }
-
-    /// `stripNativeSymbols` is set only by the distribution packaging (`buildDistribution`):
-    /// shipped libraries suppress zig's default DWARF output (`-g0`) and drop the linked symbol
-    /// table (`-s`), which together removed ~80% of the RELEASE `.so` size. Debug and in-place
-    /// development installs keep full symbols for diagnosability.
+    /// Only distribution builds opt into stripping; development installs retain available symbols.
     private static CompileResult compileClientLibrary(
             Path projectPath,
             TargetPlatform targetPlatform,
@@ -259,8 +232,7 @@ public final class EditorAddonProjectInstaller {
                     GodotVersion.V451, projectPath.toAbsolutePath(),
                     optimizationLevel, targetPlatform,
                     false, CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT,
-                    // The client library supports cross-compilation; TinyCC is host-native only.
-                    CCompilerKind.ZIG_CC, stripNativeSymbols));
+                    CCompilerKind.JUSTCLANG, stripNativeSymbols));
             for (var source : listAddonSources()) {
                 // Preserve addon-relative paths, including utility subdirectories. The
                 // res:// display label and the host-absolute path feed the compile-time class
@@ -275,8 +247,12 @@ public final class EditorAddonProjectInstaller {
         }
     }
 
-    /// One fixture source for `compileFixtureLibrary`: VFS placement plus the caller-facing
-    /// labels that compile-time class metadata is built from.
+    /// The virtual file and its origin must agree with the class metadata Godot sees.
+    ///
+    /// @param virtualPath path in the compiler module
+    /// @param displayPath Godot `res://` path
+    /// @param absolutePath source path on the host filesystem
+    /// @param source script text
     record FixtureSource(
             String virtualPath,
             String displayPath,
@@ -321,7 +297,7 @@ public final class EditorAddonProjectInstaller {
             try {
                 //noinspection BusyWait
                 Thread.sleep(250);
-            } catch (InterruptedException exception) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("Interrupted while waiting for the client library build");
             }
@@ -329,9 +305,7 @@ public final class EditorAddonProjectInstaller {
         throw new AssertionError("Client library build did not complete within the deadline");
     }
 
-    /// Every `.gd3` source file of the addon (sorted by file name for a stable VFS layout).
-    /// Interpreted `.gd` plugin scripts are deliberately excluded — they are not gdcc compile
-    /// targets.
+    /// Sort by path for a stable VFS layout. Interpreted `.gd` scripts stay out of the module.
     static List<Path> listAddonSources() throws IOException {
         try (var stream = Files.walk(ADDON_SOURCE_DIR)) {
             return stream
@@ -354,8 +328,7 @@ public final class EditorAddonProjectInstaller {
         try (var walk = Files.walk(sourceDir)) {
             for (var source : walk.toList()) {
                 var relative = sourceDir.relativize(source);
-                if (isInsideGodotCache(relative)
-                        || relative.getNameCount() > 0 && relative.getName(0).toString().equals("bin")) {
+                if (isInsideGodotCache(relative) || relative.getName(0).toString().equals("bin")) {
                     continue;
                 }
                 var target = targetDir.resolve(relative);
@@ -465,7 +438,7 @@ public final class EditorAddonProjectInstaller {
     /// Copies the artifacts into `binDir` and returns the copied single dynamic library.
     /// Auxiliary artifacts (e.g. PDB files) ride along; exactly one loadable library per call
     /// is contractual.
-    private static @org.jetbrains.annotations.NotNull Path copyArtifactsAndFindLibrary(
+    private static @NotNull Path copyArtifactsAndFindLibrary(
             List<Path> artifacts,
             Path binDir,
             String platformContext

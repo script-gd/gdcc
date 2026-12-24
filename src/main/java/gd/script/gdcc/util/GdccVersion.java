@@ -39,21 +39,29 @@ public final class GdccVersion {
 
     private static @NotNull Info load() {
         try (var stream = GdccVersion.class.getResourceAsStream(RESOURCE_PATH)) {
-            if (stream == null) {
-                return new Info(UNKNOWN, UNKNOWN, UNKNOWN);
-            }
             var properties = new Properties();
-            properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
-            return new Info(property(properties, "version"), property(properties, "branch"), property(properties, "commit"));
+            if (stream != null) {
+                properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            }
+            return fromProperties(properties);
         } catch (IOException exception) {
             throw new UncheckedIOException("Failed to read GDCC version resource", exception);
         }
+    }
+
+    static @NotNull Info fromProperties(@NotNull Properties properties) {
+        return new Info(property(properties, "version"), property(properties, "branch"),
+                property(properties, "commit"), property(properties, "justclang"));
     }
 
     private static @NotNull String property(@NotNull Properties properties, @NotNull String key) {
         return Objects.requireNonNullElse(StringUtil.trimToNull(properties.getProperty(key)), UNKNOWN);
     }
 
-    public record Info(@NotNull String version, @NotNull String branch, @NotNull String commit) {
+    public record Info(@NotNull String version, @NotNull String branch, @NotNull String commit,
+                       @NotNull String justclang) {
+        public Info(@NotNull String version, @NotNull String branch, @NotNull String commit) {
+            this(version, branch, commit, UNKNOWN);
+        }
     }
 }

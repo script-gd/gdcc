@@ -80,10 +80,14 @@ Usage and lifecycle rules:
   the prefix header is safe: its mtime is pinned, as described above.
 - PCH files and probe litter never appear in `artifacts()`.
 
+### JustClang Object Cache
+
+The default desktop backend uses `CObjectCache` under `justclang-obj/` instead of Zig's PCH. Debug objects and Release ThinLTO bitcode have distinct keys. See the [compiler selection and cache contract](module_impl/backend/justclang_compiler_implementation.md).
+
 ### Symbol Stripping
 
 `CompileOptions.stripNativeSymbols` (wire: boxed `Boolean`, absent/null = `false`) opts a build
-into native size reduction on the zig backend. When set, `ZigCcCompiler` appends `-g0` to the
+into native size reduction. JustClang omits Windows PDBs, keeps the Linux template's full stripping and passes `-S -x` on macOS. On Zig, `ZigCcCompiler` appends `-g0` to the
 shared language flags (TU compiles, PCH build, PCH probe — the flag is part of the PCH cache key,
 so stripped and unstripped PCH entries never mix) and `-s` to the link command. This matters
 because zig cc emits DWARF by default on ELF targets even without `-g`: unstripped RELEASE builds

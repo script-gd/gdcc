@@ -19,6 +19,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -133,8 +134,7 @@ class EditorAddonBootstrapEngineTest {
                     return
                 var opts: Dictionary = options_rpc["result"]
                 opts["projectPath"] = str(_config["project_path"])
-                # The bootstrap gate provisions zig (not a tinycc bundle), so pin the zig backend
-                # instead of relying on the level-based default (debug would resolve to tcc).
+                # Exercise the provisioned Zig toolchain regardless of the host default.
                 opts["cCompilerKind"] = "ZIG_CC"
                 var options_set: Dictionary = await client.set_compile_options("demo", opts).completed
                 _step("options", options_set["ok"], str(options_set))
@@ -237,8 +237,8 @@ class EditorAddonBootstrapEngineTest {
         //    before the test exits even on failure (the API owns the compile task cleaner and
         //    runners), so no port, sweeper, or runner thread ever leaks.
         try (var api = new API();
-                var server = JsonRpcServer.start(
-                        new JsonRpcDispatcher(api), "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
+             var server = JsonRpcServer.start(
+                     new JsonRpcDispatcher(api), "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             var config = new JsonObject();
             config.addProperty("port", server.port());
             config.addProperty("project_path", CASE_ROOT.resolve("demo-build").toAbsolutePath().toString());
@@ -329,7 +329,7 @@ class EditorAddonBootstrapEngineTest {
 
     private static void assertDriverStepsOk(JsonObject summary, String output) {
         var steps = summary.getAsJsonArray("steps");
-        var actualNames = new java.util.ArrayList<String>();
+        var actualNames = new ArrayList<String>();
         for (var step : steps) {
             actualNames.add(step.getAsJsonObject().get("step").getAsString());
         }

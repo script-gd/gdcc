@@ -1,5 +1,6 @@
 package gd.script.gdcc.rpc;
 
+import com.google.gson.JsonObject;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import org.junit.jupiter.api.Assumptions;
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 import static gd.script.gdcc.rpc.RpcHttpTestClient.params;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Compile-over-HTTP integration test: the round-trip workflow plus a real native build through
@@ -51,14 +53,14 @@ class RpcCompileHttpIntegrationTest {
             // options.set replaces the whole snapshot, so the build directory is set on top of the
             // exact `options.get` shape — never a hand-written partial object.
             var options = rpc.callForResult("options.get", params("moduleId", "demo")).getAsJsonObject();
-            options.addProperty("projectPath", tempDir.resolve("compile-project").toString());
-            // The gate above provisions zig (not a tinycc bundle), so pin the zig backend instead
-            // of relying on the level-based default (debug would resolve to tcc).
+            var project = tempDir.resolve("compile-project");
+            options.addProperty("projectPath", project.toString());
+            // This gate exercises the provisioned Zig toolchain regardless of the host default.
             options.addProperty("cCompilerKind", "ZIG_CC");
             var replaced = rpc.callForResult("options.set", params(
                     "moduleId", "demo", "compileOptions", options
             )).getAsJsonObject();
-            assertEquals(tempDir.resolve("compile-project").toString(), replaced.get("projectPath").getAsString());
+            assertEquals(project.toString(), replaced.get("projectPath").getAsString());
 
             var started = rpc.callForResult("compile.start", params("moduleId", "demo")).getAsJsonObject();
             var taskId = started.get("taskId").getAsLong();
@@ -75,8 +77,8 @@ class RpcCompileHttpIntegrationTest {
             var lastResult = rpc.callForResult("compile.getLastResult", params("moduleId", "demo"))
                     .getAsJsonObject();
             assertEquals("SUCCESS", lastResult.get("outcome").getAsString());
-            assertTrue(lastResult.getAsJsonArray("generatedFiles").size() > 0);
-            assertTrue(lastResult.getAsJsonArray("artifacts").size() > 0);
+            assertFalse(lastResult.getAsJsonArray("generatedFiles").isEmpty());
+            assertFalse(lastResult.getAsJsonArray("artifacts").isEmpty());
 
             // Event paging crosses HTTP with explicit bounds (the production pipeline records no
             // custom events, so the page itself is empty).
@@ -87,7 +89,7 @@ class RpcCompileHttpIntegrationTest {
             assertTrue(rpc.callForResult("compile.getLatestEvent", params("taskId", taskId)).isJsonNull());
 
             // The absolutePath-only upload landed in the class metadata.
-            var entryC = Files.readString(tempDir.resolve("compile-project").resolve("entry.c"));
+            var entryC = Files.readString(project.resolve("entry.c"));
             assertTrue(entryC.contains("/abs/path/to/main.gd"),
                     "entry.c must embed the absolutePath-only upload's source_path");
 
@@ -100,7 +102,7 @@ class RpcCompileHttpIntegrationTest {
         }
     }
 
-    private static com.google.gson.JsonObject pollTaskUntilTerminal(RpcHttpTestClient rpc, long taskId)
+    private static JsonObject pollTaskUntilTerminal(RpcHttpTestClient rpc, long taskId)
             throws Exception {
         // Native builds are slow on cold caches; the budget stays far above the engine-test frame
         // budgets used elsewhere in the repository.

@@ -12,6 +12,8 @@ apply(from = "gradle/tinycc.gradle.kts")
 group = "gd.script"
 version = "0.0.4"
 
+// The runtime artifact and the compiler identity used for object reuse must move together.
+val justclangVersion = "0.2.2"
 val generatedVersionResources = layout.buildDirectory.dir("generated/resources/gdccVersion")
 val runtimeLibDir = layout.buildDirectory.dir("libs/lib")
 val launcherProjectDir = layout.projectDirectory.dir("src/launcher/zig")
@@ -61,12 +63,15 @@ dependencies {
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
     implementation("com.github.SuperIceCN:gdparser:0.8.0")
+    implementation("com.github.script-gd:justclang:$justclangVersion")
 }
 
 tasks.test {
     dependsOn(tasks.jar)
     doFirst {
         systemProperty("gdcc.test.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+        // The named module also requires compile-only annotations, absent from the shipped lib/.
+        systemProperty("gdcc.test.modulePath", configurations.compileClasspath.get().asPath)
     }
     useJUnitPlatform {
         // Throughput-tagged tests (real release builds of the benchmark suite) are excluded by
@@ -98,31 +103,32 @@ val benchmark by tasks.registering(JavaExec::class) {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.test_suite.benchmark.GdScriptBenchmarkMain")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 val buildAddonNative by tasks.registering(JavaExec::class) {
     group = "build"
-    description = "Builds the editor addon native library for the host platform and installs it into src/editor_addon."
+    description = "Builds the host editor addon with JustClang and installs it into src/editor_addon."
 
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.rpc.EditorAddonProjectInstaller")
     workingDir = rootDir
-    // Runs from the classpath (unnamed module); the in-process libtcc backend needs FFM access.
+    // JustClang uses FFM from the unnamed module in this JavaExec task.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 val buildAddonAllPlatform by tasks.registering(JavaExec::class) {
     group = "build"
     description =
-        "Builds the editor addon native libraries for Windows x86_64 and Linux x86_64/AArch64 and installs them into src/editor_addon."
+        "Builds five desktop editor libraries with JustClang; --args=--package creates the Release zip."
 
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.rpc.EditorAddonProjectInstaller")
-    args("WINDOWS_X86_64", "LINUX_X86_64", "LINUX_AARCH64")
+    args("WINDOWS_X86_64", "LINUX_X86_64", "LINUX_AARCH64", "MACOS_X86_64", "MACOS_AARCH64")
     workingDir = rootDir
-    // Runs from the classpath (unnamed module); the in-process libtcc backend needs FFM access.
+    // JustClang uses FFM from the unnamed module in this JavaExec task.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
@@ -142,6 +148,7 @@ val generateVersionResource by tasks.registering {
                 version=$version
                 branch=$branch
                 commit=$commit
+                justclang=$justclangVersion
                 """.trimIndent() + System.lineSeparator(),
             Charsets.UTF_8
         )
@@ -197,6 +204,8 @@ tasks.jar {
     }
 }
 
+apply(from = "gradle/justclang.gradle.kts")
+
 fun registerLauncherDistribution(distribution: LauncherDistribution) = tasks.register<Zip>(
     "packageDistribution${distribution.taskSuffix}"
 ) {
@@ -211,6 +220,10 @@ fun registerLauncherDistribution(distribution: LauncherDistribution) = tasks.reg
 
     from(tasks.jar.flatMap { it.archiveFile })
     from(runtimeLibDir) {
+        exclude("justclang-*.jar")
+        into("lib")
+    }
+    from(tasks.named("trimJustClang${distribution.taskSuffix}")) {
         into("lib")
     }
     from(launcherBinDir.map { it.dir(distribution.platform) }) {

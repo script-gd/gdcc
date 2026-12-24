@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
+import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
 import gd.script.gdcc.util.FileUtil;
 import org.junit.jupiter.api.Assumptions;
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -31,16 +33,20 @@ class ApiCompileClassMetadataTest {
     void malformedLabelKeepsItsWarningWithoutBreakingNativeCompilation(@TempDir Path tempDir) throws Exception {
         var build = tempDir.resolve("build");
         try (var api = new API()) {
-            Assumptions.assumeTrue(api.availableCCompilerKinds().contains(CCompilerKind.TINY_CC),
-                    "Native metadata compilation requires the TinyCC bundle");
+            Assumptions.assumeTrue(TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64
+                            && api.availableCCompilerKinds().contains(CCompilerKind.JUSTCLANG),
+                    "Native metadata compilation requires a supported Clang host");
             var label = "res://\ud800/hero.gd3";
             api.createModule("demo", "Icons");
             api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(build));
             api.putFile("demo", "/src/hero.gd3", "@icon('hero.svg')\nclass_name Hero\nextends Node\n",
                     label, "/host/hero.gd3");
             var analysis = api.analyze("demo");
-            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+            // Unlike the recording-compiler cases, this cold build can queue behind other
+            // native work in the shared Clang session. Use the packaged-build time budget.
+            var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"), Duration.ofMinutes(2));
             assertTrue(result.success(), () -> result.failureMessage() + "\n" + result.buildLog());
+            assertTrue(result.buildLog().startsWith("[gdcc] clang object cache"), result::buildLog);
             assertTrue(Files.isRegularFile(result.artifacts().getFirst()));
             assertEquals(analysis.diagnostics(), result.diagnostics());
             assertEquals(1, result.diagnostics().size());

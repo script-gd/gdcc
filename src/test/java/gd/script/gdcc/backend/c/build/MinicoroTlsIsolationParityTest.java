@@ -8,7 +8,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -71,6 +70,13 @@ class MinicoroTlsIsolationParityTest {
     }
 
     @Test
+    void coroutineTlsIsolationHoldsOnClangArtifact() throws Exception {
+        var run = RuntimeProbeToolchain.clang().compileLinkAndRun(sharedDir, "tls_probe", PROBE, RUNTIME_SOURCES, List.of());
+        assertEquals(0, run.exitCode(), run::diagnostic);
+        assertEquals(EXPECTED_LINES, sortedLines(run), run::diagnostic);
+    }
+
+    @Test
     void coroutineTlsIsolationHoldsOnTccArtifact() throws IOException, InterruptedException {
         Assumptions.assumeTrue(tcc != null, "tinycc CLI is required for the tcc leg");
         var run = tcc.compileLinkAndRun(sharedDir, "tls_probe", PROBE, RUNTIME_SOURCES, List.of());
@@ -91,7 +97,7 @@ class MinicoroTlsIsolationParityTest {
     }
 
     private static List<String> sortedLines(RuntimeProbeToolchain.ProbeRun run) {
-        return run.outputLines().stream().filter(line -> !line.isBlank()).sorted().collect(Collectors.toList());
+        return run.outputLines().stream().filter(line -> !line.isBlank()).sorted().toList();
     }
 
     private static final String PROBE = CProbeSources.load("minicoro_tls_probe.c");

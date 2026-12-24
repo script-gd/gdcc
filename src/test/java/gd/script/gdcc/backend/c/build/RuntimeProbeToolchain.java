@@ -1,6 +1,9 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.util.ZigTestUtil;
+import gd.script.justclang.CompileRequest;
+import gd.script.justclang.LinkRequest;
+import gd.script.justclang.OutputKind;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -12,16 +15,16 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// Dual-compiler harness for the pure-C runtime probes: one fixture source is compiled, linked
-/// into a host executable and run by either the zig baseline backend (`zig cc -std=c23`) or the
-/// vendored tinycc CLI (`tcc -std=c11`). Sharing one harness keeps include paths, defines and the
-/// runtime TU list identical across compilers, so a behavioral difference between the two legs is
-/// attributable to the compiler alone.
+/// Host executable probes share their sources, defines and include paths across the embedded
+/// compiler and the two command-line toolchains.
 ///
 /// The tinycc leg links `-lm -lpthread` on Linux (tcc resolves host libc/CRT through its
 /// configured multiarch paths — the host dev-package dependency is a documented tcc backend
@@ -43,11 +46,11 @@ final class RuntimeProbeToolchain {
     private static volatile boolean zigCacheWarmed;
 
     private final boolean tcc;
-    private final @NotNull Path binary;
+    private final @Nullable Path binary;
     /// `-B` runtime root for the tcc leg; null keeps the compiler's built-in search paths.
     private final @Nullable Path runtimeRoot;
 
-    private RuntimeProbeToolchain(boolean tcc, @NotNull Path binary, @Nullable Path runtimeRoot) {
+    private RuntimeProbeToolchain(boolean tcc, @Nullable Path binary, @Nullable Path runtimeRoot) {
         this.tcc = tcc;
         this.binary = binary;
         this.runtimeRoot = runtimeRoot;
@@ -69,13 +72,18 @@ final class RuntimeProbeToolchain {
         return new RuntimeProbeToolchain(true, cli, TinyCcCliTestSupport.resolveRuntimeRoot(cli));
     }
 
+    static @NotNull RuntimeProbeToolchain clang() {
+        assumeTrue(TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64
+                && JustClangCompiler.isAvailable());
+        return new RuntimeProbeToolchain(false, null, null);
+    }
+
     boolean isTcc() {
         return tcc;
     }
 
-    /// Distinguishes probe artifacts of the two legs inside one shared work directory.
     @NotNull String label() {
-        return tcc ? "tcc" : "zig";
+        return binary == null ? "clang" : tcc ? "tcc" : "zig";
     }
 
     /// Compiles `source` plus the given runtime TUs into one executable, runs it, and returns the
@@ -88,10 +96,21 @@ final class RuntimeProbeToolchain {
             @NotNull List<Path> runtimeSources,
             @NotNull List<String> extraDefines
     ) throws IOException, InterruptedException {
-        var probeSource = workDir.resolve(probeName + "_" + label() + ".c");
+        var baseName = probeName + "_" + label();
+        var probeSource = workDir.resolve(baseName + ".c");
         Files.writeString(probeSource, source, StandardCharsets.UTF_8);
-        var executable = workDir.resolve(probeName + "_" + label() + (isWindowsHost() ? ".exe" : ""));
+        var executable = workDir.resolve(baseName + (isWindowsHost() ? ".exe" : ""));
 
+        var common = new ArrayList<>(List.of("-D_DEFAULT_SOURCE", "-I" + GODOT_INCLUDE_DIR, "-I" + GDCC_INCLUDE_DIR));
+        for (var define : extraDefines) {
+            common.add("-D" + define);
+        }
+        if (binary == null) {
+            var sources = new ArrayList<>(List.of(probeSource));
+            sources.addAll(runtimeSources);
+            buildExecutable(executable, sources, common);
+            return runProcess(List.of(executable.toString()), RUN_TIMEOUT, null);
+        }
         var command = new ArrayList<String>();
         command.add(binary.toString());
         if (!tcc) {
@@ -104,12 +123,7 @@ final class RuntimeProbeToolchain {
             }
             command.add("-std=c11");
         }
-        command.add("-D_DEFAULT_SOURCE");
-        command.add("-I" + GODOT_INCLUDE_DIR);
-        command.add("-I" + GDCC_INCLUDE_DIR);
-        for (var define : extraDefines) {
-            command.add("-D" + define);
-        }
+        command.addAll(common);
         command.add(probeSource.toString());
         for (var runtimeSource : runtimeSources) {
             command.add(runtimeSource.toString());
@@ -128,6 +142,26 @@ final class RuntimeProbeToolchain {
         var build = runProcess(command, COMPILE_TIMEOUT, null);
         assertEquals(0, build.exitCode(), build::diagnostic);
         return runProcess(List.of(executable.toString()), RUN_TIMEOUT, null);
+    }
+
+    private static void buildExecutable(Path executable, List<Path> sources, List<String> common)
+            throws IOException, InterruptedException {
+        var session = JustClangSession.PROCESS;
+        session.prepare();
+        var target = Objects.requireNonNull(TargetPlatform.getNativePlatform().justClangTarget());
+        var flags = new ArrayList<>(List.of("-std=c23", "-O0", "-Wno-macro-redefined", "-Wno-pointer-sign"));
+        flags.addAll(common);
+        var objects = new ArrayList<Path>();
+        for (var source : sources) {
+            var object = executable.resolveSibling(executable.getFileName() + "." + objects.size() + ".o");
+            var request = new CompileRequest(target, source, object, flags);
+            var result = session.invoke(engine -> engine.emit(request, false));
+            assertTrue(result.succeeded() && result.canRunAgain(), result::diagnostics);
+            objects.add(object);
+        }
+        var link = new LinkRequest(target, OutputKind.EXECUTABLE, executable, objects);
+        var result = session.invoke(engine -> engine.link(link));
+        assertTrue(result.succeeded() && result.canRunAgain(), result::diagnostics);
     }
 
     /// zig generates the target runtime (compiler_rt archive, CRT objects, import libraries —
@@ -192,7 +226,7 @@ final class RuntimeProbeToolchain {
                 // Cancel path: kill + reap the child, then restore the status and let the original
                 // exception propagate.
                 process.destroyForcibly();
-                awaitProcessQuietly(process, CLEANUP_TIMEOUT);
+                awaitProcessQuietly(process);
                 Thread.currentThread().interrupt();
                 throw e;
             }
@@ -200,7 +234,7 @@ final class RuntimeProbeToolchain {
                 process.destroyForcibly();
                 // The kill is only a request; the reap must be confirmed before the timeout
                 // failure can be trusted not to leak anything.
-                if (!awaitProcessQuietly(process, CLEANUP_TIMEOUT)) {
+                if (!awaitProcessQuietly(process)) {
                     fail("process did not die within " + CLEANUP_TIMEOUT + " after destroyForcibly:\n" + String.join(" ", command));
                 }
                 fail("process did not exit within " + timeout + ":\n" + String.join(" ", command) + "\n" + Files.readString(outputFile, StandardCharsets.UTF_8));
@@ -221,8 +255,8 @@ final class RuntimeProbeToolchain {
 
     /// Waits for the child to die, swallowing (and re-asserting afterwards) interrupts so a
     /// cleanup round cannot be abandoned mid-reap.
-    private static boolean awaitProcessQuietly(@NotNull Process process, @NotNull Duration timeout) {
-        var deadline = System.nanoTime() + timeout.toNanos();
+    private static boolean awaitProcessQuietly(@NotNull Process process) {
+        var deadline = System.nanoTime() + CLEANUP_TIMEOUT.toNanos();
         var interrupted = false;
         try {
             while (true) {

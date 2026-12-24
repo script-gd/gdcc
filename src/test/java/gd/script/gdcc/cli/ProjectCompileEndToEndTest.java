@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -30,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /// End-to-end proof of the project-compilation product path: a temporary Godot project with two
 /// `.gd3` sources, one explicitly passed `.gd`, and one unlisted `.gd` is compiled by the REAL
-/// launcher binary (`build/launcher/zig` → packaged jar → bundled TinyCC), after which the
+/// launcher binary (`build/launcher/zig` → packaged jar → bundled compiler), after which the
 /// product-written `bin/gdcc.gdextension` and library are exercised by a real Godot editor scan
 /// plus an interpreted SceneTree driver.
 ///
@@ -193,11 +195,15 @@ class ProjectCompileEndToEndTest {
     /// Launcher leg: the real `gdcc` binary compiles the project sources and publishes
     /// `bin/gdcc.gdextension` plus the hashed library — the descriptor contract is verified
     /// Java-side through the same `GodotConfigFile` parser the CLI itself uses.
-    @Test
-    void projectCompilePublishesThroughRealLauncher(@TempDir Path tempDir) throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"tcc", "justclang"})
+    void projectCompilePublishesThroughRealLauncher(String backend, @TempDir Path tempDir) throws Exception {
+        if (backend.equals("tcc") && !isUsableBundle()) {
+            Assumptions.abort("tinycc bundle not built; run the tinycc bundle build script first");
+        }
         var stage = stageDistribution(tempDir);
         var game = writeProjectFixture(tempDir);
-        var outcome = publishWithLauncher(stage, game);
+        var outcome = publishWithLauncher(stage, game, "--backend", backend, "--opt", "debug");
 
         assertEquals(0, outcome.exitCode(), outcome::describe);
         assertTrue(outcome.stderr().isBlank(), () -> "successful run must not write stderr\n" + outcome.describe());
@@ -258,7 +264,7 @@ class ProjectCompileEndToEndTest {
                 StandardCharsets.UTF_8);
         var godotHome = Files.createDirectories(tempDir.resolve("godot-home"));
 
-        var editorRun = runGodot(godotBinary, game, godotHome, List.of(
+        var editorRun = runGodot(godotBinary, godotHome, List.of(
                 "--editor", "--path", game.toString(), "--quit-after", Integer.toString(EDITOR_SCAN_FRAMES)));
         assertEquals(0, editorRun.exitCode(), () -> "editor import/scan failed\n" + editorRun.describe());
         var extensionList = game.resolve(".godot/extension_list.cfg");
@@ -269,7 +275,7 @@ class ProjectCompileEndToEndTest {
         assertTrue(editorRun.stdout().contains("Loading GdccE2EGame_"),
                 () -> "editor must load the published extension during scan\n" + editorRun.describe());
 
-        var driverRun = runGodot(godotBinary, game, godotHome, List.of(
+        var driverRun = runGodot(godotBinary, godotHome, List.of(
                 "--path", game.toString(), "-s", game.resolve("driver.gd").toString()));
         assertEquals(0, driverRun.exitCode(), driverRun::describe);
         assertTrue(driverRun.stdout().contains(PASS_MARKER), driverRun::describe);
@@ -300,9 +306,6 @@ class ProjectCompileEndToEndTest {
     private static @NotNull Path stageDistribution(Path tempDir) throws IOException {
         if (!Files.isExecutable(LAUNCHER_BINARY)) {
             Assumptions.abort("launcher binary missing; run the Gradle `buildZigLauncher` task first");
-        }
-        if (!isUsableBundle()) {
-            Assumptions.abort("tinycc bundle not built; run the tinycc bundle build script first");
         }
         var stage = Files.createDirectories(tempDir.resolve("stage"));
         var stagedLauncher = stage.resolve("gdcc");
@@ -366,15 +369,17 @@ class ProjectCompileEndToEndTest {
     /// Runs `gdcc <project.godot> <explicit .gd>` through the staged launcher. `HOME` and
     /// `JAVA_HOME` are pinned so launcher Java discovery and any per-user caches stay inside the
     /// test's temp dir.
-    private static ExecResult publishWithLauncher(Path stage, Path game) throws IOException, InterruptedException {
+    private static ExecResult publishWithLauncher(Path stage, Path game, String... options) throws IOException, InterruptedException {
         var environment = new HashMap<String, String>();
         environment.put("HOME", Files.createDirectories(stage.resolve("home")).toString());
         environment.put("JAVA_HOME", System.getProperty("java.home"));
         environment.put("PATH", "/usr/bin:/bin");
+        var command = new ArrayList<>(List.of(stage.resolve("gdcc").toString()));
+        command.addAll(List.of(options));
+        command.add(game.resolve("project.godot").toString());
+        command.add(game.resolve("src/extra.gd").toString());
         return run(
-                List.of(stage.resolve("gdcc").toString(),
-                        game.resolve("project.godot").toString(),
-                        game.resolve("src/extra.gd").toString()),
+                command,
                 environment,
                 LAUNCHER_TIMEOUT_MINUTES,
                 TimeUnit.MINUTES
@@ -384,7 +389,7 @@ class ProjectCompileEndToEndTest {
     /// Runs Godot with the given mode arguments in an editor-state sandbox (`HOME`/`XDG_*` all
     /// under `godotHome`), so the import/scan and runtime legs cannot read or write the user's
     /// real Godot configuration.
-    private static ExecResult runGodot(Path godotBinary, Path game, Path godotHome, List<String> modeArgs)
+    private static ExecResult runGodot(Path godotBinary, Path godotHome, List<String> modeArgs)
             throws IOException, InterruptedException {
         var environment = new HashMap<String, String>();
         environment.put("HOME", godotHome.toString());

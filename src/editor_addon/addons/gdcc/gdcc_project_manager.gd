@@ -6,6 +6,10 @@ extends Node
 signal log_message(message: String)
 signal state_changed
 signal diagnostics_module_changed(module_id: String)
+signal no_build_scripts(message: String)
+
+var build_timeout_msec := 600000
+var cancel_timeout_msec := 120000
 
 # Server error codes (the RPC exception mapping): -32001 turns compile-copy creation into
 # delete-and-recopy; -32002 means the stale copy still has a live compile; -32601 detects a
@@ -398,14 +402,18 @@ func analyze(module_id: String) -> void:
     _log("analyze outcome: %s", [result["outcome"]])
     # Wire shape: AnalysisResult.diagnostics is a snapshot record wrapping the list.
     var diagnostics: Array = result["diagnostics"]["diagnostics"]
+    _log_diagnostics(diagnostics)
+    if diagnostics.is_empty():
+        _log("  no diagnostics")
+
+
+func _log_diagnostics(diagnostics: Array) -> void:
     for diagnostic in diagnostics:
         var line: String = "  " + str(diagnostic["severity"]) + " [" + str(diagnostic["category"]) + "] " \
                 + str(diagnostic["message"]) + " (" + str(diagnostic["sourcePath"]) + ")"
         if diagnostic.get("range", null) != null:
             line += " @ " + str(diagnostic["range"])
         log_message.emit(line)
-    if diagnostics.is_empty():
-        _log("  no diagnostics")
 
 
 # Godot's filename validation does not remove control characters, which Windows rejects.
@@ -475,7 +483,7 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
                 # state, retry once. A task recorded for a different endpoint is not ours to
                 # cancel here — fall through to the plain failure log.
                 await _client.cancel_compile_task(_current_task_id).completed
-                var cancel_deadline := Time.get_ticks_msec() + 15000
+                var cancel_deadline := Time.get_ticks_msec() + cancel_timeout_msec
                 var terminal := false
                 while Time.get_ticks_msec() < cancel_deadline and not terminal:
                     var task_view: Dictionary = await _client.get_compile_task(_current_task_id).completed
@@ -563,10 +571,29 @@ func build_project() -> void:
             "cCompilerKind": null if kind == "AUTO" else kind}
     # Saves after this snapshot belong to the next build, even if this one finishes later.
     _refresh_source_save_time()
-    last_compile_time = Time.get_unix_time_from_system()
-    EditorInterface.get_editor_settings().set_project_metadata("gdcc", "last_compile_time", last_compile_time)
+    var snapshot_time := Time.get_unix_time_from_system()
     _build_in_progress = true
     _begin_busy()
+    _service.request_build_sync()
+    while _service.is_diag_ready() and not _service.build_sync_complete():
+        await get_tree().process_frame
+    # A skipped build must not clear the previous failure or advance the save watermark.
+    if not _service.is_diag_ready() or _service.get_diag_module_id() != source_module_id:
+        _build_in_progress = false
+        _end_busy()
+        _log("build skipped: diagnostics channel is not ready yet")
+        return
+    if _service.build_script_count() == 0:
+        var message := tr("No scripts to compile. GDCC recognizes .gd3 files. Create a .gd3 script or rename a .gd script to .gd3.")
+        if _service.has_excluded_scripts():
+            message = tr("All .gd3 scripts are excluded. Check gdcc/sync/excluded_globs.")
+        _build_in_progress = false
+        _end_busy()
+        log_message.emit(message)
+        no_build_scripts.emit(message)
+        return
+    last_compile_time = snapshot_time
+    EditorInterface.get_editor_settings().set_project_metadata("gdcc", "last_compile_time", last_compile_time)
     var module_id: String = await _prepare_compile_copy(source_module_id, project_name)
     if module_id == "":
         _end_build(true)
@@ -584,8 +611,8 @@ func build_project() -> void:
     var task_id: int = _current_task_id
     _log("compile started: task %s", [task_id])
     # Wall-clock deadline polling on the task snapshot — the only progress channel that does
-    # not block behind the module gate while the compile runs (120s covers cold native builds).
-    var deadline_msec: int = Time.get_ticks_msec() + 120000
+    # not block behind the module gate while the compile runs.
+    var deadline_msec: int = Time.get_ticks_msec() + build_timeout_msec
     var last_progress_line: String = ""
     while Time.get_ticks_msec() < deadline_msec:
         var polled: Dictionary = await _client.get_compile_task(task_id).completed
@@ -605,6 +632,13 @@ func build_project() -> void:
             if task["result"] != null:
                 _log("compile outcome: %s", [task["result"]["outcome"]])
             var failed := state == "FAILED"
+            if failed and task["result"] != null:
+                var result: Dictionary = task["result"]
+                if result.get("failureMessage"):
+                    log_message.emit(result["failureMessage"])
+                _log_diagnostics(result.get("diagnostics", {}).get("diagnostics", []))
+                if result.get("buildLog"):
+                    log_message.emit(result["buildLog"])
             if state == "SUCCEEDED":
                 # Deploy this task's frozen result, never a later module result or stale files.
                 failed = task["result"] == null or not await _deploy_build_result(task["result"], project_name)

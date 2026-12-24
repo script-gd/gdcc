@@ -28,6 +28,8 @@ var _lists: Array[ItemList] = []
 var _entries: Array = [[], []]
 var _pages: Array = [1, 1]
 var _loaded: Array = [false, false]
+var _messages := ["", ""]
+var _selection := ["", ""]
 var _more: Array = [true, true]
 var _buttons: Array[BaseButton] = []
 var _status: Label
@@ -150,6 +152,7 @@ func _ready() -> void:
         _lists.append(list)
         list.item_selected.connect(_remote_item_selected.bind(index))
     _tabs.tab_changed.connect(func(index: int) -> void:
+        _status.text = _messages[index]
         if not _loaded[index]:
             _load_page(index))
     var install_actions := HBoxContainer.new()
@@ -237,6 +240,14 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 
 func open_setup() -> void:
     if not _busy:
+        for index in range(_lists.size()):
+            _entries[index].clear()
+            _lists[index].clear()
+            _pages[index] = 1
+            _loaded[index] = false
+            _more[index] = true
+            _messages[index] = ""
+            _selection[index] = ""
         _show_step(0)
     # Only the selected page participates in layout before Window clamps its minimum size.
     popup_centered_clamped(Vector2i(Vector2(720, 460) * EditorInterface.get_editor_scale()), 0.8)
@@ -270,8 +281,10 @@ func _show_step(index: int) -> void:
     _compiler_page.visible = index == 1
     _compiler_actions.visible = index == 1
     _update_steps()
-    if index == 1 and not _loaded[_tabs.current_tab]:
-        _load_page(_tabs.current_tab)
+    if index == 1:
+        _status.text = _messages[_tabs.current_tab]
+        if not _loaded[_tabs.current_tab]:
+            _load_page(_tabs.current_tab)
 
 
 func _update_steps() -> void:
@@ -297,6 +310,8 @@ func _refresh_java_list(preferred: String = "") -> void:
         var info: Dictionary = _java_versions[index]
         _java_list.add_item(tr("Java %s · %s") % [info["major"], info["path"]])
         _java_list.set_item_tooltip(index, info["path"])
+        if info.get("architecture", "") != Engine.get_architecture_name():
+            _java_list.set_item_tooltip(index, tr("Install Java for the editor architecture (%s).") % Engine.get_architecture_name())
         _java_list.set_item_disabled(index, not info["usable"])
         if info["usable"] and (_valid_java.is_empty() or info["path"] == selected):
             _valid_java = info["path"]
@@ -326,11 +341,15 @@ func _remember_java(info: Dictionary) -> void:
 func _set_busy(value: bool) -> void:
     _busy = value
     _service.set_busy(value)
+    for index in range(_tabs.get_tab_count()):
+        _tabs.set_tab_disabled(index, value and index != _tabs.current_tab)
     for button in _buttons:
         button.disabled = value
     _java_path.editable = not value
     if not value and _service.is_cancelled():
         _status.text = tr("Installation cancelled.")
+    if not value and _current_step == 1:
+        _messages[_tabs.current_tab] = _status.text
     _progress.modulate.a = 1.0 if value else 0.0
     _progress.indeterminate = value
     _progress_text.modulate.a = 0.0
@@ -388,11 +407,13 @@ func _validate_java(_text: String = "") -> void:
         return
     _set_busy(true)
     var path := _java_path.text.strip_edges().replace("\\", "/")
+    var wrong_arch := false
     if path.is_empty():
         _java_versions = await await_result(_service.scan_java())
         _refresh_java_list()
     else:
         var info: Dictionary = await await_result(_service.inspect_java(path))
+        wrong_arch = not info.is_empty() and info.get("architecture", "") != Engine.get_architecture_name()
         _valid_java = path if info.get("usable", false) else ""
         if not info.is_empty():
             _remember_java(info)
@@ -401,6 +422,8 @@ func _validate_java(_text: String = "") -> void:
             _java_path.text = path
             _java_list.deselect_all()
     _status.text = tr("Java 25+ is ready.") if not _valid_java.is_empty() else tr("The selected executable is not Java 25+.")
+    if wrong_arch:
+        _status.text = tr("Install Java for the editor architecture (%s).") % Engine.get_architecture_name()
     _set_busy(false)
 
 
@@ -444,12 +467,18 @@ func _load_page(index: int) -> void:
     _status.text = tr("Loading compiler versions...")
     var result: Dictionary = await await_result(_service.compiler_page(index == 1, _pages[index]))
     if not result.is_empty():
-        for entry in result["entries"]:
-            _entries[index].append(entry)
+        _entries[index].append_array(result["entries"])
+        if index == 1:
+            _entries[index] = GdccInstallUtil.merge_previews(_entries[index])
         _pages[index] += 1
         _more[index] = result["more"]
         _loaded[index] = true
         _status.text = tr("Select a version to install.")
+        if _entries[index].is_empty() and _more[index]:
+            _status.text = tr("Load more")
+        elif _entries[index].is_empty():
+            _status.text = tr("No previews available. Artifacts may be missing or expired. Use a release or install locally.") \
+                    if index == 1 else tr("No releases available. Use a preview or install locally.")
     else:
         _status.text = _service.last_error
     _rebuild_remote_list(index)
@@ -459,13 +488,23 @@ func _load_page(index: int) -> void:
 func _rebuild_remote_list(index: int) -> void:
     var list := _lists[index]
     list.clear()
+    var selected := 0
     for entry in _entries[index]:
+        if entry.get("run", entry["id"]) == _selection[index]:
+            selected = list.item_count
         list.add_item(entry["label"])
+    if list.item_count > 0:
+        list.select(selected)
+        var current: Dictionary = _entries[index][selected]
+        _selection[index] = current.get("run", current["id"])
     if _more[index]:
         list.add_item(tr("Load more"))
 
 
 func _remote_item_selected(item: int, index: int) -> void:
+    if item < _entries[index].size():
+        var entry: Dictionary = _entries[index][item]
+        _selection[index] = entry.get("run", entry["id"])
     if not _busy and item == _entries[index].size() and _more[index]:
         _load_page(index)
 

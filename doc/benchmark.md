@@ -15,7 +15,7 @@ benchmark call path, then subtracts baseline overhead from the benchmark result.
 
 Required runtime dependencies:
 
-- `zig` must be available so the benchmark case can be compiled to a native artifact
+- By default, benchmark cases compile with embedded JustClang. Only `--args="--backend zig"` requires Zig at runtime.
 - `GODOT_BIN` must point to a runnable Godot binary
 
 Related optional environment variable:
@@ -24,11 +24,10 @@ Related optional environment variable:
     - enables extra timing output for the existing unit-test suite
     - does not affect manual benchmark runtime execution
 
-Benchmark contract tests use JUnit assumptions for missing external tools:
+Release-build contract tests use JustClang. They skip on Windows ARM64 or when the embedded
+compiler is unavailable, not when Zig is missing.
 
-- missing `zig` skips the release-build benchmark compile tests
-
-The manual benchmark main fails fast when `zig` or `GODOT_BIN` is unavailable.
+The manual benchmark main checks `GODOT_BIN` and, for Zig runs, `zig` before running cases.
 
 ## Targeted Commands
 
@@ -41,13 +40,19 @@ script/run-gradle-targeted-tests.sh --tests GdScriptBenchmarkRunnerTest
 Run the release-build contract tests from the repository root:
 
 ```bash
-script/run-gradle-targeted-tests.sh --tests GdScriptBenchmarkCompileTest
+ORG_GRADLE_PROJECT_runThroughputTests=true script/run-gradle-targeted-tests.sh --tests GdScriptBenchmarkCompileTest
 ```
 
 Run the Godot-backed runtime benchmark task from the repository root:
 
 ```bash
 ./gradlew benchmark --no-daemon --info --console=plain
+```
+
+To compare with Zig, select it explicitly:
+
+```bash
+./gradlew benchmark --args="--backend zig" --no-daemon --info --console=plain
 ```
 
 The `benchmark` task launches `gd.script.gdcc.test_suite.benchmark.GdScriptBenchmarkMain` on the test runtime classpath.
@@ -66,8 +71,7 @@ What each entrypoint covers:
     - release native artifact compilation for bundled benchmark cases
 - `GdScriptBenchmarkMain`
     - Godot-backed benchmark execution for bundled benchmark cases
-    - requires `zig` and `GODOT_BIN`
-    - writes the merged `tmp/test/test_suite/benchmark/report.json` file
+    - writes a merged report and its minimal variant under `tmp/test/test_suite/benchmark/`
 
 During normal development, prefer targeted execution over running the full test suite.
 
@@ -117,22 +121,24 @@ The console summary is useful for quick diagnosis. The JSON report is the durabl
 
 ## JSON Report
 
-Default report paths:
+Reports use `report-<backend>-<architecture>-<optimization>.json`. The architecture comes from the
+compilation target, not the JVM's `os.arch` spelling. The default run and `--backend justclang` share
+the same files. For example, a default run on x86-64 writes:
 
 ```text
-tmp/test/test_suite/benchmark/report.json
-tmp/test/test_suite/benchmark/report-min.json
+tmp/test/test_suite/benchmark/report-justclang-x86_64-release.json
+tmp/test/test_suite/benchmark/report-justclang-x86_64-release-min.json
 ```
 
 The reports are intended for scripts and post-run inspection. They merge all benchmark cases from a manual run into one
 `cases` array and include:
 
 - generation metadata such as schema version and timestamp
-- environment details such as OS, Java, Godot, Zig, target platform, and optimization level
+- environment details such as OS, Java, Godot, target platform, optimization level, and the Zig path for Zig runs only
 - per-case effective benchmark config such as warmups, samples, iterations, and `min_batch_us`
 - per-case status, warnings, aggregated statistics, ratios, command, combined output, and raw samples
 
-The `report-min.json` variant keeps the same top-level structure and per-case statistics, but drops the heavy runtime
+The `-min.json` variant keeps the same top-level structure and per-case statistics, but drops the heavy runtime
 fields:
 
 - `raw_samples`
@@ -266,7 +272,7 @@ Current warning categories include:
 
 Common failure and skip causes:
 
-- `zig` not found
+- `zig` not found with `--backend zig`
     - ensure `zig` is on `PATH` or discoverable through the environment locations checked by `ZigUtil`
 - `GODOT_BIN` not found
     - export `GODOT_BIN` to a runnable Godot binary
