@@ -258,6 +258,106 @@ public class GodotEditorHotReloadIntegrationTest {
         }
     }
 
+    @Test
+    void movingSlotIntroducerRebindsExistingAndNewInstances() throws Exception {
+        requireToolingOrAbort();
+        var scenario = "moving_slot";
+        var project = prepareScenarioProjectDir(scenario);
+        var build = requireScenarioBuildDir(scenario);
+        try (var session = new GodotEditorHotReloadTestSession(project)) {
+            for (var generation = 1; generation <= 3; generation++) {
+                var method = "\nfunc score() -> int:\n    return " + generation + "\n";
+                var sources = List.of(
+                        new SourceFileSpec(sourceLabel(scenario, "base.gd"),
+                                "class_name MovingBase\nextends RefCounted\n" + (generation == 2 ? "" : method)),
+                        new SourceFileSpec(sourceLabel(scenario, "mid.gd"),
+                                "class_name MovingMid\nextends MovingBase\n" + (generation == 2 ? method : "")),
+                        new SourceFileSpec(sourceLabel(scenario, "leaf.gd"),
+                                "class_name MovingLeaf\nextends MovingMid\n" + method.replace("return ", "return 100 + "))
+                );
+                var library = requireSharedLibrary(buildModule(scenario, sources, Map.of(), build));
+                if (generation == 1) {
+                    session.prepareProject(library, """
+                            extends SceneTree
+                            var generation := 1
+                            var existing
+                            var mid
+
+                            func _process(_delta: float) -> bool:
+                                if generation == 1:
+                                    existing = ClassDB.instantiate("MovingLeaf")
+                                    mid = ClassDB.instantiate("MovingMid")
+                                elif FileAccess.file_exists("res://hr_swap.flag"):
+                                    DirAccess.remove_absolute(ProjectSettings.globalize_path("res://hr_swap.flag"))
+                                    if GDExtensionManager.reload_extension("res://HotReloadTest.gdextension") != OK:
+                                        print("HR_FAIL reload")
+                                        return true
+                                else:
+                                    return false
+                                var fresh = ClassDB.instantiate("MovingLeaf")
+                                if mid.call("score") != generation or existing.call("score") != 100 + generation \\
+                                        or fresh.call("score") != 100 + generation \\
+                                        or ClassDB.class_has_method("MovingMid", "score", true) != (generation == 2) \\
+                                        or ClassDB.class_has_method("MovingBase", "score", true) != (generation != 2):
+                                    print("HR_FAIL wrong owner or implementation at ", generation)
+                                    return true
+                                print("HR_PHASE", generation, "_OK")
+                                generation += 1
+                                return generation > 3
+                            """);
+                    session.start();
+                } else {
+                    session.swapLibrary(library);
+                }
+                session.awaitMarker("HR_PHASE" + generation + "_OK");
+            }
+            assertEditorRunClean(session);
+            assertFalse(session.combinedOutput().contains("already has member"), session::combinedOutput);
+        }
+    }
+
+    @Test
+    void engineMemberCollisionsSurviveTwentyReloads() throws Exception {
+        requireToolingOrAbort();
+        var scenario = "member_collision";
+        var project = prepareScenarioProjectDir(scenario);
+        var build = requireScenarioBuildDir(scenario);
+        var fixtures = Path.of("src/test/resources/collision");
+        var sources = List.of(
+                new SourceFileSpec(sourceLabel(scenario, "base.gd"), Files.readString(fixtures.resolve("base.gd"))),
+                new SourceFileSpec(sourceLabel(scenario, "child.gd"), Files.readString(fixtures.resolve("child.gd")))
+        );
+        var library = requireSharedLibrary(buildModule(scenario, sources, Map.of(), build));
+        try (var session = new GodotEditorHotReloadTestSession(project)) {
+            session.prepareProject(library, Files.readString(fixtures.resolve("driver.gd")));
+            session.start();
+            session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
+            assertEquals(0, session.awaitExit(), session::combinedOutput);
+            var output = session.combinedOutput();
+            assertTrue(session.failLines().isEmpty(), output);
+            assertFalse(output.contains("already has member"), output);
+            if (output.contains("UNIQUE=true")) {
+                for (var method : List.of("_static_init", "get_index", "draw_ellipse", "position", "ready",
+                        "NOTIFICATION_READY", "ProcessMode", "PROCESS_MODE_INHERIT")) {
+                    var warning = "skipping registration of CollisionChild." + method + ":";
+                    assertEquals(21, output.lines().filter(line -> line.contains(warning)).count(), output);
+                }
+                assertTrue(output.lines().anyMatch(line -> line.contains("draw_ellipse") && line.contains("Expected 7 argument(s)")), output);
+                assertTrue(output.contains("Object.call: too few arguments, expected 7"), output);
+                for (var name : List.of("position", "ready", "NOTIFICATION_READY", "ProcessMode", "PROCESS_MODE_INHERIT")) {
+                    assertTrue(output.contains("Nonexistent function '" + name + "'"), output);
+                    assertTrue(output.contains("Nonexistent function '" + name + " (via call)'"), output);
+                    assertTrue(output.contains("Nonexistent function 'CollisionChild::" + name + " (Callable)'"), output);
+                    assertTrue(output.contains("invalid target method '" + name + "'"), output);
+                }
+            } else {
+                assertTrue(output.contains("UNIQUE=false"), output);
+                assertFalse(output.contains("skipping registration"), output);
+                assertFalse(output.contains("SCRIPT ERROR"), output);
+            }
+        }
+    }
+
     /// A coroutine suspended on a signal (with an awaiting parent coroutine) is silently
     /// cancelled by reload — the awaiting parent is never resumed, the cancelled body never
     /// continues, and the stale signal emission afterwards is a no-op; a coroutine started
@@ -664,11 +764,10 @@ public class GodotEditorHotReloadIntegrationTest {
             session.swapLibrary(requireSharedLibrary(v2));
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE2_MARKER);
 
+            assertEquals(0, session.awaitExit(), session::combinedOutput);
             var combinedOutput = session.combinedOutput();
-            assertEquals(0, session.awaitExit(), () -> "Godot editor exited abnormally. Output:\n" + combinedOutput);
             assertTrue(session.failLines().isEmpty(), () -> "Driver reported failures: " + session.failLines() + "\n" + combinedOutput);
-            // Pinned engine behavior (Godot 4.5.2): reload_extension itself returns OK (the
-            // driver prints HR_RELOAD_STATUS:0), but the parent-changed class is refused with
+            // reload_extension returns OK (HR_RELOAD_STATUS:0), but the parent-changed class is refused with
             // the restart-required diagnostic. Follow-up noise ("Attempt to unregister unexisting
             // extension class" and exit-time RID leak reports) is the engine's own fallout of the
             // half-applied reload and is part of why the contract declares this unsupported.
@@ -681,6 +780,8 @@ public class GodotEditorHotReloadIntegrationTest {
                     combinedOutput.contains("HR_RELOAD_STATUS:0"),
                     () -> "reload_extension should return OK at the extension level despite the refused class. Output:\n" + combinedOutput
             );
+            assertFalse(combinedOutput.contains("Parameter \"type\" is null"), combinedOutput);
+            assertFalse(combinedOutput.contains("skipping registration of RuntimeHrParentChange."), combinedOutput);
         }
     }
 
@@ -1276,6 +1377,20 @@ public class GodotEditorHotReloadIntegrationTest {
     private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
                                             Map<String, String> topLevelCanonicalNameMap, Path buildDir,
                                             COptimizationLevel level, CCompilerKind compiler) throws IOException {
+        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, level, compiler, GodotVersion.V451);
+    }
+
+    static Path buildReloadLibrary(String scenario, Map<String, String> sources, Path buildDir,
+                                   GodotVersion version) throws IOException {
+        var specs = sources.entrySet().stream()
+                .map(e -> new SourceFileSpec(sourceLabel(scenario, e.getKey()), e.getValue())).toList();
+        return requireSharedLibrary(buildModule(scenario, specs, Map.of(), buildDir,
+                COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC, version));
+    }
+
+    private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
+                                            Map<String, String> topLevelCanonicalNameMap, Path buildDir,
+                                            COptimizationLevel level, CCompilerKind compiler, GodotVersion version) throws IOException {
         var parser = new GdScriptParserService();
         var parseDiagnostics = new DiagnosticManager();
         var units = sources.stream()
@@ -1285,7 +1400,7 @@ public class GodotEditorHotReloadIntegrationTest {
         var module = new FrontendModule(moduleName, units, topLevelCanonicalNameMap);
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(version));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
@@ -1293,7 +1408,7 @@ public class GodotEditorHotReloadIntegrationTest {
         Files.createDirectories(buildDir);
         var projectInfo = new CProjectInfo(
                 moduleName,
-                GodotVersion.V451,
+                version,
                 buildDir,
                 level,
                 TargetPlatform.getNativePlatform(),
@@ -1720,6 +1835,12 @@ public class GodotEditorHotReloadIntegrationTest {
 
                 func tag() -> String:
                     return "v2"
+
+                func score() -> int:
+                    return 2
+
+                static func label() -> String:
+                    return "changed"
                 """;
     }
 

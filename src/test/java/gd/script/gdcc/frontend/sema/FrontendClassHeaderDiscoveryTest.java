@@ -1,5 +1,6 @@
 package gd.script.gdcc.frontend.sema;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
@@ -11,6 +12,9 @@ import gd.script.gdcc.gdextension.ExtensionHeader;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.scope.ResolveRestriction;
+import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdVariantType;
 import dev.superice.gdparser.frontend.ast.Block;
 import dev.superice.gdparser.frontend.ast.ClassDeclaration;
 import dev.superice.gdparser.frontend.ast.ClassNameStatement;
@@ -19,6 +23,8 @@ import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -459,6 +465,108 @@ class FrontendClassHeaderDiscoveryTest {
                         && diagnostic.message().contains("missing a class name")
         ));
         assertNotNull(registry.findGdccClass("ManualMissingInner"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void engineClassNameRejectsOnlyTheConflictingSubtree(GodotVersion target) throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("node.gd3"), """
+                extends RefCounted
+                class Hidden:
+                    pass
+                """, diagnostics);
+        var valid = parser.parseUnit(Path.of("player.gd3"), """
+                class_name Player
+                extends Node
+                class Sprite2D:
+                    pass
+                """, diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadVersion(target));
+        var data = FrontendAnalysisData.bootstrap();
+        var result = buildSkeleton("names", List.of(conflict, valid), Map.of(), registry, diagnostics, data);
+
+        assertEquals(1, result.diagnostics().size());
+        var error = result.diagnostics().asList().getFirst();
+        assertEquals("sema.class_skeleton", error.category());
+        assertEquals("node.gd3", error.sourcePath());
+        assertTrue(error.message().contains("Node"));
+        assertTrue(data.skippedSubtreeRoots().containsKey(conflict.ast()));
+        assertNull(registry.findGdccClass("Node"));
+        assertNull(registry.findGdccClass("Node__sub__Hidden"));
+        assertEquals("Node", findSourceRelation(result, "Player").topLevelClassDef().getSuperName());
+        assertNotNull(registry.findGdccClass("Player__sub__Sprite2D"));
+    }
+
+    @Test
+    void onlyTheMappedRegistrationNameMustBeFreeInTheEngine() throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("actor.gd3"), "class_name Actor\n", diagnostics);
+        var renamed = parser.parseUnit(Path.of("sprite.gd3"), "class_name Sprite2D\n", diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var result = buildSkeleton("names", List.of(conflict, renamed),
+                Map.of("Actor", "Sprite2D", "Sprite2D", "MySprite"), registry, diagnostics);
+
+        assertEquals(1, result.diagnostics().size());
+        var error = result.diagnostics().asList().getFirst();
+        assertEquals("actor.gd3", error.sourcePath());
+        assertTrue(error.message().contains("Actor") && error.message().contains("Sprite2D"));
+        assertNull(registry.findGdccClass("Sprite2D"));
+        assertEquals("MySprite", findSourceRelation(result, "Sprite2D").canonicalName());
+    }
+
+    @Test
+    void mappedNamesOnlyBindTheRegisteredTopLevelScript() throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("actor.gd3"), "class_name Actor\n", diagnostics);
+        var valid = parser.parseUnit(Path.of("hero.gd3"), "class_name Hero\n", diagnostics);
+        var consumer = parser.parseUnit(Path.of("consumer.gd3"), """
+                class_name Consumer
+                var actor: Actor
+                var sprite: Sprite2D
+                """, diagnostics);
+        var shadow = parser.parseUnit(Path.of("shadow.gd3"), """
+                class_name Shadow
+                class Sprite2D:
+                    pass
+                class RuntimeHero:
+                    pass
+                var actor: Actor
+                var sprite: Sprite2D
+                var hero: Hero
+                var local_hero: RuntimeHero
+                """, diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var result = buildSkeleton("names", List.of(conflict, valid, consumer, shadow),
+                Map.of("Actor", "Sprite2D", "Hero", "RuntimeHero"), registry, diagnostics);
+
+        var properties = findSourceRelation(result, "Consumer").topLevelClassDef().getProperties();
+        assertEquals(GdVariantType.VARIANT, properties.getFirst().getType());
+        assertEquals(new GdObjectType("Sprite2D"), properties.getLast().getType());
+        var shadowProperties = findSourceRelation(result, "Shadow").topLevelClassDef().getProperties();
+        assertEquals(GdVariantType.VARIANT, shadowProperties.getFirst().getType());
+        assertEquals(new GdObjectType("Shadow__sub__Sprite2D"), shadowProperties.get(1).getType());
+        assertEquals(new GdObjectType("RuntimeHero"), shadowProperties.get(2).getType());
+        assertEquals(new GdObjectType("Shadow__sub__RuntimeHero"), shadowProperties.getLast().getType());
+        assertTrue(result.resolveSourceFacingTypeMeta(registry, "Actor", ResolveRestriction.unrestricted()).isNotFound());
+        assertTrue(result.resolveSourceFacingTypeMeta(registry, "Sprite2D", ResolveRestriction.unrestricted()).isAllowed());
+    }
+
+    @Test
+    void engineClassNamesFollowTheSelectedApi() throws IOException {
+        var parser = new GdScriptParserService();
+        for (var target : List.of(GodotVersion.V451, GodotVersion.V480)) {
+            var diagnostics = new DiagnosticManager();
+            var unit = parser.parseUnit(Path.of("access.gd3"), "class_name AccessibilityServer\n", diagnostics);
+            var registry = new ClassRegistry(ExtensionApiLoader.loadVersion(target));
+            var result = buildSkeleton("names", List.of(unit), registry, diagnostics);
+
+            assertEquals(target == GodotVersion.V480, result.diagnostics().hasErrors());
+            assertEquals(target == GodotVersion.V451, registry.isGdccClass("AccessibilityServer"));
+        }
     }
 
     @Test

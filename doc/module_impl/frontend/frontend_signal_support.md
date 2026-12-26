@@ -33,8 +33,8 @@ Godot 对齐基线：runtime / GDExtension ABI / generated bindings 固定为 **
 - `src/main/java/gd/script/gdcc/type/GdSignalType.java`
 - `src/main/java/gd/script/gdcc/lir/**`
 - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-- `src/main/c/codegen/template_451/entry.c.ftl`
-- `src/main/c/codegen/include_451/gdcc/gdcc_callable.h`
+- `src/main/c/codegen/template/entry.c.ftl`
+- `src/main/c/codegen/include_common/gdcc/gdcc_callable.h`
 - 对应的 frontend、LIR、backend 与 `test_suite` 测试
 
 ---

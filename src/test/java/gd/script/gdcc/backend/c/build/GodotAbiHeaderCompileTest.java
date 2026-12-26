@@ -149,7 +149,7 @@ class GodotAbiHeaderCompileTest {
                 }
                 """);
 
-        var gdccIncludeDir = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+        var gdccIncludeDir = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
         var headerProbe = compileObject(zig, source, List.of("-I" + gdccIncludeDir), tempDir.resolve("godot_binding_probe.o"));
         assertEquals(0, headerProbe.exitCode(), headerProbe::diagnostic);
 
@@ -234,7 +234,7 @@ class GodotAbiHeaderCompileTest {
                 }
                 """);
 
-        var gdccIncludeDir = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+        var gdccIncludeDir = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
         var probe = compileObject(
                 zig,
                 source,
@@ -629,7 +629,7 @@ class GodotAbiHeaderCompileTest {
                 }
                 """);
 
-        var gdccIncludeDir = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+        var gdccIncludeDir = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
         var probeObject = compileObject(
                 zig,
                 source,

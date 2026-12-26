@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.EnumMap;
 
 /// Utility to load and serialize the extension_api_*.json as an ExtensionAPI instance.
 public final class ExtensionApiLoader {
@@ -36,26 +36,20 @@ public final class ExtensionApiLoader {
     private ExtensionApiLoader() {
     }
 
-    private static ExtensionAPI instance;
-    private static final ConcurrentHashMap<GodotVersion, ExtensionAPI> versionedInstances = new ConcurrentHashMap<>();
+    private static final EnumMap<GodotVersion, ExtensionAPI> versionedInstances = new EnumMap<>(GodotVersion.class);
 
-    /// Load the extension API from the classpath resource.
+    /// Both entry points share one immutable API graph per target.
     public static @NotNull ExtensionAPI loadDefault() throws IOException {
-        if (instance != null) {
-            return instance;
-        }
-        instance = loadFromResource("/extension_api_451.json");
-        return instance;
+        return loadVersion(GodotVersion.V451);
     }
 
-    public static @NotNull ExtensionAPI loadVersion(@NotNull GodotVersion version) throws IOException {
-        if (versionedInstances.containsKey(version)) {
-            return versionedInstances.get(version);
+    public static synchronized @NotNull ExtensionAPI loadVersion(@NotNull GodotVersion version) throws IOException {
+        var cached = versionedInstances.get(version);
+        if (cached == null) {
+            cached = loadFromResource("/extension_api_" + version.getShortVersion() + ".json");
+            versionedInstances.put(version, cached);
         }
-        var resourcePath = "/extension_api_" + version.getShortVersion() + ".json";
-        var api = loadFromResource(resourcePath);
-        versionedInstances.put(version, api);
-        return api;
+        return cached;
     }
 
     /// Load the extension API from the provided classpath resource path.

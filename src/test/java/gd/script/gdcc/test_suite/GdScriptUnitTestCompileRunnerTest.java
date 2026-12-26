@@ -1,7 +1,9 @@
 package gd.script.gdcc.test_suite;
 
 import java.time.Duration;
+
 import static java.time.Duration.ofNanos;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -9,6 +11,8 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -16,8 +20,24 @@ import org.junit.jupiter.api.TestFactory;
 
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.ZigUtil;
+import gd.script.gdcc.enums.GodotVersion;
 
 public class GdScriptUnitTestCompileRunnerTest {
+    @Test
+    void targetSelectionDoesNotSilentlyDowngradeOrSkipIncompatibleEngines() {
+        assertEquals(GodotVersion.V451, GdScriptUnitTestCompileRunner.requireTarget(null));
+        assertEquals(GodotVersion.V480, GdScriptUnitTestCompileRunner.requireTarget("4.8.0"));
+        for (var invalid : List.of("", "4.7.0", "4.8.1")) {
+            assertThrows(IllegalArgumentException.class, () -> GdScriptUnitTestCompileRunner.requireTarget(invalid));
+        }
+        var old = GodotGdextensionTestRunner.EngineVersion.parse("4.5.2.stable.official.6ce3de25a");
+        var modern = GodotGdextensionTestRunner.EngineVersion.parse("4.8.stable.official.6b1d9928d");
+        assertThrows(IllegalStateException.class, () -> GdScriptUnitTestCompileRunner.checkCompatibility(GodotVersion.V480, old));
+        GdScriptUnitTestCompileRunner.checkCompatibility(GodotVersion.V451, old);
+        GdScriptUnitTestCompileRunner.checkCompatibility(GodotVersion.V480, modern);
+        assertThrows(IllegalArgumentException.class, () -> GodotGdextensionTestRunner.EngineVersion.parse("unknown"));
+    }
+
     private static final String TIMING_ENV = "GDCC_TEST_TIMING";
     private static final List<String> EXPECTED_SCRIPT_PATHS = List.of(
             "abi/array/plain_surface_roundtrip.gd",
@@ -213,6 +233,7 @@ public class GdScriptUnitTestCompileRunnerTest {
             "runtime/virtual/dispatch_control_flow.gd",
             "runtime/virtual/dispatch_coroutine_override.gd",
             "runtime/virtual/dispatch_deep_chain.gd",
+            "runtime/virtual/dispatch_from_script_static_type.gd",
             "runtime/virtual/dispatch_pass_through.gd",
             "runtime/virtual/dispatch_sibling_branch.gd",
             "runtime/virtual/dispatch_template_method.gd",

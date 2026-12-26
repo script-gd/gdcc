@@ -21,7 +21,7 @@ import java.util.Map;
 ///
 /// Every compiled class — including each nested inner class under its canonical
 /// `Outer__sub__Inner` registration name — gets one synthesized static method
-/// `_gdcc_get_metadata() -> Dictionary`. The C body lazily parses an embedded JSON literal
+/// `_gdcc_get_metadata_<class>() -> Dictionary`. The C body lazily parses an embedded JSON literal
 /// exactly once (via the engine's `JSON.parse_string`, reached through the runtime's generic
 /// `gdcc_classdb_class_call_static`) and caches the resulting Dictionary. Every call returns a
 /// DEEP duplicate of that cache: the payload itself contains a nested `gdcc` Dictionary, and a
@@ -38,10 +38,12 @@ import java.util.Map;
 /// stays referenced until process exit. That bounded leak is the accepted price of the
 /// parse-once contract (editor hot reload is the only repeat payer).
 public final class CClassMetadataSupport {
-    /// Bound method name; the frontend reserves the `_gdcc_` member prefix so source code can
-    /// never collide with this synthesized accessor (see
-    /// `FrontendSyntheticPropertyHelperSupport.GDCC_INTERNAL_PREFIX`).
-    public static final @NotNull String METADATA_FUNCTION_NAME = "_gdcc_get_metadata";
+    /// ClassDB inherits static methods. Qualify by canonical name so a child never reads
+    /// its parent's source path or tries to register the same name again.
+    public static @NotNull String metadataFunctionName(@NotNull String className) {
+        return "_gdcc_get_metadata_" + className;
+    }
+
     /// Metadata format version stamped into every payload (`gdcc.format`), reserved for future
     /// evolution such as debugger line tables.
     public static final int METADATA_FORMAT = 1;
@@ -53,7 +55,7 @@ public final class CClassMetadataSupport {
     public record Synthesis(@NotNull Map<String, String> metadataJsonByClass) {
     }
 
-    /// Adds one static `_gdcc_get_metadata` stub per class and records its JSON payload.
+    /// Adds one static metadata stub per class and records its JSON payload.
     ///
     /// Runs at `CCodegen.prepare` time — before `CGenHelper` collects binding shapes — so the
     /// static `() -> Dictionary` wrapper shape is generated like any user function's.
@@ -69,11 +71,12 @@ public final class CClassMetadataSupport {
             // Idempotent under re-prepare: some compile-pipeline fixtures swap in a second
             // CCodegen over the same module, and a duplicate accessor would trip
             // validateFileScopeSymbolsDisjoint on the re-run.
-            if (classDef.hasFunction(METADATA_FUNCTION_NAME)) {
+            var methodName = metadataFunctionName(classDef.getName());
+            if (classDef.hasFunction(methodName)) {
                 continue;
             }
 
-            var func = new LirFunctionDef(METADATA_FUNCTION_NAME);
+            var func = new LirFunctionDef(methodName);
             func.setStatic(true);
             func.setReturnType(new GdDictionaryType(GdVariantType.VARIANT, GdVariantType.VARIANT));
             // Minimal well-formed stub: the generic prepare/finally transforms and validators
@@ -88,7 +91,7 @@ public final class CClassMetadataSupport {
         return new Synthesis(Map.copyOf(metadataJsonByClass));
     }
 
-    /// Renders the intrinsic C body of `_gdcc_get_metadata` for one class. The JSON literal is
+    /// Renders the intrinsic C body of the metadata accessor. The JSON literal is
     /// double-escaped: JSON string escaping first, then `StringUtil.escapeStringLiteral` for the
     /// C source layer (R26 — Windows paths exercise both layers: `E:\x` → JSON `E:\\x` → C
     /// `E:\\\\x`; non-ASCII becomes UCN escapes, which C99 decodes to UTF-8).
@@ -202,7 +205,7 @@ public final class CClassMetadataSupport {
             @NotNull LirClassDef clazz,
             @NotNull LirFunctionDef func
     ) {
-        return METADATA_FUNCTION_NAME.equals(func.getName())
+        return metadataFunctionName(clazz.getName()).equals(func.getName())
                 && metadataJsonByClass.containsKey(clazz.getName());
     }
 }

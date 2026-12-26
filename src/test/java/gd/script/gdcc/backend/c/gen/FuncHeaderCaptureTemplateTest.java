@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Anchors the `func.ftl` contract: a lambda with more than one capture still emits
 /// exactly one `_capture` parameter. The capture struct itself still lists every field.
 class FuncHeaderCaptureTemplateTest {
+    private static final Pattern CAPTURE_PARAMETER = Pattern.compile("_capture", Pattern.LITERAL);
+
     @Test
     void lambdaWithMultipleCapturesEmitsSingleCaptureParameter() throws Exception {
         var header = renderHeader(lambdaWithCaptures("seed", "offset"));
@@ -36,7 +38,7 @@ class FuncHeaderCaptureTemplateTest {
         assertTrue(header.contains("typedef struct Hero_Capture__lambda_0"), header);
         assertTrue(header.contains("godot_int seed;"), header);
         assertTrue(header.contains("godot_int offset;"), header);
-        assertEquals(1, countOccurrences(header, "_capture"), header);
+        assertEquals(1, CAPTURE_PARAMETER.matcher(header).results().count(), header);
         assertTrue(
                 Pattern.compile("Hero__lambda_0\\([\\s\\S]*?\\*\\s*_capture[\\s\\S]*?\\);")
                         .matcher(header)
@@ -49,7 +51,7 @@ class FuncHeaderCaptureTemplateTest {
     void lambdaWithOneCaptureStillEmitsSingleCaptureParameter() throws Exception {
         var header = renderHeader(lambdaWithCaptures("seed"));
 
-        assertEquals(1, countOccurrences(header, "_capture"), header);
+        assertEquals(1, CAPTURE_PARAMETER.matcher(header).results().count(), header);
         assertTrue(header.contains("godot_int seed;"), header);
     }
 
@@ -58,7 +60,7 @@ class FuncHeaderCaptureTemplateTest {
         var header = renderHeader(lambdaWithCaptures());
 
         assertFalse(header.contains("typedef struct Hero_Capture__lambda_0"), header);
-        assertEquals(0, countOccurrences(header, "_capture"), header);
+        assertFalse(header.contains("_capture"), header);
         assertTrue(header.contains("Hero__lambda_0_call("), header);
         assertTrue(header.contains("Hero__lambda_0_free("), header);
     }
@@ -73,7 +75,7 @@ class FuncHeaderCaptureTemplateTest {
         var header = renderHeader(ordinary);
 
         assertTrue(header.contains("Hero_run("), header);
-        assertEquals(0, countOccurrences(header, "_capture"), header);
+        assertFalse(header.contains("_capture"), header);
     }
 
     private static String renderHeader(LirFunctionDef function) throws Exception {
@@ -88,7 +90,7 @@ class FuncHeaderCaptureTemplateTest {
                 List.of(classDef)
         );
         return TemplateLoader.renderFromClasspath(
-                "template_451/entry.h.ftl",
+                "template/entry.h.ftl",
                 // Single-class module: module order already satisfies the base-before-derived
                 // inheritance order entry.h.ftl now requires.
                 Map.of(
@@ -111,18 +113,5 @@ class FuncHeaderCaptureTemplateTest {
         }
         lambda.addBasicBlock(new LirBasicBlock("entry", List.of(ReturnInsn.lir(null))));
         return lambda;
-    }
-
-    private static int countOccurrences(String text, String needle) {
-        var count = 0;
-        var from = 0;
-        while (true) {
-            var index = text.indexOf(needle, from);
-            if (index < 0) {
-                return count;
-            }
-            count++;
-            from = index + needle.length();
-        }
     }
 }

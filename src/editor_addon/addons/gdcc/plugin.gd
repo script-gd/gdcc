@@ -197,6 +197,14 @@ func _enter_tree() -> void:
     ProjectSettings.add_property_info({
         "name": _service.EXCLUDED_GLOBS_SETTING, "type": TYPE_PACKED_STRING_ARRAY,
     })
+    # A fixed initial value preserves an explicit 4.5.1 selection across editor upgrades.
+    var target_setting := ProjectManagerScript.SETTING_GODOT_VERSION
+    if not ProjectSettings.has_setting(target_setting):
+        ProjectSettings.set_setting(target_setting, "AUTO")
+    ProjectSettings.set_initial_value(target_setting, "AUTO")
+    ProjectSettings.add_property_info({"name": target_setting, "type": TYPE_STRING,
+            "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO,4.5.1,4.8.0"})
+    _service.set_godot_target(ProjectManagerScript.godot_target())
     if not ProjectSettings.has_setting(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL):
         ProjectSettings.set_setting(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL, "DEBUG")
     ProjectSettings.set_initial_value(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL, "DEBUG")
@@ -624,9 +632,8 @@ func _on_filesystem_changed() -> void:
 
 
 ## ProjectSettings emits `settings_changed` deferred (per-frame coalesced) for ANY project
-## setting write, and 4.5 has no `get_changed_settings()` to filter by key. Two relays share
-## the emission: (a) the exclusion-glob filesystem notification (the reconciler coalesces
-## bursts and a no-diff pass sends no RPCs), and (b) the server-endpoint retarget. The
+## setting write, and 4.5 has no `get_changed_settings()` to filter by key. File exclusions,
+## target API and server endpoint therefore share the same notification. The
 ## retarget compares the configured pair against the last pair THIS plugin relayed (not the
 ## service's live endpoint): it fires exactly on host/port edits in the Project Settings
 ## dialog, an invalid pair is rejected (logged by `_read_server_endpoint`) leaving the
@@ -637,10 +644,10 @@ func _on_project_settings_changed() -> void:
         return
     _service.notify_filesystem_changed()
     var endpoint := _read_server_endpoint()
-    if endpoint.is_empty() or endpoint == _relayed_endpoint:
-        return
-    _service.retarget_rpc_endpoint(endpoint[0], endpoint[1])
-    _relayed_endpoint = endpoint
+    if not endpoint.is_empty() and endpoint != _relayed_endpoint:
+        _service.retarget_rpc_endpoint(endpoint[0], endpoint[1])
+        _relayed_endpoint = endpoint
+    _project_manager.refresh_godot_target()
 
 
 ## Registers the `.gd3` syntax highlighter template (auto-selected for every NEW `.gd3` tab by

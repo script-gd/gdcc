@@ -15,7 +15,7 @@
   - `src/main/java/gd/script/gdcc/frontend/sema/analyzer/support/FrontendIconAnnotationSupport.java`
   - `src/main/java/gd/script/gdcc/util/GodotPathUtil.java`
   - `src/main/java/gd/script/gdcc/backend/c/gen/CCodegen.java`、`CGenHelper.java`
-  - `src/main/c/codegen/template_451/entry.c.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
 - 上游对齐基线：Godot `4.5.1-stable` 源码与 ABI；编辑器界面行为在 `4.5.2` 上观察确认。
 - 关联文档：
   - `doc/module_impl/frontend/frontend_annotation_implementation.md`（注解挂载、§4.3 诊断、§5.7 路径与继承细则）

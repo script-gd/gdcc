@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Pipeline acceptance for compile-time class metadata: every compiled class — top-level and nested —
-/// emits exactly one static `_gdcc_get_metadata` accessor whose embedded JSON reflects the
+/// emits exactly one static `_gdcc_get_metadata_<class>` accessor whose embedded JSON reflects the
 /// source snapshot facts that flowed through `vfs.putFile` (displayPath / optional absolutePath).
 class ApiCompileClassMetadataTest {
     @Test
@@ -181,8 +181,9 @@ class ApiCompileClassMetadataTest {
         var staticBind = entryH.substring(entryH.indexOf("gdcc_bind_method_0_arg_ret_Dictionary_static"));
         assertTrue(staticBind.contains("GDEXTENSION_METHOD_FLAG_STATIC"), staticBind);
         assertEquals(1, countOccurrences(entryH, "GDEXTENSION_METHOD_FLAG_STATIC"), entryH);
-        assertTrue(entryC.contains("GD_STATIC_SN(u8\"_gdcc_get_metadata\")"), entryC);
-        assertEquals(3, countOccurrences(entryC, "GD_STATIC_SN(u8\"_gdcc_get_metadata\")"), entryC);
+        for (var name : List.of("MetaOuter", "MetaOuter__sub__Inner", "MetaPlain")) {
+            assertEquals(1, countOccurrences(entryC, "GD_STATIC_SN(u8\"_gdcc_get_metadata_" + name + "\")"), entryC);
+        }
     }
 
     /// Retention contract (mirrors displayPath): re-uploading content without an absolutePath
@@ -243,12 +244,12 @@ class ApiCompileClassMetadataTest {
         assertEquals("MetaAbs", gdcc.get("source_name").getAsString());
     }
 
-    /// Extracts the embedded JSON literal of `<className>__gdcc_get_metadata` from entry.c,
+    /// Extracts the embedded JSON literal of `<className>__gdcc_get_metadata_<className>` from entry.c,
     /// undoes the C literal layer, and parses the JSON (the literal layer is itself anchored by
     /// `CClassMetadataSupportTest`'s escaping matrix).
     private static JsonObject readMetadataJson(String entryC, String className) {
         var pattern = Pattern.compile(
-                Pattern.quote(className) + "__gdcc_get_metadata\\s*\\(\\s*\\)[^{]*\\{.*?godot_new_String_with_utf8_chars\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)",
+                Pattern.quote(className) + "__gdcc_get_metadata_" + Pattern.quote(className) + "\\s*\\(\\s*\\)[^{]*\\{.*?godot_new_String_with_utf8_chars\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)",
                 Pattern.DOTALL
         );
         var matcher = pattern.matcher(entryC);

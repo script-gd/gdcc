@@ -288,6 +288,24 @@ msgstr "TinyCC（内置）"
 msgid "Auto uses built-in Clang on supported platforms and Zig elsewhere."
 msgstr "自动模式在支持的平台使用内置 Clang，其他平台使用 Zig。"
 
+msgid "Godot Version"
+msgstr "Godot 版本"
+
+msgid "AUTO (%s)"
+msgstr "自动（%s）"
+
+msgid "Invalid Godot target version."
+msgstr "无效的 Godot 目标版本。"
+
+msgid "Server rejected Godot 4.8.0."
+msgstr "编译服务器不支持 Godot 4.8.0。"
+
+msgid "Update the server or select 4.5.1."
+msgstr "请升级编译服务器，或改选 4.5.1。"
+
+msgid "Godot 4.8.0 builds require an editor running Godot 4.8 or later."
+msgstr "构建 Godot 4.8.0 目标需要使用 Godot 4.8 或更高版本的编辑器。"
+
 msgid "Configuration"
 msgstr "配置"
 

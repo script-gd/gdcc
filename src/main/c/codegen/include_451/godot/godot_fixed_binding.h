@@ -12,7 +12,13 @@ extern "C" {
 GDCC_GODOT_DECL godot_Engine * godot_Engine_singleton(void);
 GDCC_GODOT_DECL godot_bool godot_Engine_is_editor_hint(godot_Engine * self);
 GDCC_GODOT_DECL godot_ClassDB * godot_ClassDB_singleton(void);
+GDCC_GODOT_DECL godot_bool godot_ClassDB_class_exists(godot_ClassDB * self, const godot_StringName * class_name);
 GDCC_GODOT_DECL godot_bool godot_ClassDB_is_parent_class(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * inherits);
+GDCC_GODOT_DECL godot_bool godot_ClassDB_class_has_method(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member, godot_bool no_inheritance);
+GDCC_GODOT_DECL godot_bool godot_ClassDB_class_has_signal(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member);
+GDCC_GODOT_DECL godot_bool godot_ClassDB_class_has_integer_constant(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member);
+GDCC_GODOT_DECL godot_bool godot_ClassDB_class_has_enum(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member, godot_bool no_inheritance);
+GDCC_GODOT_DECL godot_StringName godot_ClassDB_class_get_property_getter(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member);
 GDCC_GODOT_DECL godot_Variant godot_Object_call(GDExtensionObjectPtr self, const godot_StringName * method, const godot_Variant ** argv, godot_int argc);
 GDCC_GODOT_DECL godot_Variant godot_Object_get(GDExtensionConstObjectPtr self, const godot_StringName * property);
 GDCC_GODOT_DECL void godot_Object_set(GDExtensionObjectPtr self, const godot_StringName * property, const godot_Variant * value);

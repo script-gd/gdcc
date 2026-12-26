@@ -521,6 +521,8 @@ class EditorAddonSetupEngineTest {
 
             func _run() -> void:
                 var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://config.json"))
+                # Headless Godot 4.8 starts at 64x64, smaller than the wizard's minimum layout.
+                get_tree().root.size = Vector2i(1280, 720)
                 var owner := Owner.new()
                 get_tree().root.add_child(owner)
                 var manager := Manager.new()
@@ -541,7 +543,9 @@ class EditorAddonSetupEngineTest {
                 dialog.open_setup()
                 await get_tree().process_frame
                 await get_tree().process_frame
-                check_step("window_bounds", dialog._java_page.visible and not dialog._compiler_page.visible and dialog.size.y <= int(get_tree().root.size.y * 0.8) + 1 and dialog._next_button.get_global_rect().end.y <= dialog.size.y and abs(dialog._next_button.size.x - dialog._next_button.get_parent().size.x) <= 1, str(dialog.size))
+                check_step("window_bounds", dialog._java_page.visible and not dialog._compiler_page.visible and dialog.size.y <= int(get_tree().root.size.y * 0.8) + 1 and dialog._next_button.get_global_rect().end.y <= dialog.size.y and abs(dialog._next_button.size.x - dialog._next_button.get_parent().size.x) <= 1,
+                        str([dialog.size, get_tree().root.size, dialog._java_page.visible, dialog._compiler_page.visible,
+                        dialog._next_button.get_global_rect(), dialog._next_button.get_parent().size, dialog.get_contents_minimum_size()]))
                 var idle_size: Vector2i = dialog.size
                 var idle_status_height := dialog._status.get_minimum_size().y
                 dialog._set_busy(true)

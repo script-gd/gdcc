@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -11,7 +12,6 @@ import java.util.Objects;
 
 public final class GdextensionMetadataFile {
     public static final @NotNull String ENTRY_SYMBOL = "gdextension_entry";
-    public static final @NotNull String COMPATIBILITY_MINIMUM = "4.5";
 
     private GdextensionMetadataFile() {
     }
@@ -20,7 +20,8 @@ public final class GdextensionMetadataFile {
             @NotNull Path metadataPath,
             @NotNull Path libraryPath,
             @NotNull COptimizationLevel optimizationLevel,
-            @NotNull TargetPlatform targetPlatform
+            @NotNull TargetPlatform targetPlatform,
+            @NotNull GodotVersion version
     ) throws IOException {
         var metadataDir = Objects.requireNonNull(metadataPath, "metadataPath must not be null")
                 .toAbsolutePath()
@@ -34,7 +35,7 @@ public final class GdextensionMetadataFile {
                 : pathText(metadataDir.relativize(libraryPath.toAbsolutePath().normalize()));
         Files.writeString(
                 metadataPath,
-                render(libraryText, optimizationLevel, targetPlatform),
+                render(libraryText, optimizationLevel, targetPlatform, version),
                 StandardCharsets.UTF_8
         );
         return metadataPath;
@@ -48,7 +49,8 @@ public final class GdextensionMetadataFile {
     public static @NotNull String render(
             @NotNull String libraryPath,
             @NotNull COptimizationLevel optimizationLevel,
-            @NotNull TargetPlatform targetPlatform
+            @NotNull TargetPlatform targetPlatform,
+            @NotNull GodotVersion version
     ) {
         var key = libraryKey(optimizationLevel, targetPlatform);
         var compatibilityKeys = compatibilityLibraryKeys(targetPlatform);
@@ -60,20 +62,7 @@ public final class GdextensionMetadataFile {
             }
             libraries.append("\n").append(compatibilityKey).append(" = \"").append(libraryPath).append("\"");
         }
-        return """
-                [configuration]
-                
-                entry_symbol = "%s"
-                compatibility_minimum = "%s"
-                reloadable = true
-                
-                [libraries]
-                %s
-                """.formatted(
-                ENTRY_SYMBOL,
-                COMPATIBILITY_MINIMUM,
-                libraries
-        );
+        return renderDescriptor(version, libraries);
     }
 
     public static @NotNull String libraryKey(
@@ -94,7 +83,8 @@ public final class GdextensionMetadataFile {
     /// pointing at the same binary, mirroring `render(...)`'s compatibility keys.
     public static @NotNull String renderMultiPlatform(
             @NotNull java.util.Map<TargetPlatform, String> libraryPathByPlatform,
-            @NotNull COptimizationLevel optimizationLevel
+            @NotNull COptimizationLevel optimizationLevel,
+            @NotNull GodotVersion version
     ) {
         if (libraryPathByPlatform.isEmpty()) {
             throw new IllegalArgumentException("libraryPathByPlatform must not be empty");
@@ -114,6 +104,10 @@ public final class GdextensionMetadataFile {
                     .append(archQualifiedLibraryKey(compatibilityLevel, entry.getKey()))
                     .append(" = \"").append(libraryPath).append("\"");
         }
+        return renderDescriptor(version, libraries);
+    }
+
+    private static @NotNull String renderDescriptor(@NotNull GodotVersion version, @NotNull StringBuilder libraries) {
         return """
                 [configuration]
 
@@ -125,7 +119,7 @@ public final class GdextensionMetadataFile {
                 %s
                 """.formatted(
                 ENTRY_SYMBOL,
-                COMPATIBILITY_MINIMUM,
+                version.compatibilityMinimum,
                 libraries
         );
     }

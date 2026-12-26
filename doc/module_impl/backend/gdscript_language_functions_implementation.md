@@ -4,9 +4,8 @@
 
 - 状态：Implemented / Maintained（本主题的单一事实来源）
 - 范围：frontend sema/lowering、LIR `assert` 指令、C backend 代码生成、`gdcc/**` runtime helper
-- 更新时间：2026-08-30
 - 目标读者：后续维护者、代码评审者
-- 语义锚点来源：`godotengine/godot` 仓库 `modules/gdscript/gdscript_utility_functions.cpp`（4.5 分支，与 `GodotVersion.V451` 对齐；master 分支 `char` 校验已收紧，不可混用）
+- 语义基线：Godot 4.5 的 `modules/gdscript/gdscript_utility_functions.cpp`。两个[编译目标](multi_godot_target_implementation.md)共用这套语言语义。
 - 关联文档：`doc/gdcc_low_ir.md`（`assert` 指令合同）、`doc/gdcc_runtime_lib.md`（helper 清单）、`doc/module_impl/common_rules.md`
 
 本文只保留当前已落地、可验证的实现事实与长期约定，不保留实施过程与阶段进度。
@@ -15,16 +14,16 @@
 
 已实现 GDScript 语言级内置函数 `len`、`char`、`ord`、`load`、`is_instance_of`、`range`，以及 `assert` 语句与 `preload` 表达式：
 
-- 这六个函数是 GDScript 语言专属 utility function，由 Godot 在 `GDScriptUtilityFunctions::register_functions()` 中注册，**不存在于 `extension_api_451.json`**，因此无法复用生成的 `godot_*` utility wrapper，由编译器合成元数据并提供 `gdcc_*` runtime helper。
+- 这六个函数由 Godot 在 `GDScriptUtilityFunctions::register_functions()` 中注册，两版 API 均不将它们导出为 utility function，编译器自行提供语言级元数据。
 - `assert` 通过 LIR 指令 `assert` 实现，失败走与 `assert_object_live` 一致的 runtime-error + default-return 路径（§6）。
 - `load`/`preload` 不生成 `gdcc_*` helper，统一在 lowering 期改写为 `ResourceLoader` singleton 实例调用对（§7）。
 
-## 2. Godot 语义锚点（4.5 分支单一事实来源）
+## 2. 共享语言语义
 
 | 函数 | 签名（Godot MethodInfo） | 运行时语义 | 错误行为 |
 | --- | --- | --- | --- |
 | `len` | `int len(Variant var)` | String/StringName 取字符数；Array/Dictionary 取 size；全部 Packed*Array 取 size | 其它类型：CallError + 错误消息 |
-| `char` | `String char(int code)` | `String::chr(code)` | 4.5 仅校验 `code < 0 \|\| code > 0xFFFFFFFF`（UINT32_MAX）时报错；`code == 0` 合法（NUL 字符）；surrogate 与 `> 0x10FFFF` 由 `String::chr` 替换为 U+FFFD 并打印 unicode 错误，**不产生 CallError** |
+| `char` | `String char(int code)` | `0..UINT32_MAX` 交给 `String.chr` | 超出范围时报错并返回空字符串 |
 | `ord` | `int ord(String char)` | 返回首字符的 Unicode code point | 字符串长度不为 1 时报错 |
 | `range` | `Array range(...)` vararg，1..3 个 int | 物化一个元素全为 int 的**未参数化 Array**；`range(n)` 等价 `range(0, n, 1)` | `step == 0`、元素数超 `INT32_MAX`、参数无法严格转换为 int（Godot `can_convert_strict(INT)` 接受 INT/BOOL/FLOAT，其余类型拒绝）时报错 |
 | `load` | `Resource load(String path)` | 等价 `ResourceLoader.load(path)` | 加载失败由 ResourceLoader 自行报错并返回 null |
@@ -32,7 +31,8 @@
 
 补充锚点与 gdcc 决策：
 
-- `assert(condition, message?)`：Godot 中 condition 采用 truthiness 契约（不要求严格 bool），message 为可选表达式；失败在 debug 构建报错并中断，release 构建被移除。**gdcc 决策**：始终保留检查（gdcc 暂无 debug/release 构建区分），失败走 runtime-error + default-return（§6.3）。
+- `char`：在上述范围内，`String.chr` 把 `0`、代理码点和大于 `0x10FFFF` 的值替换为 U+FFFD。两个目标都保留该行为，Godot 4.8 解释器的 `char` 则拒绝这些输入。
+- `assert(condition, message?)`：Godot 中 condition 采用 truthiness 契约（不要求严格 bool），message 为可选表达式；失败在 debug 构建报错并中断，release 构建被移除。gdcc 始终保留检查，失败走 runtime-error + default-return（§6.3）。
 - `preload(path)`：Godot 中为编译期资源加载并作为常量嵌入。**gdcc 决策**：退化为求值点的 `ResourceLoader.load(path)`，路径必须是字符串字面量（§7）。
 - `range` 在 `for` 循环头中已被 gdcc 特判（`RANGE_CALL` route + `gdcc.for_range_iter.*` intrinsic），本文只覆盖独立表达式调用 `var x = range(...)`，for 路径不变。
 - 非目标：Godot 同文件注册的其它语言 utility（`type_exists`、`print_debug`、`print_stack`、`get_stack`、deprecated 的 `convert`/`inst_to_dict`/`dict_to_inst`/`Color8`）不在实现范围；其余非目标见 §8。
@@ -93,11 +93,11 @@
 
 ## 5. runtime helper：`gdscript_builtins.h`
 
-`src/main/c/codegen/include_451/gdcc/gdscript_builtins.h` 为 header-only（static inline，模式对齐 `gdcc_helper.h`），编译源清单 `CProjectBuilder.GDCC_RUNTIME_SOURCE_PATHS` 只列 `.c` 文件，header-only helper 不需要改构建脚本。当前函数清单：
+`src/main/c/codegen/include_common/gdcc/gdscript_builtins.h` 为 header-only（static inline，模式对齐 `gdcc_helper.h`），编译源清单 `CProjectBuilder.GDCC_RUNTIME_SOURCE_PATHS` 只列 `.c` 文件，header-only helper 不需要改构建脚本。当前函数清单：
 
 - `gdcc_assert_failed(const godot_String *message_or_null, const char *func, const char *file, int line)`：`assert` 失败打印通道（§6.3）。
 - `gdcc_len(const godot_Variant *value)`：按 Variant 类型分派。结构为两层——per-type helper（`gdcc_len_string`/`gdcc_len_string_name`/`gdcc_len_array`/`gdcc_len_dictionary`/`gdcc_len_packed_*_array`，接受具体载荷指针）加 `gdcc_len` 动态分派（unpack → 分派 → destroy）；类型编译期已知时后续可由 intrinsic 通道静态直调对应 per-type helper，跳过 Variant 类型检查与临时解包。未支持类型 `GDCC_PRINT_RUNTIME_ERROR` 后返回 `0`。
-- `gdcc_char(godot_int code)`：4.5 语义——仅 `code < 0 || code > 0xFFFFFFFF` 时报错并返回空 String；其余委托 `godot_String_chr`（surrogate 与 `> 0x10FFFF` 的替换行为随 `String.chr`，不做额外拦截）。
+- `gdcc_char(godot_int code)`：执行 §2 的范围检查后调用 `godot_String_chr`。
 - `gdcc_ord(const godot_String *value)`：`godot_String_length != 1` 报错返回 `0`；否则取首字符 code point。
 - `gdcc_range(const godot_Variant **argv, godot_int argc)`：校验 `1 <= argc <= 3`、参数经 Godot `can_convert_strict(INT)` 规则（接受 INT/BOOL/FLOAT，经 `godot_new_int_with_Variant` 转换，其余类型拒绝）、`step != 0`、元素数 `<= INT32_MAX`。1 参 `[0,count)`、2 参 `[from,to)`、3 参方向感知空集 + ceil-division 计数；1/2 参形式经 `step` 默认 1 并入统一分派。元素计数使用无符号 distance/stride ceil-division，填充循环按预计算 count 迭代且不在末元素后再自增——这是对引擎参考实现的有意加固，消除 `INT64_MIN/MAX`、`step == INT64_MIN` 等极值输入下的有符号溢出与潜在死循环，普通输入语义逐位一致。任一校验失败 `GDCC_PRINT_RUNTIME_ERROR` 并返回空 Array（返回值为调用方 OWNED，discard 路径销毁由 backend 测试锚定）。
 - `gdcc_is_instance_of_global(const godot_Variant *value, const godot_Variant *type)`：`type` 为 INT 时比较 `godot_Variant_get_type(value)`（有意不做对象存活探测，与 Godot 一致）；越界枚举值（`<0` 或 `>= VARIANT_MAX`）报错返回 `false`（对齐 Godot debug 校验）；`type` 为其它种类时报"class/script type argument 暂不支持"并返回 `false`（§8）。
@@ -152,7 +152,7 @@ if (!<cond>) {
 
 ### 7.1 改写设计
 
-关键事实：`ResourceLoader.load` 在 `extension_api_451.json` 是**实例方法**（`is_static=false`），`ScopeMethodResolver.resolveStaticMethod` 只保留 `isStatic()` 候选，`call_static_method` 路线在 backend 必然 fail-fast；但 `ResourceLoader` 是注册 singleton，已有 singleton 物化链路可直接复用。因此不新增 `gdcc_*` C helper，frontend 在 lowering 时把已解析的 `load`/`preload` 调用改写为两条已有指令：
+两版 API 中的 `ResourceLoader.load` 都是单例的实例方法。frontend 在 lowering 时把已解析的 `load`/`preload` 调用改写为两条已有指令：
 
 ```text
 $rl_tmp = load_static "@GlobalScope" "ResourceLoader";
@@ -201,11 +201,11 @@ $res    = call_method "load" $rl_tmp $path;
 - LIR：`enums/GdInstruction.java`（`ASSERT`）、`lir/insn/AssertInsn.java`、`lir/parser/ParsedLirInstruction.java`（`ASSERT` 分支）
 - frontend：`scope/ClassRegistry.java`（合成注册表与查询面）、`frontend/sema/analyzer/support/FrontendExpressionSemanticSupport.java`（一等引用禁令、range arity、preload 解析）、`frontend/sema/analyzer/FrontendCompileCheckAnalyzer.java`、`frontend/sema/analyzer/FrontendTypeCheckAnalyzer.java`（assert message 校验）、`frontend/sema/analyzer/FrontendLoopControlFlowAnalyzer.java`、`frontend/lowering/cfg/FrontendCfgGraphBuilder.java`、`frontend/lowering/cfg/item/SequenceItem.java`、`frontend/lowering/cfg/item/AssertItem.java`、`frontend/lowering/pass/body/FrontendSequenceItemInsnLoweringProcessors.java`（assert processor、`isSyntheticLoadCall` 改写、`classifyOpaqueExpression`）、`frontend/lowering/pass/body/FrontendOpaqueExprInsnLoweringProcessors.java`（preload processor）、`frontend/lowering/pass/body/FrontendCfgNodeInsnLoweringProcessors.java`（branch 侧 truthiness 调用方）、`frontend/lowering/FrontendBodyLoweringSupport.java`（`materializeTruthinessToBool`）、`frontend/lowering/pass/body/FrontendBodyLoweringSession.java`（`allocateGdScriptLanguageFunctionTemp`）
 - backend：`backend/c/gen/CGenHelper.java`（`resolveUtilityCall`、`requireGdScriptLanguageFunctionCName`）、`backend/c/gen/CBodyBuilder.java`（`emitAssertGuard`）、`backend/c/gen/CCodegen.java`（注册 `AssertInsnGen`）、`backend/c/gen/insn/AssertInsnGen.java`、`backend/c/gen/insn/CallGlobalInsnGen.java`（复用，无特判）
-- runtime：`src/main/c/codegen/include_451/gdcc/gdscript_builtins.h`、`src/main/c/codegen/include_451/gdcc/gdcc_helper.h`（include 接入点）
+- runtime：`src/main/c/codegen/include_common/gdcc/gdscript_builtins.h`、`src/main/c/codegen/include_common/gdcc/gdcc_helper.h`（include 接入点）
 
 ## 11. 测试基线
 
 - LIR：`AssertInsnContractTest`（opcode/操作数/序列化/解析/result 前缀静默丢弃往返）、`SimpleLirBlockInsnParserTest`、`SimpleLirBlockInsnSerializerTest`。
 - frontend：`ClassRegistryGdScriptLanguageFunctionTest`（注册表合同、查询面收口、同名冲突 fail-fast）、`FrontendGdScriptLanguageFunctionSemaTest`（解析/遮蔽/一等引用禁令/range arity/preload 字面量）、`FrontendGdScriptLanguageFunctionLoweringTest`（`call_global` 形态、Variant pack、load/preload 改写、硬边界负向断言）、`FrontendAssertLoweringTest`（truthiness 归一化、不支持位置）、`FrontendExpressionSemanticSupportTest`（preload 非 deferred 合同）、`FrontendLoweringPassManagerTest`（类级 preload property initializer 端到端）。
 - backend 单测：`AssertInsnGenTest`、`CallGlobalInsnGenTest`（`gdcc_*` 路由、按名 fail-fast、`load` 端到端拒绝、硬边界）、`CConstructInsnGenTest`（一等引用禁令第二层防线）、`CallMethodInsnGenTest`（ResourceLoader singleton 调用对、缺省参数物化、OWNED 写槽与 discard release）、`CLoadStaticInsnGenTest`（回归）、`FixedGodotBindingsTest`。
-- 引擎集成测试（真实 zig + Godot，环境缺失时按约定跳过）：`CallGlobalInsnGenEngineTest`（len/char/ord 以引擎为 oracle；range happy-path 以引擎 `range.callv` 为 oracle、错误路径断言空 Array 合同；`is_instance_of` 以引擎为 oracle、错误路径断言 `false`；极值溢出用例仅锚定 GDCC 合同、不用引擎 oracle——引擎自身在极值输入下有 UB）、`CallMethodInsnGenEngineTest`（`load` 以引擎全局函数为 oracle、缺失路径锚定 ResourceLoader 报错 + null 返回、discard release；成功判定用 `x is Resource`，见 §7.4）。
+- 引擎集成测试：`CallGlobalInsnGenEngineTest` 验证 `len`、`char`、`ord`、`range`、`is_instance_of`，`Godot48TargetEngineTest` 验证 §2 的字符替换规则。`CallMethodInsnGenEngineTest` 验证 `load` 的返回值、缺失资源诊断与丢弃结果的释放（§7.4）。

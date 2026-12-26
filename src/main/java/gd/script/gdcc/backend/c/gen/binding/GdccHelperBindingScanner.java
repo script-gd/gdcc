@@ -14,7 +14,9 @@ import java.util.regex.Pattern;
 
 final class GdccHelperBindingScanner {
     private static final @NotNull Pattern GODOT_IDENTIFIER =
-            Pattern.compile("\\bgodot_[A-Za-z0-9_]+\\b");
+            Pattern.compile("\\bgodot_[A-Za-z0-9_]+\\b(?!\\h*##)");
+    // Keep FreeMarker string expressions visible: they can emit literal wrapper names.
+    private static final Pattern NON_CODE = Pattern.compile("(?m)^\\h*#\\h*include\\b.*|^\\h*//.*");
     private static final @NotNull Pattern LOCAL_FUNCTION =
             Pattern.compile("\\b(?:static\\s+)?(?:inline\\s+)?[A-Za-z_][A-Za-z0-9_\\s*]+\\s+(godot_[A-Za-z0-9_]+)\\s*\\(");
 
@@ -39,7 +41,7 @@ final class GdccHelperBindingScanner {
     ) throws IOException {
         var missing = new LinkedHashSet<String>();
         for (var file : scanFiles(helperRoot, templateRoot)) {
-            var text = Files.readString(file);
+            var text = NON_CODE.matcher(Files.readString(file)).replaceAll("");
             var local = localFunctions(text);
             var matcher = GODOT_IDENTIFIER.matcher(text);
             while (matcher.find()) {

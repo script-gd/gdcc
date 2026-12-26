@@ -55,6 +55,17 @@ public final class ProbeOutput {
         return new ProbeOutput(payloadsByCase);
     }
 
+    /// Override payloads only; a version difference must not change case coverage or order.
+    public @NotNull ProbeOutput withOverrides(@NotNull ProbeOutput overrides) {
+        var merged = new LinkedHashMap<>(payloadsByCase);
+        for (var name : overrides.caseNames()) {
+            if (merged.replace(name, overrides.requirePayload(name)) == null) {
+                throw new IllegalArgumentException("Unknown golden override: " + name);
+            }
+        }
+        return new ProbeOutput(merged);
+    }
+
     /// Case names in emission order.
     public @NotNull List<String> caseNames() {
         return List.copyOf(payloadsByCase.keySet());

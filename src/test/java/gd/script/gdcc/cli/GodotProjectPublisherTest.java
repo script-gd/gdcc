@@ -147,6 +147,28 @@ final class GodotProjectPublisherTest {
     // ------------------------------------------------------------- new install
 
     @Test
+    void latestTargetControlsMinimumWithoutReplacingOtherPlatforms() throws IOException {
+        var project = newProject("Game");
+        var linux = options(COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64);
+        var windows = new CompileOptions(GodotVersion.V480, null, COptimizationLevel.DEBUG,
+                TargetPlatform.WINDOWS_X86_64, false, CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT);
+        var path = project.projectRoot().resolve("bin").resolve(DESCRIPTOR);
+        var first = successResult(linux, List.of(writeArtifact("out.so", "linux")));
+        GodotProjectPublisher.prepare(project, linux).publish(first);
+        var linuxPath = libraryMapping(readDescriptor(path), "linux.x86_64");
+        GodotProjectPublisher.prepare(project, windows).publish(
+                successResult(windows, List.of(writeArtifact("out.dll", "windows"))));
+        var second = readDescriptor(path);
+        assertString(second, "compatibility_minimum", "4.8");
+        assertEquals(linuxPath, libraryMapping(second, "linux.x86_64"));
+        var windowsPath = libraryMapping(second, "windows.x86_64");
+        GodotProjectPublisher.prepare(project, linux).publish(first);
+        var third = readDescriptor(path);
+        assertString(third, "compatibility_minimum", "4.5");
+        assertEquals(windowsPath, libraryMapping(third, "windows.x86_64"));
+    }
+
+    @Test
     void newInstallPublishesHashedLibraryAndManagedDescriptor() throws IOException {
         var project = newProject("TestGame");
         var compileOptions = options(COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64);

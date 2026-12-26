@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Assumptions;
@@ -90,6 +91,7 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
     private static boolean probedGodotBinaryCapable;
 
     private final @NotNull Path projectDir;
+    private final @NotNull GodotVersion target;
     private final StringBuffer stdoutBuffer = new StringBuffer();
     private final StringBuffer stderrBuffer = new StringBuffer();
     private final Object lifecycleLock = new Object();
@@ -109,7 +111,12 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
 
     /// Creates a session bound to the Godot project directory that `prepareProject` will (re)create.
     public GodotEditorHotReloadTestSession(@NotNull Path projectDir) {
+        this(projectDir, GodotVersion.V451);
+    }
+
+    public GodotEditorHotReloadTestSession(@NotNull Path projectDir, @NotNull GodotVersion target) {
         this.projectDir = Objects.requireNonNull(projectDir).toAbsolutePath();
+        this.target = target;
     }
 
     /// Resolves `GODOT_BIN` and verifies it is an editor-capable binary.
@@ -299,7 +306,7 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
                 GdextensionMetadataFile.render(
                         "res://bin/" + publishedLibraryFileName,
                         COptimizationLevel.DEBUG,
-                        TargetPlatform.getNativePlatform()
+                        TargetPlatform.getNativePlatform(), target
                 ),
                 StandardCharsets.UTF_8
         );

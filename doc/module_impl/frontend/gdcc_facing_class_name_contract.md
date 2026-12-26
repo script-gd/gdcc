@@ -87,6 +87,7 @@ inner class canonical spelling 已冻结为：
 
 - top-level gdcc class 在无 mapping 时满足 `sourceName == canonicalName`
 - top-level gdcc class 若命中 `topLevelCanonicalNameMap`，则允许 `sourceName != canonicalName`
+- 顶层类最终的 `canonicalName` 不得与目标 Godot API 的引擎类同名。检查覆盖显式声明、文件名推导和映射结果；映射到未占用名称时，不因原 `sourceName` 与引擎类同名而拒绝。
 - inner class 的 `sourceName` 继续是局部源码名
 - inner class 的 `canonicalName` 固定派生为 `Outer__sub__Inner...`
 
@@ -226,13 +227,13 @@ Godot-facing surface 继续直接消费 canonical class name，但这不是一�
 这层 surface 负责把 gdcc class identity 注册进 Godot，并让后续绑定与 attach 使用同一个名字：
 
 - extension class 注册
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_classdb_register_extension_class5(...)`
 - method / property owner class
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_StringName* class_name = GD_STATIC_SN(...)`
 - instance attach
-  - `template_451/entry.c.ftl`
+  - `template/entry.c.ftl`
   - `godot_object_set_instance(...)`
 
 当前合同：

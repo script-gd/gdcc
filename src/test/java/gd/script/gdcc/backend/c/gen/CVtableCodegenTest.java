@@ -24,25 +24,25 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Golden anchoring for vtable layout emission: entry.h typedefs, the root `_vtable` field,
-/// accessors, trampolines, vtable
-/// instances and the four create_instance initialization branches. Positive cases pin the exact
-/// symbol shapes and value/typedef-chain separation; negative cases pin the absence of symbols
-/// for slotless/pass-through classes and the conditional accessor conflict registration.
+/// accessors, trampolines, vtable instances and the four create_instance initialization branches.
+/// Positive cases pin symbol shapes and value/typedef-chain separation. Negative cases cover
+/// slotless and pass-through classes and conditional accessor conflict registration.
 public class CVtableCodegenTest {
 
     @Test
     @DisplayName("A(introduces foo)→B(pass-through)→C(introduces bar)→D(overrides both): full vtable layout")
     void introducerPassThroughChainGeneratesFullVtableLayout() throws Exception {
-        var classA = newClass("VtA", "Node", newEchoIntMethod("VtA", "foo"));
+        var classA = newClass("VtA", "Node", newEchoIntMethod("VtA"));
         var classB = newClass("VtB", "VtA");
         var classC = newClass("VtC", "VtB", newVoidInstanceMethod("VtC", "bar"));
-        var classD = newClass("VtD", "VtC", newEchoIntMethod("VtD", "foo"), newVoidInstanceMethod("VtD", "bar"));
+        var classD = newClass("VtD", "VtC", newEchoIntMethod("VtD"), newVoidInstanceMethod("VtD", "bar"));
 
         var files = generate(classA, classB, classC, classD);
         var hCode = generatedFileText(files, "entry.h");
@@ -80,9 +80,9 @@ public class CVtableCodegenTest {
         // their own implementations (C does not override foo, so A's impl survives the prefix);
         // D overrides both and fills trampolines.
         assertContainsAll(cCode,
-                "static const gdcc_VtA_vtable gdcc_VtA_vtable_inst = { .m_foo = VtA_foo };",
-                "static const gdcc_VtC_vtable gdcc_VtC_vtable_inst = { ._super = { .m_foo = VtA_foo }, .m_bar = VtC_bar };",
-                "static const gdcc_VtC_vtable gdcc_VtD_vtable_inst = { ._super = { .m_foo = gdcc_VtD_vslot_foo }, .m_bar = gdcc_VtD_vslot_bar };");
+                "static const gdcc_VtA_vtable gdcc_VtA_vtable_inst = { .m_foo = VtA_foo, .b_foo = &VtA_foo$bound };",
+                "static const gdcc_VtC_vtable gdcc_VtC_vtable_inst = { ._super = { .m_foo = VtA_foo, .b_foo = &VtA_foo$bound }, .m_bar = VtC_bar, .b_bar = &VtC_bar$bound };",
+                "static const gdcc_VtC_vtable gdcc_VtD_vtable_inst = { ._super = { .m_foo = gdcc_VtD_vslot_foo, .b_foo = &VtD_foo$bound }, .m_bar = gdcc_VtD_vslot_bar, .b_bar = &VtD_bar$bound };");
 
         // Trampolines: introducer-typed signature, sanctioned downcast compound literal, impl
         // call — value-returning foo forwards args with `return`, void bar does not.
@@ -143,7 +143,7 @@ public class CVtableCodegenTest {
         assertCreateInstanceWrites(cCode, "SbA", "self->_super._vtable = &gdcc_SbA_vtable_inst;");
         assertCreateInstanceWrites(cCode, "SbAChild", "self->_super._super._vtable = &gdcc_SbAChild_vtable_inst;");
         assertContainsAll(cCode,
-                "static const gdcc_SbA_vtable gdcc_SbAChild_vtable_inst = { .m_foo = gdcc_SbAChild_vslot_foo };");
+                "static const gdcc_SbA_vtable gdcc_SbAChild_vtable_inst = { .m_foo = gdcc_SbAChild_vslot_foo, .b_foo = &SbAChild_foo$bound };");
 
         // Hot reload recreate mirrors the same branch split: NULL for side branches,
         // own instance for the slotted branch.
@@ -176,7 +176,7 @@ public class CVtableCodegenTest {
         // B's instance is typed with A's typedef but carries B's trampoline — pointer identity
         // is B's own, not the ancestor's.
         assertContainsAll(cCode,
-                "static const gdcc_ChA_vtable gdcc_ChB_vtable_inst = { .m_foo = gdcc_ChB_vslot_foo };");
+                "static const gdcc_ChA_vtable gdcc_ChB_vtable_inst = { .m_foo = gdcc_ChB_vslot_foo, .b_foo = &ChB_foo$bound };");
         assertCreateInstanceWrites(cCode, "ChB", "self->_super._vtable = &gdcc_ChB_vtable_inst;");
         // Value chain: the pass-through C resolves to B's instance (the nearest non-pass-through
         // ancestor), NOT to the typedef owner A.
@@ -202,7 +202,7 @@ public class CVtableCodegenTest {
 
         assertContainsAll(cCode,
                 "static void gdcc_DfB_vslot_m1(",
-                "static const gdcc_DfC_vtable gdcc_DfC_vtable_inst = { ._super = { .m_m1 = gdcc_DfB_vslot_m1 }, .m_m2 = DfC_m2 };");
+                "static const gdcc_DfC_vtable gdcc_DfC_vtable_inst = { ._super = { .m_m1 = gdcc_DfB_vslot_m1, .b_m1 = &DfB_m1$bound }, .m_m2 = DfC_m2, .b_m2 = &DfC_m2$bound };");
         // Definition-before-use: every trampoline precedes the (derived) instance referencing it.
         assertOrdered(cCode,
                 "static void gdcc_DfB_vslot_m1(",
@@ -235,9 +235,9 @@ public class CVtableCodegenTest {
         assertCreateInstanceWrites(cCode, "MxB", "self->_super._vtable = &gdcc_MxB_vtable_inst;");
         assertCreateInstanceWrites(cCode, "MxC", "self->_super._super._vtable = &gdcc_MxC_vtable_inst;");
         assertContainsAll(cCode,
-                "static const gdcc_MxB_vtable gdcc_MxB_vtable_inst = { .m_m1 = MxB_m1 };",
-                "static const gdcc_MxC_vtable gdcc_MxC_vtable_inst = { ._super = { .m_m1 = MxB_m1 }, .m_m2 = MxC_m2 };",
-                "static const gdcc_MxC_vtable gdcc_MxD_vtable_inst = { ._super = { .m_m1 = gdcc_MxD_vslot_m1 }, .m_m2 = gdcc_MxD_vslot_m2 };");
+                "static const gdcc_MxB_vtable gdcc_MxB_vtable_inst = { .m_m1 = MxB_m1, .b_m1 = &MxB_m1$bound };",
+                "static const gdcc_MxC_vtable gdcc_MxC_vtable_inst = { ._super = { .m_m1 = MxB_m1, .b_m1 = &MxB_m1$bound }, .m_m2 = MxC_m2, .b_m2 = &MxC_m2$bound };",
+                "static const gdcc_MxC_vtable gdcc_MxD_vtable_inst = { ._super = { .m_m1 = gdcc_MxD_vslot_m1, .b_m1 = &MxD_m1$bound }, .m_m2 = gdcc_MxD_vslot_m2, .b_m2 = &MxD_m2$bound };");
     }
 
     @Test
@@ -276,7 +276,7 @@ public class CVtableCodegenTest {
                 "void (*m_foo)(gdcc_Outer_sub_Base_fat_ptr $self);",
                 "static inline const gdcc_Outer__sub__Base_vtable* Outer__sub__Base_class_vtable(Outer__sub__Base* self);");
         assertContainsAll(cCode,
-                "static const gdcc_Outer__sub__Base_vtable gdcc_Outer__sub__Leaf_vtable_inst = { .m_foo = gdcc_Outer__sub__Leaf_vslot_foo };",
+                "static const gdcc_Outer__sub__Base_vtable gdcc_Outer__sub__Leaf_vtable_inst = { .m_foo = gdcc_Outer__sub__Leaf_vslot_foo, .b_foo = &Outer__sub__Leaf_foo$bound };",
                 "gdcc_Outer_sub_Leaf_fat_ptr s = { (Outer__sub__Leaf*)$self.ptr, $self.instance_id };");
         assertCreateInstanceWrites(cCode, "Outer__sub__Leaf", "self->_super._vtable = &gdcc_Outer__sub__Leaf_vtable_inst;");
     }
@@ -307,8 +307,8 @@ public class CVtableCodegenTest {
     @Test
     @DisplayName("coroutine slot: signature, entries and trampoline all use the start thunk")
     void coroutineSlotUsesStartThunkSignatureAndEntries() throws Exception {
-        var classA = newClass("CoA", "Node", newCoroutineInstanceMethod("CoA", "foo"));
-        var classD = newClass("CoD", "CoA", newCoroutineInstanceMethod("CoD", "foo"));
+        var classA = newClass("CoA", "Node", newCoroutineInstanceMethod("CoA"));
+        var classD = newClass("CoD", "CoA", newCoroutineInstanceMethod("CoD"));
 
         var files = generate(classA, classD);
         var hCode = generatedFileText(files, "entry.h");
@@ -317,8 +317,8 @@ public class CVtableCodegenTest {
         assertContainsAll(resolveBlockBody(hCode, "typedef struct gdcc_CoA_vtable {"),
                 "godot_Object* (*m_foo)(gdcc_CoA_fat_ptr $self);");
         assertContainsAll(cCode,
-                "static const gdcc_CoA_vtable gdcc_CoA_vtable_inst = { .m_foo = CoA_foo__coro_start };",
-                "static const gdcc_CoA_vtable gdcc_CoD_vtable_inst = { .m_foo = gdcc_CoD_vslot_foo };");
+                "static const gdcc_CoA_vtable gdcc_CoA_vtable_inst = { .m_foo = CoA_foo__coro_start, .b_foo = &CoA_foo$bound };",
+                "static const gdcc_CoA_vtable gdcc_CoD_vtable_inst = { .m_foo = gdcc_CoD_vslot_foo, .b_foo = &CoD_foo$bound };");
         assertContainsAll(resolveFunctionBodyByPrefix(cCode, "static godot_Object* gdcc_CoD_vslot_foo"),
                 "return CoD_foo__coro_start(s);");
     }
@@ -338,8 +338,8 @@ public class CVtableCodegenTest {
         var cCode = generatedFileText(files, "entry.c");
 
         assertContainsAll(cCode,
-                "static const gdcc_AbA_vtable gdcc_AbA_vtable_inst = { .m_foo = NULL };",
-                "static const gdcc_AbA_vtable gdcc_AbC_vtable_inst = { .m_foo = gdcc_AbC_vslot_foo };");
+                "static const gdcc_AbA_vtable gdcc_AbA_vtable_inst = { .m_foo = NULL, .b_foo = NULL };",
+                "static const gdcc_AbA_vtable gdcc_AbC_vtable_inst = { .m_foo = gdcc_AbC_vslot_foo, .b_foo = &AbC_foo$bound };");
     }
 
     // ==== Fixture helpers ====
@@ -347,9 +347,9 @@ public class CVtableCodegenTest {
     @Test
     @DisplayName("three-level chain with a mid-layer call site: end-to-end vtable dispatch")
     void threeLevelChainWithMidLayerCallSiteGeneratesVtableDispatchEndToEnd() throws Exception {
-        var classA = newClass("GeA", "Node", newEchoIntMethod("GeA", "foo"));
-        var classB = newClass("GeB", "GeA", newEchoIntMethod("GeB", "foo"));
-        var classC = newClass("GeC", "GeB", newEchoIntMethod("GeC", "foo"));
+        var classA = newClass("GeA", "Node", newEchoIntMethod("GeA"));
+        var classB = newClass("GeB", "GeA", newEchoIntMethod("GeB"));
+        var classC = newClass("GeC", "GeB", newEchoIntMethod("GeC"));
         var hostClass = newClass("GeHost", "Node", newCallFooOnMidMethod());
 
         var files = generate(classA, classB, classC, hostClass);
@@ -368,9 +368,9 @@ public class CVtableCodegenTest {
         // The slot member read at the call site is backed by real per-class tables:
         // B and C override foo through trampolines in their own instances.
         assertContainsAll(cCode,
-                "static const gdcc_GeA_vtable gdcc_GeA_vtable_inst = { .m_foo = GeA_foo };",
-                "static const gdcc_GeA_vtable gdcc_GeB_vtable_inst = { .m_foo = gdcc_GeB_vslot_foo };",
-                "static const gdcc_GeA_vtable gdcc_GeC_vtable_inst = { .m_foo = gdcc_GeC_vslot_foo };");
+                "static const gdcc_GeA_vtable gdcc_GeA_vtable_inst = { .m_foo = GeA_foo, .b_foo = &GeA_foo$bound };",
+                "static const gdcc_GeA_vtable gdcc_GeB_vtable_inst = { .m_foo = gdcc_GeB_vslot_foo, .b_foo = &GeB_foo$bound };",
+                "static const gdcc_GeA_vtable gdcc_GeC_vtable_inst = { .m_foo = gdcc_GeC_vslot_foo, .b_foo = &GeC_foo$bound };");
 
         // The receiver→introducer upcast helper flows through the regular collector channel:
         // no call-site-specific collection mechanism is needed.
@@ -412,15 +412,15 @@ public class CVtableCodegenTest {
 
     /// `(self, value: int) -> int` returning the parameter, covering the value-returning
     /// trampoline path (overrides must share the exact signature, so both sides use this shape).
-    private static @NotNull LirFunctionDef newEchoIntMethod(@NotNull String owner, @NotNull String name) {
-        var function = newInstanceMethodSkeleton(owner, name, GdIntType.INT);
+    private static @NotNull LirFunctionDef newEchoIntMethod(@NotNull String owner) {
+        var function = newInstanceMethodSkeleton(owner, "foo", GdIntType.INT);
         function.addParameter(new LirParameterDef("value", GdIntType.INT, null, function));
         entryOf(function).setTerminator(ReturnInsn.lir("value"));
         return function;
     }
 
-    private static @NotNull LirFunctionDef newCoroutineInstanceMethod(@NotNull String owner, @NotNull String name) {
-        var function = newInstanceMethodSkeleton(owner, name, GdVoidType.VOID);
+    private static @NotNull LirFunctionDef newCoroutineInstanceMethod(@NotNull String owner) {
+        var function = newInstanceMethodSkeleton(owner, "foo", GdVoidType.VOID);
         function.setCoroutine(true);
         entryOf(function).setTerminator(ReturnInsn.lir(null));
         return function;
@@ -437,7 +437,7 @@ public class CVtableCodegenTest {
     }
 
     private static @NotNull LirBasicBlock entryOf(@NotNull LirFunctionDef function) {
-        return function.getBasicBlock("entry");
+        return Objects.requireNonNull(function.getBasicBlock("entry"));
     }
 
     private static @NotNull CodegenContext newTestContext() throws Exception {

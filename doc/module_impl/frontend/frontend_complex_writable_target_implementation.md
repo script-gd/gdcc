@@ -12,7 +12,7 @@
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 - 更新时间：2026-04-26
 - 关联事实源：
   - `doc/module_impl/frontend/frontend_rules.md`

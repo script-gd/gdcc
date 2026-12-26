@@ -60,7 +60,6 @@ final class GodotProjectPublisher {
     private static final @NotNull String KEY_LIBRARY_ALIASES = "gdcc_library_aliases";
 
     private static final @NotNull String ENTRY_SYMBOL_VALUE = "gdextension_entry";
-    private static final @NotNull String COMPATIBILITY_MINIMUM_VALUE = "4.5";
 
     /// Hex characters of the library content hash embedded in the file name (8 bytes).
     private static final int LIBRARY_HASH_BYTES = 8;
@@ -197,8 +196,9 @@ final class GodotProjectPublisher {
 
             var descriptor = plan.descriptor();
             descriptor.set(SECTION_CONFIGURATION, KEY_ENTRY_SYMBOL, GdccExtensionDescriptor.stringValue(ENTRY_SYMBOL_VALUE));
+            // Godot has one minimum for the entire descriptor, even when we retain other platforms.
             descriptor.set(SECTION_CONFIGURATION, KEY_COMPATIBILITY_MINIMUM,
-                    GdccExtensionDescriptor.stringValue(COMPATIBILITY_MINIMUM_VALUE));
+                    GdccExtensionDescriptor.stringValue(resultOptions.godotVersion().compatibilityMinimum));
             descriptor.set(SECTION_CONFIGURATION, KEY_RELOADABLE, GdccExtensionDescriptor.boolValue(true));
             descriptor.set(SECTION_CONFIGURATION, KEY_MANAGED, GdccExtensionDescriptor.boolValue(true));
             descriptor.remove(SECTION_CONFIGURATION, KEY_LIBRARY_ALIASES);

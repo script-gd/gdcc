@@ -20,6 +20,36 @@ public class GodotGdextensionTestRunnerTest {
     private Path tempDir;
 
     @Test
+    void completeOutputIncludesDiagnosticsAcrossTheStopMarker() throws Exception {
+        Files.writeString(tempDir.resolve("project.godot"), "config_version=5\n");
+        Files.writeString(tempDir.resolve("main.tscn"), """
+                [gd_scene load_steps=2 format=3]
+
+                [ext_resource type="Script" path="res://probe.gd" id="1"]
+
+                [node name="Probe" type="Node"]
+                script = ExtResource("1")
+                """);
+        Files.writeString(tempDir.resolve("probe.gd"), """
+                extends Node
+                func _ready():
+                    get_tree().quit()
+
+                func _exit_tree():
+                    printerr("before stop")
+                    print("Test stop.")
+                    OS.delay_msec(50)
+                    printerr("after stop")
+                """);
+        try (var runner = new GodotGdextensionTestRunner(tempDir)) {
+            var result = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
+            assertTrue(result.stopSignalSeen(), result::combinedOutput);
+            assertTrue(result.stderr().contains("before stop"), result::combinedOutput);
+            assertTrue(result.stderr().contains("after stop"), result::combinedOutput);
+        }
+    }
+
+    @Test
     public void prepareProjectShouldWriteGodotExtensionListConfig() throws Exception {
         var projectDir = tempDir.resolve("project");
         var staleExtensionListPath = projectDir.resolve(".godot").resolve("extension_list.cfg");

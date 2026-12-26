@@ -70,18 +70,18 @@ public final class GodotBindingTool {
                 var out = requirePathOption(options, "--out");
                 var api = options.containsKey("--api-resource")
                         ? ExtensionApiLoader.loadFromResource(options.get("--api-resource"))
-                        : ExtensionApiLoader.loadVersion(parseGodotVersion(options.get("--gde")));
+                        : ExtensionApiLoader.loadVersion(parseGodotVersionForCommand(options.get("--gde"), "ABI support generation"));
                 generateAbiSupport(api, out);
             }
             case "generate-interface" -> {
                 var out = requirePathOption(options, "--out");
                 var header = requirePathOption(options, "--header");
-                checkGodotVersionOption(options.get("--gde"), "interface generation");
+                parseGodotVersionForCommand(options.get("--gde"), "interface generation");
                 GodotInterfaceGenerator.generateInterfaceSupport(header, out);
             }
             case "generate-binding" -> {
                 var out = requirePathOption(options, "--out");
-                checkGodotVersionOption(options.get("--gde"), "binding aggregation");
+                parseGodotVersionForCommand(options.get("--gde"), "binding aggregation");
                 GodotInterfaceGenerator.generateBindingSupport(out);
             }
             case "generate-builtin" -> {
@@ -100,13 +100,13 @@ public final class GodotBindingTool {
                 FixedGodotBindings.generateFixedSupport(api, out);
             }
             case "check-fixed" -> {
-                var helperRoot = requirePathOption(options, "--helper-root");
-                var templateRoot = requirePathOption(options, "--template-root");
+                var helperRoot = requireDirectoryOption(options, "--helper-root");
+                var templateRoot = requireDirectoryOption(options, "--template-root");
                 var api = loadApi(options, "fixed binding check");
                 GdccHelperBindingScanner.checkFixedCoverage(
                         helperRoot,
                         templateRoot,
-                        providedSymbols(api, requireInterfaceHeader(options, helperRoot))
+                        providedSymbols(api, requireInterfaceHeader(options, helperRoot, api))
                 );
             }
             case "dump-fixed-manifest" -> {
@@ -165,11 +165,12 @@ public final class GodotBindingTool {
         return Path.of(value);
     }
 
-    private static @NotNull GodotVersion parseGodotVersion(@Nullable String value) {
-        if (value == null || value.isBlank() || value.equals(GodotVersion.V451.version)) {
-            return GodotVersion.V451;
+    private static @NotNull Path requireDirectoryOption(@NotNull Map<String, String> options, @NotNull String name) {
+        var path = requirePathOption(options, name);
+        if (!Files.isDirectory(path)) {
+            throw new IllegalArgumentException(name + " is not a directory: " + path);
         }
-        throw new IllegalArgumentException("Unsupported Godot version for ABI support generation: " + value);
+        return path;
     }
 
     private static @NotNull ExtensionAPI loadApi(
@@ -185,28 +186,32 @@ public final class GodotBindingTool {
             @Nullable String value,
             @NotNull String commandName
     ) {
-        if (value == null || value.isBlank() || value.equals(GodotVersion.V451.version)) {
-            return GodotVersion.V451;
+        var version = value == null || value.isBlank() ? GodotVersion.V451 : GodotVersion.find(value);
+        if (version != null) {
+            return version;
         }
         throw new IllegalArgumentException("Unsupported Godot version for " + commandName + ": " + value);
     }
 
     private static @NotNull Path requireInterfaceHeader(
             @NotNull Map<String, String> options,
-            @NotNull Path helperRoot
+            @NotNull Path helperRoot,
+            @NotNull ExtensionAPI api
     ) {
         if (options.containsKey("--header")) {
             return Path.of(options.get("--header"));
         }
-        var includeRoot = helperRoot.getParent();
-        if (includeRoot != null) {
-            var inferred = includeRoot.resolve("godot").resolve("gdextension").resolve("gdextension_interface.h");
+        var version = GodotVersion.find(api.header());
+        var commonRoot = helperRoot.toAbsolutePath().normalize().getParent();
+        if (version != null && commonRoot != null && commonRoot.getParent() != null) {
+            var inferred = commonRoot.resolveSibling("include_" + version.getShortVersion())
+                    .resolve("godot").resolve("gdextension").resolve("gdextension_interface.h");
             if (Files.isRegularFile(inferred)) {
                 return inferred;
             }
         }
         throw new IllegalArgumentException(
-                "Missing required option --header and cannot infer godot/gdextension/gdextension_interface.h"
+                "Missing required option --header and cannot infer include_<version>/godot/gdextension/gdextension_interface.h"
         );
     }
 
@@ -215,6 +220,16 @@ public final class GodotBindingTool {
             @NotNull Path interfaceHeader
     ) throws IOException {
         var provided = new LinkedHashSet<>(GodotInterfaceGenerator.collectWrapperNames(interfaceHeader));
+        provided.add("godot_initialize_interface");
+        // Engine enum constants are emitted into the ABI header, not the fixed wrapper manifest.
+        for (var owner : api.classes()) {
+            var prefix = "godot_" + GodotBindingSupport.cIdentifier(owner.name()) + "_";
+            for (var group : GodotBindingSupport.list(owner.enums())) {
+                for (var value : GodotBindingSupport.list(group.values())) {
+                    provided.add(prefix + GodotBindingSupport.cIdentifier(value.name()));
+                }
+            }
+        }
         GodotBuiltinGenerator.collectSymbols(api).stream()
                 .map(GodotBindingSymbol::cFunctionName)
                 .forEach(provided::add);
@@ -227,25 +242,18 @@ public final class GodotBindingTool {
         return Set.copyOf(provided);
     }
 
-    private static void checkGodotVersionOption(@Nullable String value, @NotNull String commandName) {
-        if (value == null || value.isBlank() || value.equals(GodotVersion.V451.version)) {
-            return;
-        }
-        throw new IllegalArgumentException("Unsupported Godot version for " + commandName + ": " + value);
-    }
-
     private static @NotNull IllegalArgumentException usage() {
         return new IllegalArgumentException("""
-                Usage:
-                  GodotBindingTool generate-abi-support --gde 4.5.1 --out <dir>
+                Usage (version: 4.5.1, 4.8 or 4.8.0; default 4.5.1):
+                  GodotBindingTool generate-abi-support --gde <version> --out <dir>
                   GodotBindingTool generate-abi-support --api-resource /extension_api_451.json --out <dir>
-                  GodotBindingTool generate-interface --gde 4.5.1 --header <gdextension_interface.h> --out <dir>
-                  GodotBindingTool generate-binding --gde 4.5.1 --out <dir>
-                  GodotBindingTool generate-builtin --gde 4.5.1 --out <dir>
-                  GodotBindingTool generate-utility --gde 4.5.1 --out <dir>
-                  GodotBindingTool generate-fixed --gde 4.5.1 --out <dir>
-                  GodotBindingTool check-fixed --gde 4.5.1 --helper-root <dir> --template-root <dir> [--header <gdextension_interface.h>]
-                  GodotBindingTool dump-fixed-manifest --gde 4.5.1 --out <file>
+                  GodotBindingTool generate-interface --gde <version> --header <gdextension_interface.h> --out <dir>
+                  GodotBindingTool generate-binding --gde <version> --out <dir>
+                  GodotBindingTool generate-builtin --gde <version> --out <dir>
+                  GodotBindingTool generate-utility --gde <version> --out <dir>
+                  GodotBindingTool generate-fixed --gde <version> --out <dir>
+                  GodotBindingTool check-fixed --gde <version> --helper-root <dir> --template-root <dir> [--header <gdextension_interface.h>]
+                  GodotBindingTool dump-fixed-manifest --gde <version> --out <file>
                 """.strip());
     }
 
@@ -338,7 +346,8 @@ public final class GodotBindingTool {
     ) {
         var out = new StringBuilder(generatedHeaderPreamble("GDCC_GODOT_GLOBAL_CONSTANTS_H"));
         if (api.globalConstants().isEmpty()) {
-            out.append("\n/* Godot 4.5.1 exports no standalone global constants. */\n");
+            out.append("\n/* Godot ").append(GodotBindingSupport.versionLabel(api))
+                    .append(" exports no standalone global constants. */\n");
         } else {
             out.append('\n');
         }

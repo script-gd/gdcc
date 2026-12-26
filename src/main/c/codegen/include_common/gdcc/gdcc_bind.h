@@ -61,6 +61,22 @@ static inline GDExtensionBool accessor_name(GDExtensionMethodBindPtr* r_bind) { 
 }
 #endif
 
+// The same library can run on either engine. On 4.8+, submitting an occupied name
+// frees the rejected method bind but leaves a stale pointer in the editor's reload map.
+static inline bool gdcc_class_member_taken(godot_ClassDB* db, const godot_StringName* class_name,
+                                          const godot_StringName* name) {
+    if (godot_ClassDB_class_has_method(db, class_name, name, false)
+            || godot_ClassDB_class_has_signal(db, class_name, name)
+            || godot_ClassDB_class_has_integer_constant(db, class_name, name)
+            || godot_ClassDB_class_has_enum(db, class_name, name, false)) {
+        return true;
+    }
+    godot_StringName getter = godot_ClassDB_class_get_property_getter(db, class_name, name);
+    bool taken = !godot_StringName_op_equal_StringName(&getter, GD_STATIC_SN(u8""));
+    godot_StringName_destroy(&getter);
+    return taken;
+}
+
 static GDExtensionPropertyInfo gdcc_make_property_full(
     const GDExtensionVariantType type,
     const godot_StringName* name,

@@ -144,6 +144,7 @@ public final class FrontendClassSkeletonBuilder {
             );
         }
         validateStaticPropertyHierarchyConflicts(pendingStaticPropertyChecks, classRegistry, diagnosticManager, analysisData);
+        FrontendMemberCollisionCheck.check(sourceClassRelations, classRegistry, analysisData, diagnosticManager);
         // The failed-const mask is complete exactly once — before scope analysis builds scopes —
         // so it is published as one immutable snapshot instead of a mutable side table.
         analysisData.publishRejectedClassConstants(rejectedClassConstants);
@@ -523,7 +524,7 @@ public final class FrontendClassSkeletonBuilder {
         for (var statement : statements) {
             if (statement instanceof EnumDeclaration
                     || (statement instanceof VariableDeclaration variableDeclaration
-                            && variableDeclaration.kind() == DeclarationKind.CONST)) {
+                    && variableDeclaration.kind() == DeclarationKind.CONST)) {
                 hasPrepassWork = true;
                 break;
             }
@@ -576,17 +577,17 @@ public final class FrontendClassSkeletonBuilder {
 
     /// Name views collected once per class for the joint const/enum pre-pass.
     ///
-    /// @param claimedMemberNames     name -> declaration identity for conflict-claim checks:
+    /// @param claimedMemberNames      name -> declaration identity for conflict-claim checks:
     ///                               starts with every non-constant member name (var, functions,
     ///                               `_init`, signals, inner classes) and grows as each
     ///                               const/enum claims its names in source order
-    /// @param declaredMemberNames    name -> first declaration across every member kind (const
+    /// @param declaredMemberNames     name -> first declaration across every member kind (const
     ///                               and enum-exposed names included); lookup mask only, never a
     ///                               conflict-claim source
     /// @param rejectedConstantsByName name -> failure record for class `const` declarations that
     ///                                could not produce a usable value this pre-pass; mutable
     ///                                because failed names must stay blocked for later statements
-    /// @param ancestorMemberBlocker  script+engine ancestor member-name blocker shared by all
+    /// @param ancestorMemberBlocker   script+engine ancestor member-name blocker shared by all
     ///                               initializers of this class
     private record PrepassNameViews(
             @NotNull Map<String, Node> claimedMemberNames,
@@ -726,10 +727,8 @@ public final class FrontendClassSkeletonBuilder {
                     }
                 }
                 case SignalStatement signalStatement -> memberNames.add(signalStatement.name().trim());
-                case VariableDeclaration variableDeclaration ->
-                        memberNames.add(variableDeclaration.name().trim());
-                case FunctionDeclaration functionDeclaration ->
-                        memberNames.add(functionDeclaration.name().trim());
+                case VariableDeclaration variableDeclaration -> memberNames.add(variableDeclaration.name().trim());
+                case FunctionDeclaration functionDeclaration -> memberNames.add(functionDeclaration.name().trim());
                 case ConstructorDeclaration _ -> memberNames.add("_init");
                 case ClassDeclaration classDeclaration -> memberNames.add(classDeclaration.name().trim());
                 default -> {
@@ -747,8 +746,8 @@ public final class FrontendClassSkeletonBuilder {
             case FunctionDeclaration function -> StringUtil.trimToNull(function.name()) != null;
             case VariableDeclaration variable -> StringUtil.trimToNull(variable.name()) != null
                     && (variable.kind() != DeclarationKind.VAR
-                        || variableRecoveries(variable, context.analysisData()).isEmpty()
-                        && !containsDamagedSyntax(variable.value()));
+                    || variableRecoveries(variable, context.analysisData()).isEmpty()
+                    && !containsDamagedSyntax(variable.value()));
             case EnumDeclaration declaration -> enumRecoveries(declaration, context.analysisData()).isEmpty()
                     && declaration.members().stream().noneMatch(memberNode -> containsDamagedSyntax(memberNode.value()));
             default -> true;
@@ -1161,7 +1160,7 @@ public final class FrontendClassSkeletonBuilder {
         var ownerRecoveries = variable.kind() == DeclarationKind.CONST
                 ? recoveriesFor(variable, data, "declaration.name", "constant.type", "constant.value", "type.argument")
                 : recoveriesFor(variable, data, "declaration.name", "variable.type", "variable.initializer",
-                                "variable.property", "type.argument");
+                "variable.property", "type.argument");
         if (variable.type() == null) {
             return ownerRecoveries;
         }
@@ -1811,8 +1810,7 @@ public final class FrontendClassSkeletonBuilder {
     /// Rejects a source `static var` whose name collides with any property on the inheritance
     /// chain (static or instance, GDCC or engine). Godot treats such redeclaration as an error,
     /// and silently keeping it would let the subclass binding shadow the shared static storage
-    /// owner. Only the new static declaration surface is constrained; the existing shadowing
-    /// behavior of non-static properties stays untouched.
+    /// owner. Instance properties use the separate ClassDB member namespace check.
     ///
     /// Recovery mirrors the engine-signal shadow rule: diagnostic + remove the property from the
     /// class skeleton + skip the source subtree, so scope publication never sees the member.
@@ -1970,6 +1968,7 @@ public final class FrontendClassSkeletonBuilder {
             var topLevelHeader = discoverTopLevelHeader(
                     unit,
                     module.topLevelCanonicalNameMap(),
+                    classRegistry,
                     discoveredHeadersInOrder,
                     rejectedCandidates,
                     rejectedSubtreeRoots,
@@ -2038,6 +2037,7 @@ public final class FrontendClassSkeletonBuilder {
     private @NotNull MutableClassHeader discoverTopLevelHeader(
             @NotNull FrontendSourceUnit unit,
             @NotNull Map<String, String> topLevelCanonicalNameMap,
+            @NotNull ClassRegistry classRegistry,
             @NotNull List<MutableClassHeader> discoveredHeadersInOrder,
             @NotNull List<RejectedClassHeader> rejectedCandidates,
             @NotNull List<Node> rejectedSubtreeRoots,
@@ -2058,6 +2058,17 @@ public final class FrontendClassSkeletonBuilder {
                 FrontendRange.fromAstRange(topLevelClassRange(unit)),
                 true
         );
+        if (classRegistry.isGdClass(topLevelCanonicalName)) {
+            var message = topLevelSourceName.equals(topLevelCanonicalName)
+                    ? "Class name '" + topLevelSourceName + "' conflicts with a built-in Godot engine class. "
+                    + (classNameStatement == null ? "Rename the file or specify a different class_name." : "Rename the class.")
+                    : "Class '" + topLevelSourceName + "' maps to the built-in Godot engine class '"
+                    + topLevelCanonicalName + "'. Choose a different class mapping.";
+            diagnosticManager.error(CLASS_SKELETON_CATEGORY, message, unit.path(), topLevelHeader.range());
+            // Indexing even a rejected header here would shadow the engine class in other scripts' extends clauses.
+            rejectDiscoveredSubtree(topLevelHeader, rejectedCandidates, rejectedSubtreeRoots);
+            return topLevelHeader;
+        }
         discoveredHeadersInOrder.add(topLevelHeader);
         // Reject compiler-owned class-level identities at the source boundary: the coroutine
         // state-class prefix (contract §1.3 rule 1) and the reserved sequences (`__sub__` /

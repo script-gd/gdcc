@@ -107,7 +107,8 @@ public final class GdccCommand implements Callable<Integer> {
             names = "--gde",
             defaultValue = "4.5.1",
             paramLabel = "<version>",
-            description = "Godot GDExtension API version to compile against. Supported: 4.5.1."
+            description = "Godot GDExtension API version: 4.5.1 (default) or 4.8.0 (also 4.8). "
+                    + "Project mode also defaults to 4.5.1, independently of the editor target."
     )
     String gde = "4.5.1";
 
@@ -335,7 +336,8 @@ public final class GdccCommand implements Callable<Integer> {
     }
 
     /// Options for project mode: `--opt`/`--backend` explicitly given on this command line win,
-    /// otherwise the project's `gdcc/build/*` settings apply (AUTO stays `null` for the API).
+    /// otherwise project settings supply optimization and backend (AUTO stays `null` for the API).
+    /// The CLI has no host editor version and uses the same API default in both modes.
     private @NotNull CompileOptions projectCompileOptions(
             @NotNull GodotProjectInput projectInput,
             @NotNull OutputTarget outputTarget
@@ -447,12 +449,12 @@ public final class GdccCommand implements Callable<Integer> {
     }
 
     private @NotNull GodotVersion godotVersion() {
-        var normalizedGde = gde.strip();
-        if (GodotVersion.V451.version.equals(normalizedGde)) {
-            return GodotVersion.V451;
+        var version = GodotVersion.find(gde.strip());
+        if (version != null) {
+            return version;
         }
         throw new IllegalArgumentException(
-                "Unsupported --gde value '" + gde + "'. Supported versions: " + GodotVersion.V451.version
+                "Unsupported --gde value '" + gde + "'. Supported versions: 4.5.1, 4.8.0 (also 4.8)"
         );
     }
 
@@ -754,7 +756,8 @@ public final class GdccCommand implements Callable<Integer> {
                 target.metadataPath(),
                 result.artifacts().getFirst(),
                 result.compileOptions().optimizationLevel(),
-                result.compileOptions().targetPlatform()
+                result.compileOptions().targetPlatform(),
+                result.compileOptions().godotVersion()
         );
     }
 

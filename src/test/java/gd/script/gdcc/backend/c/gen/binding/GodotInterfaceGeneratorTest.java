@@ -1,8 +1,11 @@
 package gd.script.gdcc.backend.c.gen.binding;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -158,12 +161,18 @@ class GodotInterfaceGeneratorTest {
         );
     }
 
-    @Test
-    void generateInterfaceSupportShouldWriteStableFiles(@TempDir Path tempDir) throws IOException {
-        GodotInterfaceGenerator.generateInterfaceSupport(INTERFACE_HEADER, tempDir);
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void generateInterfaceSupportShouldWriteStableFiles(GodotVersion version, @TempDir Path tempDir) throws IOException {
+        var input = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot/gdextension/gdextension_interface.h");
+        GodotInterfaceGenerator.generateInterfaceSupport(input, tempDir);
         var firstSnapshot = snapshot(tempDir);
-        GodotInterfaceGenerator.generateInterfaceSupport(INTERFACE_HEADER, tempDir);
+        GodotInterfaceGenerator.generateInterfaceSupport(input, tempDir);
         var secondSnapshot = snapshot(tempDir);
+        var root = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot");
+        for (var file : firstSnapshot.entrySet()) {
+            assertEquals(Files.readString(root.resolve(file.getKey())).replace("\r\n", "\n"), file.getValue().replace("\r\n", "\n"), file.getKey());
+        }
 
         assertEquals(firstSnapshot, secondSnapshot);
         assertEquals(

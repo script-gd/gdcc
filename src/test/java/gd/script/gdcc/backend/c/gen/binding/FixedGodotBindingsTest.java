@@ -7,6 +7,8 @@ import gd.script.gdcc.gdextension.ExtensionHeader;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -28,7 +30,13 @@ class FixedGodotBindingsTest {
             "godot_Engine_singleton",
             "godot_Engine_is_editor_hint",
             "godot_ClassDB_singleton",
+            "godot_ClassDB_class_exists",
             "godot_ClassDB_is_parent_class",
+            "godot_ClassDB_class_has_method",
+            "godot_ClassDB_class_has_signal",
+            "godot_ClassDB_class_has_integer_constant",
+            "godot_ClassDB_class_has_enum",
+            "godot_ClassDB_class_get_property_getter",
             "godot_Object_call",
             "godot_Object_get",
             "godot_Object_set",
@@ -41,27 +49,32 @@ class FixedGodotBindingsTest {
             "godot_RefCounted_init_ref"
     );
 
-    @Test
-    void fixedSymbolsShouldBeValidatedVersionedSourceList() throws IOException {
-        var symbols = GodotBindingSymbolHelper.validate(FixedGodotBindings.symbols(ExtensionApiLoader.loadDefault()));
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void fixedSymbolsShouldBeValidatedVersionedSourceList(GodotVersion version) throws IOException {
+        var symbols = GodotBindingSymbolHelper.validate(FixedGodotBindings.symbols(ExtensionApiLoader.loadVersion(version)));
         var names = symbols.stream().map(GodotBindingSymbol::cFunctionName).toList();
 
         assertAll(
-                () -> assertEquals(Godot451FixedBindings.class, FixedGodotBindings.forVersion(GodotVersion.V451).getClass()),
                 () -> assertTrue(names.containsAll(REQUIRED_FIXED_NAMES)),
                 () -> assertEquals(REQUIRED_FIXED_NAMES.size(), names.size()),
                 () -> assertEquals(names.size(), Set.copyOf(names).size())
         );
     }
 
-    @Test
-    void generateFixedSupportShouldWriteStableStage2Files(@TempDir Path tempDir) throws IOException {
-        var api = ExtensionApiLoader.loadDefault();
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void generateFixedSupportShouldWriteStableStage2Files(GodotVersion version, @TempDir Path tempDir) throws IOException {
+        var api = ExtensionApiLoader.loadVersion(version);
 
         FixedGodotBindings.generateFixedSupport(api, tempDir);
         var firstSnapshot = snapshot(tempDir);
         FixedGodotBindings.generateFixedSupport(api, tempDir);
         var secondSnapshot = snapshot(tempDir);
+        var root = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot");
+        for (var file : firstSnapshot.entrySet()) {
+            assertEquals(Files.readString(root.resolve(file.getKey())).replace("\r\n", "\n"), file.getValue().replace("\r\n", "\n"), file.getKey());
+        }
 
         assertEquals(firstSnapshot, secondSnapshot);
         assertEquals(
@@ -184,12 +197,37 @@ class FixedGodotBindingsTest {
         assertTrue(failure.getMessage().contains("godot_Missing_fixed"));
     }
 
-    @Test
-    void checkFixedShouldUseInterfaceProvidedSetAndRejectInterfaceTypos(@TempDir Path tempDir) throws IOException {
-        var includeRoot = tempDir.resolve("include");
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void checkFixedCoversRuntimeAndTemplatesWithInferredHeader(GodotVersion version) throws IOException {
+        var root = Path.of("src/main/c/codegen");
+        GodotBindingTool.run(new String[]{"check-fixed", "--gde", version.version,
+                "--helper-root", root.resolve("include_common/gdcc").toString(),
+                "--template-root", root.resolve("template").toString()});
+    }
+
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void checkFixedRejectsMissingScanRootsEvenWithAValidHeader(GodotVersion version) {
+        var root = Path.of("src/main/c/codegen");
+        var header = root.resolve("include_" + version.getShortVersion()).resolve("godot/gdextension/gdextension_interface.h");
+        for (var option : List.of("--helper-root", "--template-root")) {
+            var helper = root.resolve(option.equals("--helper-root") ? "include_451/gdcc" : "include_common/gdcc");
+            var template = root.resolve(option.equals("--template-root") ? "template_451" : "template");
+            var error = assertThrows(IllegalArgumentException.class, () -> GodotBindingTool.run(new String[]{
+                    "check-fixed", "--gde", version.version, "--header", header.toString(),
+                    "--helper-root", helper.toString(), "--template-root", template.toString()}));
+            assertTrue(error.getMessage().contains(option), error::getMessage);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void checkFixedShouldUseInterfaceProvidedSetAndRejectInterfaceTypos(GodotVersion version, @TempDir Path tempDir) throws IOException {
+        var includeRoot = tempDir.resolve("include_common");
         var helperRoot = includeRoot.resolve("gdcc");
         var templateRoot = tempDir.resolve("templates");
-        var interfaceHeader = includeRoot.resolve("godot").resolve("gdextension").resolve("gdextension_interface.h");
+        var interfaceHeader = tempDir.resolve("include_" + version.getShortVersion()).resolve("godot").resolve("gdextension").resolve("gdextension_interface.h");
         Files.createDirectories(helperRoot);
         Files.createDirectories(templateRoot);
         Files.createDirectories(interfaceHeader.getParent());
@@ -218,7 +256,7 @@ class FixedGodotBindingsTest {
         GodotBindingTool.run(new String[]{
                 "check-fixed",
                 "--gde",
-                "4.5.1",
+                version.version,
                 "--helper-root",
                 helperRoot.toString(),
                 "--template-root",
@@ -232,7 +270,7 @@ class FixedGodotBindingsTest {
         var failure = assertThrows(IllegalStateException.class, () -> GodotBindingTool.run(new String[]{
                 "check-fixed",
                 "--gde",
-                "4.5.1",
+                version.version,
                 "--helper-root",
                 helperRoot.toString(),
                 "--template-root",
@@ -333,16 +371,6 @@ class FixedGodotBindingsTest {
         assertTrue(failure.getMessage().contains("Duplicate Godot binding symbol for 'godot_Object_call'"));
     }
 
-    private static int countOccurrences(String haystack, String needle) {
-        var count = 0;
-        var index = 0;
-        while ((index = haystack.indexOf(needle, index)) >= 0) {
-            count++;
-            index += needle.length();
-        }
-        return count;
-    }
-
     private static void assertObjectCallDestroysConstructedReturnOnError(@NotNull String source) {
         var body = functionBody(source, "godot_Variant godot_Object_call(");
         var call = body.indexOf("godot_object_method_bind_call(");
@@ -363,13 +391,13 @@ class FixedGodotBindingsTest {
         // (4.5 gdextension_interface.cpp), so the error branch must destroy it exactly once and
         // the success branch must not destroy it at all.
         var errorPath = body.substring(errorCheck, nilReturn);
-        assertEquals(
-                1,
-                countOccurrences(errorPath, "godot_Variant_destroy(&result)"),
-                "failed Object.call must destroy the engine-constructed return Variant exactly once"
-        );
+        var destroy = "godot_Variant_destroy(&result)";
+        var firstDestroy = errorPath.indexOf(destroy);
+        assertTrue(firstDestroy >= 0, "failed Object.call must destroy the engine-constructed return Variant");
+        assertEquals(firstDestroy, errorPath.lastIndexOf(destroy),
+                "failed Object.call must destroy the engine-constructed return Variant exactly once");
         assertFalse(
-                body.substring(nilReturn).contains("godot_Variant_destroy(&result)"),
+                body.substring(nilReturn).contains(destroy),
                 "successful Object.call must hand the return Variant to the caller untouched"
         );
     }

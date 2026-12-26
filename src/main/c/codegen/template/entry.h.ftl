@@ -36,6 +36,14 @@ typedef struct ${classDef.name} ${classDef.name};
 <#-- bits are named so composite impl / `_ready` entry-initialization code never re-spells the numbers. -->
 enum { GDCC_FLAG_ONREADY_DONE = 2, GDCC_FLAG_CTOR_COMPLETE = 4, GDCC_FLAG_HAS_ONREADY = 8 };
 
+<#-- One engine-facing method surface: the wrapper pair plus the userdata protocol it expects. -->
+<#-- Wrappers are owner-specific, so an entry also fixes default filling and coroutine shaping. -->
+typedef struct {
+    GDExtensionClassMethodCall call_func;
+    GDExtensionClassMethodPtrCall ptrcall_func;
+    void* userdata;
+} gdcc_bound_entry;
+
 <#-- Vtable typedefs in base-before-derived order: a child table embeds its nearest -->
 <#-- slot-introducing ancestor's table BY VALUE as `_super` (the vtable `_super` chain, which -->
 <#-- skips pass-through/override-only classes — never to be confused with the wrapper `_super` -->
@@ -54,6 +62,7 @@ typedef struct ${vtableTypeName} {
             <#-- class introduces are declared in its own segment. -->
             <#if slotEntry.slot.introducerClassName == classDef.name>
     ${helper.renderVtableSlotMemberDecl(slotEntry.slot)};
+    const gdcc_bound_entry* b_${slotEntry.slot.methodName};
             </#if>
         </#list>
 } ${vtableTypeName};
@@ -126,8 +135,6 @@ void ${classDef.name}_class_destruct_fields(${classDef.name}* self);
 void ${classDef.name}_class_notification(GDExtensionClassInstancePtr p_instance, int32_t p_what, GDExtensionBool p_reversed);
 
 void* ${classDef.name}_class_get_virtual_with_data(void* p_class_userdata, GDExtensionConstStringNamePtr p_name, uint32_t p_hash);
-
-void ${classDef.name}_class_call_virtual_with_data(GDExtensionClassInstancePtr p_instance, GDExtensionConstStringNamePtr p_name, void* p_virtual_call_userdata, const GDExtensionConstTypePtr* p_args, GDExtensionTypePtr r_ret);
 
 // Methods for ${classDef.name}
 
@@ -842,7 +849,9 @@ static void ptrcall${helper.renderFuncBindName(bindingData)}(
 static void gdcc_bind_method${helper.renderFuncBindName(bindingData)}(
     godot_StringName* class_name,
     godot_StringName* method_name,
-    void* function<#if bindingData.paramTypes?size gt 0>,</#if>
+    const gdcc_bound_entry* entry,
+    godot_ClassDB* member_db,
+    const char* collision_warning<#if bindingData.paramTypes?size gt 0>,</#if>
     <#list bindingData.paramTypes as paramType>
         const godot_StringName* arg${paramType_index}_name,
         const GDExtensionVariantType arg${paramType_index}_type<#if paramType_has_next>,</#if>
@@ -850,10 +859,10 @@ static void gdcc_bind_method${helper.renderFuncBindName(bindingData)}(
     <#list bindingData.defaultVariables as defaultVarType>
         const ${helper.renderGdTypeRefInC(defaultVarType)} default_${defaultVarType_index}_value<#if defaultVarType_has_next>,</#if>
     </#list>) {
-
-    GDExtensionClassMethodCall call_func = call${helper.renderFuncBindName(bindingData)};
-    GDExtensionClassMethodPtrCall ptrcall_func = ptrcall${helper.renderFuncBindName(bindingData)};
-
+    if (member_db != NULL && gdcc_class_member_taken(member_db, class_name, method_name)) {
+        godot_print_warning(collision_warning, __func__, __FILE__, __LINE__, false);
+        return;
+    }
     // Bound-slot outward metadata stays centralized in CGenHelper so Variant, typed Array and typed
     // Dictionary keep sharing one backend-owned contract instead of growing template-local special cases.
     GDExtensionPropertyInfo args_info[] = {
@@ -888,9 +897,9 @@ static void gdcc_bind_method${helper.renderFuncBindName(bindingData)}(
     </#if>
     GDExtensionClassMethodInfo method_info = { 0 };
     method_info.name = method_name;
-    method_info.method_userdata = function;
-    method_info.call_func = call_func;
-    method_info.ptrcall_func = ptrcall_func;
+    method_info.method_userdata = entry->userdata;
+    method_info.call_func = entry->call_func;
+    method_info.ptrcall_func = entry->ptrcall_func;
     method_info.method_flags = GDEXTENSION_METHOD_FLAGS_DEFAULT<#if bindingData.staticMethod> | GDEXTENSION_METHOD_FLAG_STATIC</#if>;
     <#if bindingData.returnType.typeName != "void">
         method_info.has_return_value = true;

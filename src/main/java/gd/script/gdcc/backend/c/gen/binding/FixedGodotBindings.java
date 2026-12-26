@@ -12,58 +12,137 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
-abstract class FixedGodotBindings {
-    static @NotNull FixedGodotBindings forVersion(@NotNull GodotVersion version) {
-        return switch (version) {
-            case V451 -> Godot451FixedBindings.INSTANCE;
-        };
-    }
+final class FixedGodotBindings {
+    private static final @NotNull List<FixedFunction> FUNCTIONS = List.of(
+            new FixedFunction("Engine", "singleton", "godot_Engine_singleton", "godot_Engine *", List.of()),
+            new FixedFunction("Engine", "is_editor_hint", "godot_Engine_is_editor_hint", "godot_bool",
+                    List.of(new FixedParam("self", "godot_Engine *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR))),
+            new FixedFunction("ClassDB", "singleton", "godot_ClassDB_singleton", "godot_ClassDB *", List.of()),
+            new FixedFunction("ClassDB", "class_exists", "godot_ClassDB_class_exists", "godot_bool",
+                    List.of(
+                            new FixedParam("self", "godot_ClassDB *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR),
+                            new FixedParam("class_name", "const godot_StringName *", GodotBindingSymbol.Abi.CONST_TYPE_PTR)
+                    )),
+            new FixedFunction("ClassDB", "is_parent_class", "godot_ClassDB_is_parent_class", "godot_bool",
+                    List.of(
+                            new FixedParam("self", "godot_ClassDB *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR),
+                            new FixedParam("class_name", "const godot_StringName *",
+                                    GodotBindingSymbol.Abi.CONST_TYPE_PTR),
+                            new FixedParam("inherits", "const godot_StringName *",
+                                    GodotBindingSymbol.Abi.CONST_TYPE_PTR)
+                    )),
+            memberQuery("class_has_method", "godot_bool", true),
+            memberQuery("class_has_signal", "godot_bool", false),
+            memberQuery("class_has_integer_constant", "godot_bool", false),
+            memberQuery("class_has_enum", "godot_bool", true),
+            memberQuery("class_get_property_getter", "godot_StringName", false),
+            new FixedFunction("Object", "call", "godot_Object_call", "godot_Variant",
+                    List.of(
+                            new FixedParam("self", "GDExtensionObjectPtr", GodotBindingSymbol.Abi.VALUE),
+                            new FixedParam("method", "const godot_StringName *",
+                                    GodotBindingSymbol.Abi.CONST_TYPE_PTR),
+                            new FixedParam("argv", "const godot_Variant **", GodotBindingSymbol.Abi.VARIANT_VARARG),
+                            new FixedParam("argc", "godot_int", GodotBindingSymbol.Abi.VALUE)
+                    )),
+            new FixedFunction("Object", "get", "godot_Object_get", "godot_Variant",
+                    List.of(
+                            new FixedParam("self", "GDExtensionConstObjectPtr", GodotBindingSymbol.Abi.VALUE),
+                            new FixedParam("property", "const godot_StringName *",
+                                    GodotBindingSymbol.Abi.CONST_TYPE_PTR)
+                    )),
+            new FixedFunction("Object", "set", "godot_Object_set", "void",
+                    List.of(
+                            new FixedParam("self", "GDExtensionObjectPtr", GodotBindingSymbol.Abi.VALUE),
+                            new FixedParam("property", "const godot_StringName *",
+                                    GodotBindingSymbol.Abi.CONST_TYPE_PTR),
+                            new FixedParam("value", "const godot_Variant *", GodotBindingSymbol.Abi.CONST_TYPE_PTR)
+                    )),
+            new FixedFunction("Object", "get_instance_id", "godot_Object_get_instance_id", "godot_int",
+                    List.of(new FixedParam("self", "GDExtensionConstObjectPtr", GodotBindingSymbol.Abi.VALUE))),
+            new FixedFunction("Object", "notification", "godot_Object_notification", "void",
+                    List.of(
+                            new FixedParam("self", "GDExtensionObjectPtr", GodotBindingSymbol.Abi.VALUE),
+                            new FixedParam("what", "godot_int", GodotBindingSymbol.Abi.VALUE),
+                            new FixedParam("reversed", "godot_bool", GodotBindingSymbol.Abi.VALUE)
+                    )),
+            new FixedFunction("Object", "NOTIFICATION_POSTINITIALIZE", "godot_Object_NOTIFICATION_POSTINITIALIZE",
+                    "godot_int", List.of()),
+            new FixedFunction("Object", "NOTIFICATION_PREDELETE", "godot_Object_NOTIFICATION_PREDELETE",
+                    "godot_int", List.of()),
+            new FixedFunction("RefCounted", "reference", "godot_RefCounted_reference", "godot_bool",
+                    List.of(new FixedParam("self", "godot_RefCounted *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR))),
+            new FixedFunction("RefCounted", "unreference", "godot_RefCounted_unreference", "godot_bool",
+                    List.of(new FixedParam("self", "godot_RefCounted *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR))),
+            new FixedFunction("RefCounted", "init_ref", "godot_RefCounted_init_ref", "godot_bool",
+                    List.of(new FixedParam("self", "godot_RefCounted *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR)))
+    );
 
-    static @NotNull FixedGodotBindings forApi(@NotNull ExtensionAPI api) {
-        Objects.requireNonNull(api);
-        var header = api.header();
-        if (header != null
-                && header.versionMajor() == 4
-                && header.versionMinor() == 5
-                && header.versionPatch() == 1) {
-            return forVersion(GodotVersion.V451);
+    private static FixedFunction memberQuery(String name, String result, boolean inheritanceFlag) {
+        var parameters = new ArrayList<FixedParam>();
+        parameters.add(new FixedParam("self", "godot_ClassDB *", GodotBindingSymbol.Abi.MUTABLE_TYPE_PTR));
+        parameters.add(new FixedParam("class_name", "const godot_StringName *", GodotBindingSymbol.Abi.CONST_TYPE_PTR));
+        parameters.add(new FixedParam("member", "const godot_StringName *", GodotBindingSymbol.Abi.CONST_TYPE_PTR));
+        if (inheritanceFlag) {
+            parameters.add(new FixedParam("no_inheritance", "godot_bool", GodotBindingSymbol.Abi.VALUE));
         }
-        throw new IllegalArgumentException("Unsupported Godot version for fixed binding generation: "
-                + GodotBindingSupport.versionLabel(api));
+        return new FixedFunction("ClassDB", name, "godot_ClassDB_" + name, result, List.copyOf(parameters));
     }
 
-    protected abstract @NotNull String versionLabel();
+    private FixedGodotBindings() {
+    }
 
-    protected abstract @NotNull List<FixedFunction> functions();
-
-    protected abstract void appendDefinitions(@NotNull FixedRenderer renderer, @NotNull StringBuilder out);
-
-    protected FixedGodotBindings() {
+    private static void appendDefinitions(@NotNull FixedRenderer renderer, @NotNull StringBuilder out) {
+        renderer.appendSingletonDefinition(out, "Engine");
+        renderer.appendSingletonDefinition(out, "ClassDB");
+        renderer.appendClassMethodDefinition(out, "Engine", "is_editor_hint", "godot_Engine_is_editor_hint",
+                "godot_bool", "godot_Engine *self", List.of());
+        renderer.appendClassMethodDefinition(out, "ClassDB", "is_parent_class", "godot_ClassDB_is_parent_class",
+                "godot_bool",
+                "godot_ClassDB *self, const godot_StringName *class_name, const godot_StringName *inherits",
+                List.of(new FixedMethodArg("StringName", "class_name"),
+                        new FixedMethodArg("StringName", "inherits")));
+        for (var query : FUNCTIONS) {
+            if (!query.owner().equals("ClassDB") || !query.name().startsWith("class_")) {
+                continue;
+            }
+            var args = query.parameters().stream().skip(1)
+                    .map(param -> new FixedMethodArg(param.cType().equals("godot_bool") ? "bool" : "StringName", param.name()))
+                    .toList();
+            renderer.appendClassMethodDefinition(out, query.owner(), query.name(), query.cFunctionName(), query.returnType(),
+                    FixedRenderer.renderParameters(query.parameters()), args);
+        }
+        renderer.appendObjectCall(out);
+        renderer.appendClassMethodDefinition(out, "Object", "get", "godot_Object_get", "godot_Variant",
+                "GDExtensionConstObjectPtr self, const godot_StringName *property",
+                List.of(new FixedMethodArg("StringName", "property")));
+        renderer.appendClassMethodDefinition(out, "Object", "set", "godot_Object_set", "void",
+                "GDExtensionObjectPtr self, const godot_StringName *property, const godot_Variant *value",
+                List.of(new FixedMethodArg("StringName", "property"), new FixedMethodArg("Variant", "value")));
+        renderer.appendClassMethodDefinition(out, "Object", "get_instance_id", "godot_Object_get_instance_id",
+                "godot_int", "GDExtensionConstObjectPtr self", List.of());
+        renderer.appendClassMethodDefinition(out, "Object", "notification", "godot_Object_notification", "void",
+                "GDExtensionObjectPtr self, godot_int what, godot_bool reversed",
+                List.of(new FixedMethodArg("int", "what"), new FixedMethodArg("bool", "reversed")));
+        renderer.appendObjectConstant(out, "NOTIFICATION_POSTINITIALIZE");
+        renderer.appendObjectConstant(out, "NOTIFICATION_PREDELETE");
+        renderer.appendClassMethodDefinition(out, "RefCounted", "reference", "godot_RefCounted_reference",
+                "godot_bool", "godot_RefCounted *self", List.of());
+        renderer.appendClassMethodDefinition(out, "RefCounted", "unreference", "godot_RefCounted_unreference",
+                "godot_bool", "godot_RefCounted *self", List.of());
+        renderer.appendClassMethodDefinition(out, "RefCounted", "init_ref", "godot_RefCounted_init_ref",
+                "godot_bool", "godot_RefCounted *self", List.of());
     }
 
     static void generateFixedSupport(@NotNull ExtensionAPI api, @NotNull Path out) throws IOException {
-        FixedGodotBindings.forApi(api).writeFixedSupport(api, out);
-    }
-
-    static @NotNull Map<String, String> renderFixedSupport(@NotNull ExtensionAPI api) {
-        return FixedGodotBindings.forApi(api).renderSupport(api);
-    }
-
-    static @NotNull List<GodotBindingSymbol> symbols(@NotNull ExtensionAPI api) {
-        return FixedGodotBindings.forApi(api).collectSymbols(api);
-    }
-
-    private void writeFixedSupport(@NotNull ExtensionAPI api, @NotNull Path out) throws IOException {
         Files.createDirectories(out);
-        for (var entry : renderSupport(api).entrySet()) {
+        for (var entry : renderFixedSupport(api).entrySet()) {
             Files.writeString(out.resolve(entry.getKey()), entry.getValue());
         }
     }
 
-    private @NotNull Map<String, String> renderSupport(@NotNull ExtensionAPI api) {
-        GodotBindingSymbolHelper.validate(collectSymbols(api));
+    static @NotNull Map<String, String> renderFixedSupport(@NotNull ExtensionAPI api) {
+        symbols(api);
         var renderer = new FixedRenderer(api);
         var files = new LinkedHashMap<String, String>();
         files.put("godot_fixed_binding.h", renderer.renderHeader());
@@ -71,10 +150,13 @@ abstract class FixedGodotBindings {
         return files;
     }
 
-    private @NotNull List<GodotBindingSymbol> collectSymbols(@NotNull ExtensionAPI api) {
-        Objects.requireNonNull(api);
+    static @NotNull List<GodotBindingSymbol> symbols(@NotNull ExtensionAPI api) {
+        if (GodotVersion.find(api.header()) == null) {
+            throw new IllegalArgumentException("Unsupported Godot version for fixed binding generation: "
+                    + GodotBindingSupport.versionLabel(api));
+        }
         var symbols = new ArrayList<GodotBindingSymbol>();
-        for (var function : functions()) {
+        for (var function : FUNCTIONS) {
             var params = function.parameters().stream()
                     .map(parameter -> new GodotBindingSymbol.Parameter(
                             parameter.name(), parameter.cType(), parameter.abi()
@@ -95,13 +177,7 @@ abstract class FixedGodotBindings {
         return GodotBindingSymbolHelper.validate(symbols);
     }
 
-    protected final class FixedRenderer {
-        private final @NotNull ExtensionAPI api;
-
-        private FixedRenderer(@NotNull ExtensionAPI api) {
-            this.api = api;
-        }
-
+    private record FixedRenderer(@NotNull ExtensionAPI api) {
         private @NotNull String renderHeader() {
             var out = new StringBuilder(GodotBindingSupport.headerPreamble("GDCC_GODOT_FIXED_BINDING_H"));
             out.append("""
@@ -113,7 +189,7 @@ abstract class FixedGodotBindings {
                     #endif
                     
                     """);
-            for (var function : functions()) {
+            for (var function : FUNCTIONS) {
                 out.append("GDCC_GODOT_DECL ")
                         .append(function.returnType())
                         .append(' ')
@@ -139,7 +215,7 @@ abstract class FixedGodotBindings {
                     /* Do not edit by hand. */
                     #include "godot_fixed_binding.h"
                     
-                    """.formatted(versionLabel()));
+                    """.formatted(GodotBindingSupport.versionLabel(api)));
             out.append(GodotBindingSupport.sourceBindingMacros());
             out.append("""
                     static GDExtensionMethodBindPtr gdcc_fixed_resolve_method(
@@ -169,11 +245,11 @@ abstract class FixedGodotBindings {
                     }
                     
                     """);
-            FixedGodotBindings.this.appendDefinitions(this, out);
+            appendDefinitions(this, out);
             return out.toString().stripTrailing() + "\n";
         }
 
-        protected void appendSingletonDefinition(@NotNull StringBuilder out, @NotNull String className) {
+        private void appendSingletonDefinition(@NotNull StringBuilder out, @NotNull String className) {
             var functionName = "godot_" + className + "_singleton";
             var cacheName = "gdcc_fixed_singleton_" + className;
             out.append("GDCC_DEFINE_FIXED_SINGLETON(godot_")
@@ -187,15 +263,14 @@ abstract class FixedGodotBindings {
                     .append(")\n\n");
         }
 
-        protected void appendClassMethodDefinition(
+        private void appendClassMethodDefinition(
                 @NotNull StringBuilder out,
                 @NotNull String className,
                 @NotNull String methodName,
                 @NotNull String functionName,
                 @NotNull String returnType,
                 @NotNull String parameters,
-                @NotNull List<FixedMethodArg> args,
-                @NotNull String selfExpression
+                @NotNull List<FixedMethodArg> args
         ) {
             var method = requireClassMethod(className, methodName);
             var cacheName = "gdcc_fixed_method_" + className + "_" + methodName;
@@ -229,8 +304,7 @@ abstract class FixedGodotBindings {
                 }
             }
             out.append("    godot_object_method_bind_ptrcall(")
-                    .append("GDCC_BINDING_CACHE(").append(cacheName).append("), (GDExtensionObjectPtr)").append(selfExpression)
-                    .append(", ")
+                    .append("GDCC_BINDING_CACHE(").append(cacheName).append("), (GDExtensionObjectPtr)self, ")
                     .append(args.isEmpty() ? "NULL" : "args")
                     .append(", ")
                     .append(returnType.equals("void") ? "NULL" : "(GDExtensionTypePtr)&result")
@@ -245,7 +319,7 @@ abstract class FixedGodotBindings {
             out.append("}\n\n");
         }
 
-        protected void appendObjectCall(@NotNull StringBuilder out) {
+        private void appendObjectCall(@NotNull StringBuilder out) {
             var method = requireClassMethod("Object", "call");
             out.append("static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_Object_call = NULL;\n\n")
                     .append("""
@@ -281,30 +355,27 @@ abstract class FixedGodotBindings {
                     .append("}\n\n");
         }
 
-        protected void appendConstantDefinition(
-                @NotNull StringBuilder out,
-                @NotNull String className,
-                @NotNull String constantName
-        ) {
-            var value = requireConstant(className, constantName);
-            out.append("GDCC_DEFINE_FIXED_CONSTANT(godot_")
-                    .append(className)
-                    .append('_')
+        private void appendObjectConstant(@NotNull StringBuilder out, @NotNull String constantName) {
+            var value = requireObjectConstant(constantName);
+            out.append("GDCC_DEFINE_FIXED_CONSTANT(godot_Object_")
                     .append(constantName)
                     .append(", ")
                     .append(value)
                     .append(")\n\n");
         }
 
+        private @NotNull ExtensionGdClass requireClass(@NotNull String className) {
+            return api.classes().stream()
+                    .filter(candidate -> candidate.name().equals(className))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("Missing fixed class metadata: " + className));
+        }
+
         private @NotNull ExtensionGdClass.ClassMethod requireClassMethod(
                 @NotNull String className,
                 @NotNull String methodName
         ) {
-            var clazz = api.classes().stream()
-                    .filter(candidate -> candidate.name().equals(className))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException("Missing fixed class metadata: " + className));
-            return GodotBindingSupport.list(clazz.methods()).stream()
+            return GodotBindingSupport.list(requireClass(className).methods()).stream()
                     .filter(method -> method.name().equals(methodName))
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
@@ -312,16 +383,12 @@ abstract class FixedGodotBindings {
                     ));
         }
 
-        private @NotNull String requireConstant(@NotNull String className, @NotNull String constantName) {
-            var clazz = api.classes().stream()
-                    .filter(candidate -> candidate.name().equals(className))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException("Missing fixed class metadata: " + className));
-            return GodotBindingSupport.list(clazz.constants()).stream()
+        private @NotNull String requireObjectConstant(@NotNull String constantName) {
+            return GodotBindingSupport.list(requireClass("Object").constants()).stream()
                     .filter(constant -> constant.name().equals(constantName))
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
-                            "Missing fixed class constant metadata: " + className + "." + constantName
+                            "Missing fixed class constant metadata: Object." + constantName
                     ))
                     .value();
         }
@@ -342,9 +409,6 @@ abstract class FixedGodotBindings {
         }
 
         private static @NotNull String renderParameters(@NotNull List<FixedParam> parameters) {
-            if (parameters.isEmpty()) {
-                return "void";
-            }
             return parameters.stream()
                     .map(parameter -> parameter.cType() + " " + parameter.name())
                     .reduce((left, right) -> left + ", " + right)
@@ -352,7 +416,7 @@ abstract class FixedGodotBindings {
         }
     }
 
-    protected record FixedFunction(
+    private record FixedFunction(
             @NotNull String owner,
             @NotNull String name,
             @NotNull String cFunctionName,
@@ -361,13 +425,13 @@ abstract class FixedGodotBindings {
     ) {
     }
 
-    protected record FixedParam(
+    private record FixedParam(
             @NotNull String name,
             @NotNull String cType,
             @NotNull GodotBindingSymbol.Abi abi
     ) {
     }
 
-    protected record FixedMethodArg(@NotNull String type, @NotNull String name) {
+    private record FixedMethodArg(@NotNull String type, @NotNull String name) {
     }
 }

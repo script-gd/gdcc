@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// BOTH compilers and asserts the resolved target, so a regression cannot hide behind either
 /// toolchain. Each leg is assumption-gated on its own toolchain plus GNU objdump.
 class MinicoroAsmEncodingTest {
-    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+    private static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
     private static final String MAIN_C = "int main(void) { return 0; }\n";
 
     @TempDir

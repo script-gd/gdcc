@@ -15,7 +15,7 @@
   - `src/main/java/gd/script/gdcc/scope/**`
   - `src/main/java/gd/script/gdcc/lir/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
-  - `src/main/c/codegen/template_451/**`
+  - `src/main/c/codegen/template/**`
   - `src/test/java/gd/script/gdcc/**`
   - `src/test/test_suite/unit_test/script/member/static_var_*.gd`
 - 关联文档：
@@ -99,7 +99,8 @@
 - 静态存储属于**声明类本身**。子类通过裸标识符、`ClassName.name` 或实例语法访问基类 static var 时，必须命中同一份基类 backing，不得按子类复制。
 - frontend / LIR 只发布访问起始类名（当前类、receiver 静态类型或 type-meta canonical name）。
 - 声明 owner 由 `ClassRegistry.findStaticPropertyInHierarchy(...)` 沿继承链解析；C backend load/store 必须消费该查询，不得在 frontend canonicalize 成 owner class。
-- 子类重新声明继承链上的同名 property（static 或 instance、GDCC 或 engine）时，skeleton 发 `sema.class_skeleton`，从 class skeleton 删除该 property，并跳过该 member subtree。只约束新增 static 声明面，不改变既有 non-static property 的遮蔽行为。
+- 子类以 `static var` 重新声明继承链上的同名 property（static 或 instance、GDCC 或 engine）时，skeleton 发 `sema.class_skeleton`，删除该 property，并跳过该成员子树。
+- 子类实例属性可遮蔽父类 `static var`，但不能与 GDCC 祖先的实例属性同名。引擎成员的规则见[名称冲突](../backend/multi_godot_target_implementation.md#4-名称冲突)。
 - 跨 kind（static var × 继承 function / signal）冲突当前不检查。
 
 ### 3.2 Initializer 与类型

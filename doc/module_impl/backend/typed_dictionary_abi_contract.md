@@ -40,9 +40,9 @@
     - `isTypedDictionaryGuardObjectLeaf(...)`
     - `renderTypedDictionaryGuardClassNameExpr(...)`
 - typed-dictionary runtime gate：
-  - `src/main/c/codegen/template_451/entry.h.ftl`
+  - `src/main/c/codegen/template/entry.h.ftl`
 - property registration metadata：
-  - `src/main/c/codegen/template_451/entry.c.ftl`
+  - `src/main/c/codegen/template/entry.c.ftl`
 - typed-dictionary reconstruction path：
   - `src/main/java/gd/script/gdcc/backend/c/gen/CBuiltinBuilder.java`
     - `constructDictionary(...)`

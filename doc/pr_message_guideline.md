@@ -91,7 +91,7 @@ For backend/codegen PRs, prefer explicitly documenting:
 ## Affected packages/files
 - `gd.script.gdcc.backend.c.gen`
 - `gd.script.gdcc.backend.c.gen.insn`
-- `src/main/c/codegen/template_451/...`
+- `src/main/c/codegen/template/...`
 - `src/test/java/gd/script/gdcc/backend/c/gen/...`
 - `doc/module_impl/...`
 

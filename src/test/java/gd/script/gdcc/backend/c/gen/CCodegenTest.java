@@ -711,18 +711,11 @@ public class CCodegenTest {
                 validLookupBody,
                 "(void)p_class_userdata;",
                 "(void)p_hash;",
-                "return (void*)ValidVirtualDispatch__ready;",
-                "return (void*)ValidVirtualDispatch__process;"
+                "return (void*)&ValidVirtualDispatch__ready$bound;",
+                "return (void*)&ValidVirtualDispatch__process$virtual;"
         );
-        var validDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void ValidVirtualDispatch_class_call_virtual_with_data("
-        );
-        assertContainsAll(
-                validDispatchBody,
-                "&ValidVirtualDispatch__ready",
-                "&ValidVirtualDispatch__process"
-        );
+        assertContainsAll(entrySource, "creation_info.call_virtual_with_data_func = gdcc_class_call_virtual_entry;",
+                "entry->ptrcall_func(entry->userdata, p_instance, p_args, r_ret);");
 
         var invalidLookupBody = resolveFunctionBodyByPrefix(
                 entrySource,
@@ -730,17 +723,12 @@ public class CCodegenTest {
         );
         assertFalse(invalidLookupBody.contains("InvalidVirtualDispatch__ready"), invalidLookupBody);
         assertFalse(invalidLookupBody.contains("InvalidVirtualDispatch__process"), invalidLookupBody);
-        var invalidDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void InvalidVirtualDispatch_class_call_virtual_with_data("
-        );
-        assertFalse(invalidDispatchBody.contains("InvalidVirtualDispatch__ready"), invalidDispatchBody);
-        assertFalse(invalidDispatchBody.contains("InvalidVirtualDispatch__process"), invalidDispatchBody);
+        assertFalse(entrySource.contains("InvalidVirtualDispatch__process$virtual"), entrySource);
     }
 
     /// GDExtension has no tool-script registration flag, so non-tool classes gate the frame-loop
     /// virtuals (`_process` / `_physics_process`) behind `gdcc_is_editor_hint()` inside their
-    /// userdata-matched dispatch branches; other virtuals (`_ready`) stay ungated.
+    /// virtual adapters; other virtuals (`_ready`) stay ungated.
     @Test
     public void generateShouldGateFrameLoopVirtualsForNonToolClassInEditor() throws Exception {
         var workerClass = new LirClassDef("FrameLoopGateWorker", "Node");
@@ -764,30 +752,22 @@ public class CCodegenTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
         var entrySource = generatedFileText(codegen.generate(), "entry.c");
 
-        var dispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void FrameLoopGateWorker_class_call_virtual_with_data("
-        );
-        // The generated C passes through CCodeFormatter, so the gate block is asserted as ordered
-        // fragments rather than whitespace-exact text.
-        var processBranch = resolveVirtualDispatchBranch(dispatchBody, "FrameLoopGateWorker__process");
-        assertOrdered(processBranch, "if (gdcc_is_editor_hint()) {", "return;", "}", "ptrcall");
-        var physicsBranch = resolveVirtualDispatchBranch(dispatchBody, "FrameLoopGateWorker__physics_process");
-        assertOrdered(physicsBranch, "if (gdcc_is_editor_hint()) {", "return;", "}", "ptrcall");
-        var readyBranch = resolveVirtualDispatchBranch(dispatchBody, "FrameLoopGateWorker__ready");
-        assertContainsAll(readyBranch, "ptrcall");
-        assertFalse(readyBranch.contains("gdcc_is_editor_hint"), readyBranch);
-
+        for (var method : List.of("_process", "_physics_process")) {
+            var adapter = resolveFunctionBodyByPrefix(entrySource, "void FrameLoopGateWorker_" + method + "$virtual_ptrcall(");
+            assertOrdered(adapter, "if (gdcc_is_editor_hint()) {", "return;", "}", "ptrcall");
+        }
         // The lookup side never gates: it only resolves userdata for the engine.
         var lookupBody = resolveFunctionBodyByPrefix(
                 entrySource,
                 "void* FrameLoopGateWorker_class_get_virtual_with_data("
         );
+        assertContainsAll(lookupBody, "&FrameLoopGateWorker__ready$bound", "&FrameLoopGateWorker__process$virtual",
+                "&FrameLoopGateWorker__physics_process$virtual");
         assertFalse(lookupBody.contains("gdcc_is_editor_hint"), lookupBody);
     }
 
     /// The frame-loop gate also applies when the override carries default slots: the gate lives
-    /// inside the default-userdata-matched branch, before the defslot ptrcall flavor.
+    /// inside the virtual adapter, before the defslot ptrcall flavor.
     @Test
     public void generateShouldGateFrameLoopVirtualWithDefaultUserdataInEditor() throws Exception {
         var workerClass = new LirClassDef("FrameLoopGateDefault", "Node");
@@ -822,14 +802,7 @@ public class CCodegenTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
         var entrySource = generatedFileText(codegen.generate(), "entry.c");
 
-        var dispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void FrameLoopGateDefault_class_call_virtual_with_data("
-        );
-        var processBranch = resolveVirtualDispatchBranch(
-                dispatchBody,
-                "FrameLoopGateDefault__process$default_ud"
-        );
+        var processBranch = resolveFunctionBodyByPrefix(entrySource, "void FrameLoopGateDefault__process$virtual_ptrcall(");
         assertOrdered(
                 processBranch,
                 "if (gdcc_is_editor_hint()) {",
@@ -866,25 +839,13 @@ public class CCodegenTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
         var entrySource = generatedFileText(codegen.generate(), "entry.c");
 
-        var toolDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void ToolFrameLoopWorker_class_call_virtual_with_data("
-        );
-        assertContainsAll(toolDispatchBody, "ptrcall");
-        assertFalse(toolDispatchBody.contains("gdcc_is_editor_hint"), toolDispatchBody);
-        var innerDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void ToolFrameLoopWorker__sub__Inner_class_call_virtual_with_data("
-        );
-        assertContainsAll(innerDispatchBody, "ptrcall");
-        assertFalse(innerDispatchBody.contains("gdcc_is_editor_hint"), innerDispatchBody);
+        assertContainsAll(entrySource, "return (void*)&ToolFrameLoopWorker__process$bound;",
+                "return (void*)&ToolFrameLoopWorker__sub__Inner__physics_process$bound;");
+        assertFalse(entrySource.contains("gdcc_is_editor_hint()"), entrySource);
     }
 
-    /// A subclass with a GDCC parent must fall through to the parent callbacks when
-    /// no own override matches — the engine only ever invokes the most-derived instance's
-    /// registered callbacks and never walks extension parents itself. The parent (engine super)
-    /// keeps the plain `return NULL;` tail, and the child forwarding trails every own branch so
-    /// editor gates remain inside their own-hit branches.
+    /// Godot asks only the most-derived class for a virtual entry. Lookup must visit
+    /// GDCC parents after local overrides and stop at the native parent.
     @Test
     public void generateShouldForwardVirtualCallbacksToGdccParent() throws Exception {
         var parentClass = new LirClassDef("VirtualFwdParent", "Node");
@@ -912,39 +873,25 @@ public class CCodegenTest {
         );
         assertOrdered(
                 childLookupBody,
-                "return (void*)VirtualFwdChild__process;",
+                "return (void*)&VirtualFwdChild__process$virtual;",
                 "return VirtualFwdParent_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);"
         );
         assertFalse(childLookupBody.contains("return NULL;"), childLookupBody);
 
-        var childDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void VirtualFwdChild_class_call_virtual_with_data("
-        );
-        var processBranch = resolveVirtualDispatchBranch(childDispatchBody, "VirtualFwdChild__process");
-        assertOrdered(processBranch, "if (gdcc_is_editor_hint()) {", "return;", "}", "ptrcall");
-        assertOrdered(
-                childDispatchBody,
-                "ptrcall",
-                "VirtualFwdParent_class_call_virtual_with_data(p_instance, p_name, p_virtual_call_userdata, p_args, r_ret);"
-        );
+        var adapter = resolveFunctionBodyByPrefix(entrySource, "void VirtualFwdChild__process$virtual_ptrcall(");
+        assertOrdered(adapter, "if (gdcc_is_editor_hint()) {", "return;", "}", "ptrcall");
 
         // Engine-parent negative anchor: the parent itself keeps the NULL tail and emits no hop.
         var parentLookupBody = resolveFunctionBodyByPrefix(
                 entrySource,
                 "void* VirtualFwdParent_class_get_virtual_with_data("
         );
-        assertContainsAll(parentLookupBody, "return (void*)VirtualFwdParent__ready;", "return NULL;");
+        assertContainsAll(parentLookupBody, "return (void*)&VirtualFwdParent__ready$bound;", "return NULL;");
         assertFalse(parentLookupBody.contains("class_get_virtual_with_data("), parentLookupBody);
-        var parentDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void VirtualFwdParent_class_call_virtual_with_data("
-        );
-        assertFalse(parentDispatchBody.contains("class_call_virtual_with_data("), parentDispatchBody);
     }
 
     /// A subclass without any own virtual override emits empty own-branch sections but
-    /// still forwards both callbacks to its GDCC parent — otherwise the engine would silently
+    /// still forwards the lookup to its GDCC parent — otherwise the engine would silently
     /// drop the parent's virtual implementations for instances of the subclass.
     @Test
     public void generateShouldForwardVirtualCallbacksForSubclassWithoutOwnOverrides() throws Exception {
@@ -972,21 +919,9 @@ public class CCodegenTest {
                 childLookupBody,
                 "return VirtualEmptyParent_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);"
         );
-
-        var childDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void VirtualEmptyChild_class_call_virtual_with_data("
-        );
-        assertFalse(childDispatchBody.contains("p_virtual_call_userdata =="), childDispatchBody);
-        assertContainsAll(
-                childDispatchBody,
-                "VirtualEmptyParent_class_call_virtual_with_data(p_instance, p_name, p_virtual_call_userdata, p_args, r_ret);"
-        );
     }
 
-    /// Forwarding composes level by level — a grandchild with no own overrides must hop
-    /// through the intermediate GDCC class (not directly to the root), so each level's own
-    /// overrides and editor gates keep their chance to match.
+    /// Skipping an intermediate class would bypass its virtual overrides.
     @Test
     public void generateShouldChainVirtualForwardingAcrossMultipleGdccLevels() throws Exception {
         var rootClass = new LirClassDef("VirtualChainRoot", "Node");
@@ -1014,15 +949,6 @@ public class CCodegenTest {
                 "return VirtualChainMid_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);"
         );
         assertFalse(leafLookupBody.contains("VirtualChainRoot_class_get_virtual_with_data("), leafLookupBody);
-        var leafDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void VirtualChainLeaf_class_call_virtual_with_data("
-        );
-        assertContainsAll(
-                leafDispatchBody,
-                "VirtualChainMid_class_call_virtual_with_data(p_instance, p_name, p_virtual_call_userdata, p_args, r_ret);"
-        );
-        assertFalse(leafDispatchBody.contains("VirtualChainRoot_class_call_virtual_with_data("), leafDispatchBody);
 
         var midLookupBody = resolveFunctionBodyByPrefix(
                 entrySource,
@@ -1031,14 +957,6 @@ public class CCodegenTest {
         assertContainsAll(
                 midLookupBody,
                 "return VirtualChainRoot_class_get_virtual_with_data(p_class_userdata, p_name, p_hash);"
-        );
-        var midDispatchBody = resolveFunctionBodyByPrefix(
-                entrySource,
-                "void VirtualChainMid_class_call_virtual_with_data("
-        );
-        assertContainsAll(
-                midDispatchBody,
-                "VirtualChainRoot_class_call_virtual_with_data(p_instance, p_name, p_virtual_call_userdata, p_args, r_ret);"
         );
     }
 
@@ -2468,7 +2386,7 @@ public class CCodegenTest {
         assertEquals(1, countOccurrences(hCode, "godot_Array_destroy(&arg0);"), hCode);
         assertEquals(1, countOccurrences(hCode, "godot_Variant_destroy(&arg0);"), hCode);
         assertEquals(1, countOccurrences(hCode, "godot_Variant_destroy(&r);"), hCode);
-        // +1 over the fixture's own wrappers: the synthesized `_gdcc_get_metadata` accessor
+        // +1 over the fixture's own wrappers: the synthesized `_gdcc_get_metadata_<class>` accessor
         // contributes the static 0-arg Dictionary shape with the same ret cleanup.
         assertEquals(4, countOccurrences(hCode, "godot_Variant_destroy(&ret);"), hCode);
         assertFalse(hCode.contains("godot_bool_destroy(&r);"), hCode);
@@ -2514,7 +2432,7 @@ public class CCodegenTest {
         var echoNodeWrapperBody = resolveCallWrapperBody(hCode, "_1_arg_Node_ret_Node");
         var echoIntWrapperBody = resolveCallWrapperBody(hCode, "_1_arg_int_ret_int");
 
-        // +1 over the fixture's own wrappers: the synthesized `_gdcc_get_metadata` accessor
+        // +1 over the fixture's own wrappers: the synthesized `_gdcc_get_metadata_<class>` accessor
         // contributes the static 0-arg Dictionary shape with the same ret cleanup.
         assertEquals(3, countOccurrences(hCode, "godot_Variant_destroy(&ret);"), hCode);
         assertTrue(echoNodeWrapperBody.contains("godot_Variant_destroy(&ret);"), echoNodeWrapperBody);
@@ -2556,7 +2474,7 @@ public class CCodegenTest {
         assertEquals("__prepare__", initFunc.getEntryBlockId());
         assertTrue(initFunc.hasBasicBlock("__prepare__"));
         var constructorBody = resolveClassConstructorBody(cCode, "GDWorkerNode");
-        var applyHelperBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_value");
+        var applyHelperBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_value");
         assertContainsAll(constructorBody, "GDWorkerNode_class_apply_property_init_ready_value(self);");
         assertContainsAll(applyHelperBody, "self->ready_value =", "GDWorkerNode__field_init_ready_value(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
         assertFalse(applyHelperBody.contains("_field_setter_"), applyHelperBody);
@@ -2597,7 +2515,7 @@ public class CCodegenTest {
         assertTrue(cCode.contains("godot_int GDWorkerNode__field_init_ready_value("), cCode);
         assertTrue(cCode.contains("gdcc_GDWorkerNode_fat_ptr $self"), cCode);
         assertContainsAll(initHelperBody, "$0 = 7;");
-        var applyHelperBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_value");
+        var applyHelperBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_value");
         assertContainsAll(constructorBody, "GDWorkerNode_class_apply_property_init_ready_value(self);");
         assertContainsAll(applyHelperBody, "self->ready_value =", "GDWorkerNode__field_init_ready_value(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
         assertFalse(applyHelperBody.contains("_field_setter_"), applyHelperBody);
@@ -2628,8 +2546,8 @@ public class CCodegenTest {
                 "GDWorkerNode_class_apply_property_init_ready_node(self);"
         );
 
-        var intApplyBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_value");
-        var objectApplyBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_node");
+        var intApplyBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_value");
+        var objectApplyBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_node");
         assertContainsAll(intApplyBody, "self->ready_value =", "GDWorkerNode__field_init_ready_value(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
         assertContainsAll(objectApplyBody, "self->ready_node =", "GDWorkerNode__field_init_ready_node(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
         assertFalse(intApplyBody.contains("_field_setter_"), intApplyBody);
@@ -2655,7 +2573,7 @@ public class CCodegenTest {
         var files = codegen.generate();
         var cCode = new String(files.getFirst().contentWriter());
 
-        var applyHelperBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_ref");
+        var applyHelperBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_ref");
         assertContainsAll(applyHelperBody, "self->ready_ref =", "GDWorkerNode__field_init_ready_ref(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
         assertFalse(applyHelperBody.contains("own_object(self->ready_ref);"), applyHelperBody);
         assertFalse(applyHelperBody.contains("try_own_object(self->ready_ref);"), applyHelperBody);
@@ -2711,7 +2629,7 @@ public class CCodegenTest {
         codegen.prepare(ctx, module);
         var files = codegen.generate();
         var cCode = new String(files.getFirst().contentWriter());
-        var applyHelperBody = resolvePropertyInitApplyHelperBody(cCode, "GDWorkerNode", "ready_value");
+        var applyHelperBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_value");
         var constructorBody = resolveClassConstructorBody(cCode, "GDWorkerNode");
 
         assertContainsAll(applyHelperBody, "self->ready_value =", "GDWorkerNode__field_init_ready_value(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
@@ -3593,7 +3511,7 @@ public class CCodegenTest {
     /// must NOT move (a hub bump would orphan the entire old registry).
     @Test
     public void hrxAbiVersionConstantMatchesTheCHeaderMacro() throws Exception {
-        var resource = "include_451/gdcc/gdcc_hrx.h";
+        var resource = "include_common/gdcc/gdcc_hrx.h";
         String header;
         try (var in = CCodegenTest.class.getClassLoader().getResourceAsStream(resource)) {
             assertNotNull(in, resource + " must be on the classpath");
@@ -3877,10 +3795,10 @@ public class CCodegenTest {
         return resolveFunctionBodyByPrefix(cCode, "void " + className + "_class_destructor");
     }
 
-    private static String resolvePropertyInitApplyHelperBody(String cCode, String className, String propertyName) {
+    private static String resolveWorkerPropertyInitApplyBody(String cCode, String propertyName) {
         return resolveFunctionBodyByPrefix(
                 cCode,
-                "static inline void " + className + "_class_apply_property_init_" + propertyName
+                "static inline void GDWorkerNode_class_apply_property_init_" + propertyName
         );
     }
 
@@ -3953,17 +3871,6 @@ public class CCodegenTest {
         assertTrue(openBraceIndex >= 0, "Missing opening brace for " + signaturePrefix);
         var closeBraceIndex = findMatchingBrace(code, openBraceIndex);
         return code.substring(openBraceIndex + 1, closeBraceIndex);
-    }
-
-    /// Extracts one userdata-matched branch body out of a generated `*_class_call_virtual_with_data`
-    /// dispatch body so assertions can target exactly one virtual's gate/call sequence.
-    private static String resolveVirtualDispatchBranch(String dispatchBody, String userdataSymbol) {
-        var branchAnchor = "if (p_virtual_call_userdata == &" + userdataSymbol + ")";
-        var branchStart = dispatchBody.indexOf(branchAnchor);
-        assertTrue(branchStart >= 0, "Missing dispatch branch for " + userdataSymbol + "\n" + dispatchBody);
-        var openBraceIndex = dispatchBody.indexOf('{', branchStart);
-        var closeBraceIndex = findMatchingBrace(dispatchBody, openBraceIndex);
-        return dispatchBody.substring(openBraceIndex + 1, closeBraceIndex);
     }
 
     private static void addSingleParamReturnFunction(@NotNull LirClassDef clazz,
@@ -4652,10 +4559,10 @@ public class CCodegenTest {
         assertFalse(bindHelperBody.contains("default_"), bindHelperBody);
         assertFalse(bindHelperBody.contains("default_argument_count"), bindHelperBody);
 
-        // The registration call hands over the per-method default userdata (not the raw impl
-        // pointer) plus name/type metadata, so the helper signature and call site stay linkable.
+        // The registered entry carries the default userdata, not the raw implementation pointer.
         var bindCall = resolveMethodBindCall(cCode, "ping");
-        assertTrue(bindCall.contains("&DefaultBindWorker_ping$default_ud"), bindCall);
+        assertTrue(bindCall.contains("&DefaultBindWorker_ping$bound"), bindCall);
+        assertOrdered(cCode, "DefaultBindWorker_ping$bound = {", "&DefaultBindWorker_ping$default_ud");
         assertFalse(bindCall.contains("DefaultBindWorker_ping,"), bindCall);
         assertTrue(bindCall.contains("_1_defslot"), bindCall);
         assertFalse(bindCall.contains("_default_ping"), bindCall);
@@ -4813,8 +4720,7 @@ public class CCodegenTest {
         assertFalse(ptrcallBody.contains("p_argument_count"), ptrcallBody);
         assertFalse(ptrcallBody.contains("ud->def"), ptrcallBody);
 
-        // The registration site owns a per-method exclusive static userdata instance, filled
-        // in declaration order, passed through the existing void* function formal.
+        // The wrapper shape can be shared, but its defaults belong to the selected implementation.
         assertOrdered(
                 cCode,
                 "static gdcc_default_ud_DefaultWrapperWorker_3_arg_int_int_String_ret_int_2_defslot DefaultWrapperWorker_describe$default_ud = {",
@@ -4823,7 +4729,8 @@ public class CCodegenTest {
                 "DefaultWrapperWorker__default_describe$label,"
         );
         var describeBindCall = resolveMethodBindCall(cCode, "describe");
-        assertTrue(describeBindCall.contains("&DefaultWrapperWorker_describe$default_ud"), describeBindCall);
+        assertTrue(describeBindCall.contains("&DefaultWrapperWorker_describe$bound"), describeBindCall);
+        assertOrdered(cCode, "DefaultWrapperWorker_describe$bound = {", "&DefaultWrapperWorker_describe$default_ud");
         assertTrue(cCode.contains(
                 "static gdcc_default_ud_1_arg_int_ret_int_1_defslot_static DefaultWrapperWorker_static_ping$default_ud = {"
         ), cCode);
@@ -4831,7 +4738,7 @@ public class CCodegenTest {
 
         // Zero-default regression: impl pointer still flows directly as method_userdata.
         var pingBindCall = resolveMethodBindCall(cCode, "ping");
-        assertTrue(pingBindCall.contains("DefaultWrapperWorker_ping,"), pingBindCall);
+        assertTrue(pingBindCall.contains("&DefaultWrapperWorker_ping$bound,"), pingBindCall);
         assertFalse(cCode.contains("DefaultWrapperWorker_ping$default_ud"), cCode);
         var pingCallBody = resolveCallWrapperBody(hCode, "_1_arg_int_ret_int");
         assertTrue(pingCallBody.contains("= method_userdata;"), pingCallBody);
@@ -4879,10 +4786,8 @@ public class CCodegenTest {
         var files = codegen.generate();
         var cCode = generatedFileText(files, "entry.c");
 
-        // The engine's virtual callback reaches the defslot ptrcall flavor through
-        // p_virtual_call_userdata; it must be the same per-method userdata instance the ClassDB
-        // registration handed over, never the raw impl address (which the wrapper would
-        // dereference as a struct).
+        // The editor gate needs a separate virtual entry, but both entries must pass
+        // the same default data to the wrapper, not a raw implementation address.
         assertOrdered(
                 cCode,
                 "static gdcc_default_ud_VirtualDefaultDispatch_1_arg_float_no_ret_1_defslot VirtualDefaultDispatch__process$default_ud = {",
@@ -4893,14 +4798,9 @@ public class CCodegenTest {
                 cCode,
                 "void* VirtualDefaultDispatch_class_get_virtual_with_data("
         );
-        assertTrue(lookupBody.contains("return (void*)&VirtualDefaultDispatch__process$default_ud;"), lookupBody);
-        assertFalse(lookupBody.contains("return (void*)VirtualDefaultDispatch__process;"), lookupBody);
-        var dispatchBody = resolveFunctionBodyByPrefix(
-                cCode,
-                "void VirtualDefaultDispatch_class_call_virtual_with_data("
-        );
-        assertTrue(dispatchBody.contains("p_virtual_call_userdata == &VirtualDefaultDispatch__process$default_ud"), dispatchBody);
-        assertTrue(dispatchBody.contains("ptrcall_VirtualDefaultDispatch_1_arg_float_no_ret_1_defslot("), dispatchBody);
+        assertTrue(lookupBody.contains("return (void*)&VirtualDefaultDispatch__process$virtual;"), lookupBody);
+        assertOrdered(cCode, "VirtualDefaultDispatch__process$bound = {", "&VirtualDefaultDispatch__process$default_ud",
+                "VirtualDefaultDispatch__process$virtual = {", "&VirtualDefaultDispatch__process$default_ud");
     }
 
     @Test
@@ -5118,8 +5018,8 @@ public class CCodegenTest {
                 List.of(),
                 List.of(arrayBuiltinWithSizeBuiltin()),
                 List.of(
-                        nodeClassWithQueueFreeAndStaticFactory(77L, 88L),
-                        objectClassWithVarargCall(93L)
+                        nodeClassWithQueueFreeAndStaticFactory(),
+                        objectClassWithVarargCall()
                 ),
                 List.of(),
                 List.of()
@@ -5151,14 +5051,14 @@ public class CCodegenTest {
         );
     }
 
-    private static ExtensionGdClass nodeClassWithQueueFreeAndStaticFactory(long queueFreeHash, long makeHash) {
+    private static ExtensionGdClass nodeClassWithQueueFreeAndStaticFactory() {
         var queueFree = new ExtensionGdClass.ClassMethod(
                 "queue_free",
                 false,
                 false,
                 false,
                 false,
-                queueFreeHash,
+                77L,
                 List.of(),
                 new ExtensionGdClass.ClassMethod.ClassMethodReturn("void"),
                 List.of()
@@ -5169,7 +5069,7 @@ public class CCodegenTest {
                 false,
                 true,
                 false,
-                makeHash,
+                88L,
                 List.of(),
                 new ExtensionGdClass.ClassMethod.ClassMethodReturn("Node"),
                 List.of()
@@ -5188,14 +5088,14 @@ public class CCodegenTest {
         );
     }
 
-    private static ExtensionGdClass objectClassWithVarargCall(long hash) {
+    private static ExtensionGdClass objectClassWithVarargCall() {
         var call = new ExtensionGdClass.ClassMethod(
                 "call",
                 false,
                 true,
                 false,
                 false,
-                hash,
+                93L,
                 List.of(),
                 new ExtensionGdClass.ClassMethod.ClassMethodReturn("Variant"),
                 List.of(new ExtensionFunctionArgument("method", "StringName", null, null))

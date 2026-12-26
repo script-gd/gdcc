@@ -163,21 +163,22 @@ func _ready() -> void:
 `GodotGdextensionTestRunner` rewrites the shared Godot test project before each runtime case:
 
 - Native artifacts are copied into `bin/`.
-- `GDExtensionTest.gdextension` is written with `entry_symbol = "gdextension_entry"`, `compatibility_minimum = "4.5"`, and the current platform library key (`windows.debug`, `linux.debug`, or `macos.debug`).
+- `GDExtensionTest.gdextension` declares `entry_symbol = "gdextension_entry"`, `reloadable = true`, the target's `compatibility_minimum` (see below), and the current platform library keys.
 - `.godot/extension_list.cfg` is written with `res://GDExtensionTest.gdextension`.
 - `main.tscn` is regenerated with the compiled target node and the validation script node.
 
 The extension-list file is intentional. A plain runtime launch such as `godot --upwards main.tscn --headless` loads GDExtension entries from `.godot/extension_list.cfg`; it does not perform the editor filesystem scan that discovers `.gdextension` files. Editor/import runs can generate the file, but the test runner must not depend on an editor cache.
 
-The Java-side success contract has three layers:
+`GdScriptUnitTestCompileRunner` checks the descriptor's minimum version before launch. For each run:
 
 1. Godot must reach `root.gd` shutdown and print `Test stop.`.
 2. Combined Godot output must contain the injected `UNIT_TEST_PASS::<resource path>` marker.
 3. Any `# gdcc-test:` output directives are checked after the pass marker contract; directives do not replace the marker.
+4. Combined output must not contain `already has member`. The runner reports `skipping registration of` warnings with the script path.
 
-After `Test stop.` is observed, the Java runner returns without waiting for full Godot
-process exit. A background virtual thread still gives the process the configured
-force-kill delay, one second by default, before forcing termination.
+The fixture runner uses `runWithCompleteOutput` to drain both stdout and stderr before
+checking diagnostics. The ordinary `GodotGdextensionTestRunner.run` may return as soon
+as it sees `Test stop.`, before the process exits.
 
 The runner implements `AutoCloseable`. Callers that delete a temporary project immediately
 after a run must use try-with-resources: `close()` terminates any remaining owned Godot
@@ -202,12 +203,24 @@ setting `GDCC_SHARED_C_COMPILER_CACHE`, for example `tmp/test/shared-compiler-ca
 creates that directory when it is missing. If the variable is blank, invalid, points to a file, or
 cannot be created, the backend falls back to its default project-local cache selection.
 
-The same suite can share one runtime include tree by setting `GDCC_SHARED_INCLUDE`, for example
-`tmp/test/shared-include`. The builder creates that directory when it is missing and extracts the
-runtime headers and sources there so every case uses the same `-I` paths. Blank,
-invalid, file, or uncreatable values fall back to sibling `shared-include/` or the per-project
-`include/` directory. `CProjectBuilder.setIgnoreSharedInclude(true)` still forces a project-local
-tree.
+Set `GDCC_SHARED_INCLUDE=tmp/test/shared-include` to share runtime headers and sources across
+cases. The [build system](module_impl/backend/backend_build_system_implementation.md) adds a subdirectory per target.
+
+## Godot targets and engines
+
+`GODOT_BIN` selects the engine. `GDCC_TEST_GODOT_TARGET` selects the API used by
+`GdScriptUnitTestCompileRunner` (default `4.5.1`; `4.8` is an alias for `4.8.0`).
+The runner checks the engine version against the target's `compatibility_minimum`.
+
+| API target | Engine | Minimum | What to verify |
+|---|---|---|---|
+| `4.5.1` | 4.5.x (reference: 4.5.2) | `4.5` | Baseline engine and script tests |
+| `4.5.1` | 4.8 | `4.5` | The same tests on a newer engine, including method registration and hot reload |
+| `4.8.0` | 4.8 | `4.8` | All script fixtures plus `Godot48TargetEngineTest` for new APIs, overrides, reload and language semantics |
+
+`Godot48TargetEngineTest` explicitly builds for 4.8.0 and skips older engines.
+It checks the [shared language semantics](module_impl/backend/multi_godot_target_implementation.md#5-语言语义与验证)
+for `char` and packed array writes.
 
 ## Running the Suite
 
@@ -219,10 +232,21 @@ That test uses a JUnit `@TestFactory` to generate one dynamic test per discovere
 `unit_test/script` resource path, so each Java-side test execution covers exactly one
 source script and its paired validation script.
 
-Recommended targeted command:
+Gradle does not track either environment variable as a test input. When switching
+engines or targets, clear the test results with `cleanTest`, not a full `clean`.
+For example, with `GODOT_BIN` set to a 4.8 executable:
+
+```bash
+script/run-gradle-targeted-tests.sh -g cleanTest
+GDCC_TEST_GODOT_TARGET=4.8.0 script/run-gradle-targeted-tests.sh \
+  --tests GdScriptUnitTestCompileRunnerTest,Godot48TargetEngineTest
+```
+
+For a quick check of any row, use `--tests GdScriptUnitTestCompileRunnerTest.compilesAndValidatesSmokeScripts`
+with the corresponding engine and API target. On Windows, the fixture entry point is:
 
 ```powershell
-rtk powershell -ExecutionPolicy Bypass -File script/run-gradle-targeted-tests.ps1 -Tests GdScriptUnitTestCompileRunnerTest
+.\script\run-gradle-targeted-tests.ps1 -Tests GdScriptUnitTestCompileRunnerTest
 ```
 
 During normal development, prefer targeted execution instead of running the full test suite.

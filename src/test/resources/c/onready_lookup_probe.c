@@ -1,4 +1,4 @@
-// Runtime probe for the production template_451/onready_lookup.ftl fragment. The composed
+// Runtime probe for the production template/onready_lookup.ftl fragment. The composed
 // TU = fake-engine prelude (StringName storage + counting destructors + TU-local SN
 // registry) + this file with the RENDERED fragment injected at __GENERATED_LOOKUP__.
 // Flag values mirror entry.h.ftl's GDCC_FLAG_* definitions.

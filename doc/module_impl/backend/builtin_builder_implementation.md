@@ -49,7 +49,7 @@
 2. 管理变量槽位生命周期。写槽、destroy、own/release、stable carrier 由 `CBodyBuilder` 负责。
 3. 生成 builtin wrapper 本体。wrapper 符号与 ABI 由 `GodotBuiltinGenerator`、`GodotUtilityGenerator`
    和 `src/main/c/codegen/include_451/godot/godot_builtin.*` 维护；GDCC-owned constructor
-   helper 补齐面由 `src/main/c/codegen/include_451/gdcc/gdcc_builtin_ctor.h` 维护。
+   helper 补齐面由 `src/main/c/codegen/include_common/gdcc/gdcc_builtin_ctor.h` 维护。
 4. 承载 frontend overload 或 implicit conversion 规则。普通构造匹配保持 exact type；需要 widening 的场景必须在上游 lowering 或 intrinsic 中显式物化。
 
 `CGenHelper` 持有并发布 `builtinBuilder()`，同时继续负责通用 C 渲染、registry/context 访问、类型名渲染和 binding 数据装配。

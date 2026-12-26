@@ -26,7 +26,7 @@
 - 生命周期指令生成：`src/main/java/gd/script/gdcc/backend/c/gen/insn/DestructInsnGen.java`
 - GDCC/Godot 对象指针表示转换 helper：
   - `src/main/java/gd/script/gdcc/backend/c/gen/CBodyBuilder.java`
-  - `src/main/c/codegen/include_451/gdcc/gdcc_helper.h`
+  - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
 
 ### 当前已锁定的实现结论
 
@@ -182,8 +182,8 @@ exact-engine helper 的 vararg（动态 `object_method_bind_call`）路径，对
 实现锚点：
 
 - `src/main/java/gd/script/gdcc/backend/c/gen/CGenHelper.java`（`renderEngineMethodHelperVarargObjectReturnOwnStmt` / `renderCallWrapperOwnedObjectReturnConsumeStmt`）
-- `src/main/c/codegen/template_451/engine_method_binds.h.ftl`（vararg 路径 `result = unpack(&ret)` 之后；engine constructor `gdcc_ref_counted_init_raw`）
-- `src/main/c/codegen/template_451/entry.h.ftl`（call wrapper pack 后 consume OWNED `r`）
+- `src/main/c/codegen/template/engine_method_binds.h.ftl`（vararg 路径 `result = unpack(&ret)` 之后；engine constructor `gdcc_ref_counted_init_raw`）
+- `src/main/c/codegen/template/entry.h.ftl`（call wrapper pack 后 consume OWNED `r`）
 - `src/main/java/gd/script/gdcc/backend/c/gen/CBodyBuilder.java`（`emitCallResultAssignment` / `emitDiscardedCall`）
 
 ## 明确拒绝的错误路线

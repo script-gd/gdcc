@@ -245,6 +245,66 @@ godot_bool godot_ClassDB_is_parent_class(godot_ClassDB *self, const godot_String
     return result;
 }
 
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_exists = NULL;
+
+godot_bool godot_ClassDB_class_exists(godot_ClassDB * self, const godot_StringName * class_name) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_exists, "ClassDB", "class_exists", 2619796661LL, "godot_ClassDB_class_exists", return false);
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name };
+    godot_bool result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_exists), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_has_method = NULL;
+
+godot_bool godot_ClassDB_class_has_method(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member, godot_bool no_inheritance) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_has_method, "ClassDB", "class_has_method", 3860701026LL, "godot_ClassDB_class_has_method", return false);
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name, (GDExtensionConstTypePtr)member, (GDExtensionConstTypePtr)&no_inheritance };
+    godot_bool result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_has_method), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_has_signal = NULL;
+
+godot_bool godot_ClassDB_class_has_signal(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_has_signal, "ClassDB", "class_has_signal", 471820014LL, "godot_ClassDB_class_has_signal", return false);
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name, (GDExtensionConstTypePtr)member };
+    godot_bool result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_has_signal), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_has_integer_constant = NULL;
+
+godot_bool godot_ClassDB_class_has_integer_constant(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_has_integer_constant, "ClassDB", "class_has_integer_constant", 471820014LL, "godot_ClassDB_class_has_integer_constant", return false);
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name, (GDExtensionConstTypePtr)member };
+    godot_bool result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_has_integer_constant), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_has_enum = NULL;
+
+godot_bool godot_ClassDB_class_has_enum(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member, godot_bool no_inheritance) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_has_enum, "ClassDB", "class_has_enum", 3860701026LL, "godot_ClassDB_class_has_enum", return false);
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name, (GDExtensionConstTypePtr)member, (GDExtensionConstTypePtr)&no_inheritance };
+    godot_bool result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_has_enum), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
+static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_ClassDB_class_get_property_getter = NULL;
+
+godot_StringName godot_ClassDB_class_get_property_getter(godot_ClassDB * self, const godot_StringName * class_name, const godot_StringName * member) {
+    GDCC_RESOLVE_FIXED_METHOD_CACHE(gdcc_fixed_method_ClassDB_class_get_property_getter, "ClassDB", "class_get_property_getter", 3770832642LL, "godot_ClassDB_class_get_property_getter", return (godot_StringName){ 0 });
+    const GDExtensionConstTypePtr args[] = { (GDExtensionConstTypePtr)class_name, (GDExtensionConstTypePtr)member };
+    godot_StringName result = { 0 };
+    godot_object_method_bind_ptrcall(GDCC_BINDING_CACHE(gdcc_fixed_method_ClassDB_class_get_property_getter), (GDExtensionObjectPtr)self, args, (GDExtensionTypePtr)&result);
+    return result;
+}
+
 static _Atomic(GDExtensionMethodBindPtr) gdcc_fixed_method_Object_call = NULL;
 
 godot_Variant godot_Object_call(

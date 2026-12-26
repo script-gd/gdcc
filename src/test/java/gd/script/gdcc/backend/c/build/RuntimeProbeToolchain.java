@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// bundled import definitions cover CRT/Win32. Executables get the `.exe` suffix on Windows.
 final class RuntimeProbeToolchain {
     static final Path GODOT_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/godot").toAbsolutePath().normalize();
-    static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_451/gdcc").toAbsolutePath().normalize();
+    static final Path GDCC_INCLUDE_DIR = Path.of("src/main/c/codegen/include_common/gdcc").toAbsolutePath().normalize();
 
     private static final Duration COMPILE_TIMEOUT = Duration.ofSeconds(180);
     private static final Duration RUN_TIMEOUT = Duration.ofSeconds(60);

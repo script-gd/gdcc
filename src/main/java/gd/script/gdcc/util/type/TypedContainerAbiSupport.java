@@ -24,7 +24,7 @@ public final class TypedContainerAbiSupport {
     public enum LeafSupport {
         /// Leaf may appear under a non-generic typed container construction type.
         ALLOWED,
-        /// Nested typed `Array[T]` / `Dictionary[K,V]` is not Godot 4.5 / GDCC ABI-ready.
+        /// GDCC cannot represent nested typed containers in the GDExtension ABI.
         NESTED_TYPED_CONTAINER,
         /// `Array[Variant]` must stay generic outwardly; never a typed-array element leaf.
         VARIANT_ARRAY_ELEMENT,

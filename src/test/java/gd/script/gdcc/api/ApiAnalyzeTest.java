@@ -226,7 +226,7 @@ class ApiAnalyzeTest {
         var source = """
                 class_name AnalyzeBroken
                 extends Node
-
+                
                 func _ready(
                     pass
                 """;
@@ -318,7 +318,7 @@ class ApiAnalyzeTest {
         var source = """
                 class_name AnalyzeParseLowering
                 extends Node
-
+                
                 func probe(
                     pass
                 """;

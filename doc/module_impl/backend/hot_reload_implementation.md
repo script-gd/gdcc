@@ -8,7 +8,7 @@
 
 - 状态：Implemented / Maintained
 - 范围：
-  - Godot 4.5.1-stable 热重载协议在 GDCC 侧的落地合同
+  - Godot 4.5.1 与 4.8.0 目标共用的热重载协议
   - `.gdextension` `reloadable` 元数据
   - `initialize` / `deinitialize` 生命周期顺序
   - 用户类与隐藏协程状态类的 `recreate_instance_func`、`free_instance`、字段析构
@@ -69,9 +69,9 @@ entry.c deinitialize
 | 层 | 落点 |
 |---|---|
 | 元数据 | `GdextensionMetadataFile` 始终输出 `reloadable = true`（渲染合同不变；`EditorAddonProjectInstaller` 的全部安装出口把产物改写为 `false`，因为 `gdcc_for_editor` 注册的 `ScriptLanguageExtension` 实例被 `ScriptServer` 以裸指针持有，热重载会留悬空指针——见 `doc/module_impl/editor_addon/gd3_editor_integration_implementation.md` §6） |
-| entry | `src/main/c/codegen/template_451/entry.c.ftl` / `entry.h.ftl` |
-| HRX runtime | `src/main/c/codegen/include_451/gdcc/gdcc_hrx.h` / `gdcc_hrx.c` |
-| Callable 分流 | `src/main/c/codegen/include_451/gdcc/gdcc_callable.h` |
+| entry | `src/main/c/codegen/template/entry.c.ftl` / `entry.h.ftl` |
+| HRX runtime | `src/main/c/codegen/include_common/gdcc/gdcc_hrx.h` / `gdcc_hrx.c` |
+| Callable 分流 | `src/main/c/codegen/include_common/gdcc/gdcc_callable.h` |
 | 协程 | `gdcc_coroutine.h` / `gdcc_coroutine.c` + 生成的状态类 recreate |
 | 身份 catalog | `CHrxIdentityCatalog`（`HRX_ABI_VERSION = 2`，与 C 宏由契约测试锚定） |
 | frontend 身份 | `FrontendLambdaIdentityAnalyzer` → `FrontendLambdaPlan` → `LirLambdaMeta` |
@@ -81,7 +81,7 @@ entry.c deinitialize
 
 ## 3. Godot 热重载协议合同
 
-核验对象为 Godot 4.5.1-stable；当前端到端测试跑在 4.5.2 editor。协议未发现破坏性差异。
+下述流程以 Godot 4.5.1 源码为基线，端到端测试覆盖 4.5.2 和 4.8 编辑器。
 
 ### 3.1 reload 时间线
 
@@ -92,6 +92,12 @@ entry.c deinitialize
 5. `close_library()`：`dlclose`。`[dependencies]` 不被独立保活。Windows 加载 `~xxx.dll` 副本。
 6. 新库 `initialize()` 重注册类/方法/属性/信号。方法命中旧 bind 时 `try_update`：兼容则更新函数指针；不兼容则旧 bind 失效。未重注册的方法/类在 `finish_reload` 失效或移除。兼容性检查覆盖 static/vararg/返回值/参数个数/各参数 Variant 类型，**不查** class_name、默认参数、const。
 7. `finish_reload()`：`_extension_instance = recreate_instance_func(...)`（返回值直接成为扩展实例指针，NULL 则失败），随后恢复属性并发送 `NOTIFICATION_EXTENSION_RELOADED`。引擎不调 `object_set_instance`、不发初始化通知。
+
+#### 方法归属与重绑定
+
+每一代都从基类到派生类逐类注册并绑定成员。多态方法在父子类之间移动时，原绑定失效，由本代的 slot 引入者重新注册。重建实例与新实例都使用本代实现。
+
+Godot 4.8 编辑器可能为被拒绝的重名方法留下失效的重载记录。因此 gdcc 在提交绑定前就[跳过重名方法](multi_godot_target_implementation.md#4-名称冲突)。
 
 ### 3.2 硬性门槛
 
@@ -150,7 +156,7 @@ C 层细节见 `gdcc_runtime_lib.md` §Static String/StringName Registry。本�
 - registry 销毁必须在停止新调用、等待所有工作线程结束之后进行；原子代际不保护已经借出的指针，不能据此并发卸载。HRX 的线程亲和与回收合同不变。
 - 产生函数内 static 的宏调用必须写入与 `destroy_all()` 相同 TU 的 registry 副本。生产 live 调用点仅允许 generated entry TU。runtime `.c`（`gdcc_hrx.c`、`gdcc_coroutine.c` 等）可以 include 这些头（`gdcc_bind.h` helper 定义会随头文件预处理展开），但禁止调用 `gdcc_make_property` / `gdcc_bind_property` 或在 runtime `.c` 内直接展开 `GD_STATIC_S` / `GD_STATIC_SN`。测试 probe 若直接包含这两个头，则自身即 registry-owning TU。
 - registry 销毁之后禁止再使用这两个宏。注销段内 registry 仍存活，现有 `GD_STATIC_SN` 使用安全。
-- 该合同只保证同映像下静态值干净重建、类能重新注册。它不能让同路径 `dlopen` 执行新代码。测试 harness 用 §10 的内容哈希换库规避 dyld 路径缓存；生产构建仍发布固定库名，macOS 同路径重载会继续执行旧代码（§12）。
+- 该合同只保证同映像下静态值干净重建、类能重新注册，不能让同路径 `dlopen` 执行新代码。编辑器插件、CLI 项目模式和测试 harness 都按库内容命名发布文件，避免 macOS 重用旧映像（§10）。
 
 同映像下其他映像驻留状态的分类（判定：映像保持映射；只有「持有会被 `deinitialize` 销毁的 Godot 对象」且「带 init-once 门控」或「deinit 改写而 init 不重置」才会出错）：
 
@@ -190,7 +196,7 @@ C 层细节见 `gdcc_runtime_lib.md` §Static String/StringName Registry。本�
 
 ### 5.3 vtable
 
-recreate 必须写入本代静态表。pass-through 类共享最近非 pass-through 祖先表，禁止写 `NULL`。vtable 是 GDCC 内部多态分发，不是 ClassDB 注册机制。
+recreate 按[实例创建规则](virtual_override_vtable_implementation.md#4-实例创建与-_vtable-初始化)重写 `_vtable`，使内部调用和 ClassDB 分派都指向本代代码。
 
 ## 6. 协程取消与 RELOADED_SHELL
 
@@ -304,7 +310,7 @@ HRX 模式下 intern 表由 hub 拥有。命中必须拒绝 `dead` 与 schema �
 
 ### 7.7 线程
 
-custom Callable 全生命周期不得离开主线程。runtime 不拦截。`Callable(对象, "方法名")` 不受本合同影响，经 MethodBind `try_update` 始终有效。
+custom Callable 全生命周期不得离开主线程。runtime 不拦截。`Callable(对象, "方法名")` 不使用 HRX，按名查找本代注册的方法。
 
 ## 8. Lambda 身份合同
 
@@ -392,10 +398,12 @@ property initializer 与 parameter default 中的 lambda 不进入 `FrontendLamb
 | `GodotRuntimeDirectPathIntegrationTest` | 非编辑器 direct 路径 |
 | `CProjectBuilderCoroutineRuntimeInputTest` | native 输入含 `gdcc_hrx.c` |
 
-端到端场景（Linux + Godot 4.5.2 editor/headless）：
+端到端场景（Linux，Godot 4.5.2 / 4.8 无头编辑器）：
 
 - 实例存活、STORAGE 属性恢复、方法跑新代码
 - 继承/多态与 `@tool` 类 `_process` 重挂
+- slot 引入者在父子类间移动时，核对方法归属及新旧实例的调用结果
+- 连续 20 次重载覆盖引擎成员撞名，区分静态解析与按名查找的结果
 - 挂起协程静默取消；新代协程正常完成
 - PREDELETE→free、reload free→recreate、连续两次 reload、继承字段、逆序注销
 - `Callable(对象, "方法名")` 连接跨 reload 执行新方法
@@ -414,7 +422,6 @@ property initializer 与 parameter default 中的 lambda 不进入 `FrontendLamb
   压入消息队列、可能与 headless 退出竞争（上游 godotengine/godot#111048）。
 - driver 在最终 marker / `quit` 前停留 180 帧，让编辑器文档再生成在扩展存活期内排空（上游缺陷，类 godot#123511 / #111048）。
 - 观测 `_process` 的 fixture 必须 `@tool`。
-- 解释型 driver 不得主动调用已知失效的 Callable 或已知错误 arity 的方法（GDScript SCRIPT ERROR 会中止当前函数）。
 
 ## 11. 工程反思
 

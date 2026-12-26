@@ -170,12 +170,12 @@ public class CProjectBuilderIntegrationTest {
         // the middle class is a chain-fact row with no own initializer.
         var vtRoot = new LirClassDef("LuRoot", "Node");
         addOnreadyIntField(vtRoot, "rf", 1);
-        vtRoot.addFunction(newVoidInstanceMethod("LuRoot", "probe"));
+        vtRoot.addFunction(newProbeMethod("LuRoot"));
         var vtMid = new LirClassDef("LuMid", "LuRoot");
-        vtMid.addFunction(newVoidInstanceMethod("LuMid", "probe"));
+        vtMid.addFunction(newProbeMethod("LuMid"));
         var vtLeaf = new LirClassDef("LuLeaf", "LuMid");
         addOnreadyIntField(vtLeaf, "lf", 2);
-        vtLeaf.addFunction(newVoidInstanceMethod("LuLeaf", "probe"));
+        vtLeaf.addFunction(newProbeMethod("LuLeaf"));
         var vtPass = new LirClassDef("LuPass", "LuMid");
         addOnreadyIntField(vtPass, "pf", 4);
         // Root 2 is slotless; LuClean inherits its chain fact without own initializers,
@@ -247,8 +247,8 @@ public class CProjectBuilderIntegrationTest {
     }
 
     /// Minimal void instance method used to give a class pair a polymorphic override.
-    private static LirFunctionDef newVoidInstanceMethod(String ownerClassName, String name) {
-        var func = new LirFunctionDef(name, "entry");
+    private static LirFunctionDef newProbeMethod(String ownerClassName) {
+        var func = new LirFunctionDef("probe", "entry");
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType(ownerClassName), null, func));
         var entry = new LirBasicBlock("entry");
@@ -286,7 +286,7 @@ public class CProjectBuilderIntegrationTest {
         var builder = new CProjectBuilder();
 
         builder.initProject(projectInfo);
-        assertTrue(Files.isDirectory(builder.resolveIncludeRoot(tempDir)));
+        assertTrue(Files.isDirectory(builder.resolveIncludeRoot(tempDir, projectInfo.godotVersion())));
 
         var codegen = new CCodegen();
         var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
@@ -471,13 +471,13 @@ public class CProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec("""
                         extends Node
-
+                        
                         func _ready() -> void:
                             var probe = get_parent().get_node_or_null("ForRangeIterProbe")
                             if probe == null:
                                 push_error("For-range iterator probe missing.")
                                 return
-
+                        
                             var forward = bool(probe.call("should_continue", 0, 5, 0))
                             var backward = bool(probe.call("should_continue", 5, 0, 0))
                             if not forward and not backward:
@@ -555,20 +555,20 @@ public class CProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec("""
                         extends Node
-
+                        
                         func _ready() -> void:
                             var probe = get_parent().get_node_or_null("ForRangeBoundaryProbe")
                             if probe == null:
                                 push_error("For-range boundary probe missing.")
                                 return
-
+                        
                             var positive_reverse = bool(probe.call("should_continue", 5, 0, 1))
                             var negative_forward = bool(probe.call("should_continue", 0, 5, -1))
                             var positive_forward = bool(probe.call("should_continue", 0, 5, 1))
                             var negative_reverse = bool(probe.call("should_continue", 5, 0, -1))
                             var equal_bounds_pos = bool(probe.call("should_continue", 3, 3, 1))
                             var equal_bounds_neg = bool(probe.call("should_continue", 3, 3, -1))
-
+                        
                             if not positive_reverse and not negative_forward \
                                     and positive_forward and negative_reverse \
                                     and not equal_bounds_pos and not equal_bounds_neg:
@@ -681,20 +681,20 @@ public class CProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec("""
                         extends Node
-
+                        
                         func _ready() -> void:
                             var probe = get_parent().get_node_or_null("ForRangeFullLoopProbe")
                             if probe == null:
                                 push_error("For-range full loop probe missing.")
                                 return
-
+                        
                             var forward_sum = int(probe.call("sum_range", 0, 5, 1))
                             var backward_sum = int(probe.call("sum_range", 5, 0, -1))
                             var step2_sum = int(probe.call("sum_range", 0, 10, 2))
                             var empty_pos = int(probe.call("sum_range", 5, 0, 1))
                             var empty_neg = int(probe.call("sum_range", 0, 5, -1))
                             var empty_zero_step = int(probe.call("sum_range", 0, 5, 0))
-
+                        
                             var ok = forward_sum == 10 and backward_sum == 15 \
                                     and step2_sum == 20 and empty_pos == 0 \
                                     and empty_neg == 0 and empty_zero_step == 0
