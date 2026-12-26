@@ -92,13 +92,13 @@ class GdccCommandProjectIntegrationTest {
         writeFile(tempDir.resolve("game/shared.gd3"), """
                 class_name SharedBox
                 extends RefCounted
-
+                
                 func value() -> int:
                     return 3
                 """);
         var helper = writeFile(tempDir.resolve("game/helper.gd"), """
                 extends SharedBox
-
+                
                 func double() -> int:
                     return value() * 2
                 """);
@@ -641,7 +641,7 @@ class GdccCommandProjectIntegrationTest {
         return """
                 class_name %s
                 extends RefCounted
-
+                
                 func value() -> int:
                     return 3
                 """.formatted(className);

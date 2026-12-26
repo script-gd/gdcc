@@ -60,6 +60,7 @@ public final class GdScriptUnitTestCompileRunner {
     private static final Path WORK_ROOT = Path.of("tmp/test/test_suite/gdscript_unit");
 
     private final @NotNull ClassLoader loader;
+    private final @NotNull GodotVersion target;
     private final @NotNull GdScriptParserService parser;
     private final @NotNull FrontendLoweringPassManager loweringPassManager;
 
@@ -68,9 +69,29 @@ public final class GdScriptUnitTestCompileRunner {
     }
 
     public GdScriptUnitTestCompileRunner(@NotNull ClassLoader loader) {
+        target = requireTarget(System.getenv("GDCC_TEST_GODOT_TARGET"));
         this.loader = Objects.requireNonNull(loader);
         parser = new GdScriptParserService();
         loweringPassManager = new FrontendLoweringPassManager();
+    }
+
+    static @NotNull GodotVersion requireTarget(@Nullable String value) {
+        if (value == null) {
+            return GodotVersion.V451;
+        }
+        var version = GodotVersion.find(value);
+        if (version == null) {
+            throw new IllegalArgumentException("Unsupported GDCC_TEST_GODOT_TARGET: '" + value + "'");
+        }
+        return version;
+    }
+
+    static void checkCompatibility(GodotVersion target, GodotGdextensionTestRunner.EngineVersion engine) {
+        var minimum = GodotGdextensionTestRunner.EngineVersion.parse(target.compatibilityMinimum);
+        if (!engine.atLeast(minimum.major(), minimum.minor())) {
+            throw new IllegalStateException("Target " + target.version + " cannot run on Godot "
+                    + engine.major() + "." + engine.minor());
+        }
     }
 
     public @NotNull List<String> listScriptResourcePaths() throws IOException {
@@ -99,6 +120,7 @@ public final class GdScriptUnitTestCompileRunner {
     ) throws Exception {
         Objects.requireNonNull(scriptResourcePath);
         Objects.requireNonNull(runOptions);
+        checkCompatibility(target, GodotGdextensionTestRunner.engineVersion());
 
         var totalStart = System.nanoTime();
         var sourceResourceReadStart = System.nanoTime();
@@ -146,12 +168,18 @@ public final class GdScriptUnitTestCompileRunner {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(validation.script())
-        ));
+        ), target);
+        var metadata = Files.readString(runner.descriptorPath());
+        assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + target.compatibilityMinimum + "\"")),
+                () -> "Wrong compatibility minimum for " + target.version + ":\n" + metadata);
         var projectPrepareDuration = elapsedSince(projectPrepareStart);
 
-        var runResult = runner.run(runOptions);
+        var runResult = runner.runWithCompleteOutput(runOptions);
         var outputValidationStart = System.nanoTime();
         var combinedOutput = runResult.combinedOutput();
+        assertFalse(combinedOutput.contains("already has member"), () -> scriptResourcePath + ":\n" + combinedOutput);
+        combinedOutput.lines().filter(line -> line.contains("skipping registration of "))
+                .forEach(line -> System.out.println(scriptResourcePath + ": " + line));
         var passMarker = expectedPassMarker(scriptResourcePath);
         assertTrue(
                 runResult.stopSignalSeen(),
@@ -186,10 +214,12 @@ public final class GdScriptUnitTestCompileRunner {
         assertTrue(parseDiagnostics.isEmpty(), () -> "Unexpected parse diagnostics for " + sourcePath + ": " + parseDiagnostics.snapshot());
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(target));
         var lowered = loweringPassManager.lower(new FrontendModule(moduleName, List.of(unit), Map.of()), classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null for " + sourcePath + " with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics for " + sourcePath + ": " + diagnostics.snapshot());
+        diagnostics.snapshot().asList().stream().filter(d -> d.category().equals("sema.class_skeleton"))
+                .forEach(d -> System.out.println(sourcePath + ": " + d.message()));
         return new LoweredCase(lowered, classRegistry);
     }
 
@@ -227,7 +257,7 @@ public final class GdScriptUnitTestCompileRunner {
         var projectInfoStart = System.nanoTime();
         var projectInfo = new CProjectInfo(
                 caseName,
-                GodotVersion.V451,
+                target,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 targetPlatform

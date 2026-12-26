@@ -1,5 +1,6 @@
 package gd.script.gdcc.frontend.sema;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringPassManager;
@@ -24,6 +25,77 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FrontendMemberCollisionTest {
     private final GdScriptParserService parser = new GdScriptParserService();
     private final DiagnosticManager diagnostics = new DiagnosticManager();
+
+    private FrontendModule engineModule(String declaration, DiagnosticManager reports) {
+        var leaf = parser.parseUnit(Path.of("leaf.gd"), "class_name Leaf\nextends Middle\n" + declaration + "\n", reports);
+        var mid = parser.parseUnit(Path.of("mid.gd"), "class_name Middle\nextends Node2D\n", reports);
+        assertTrue(reports.isEmpty(), () -> reports.snapshot().toString());
+        return new FrontendModule("engineNames", List.of(leaf, mid));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "func position(): pass, instance method, Node2D.position, property, WARNING",
+            "static func ready(): pass, static method, Node.ready, signal, WARNING",
+            "func NOTIFICATION_READY(): pass, instance method, Node.NOTIFICATION_READY, constant, WARNING",
+            "func ProcessMode(): pass, instance method, Node.ProcessMode, enum, WARNING",
+            "func PROCESS_MODE_INHERIT(): pass, instance method, Node.PROCESS_MODE_INHERIT, enum value, WARNING",
+            "func get_index(): pass, instance method, Node.get_index, non-virtual method, ERROR",
+            "func draw_ellipse(): pass, instance method, CanvasItem.draw_ellipse, non-virtual method, ERROR",
+            "var position: Vector2, instance property, Node2D.position, property, ERROR",
+            "var get_index: int, instance property, Node.get_index, non-virtual method, ERROR",
+            "var PROCESS_MODE_INHERIT: int, instance property, Node.PROCESS_MODE_INHERIT, enum value, ERROR",
+            "signal draw_ellipse, signal, CanvasItem.draw_ellipse, non-virtual method, ERROR",
+            "signal PROCESS_MODE_ALWAYS, signal, Node.PROCESS_MODE_ALWAYS, enum value, ERROR"
+    })
+    void checksEngineNamesOnlyForUniqueMemberTargets(String declaration, String local, String qualified,
+                                                     String inherited, FrontendDiagnosticSeverity severity) throws IOException {
+        for (var version : GodotVersion.values()) {
+            var reports = new DiagnosticManager();
+            var lowered = new FrontendLoweringPassManager().lower(engineModule(declaration, reports),
+                    new ClassRegistry(ExtensionApiLoader.loadVersion(version)), reports);
+            var all = reports.snapshot().asList();
+            assertEquals(version == GodotVersion.V480 && severity == FrontendDiagnosticSeverity.ERROR,
+                    lowered == null, all::toString);
+            var conflicts = all.stream().filter(d -> d.category().equals("sema.class_skeleton")).toList();
+            if (version == GodotVersion.V451) {
+                assertTrue(conflicts.isEmpty(), all::toString);
+                continue;
+            }
+            assertEquals(1, conflicts.size(), all::toString);
+            var conflict = conflicts.getFirst();
+            assertEquals(severity, conflict.severity());
+            assertEquals("leaf.gd", conflict.sourcePath());
+            assertEquals(3, conflict.range().start().line());
+            assertTrue(conflict.message().contains(local + " 'Leaf."), conflict::message);
+            assertTrue(conflict.message().contains(inherited + " '" + qualified + "'"), conflict::message);
+        }
+    }
+
+    @Test
+    void keepsTypeCheckingAfterEngineMethodCollision() throws IOException {
+        var module = engineModule("func get_index() -> int:\n    return \"bad\"", diagnostics);
+        assertNull(new FrontendLoweringPassManager().lower(module,
+                new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V480)), diagnostics));
+        var errors = diagnostics.snapshot().asList().stream().filter(d -> d.severity() == FrontendDiagnosticSeverity.ERROR).toList();
+        assertTrue(errors.stream().anyMatch(d -> d.category().equals("sema.class_skeleton") && d.range().start().line() == 3));
+        assertTrue(errors.stream().anyMatch(d -> d.category().equals("sema.type_check") && d.range().start().line() == 4));
+    }
+
+    @Test
+    void virtualMethodsAndInitializersDoNotOccupyEngineNames() throws IOException {
+        for (var version : GodotVersion.values()) {
+            var reports = new DiagnosticManager();
+            var module = engineModule("""
+                    func _init() -> void: pass
+                    static func _static_init() -> void: pass
+                    func _ready() -> void: pass
+                    """, reports);
+            assertNotNull(new FrontendLoweringPassManager().lower(module,
+                    new ClassRegistry(ExtensionApiLoader.loadVersion(version)), reports), () -> reports.snapshot().toString());
+            assertTrue(reports.isEmpty(), () -> reports.snapshot().toString());
+        }
+    }
 
     private FrontendModule module(String parent, String child) {
         var leaf = parser.parseUnit(Path.of("leaf.gd"), "class_name Leaf\nextends Middle\n" + child + "\n", diagnostics);

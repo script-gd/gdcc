@@ -9,10 +9,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Objects;
 
-/// The GDCC-relevant settings extracted from `project.godot`, mirroring the keys the editor addon
-/// reads (`plugin.gd` registration + `gdcc_project_manager.gd` build reads), but strict instead of
-/// silently coercing: a wrong type or a feature-override sibling (`key.tag`) that could change the
-/// build is an error instead of a silently applied wrong value.
+/// Project settings shared by the CLI and editor addon. The editor's `gdcc/build/godot_version`
+/// is excluded because only `--gde` selects the CLI target. A wrong type or a feature-override
+/// sibling (`key.tag`) that could change the build is an error rather than a silent coercion.
 ///
 /// @param projectName       `application/config/name` — required, must stay non-blank after trim.
 /// @param excludedGlobs     `gdcc/sync/excluded_globs` — auto-discovery exclusion globs in Godot

@@ -7,6 +7,8 @@ import gd.script.gdcc.enums.GodotVersion;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,6 +17,36 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApiCompileOptionsTest {
+    @Test
+    void switchingTargetInvalidatesAnalysisEvenWhenSourceIsUnchanged() {
+        try (var api = new API()) {
+            api.createModule("demo", "Demo");
+            api.putFile("demo", "/src/main.gd", """
+                    class_name VersionProbe
+                    extends RefCounted
+
+                    func probe(v: Vector2) -> Vector2:
+                        return v.inverse()
+                    """);
+            assertTrue(api.analyze("demo").hasErrors());
+            var defaults = CompileOptions.defaults();
+            assertEquals(GodotVersion.V451, defaults.godotVersion());
+            for (var version : List.of(GodotVersion.V480, GodotVersion.V451)) {
+                var previous = Objects.requireNonNull(api.getLatestAnalysisSnapshot("demo"));
+                api.setCompileOptions("demo", new CompileOptions(version, null, defaults.optimizationLevel(),
+                        defaults.targetPlatform(), false, defaults.outputMountRoot()));
+                var current = api.getModuleContentVersion("demo").contentVersion();
+                assertTrue(current > previous.snapshotVersion());
+                var analysis = api.analyze("demo");
+                assertTrue(analysis.completed());
+                assertEquals(version == GodotVersion.V451, analysis.hasErrors(), analysis::toString);
+                var refreshed = Objects.requireNonNull(api.getLatestAnalysisSnapshot("demo"));
+                assertEquals(current, refreshed.snapshotVersion());
+                assertEquals(version, refreshed.godotVersion());
+            }
+        }
+    }
+
     @Test
     void setCompileOptionsReplacesModuleSnapshotAndDoesNotLeakAcrossRecreate() {
         var api = new API();

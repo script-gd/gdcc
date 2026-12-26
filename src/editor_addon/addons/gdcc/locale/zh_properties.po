@@ -18,6 +18,9 @@ msgstr "启动命令"
 msgid "Build"
 msgstr "构建"
 
+msgid "Godot Version"
+msgstr "Godot 版本"
+
 msgid "Optimization Level"
 msgstr "优化级别"
 

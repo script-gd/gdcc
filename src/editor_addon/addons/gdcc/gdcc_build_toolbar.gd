@@ -19,6 +19,7 @@ var _version_label: Label
 var _last_build_label: Label
 var _last_failure_label: Label
 var _optimization: OptionButton
+var _godot_version: OptionButton
 var _strict_mode: CheckButton
 var _backend: OptionButton
 var _backend_kinds: Array = []
@@ -108,6 +109,22 @@ func _ready() -> void:
     _warning_row.add_child(_warning_label)
     content.add_child(_warning_row)
 
+    var target_row := HBoxContainer.new()
+    var target_label := Label.new()
+    target_label.text = "Godot Version"
+    target_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    target_row.add_child(target_label)
+    _godot_version = OptionButton.new()
+    _godot_version.fit_to_longest_item = false
+    _godot_version.add_item("")
+    _godot_version.set_item_metadata(0, "AUTO")
+    for version in _manager.GODOT_TARGETS:
+        _godot_version.add_item(version)
+        _godot_version.set_item_metadata(_godot_version.item_count - 1, version)
+    _godot_version.item_selected.connect(_on_godot_version_selected)
+    target_row.add_child(_godot_version)
+    content.add_child(target_row)
+
     var options_row := HBoxContainer.new()
     var label := Label.new()
     label.text = "Configuration"
@@ -165,7 +182,7 @@ func _apply_theme() -> void:
     _build_button.add_theme_font_override("font", get_theme_font("bold", "EditorFonts"))
     _menu_button.icon = get_theme_icon("GuiOptionArrow", "EditorIcons")
     _settings_button.icon = get_theme_icon("Tools", "EditorIcons")
-    _warning_icon.texture = get_theme_icon("StatusWarning", "EditorIcons")
+    _warning_icon.texture = get_theme_icon("NodeWarning", "EditorIcons")
     var warning_color := get_theme_color("warning_color", "Editor")
     _warning_icon.modulate = warning_color
     _warning_label.add_theme_color_override("font_color", warning_color)
@@ -210,6 +227,14 @@ func _refresh_state() -> void:
     _build_button.icon = get_theme_icon("StatusError", "EditorIcons") if failed else _build_icon
     _build_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT if failed else HORIZONTAL_ALIGNMENT_LEFT
     _optimization.disabled = not enabled
+    _godot_version.disabled = not enabled
+    _godot_version.set_item_text(0, tr("AUTO (%s)") % _manager.auto_godot_version())
+    var target := str(ProjectSettings.get_setting(_manager.SETTING_GODOT_VERSION, "AUTO"))
+    _godot_version.select(-1)
+    for index in _godot_version.item_count:
+        if _godot_version.get_item_metadata(index) == target:
+            _godot_version.select(index)
+            break
     _strict_mode.disabled = not enabled
     _version_label.text = tr("GDCC: %s") % _manager.server_version_text()
     _refresh_time()
@@ -243,6 +268,15 @@ func _open_menu() -> void:
     # PopupPanel clamps the screen-space rectangle to the usable parent/screen bounds.
     _popup.popup(Rect2i(Vector2i(get_screen_position() + Vector2(0.0, size.y)), Vector2i(_popup.get_contents_minimum_size())))
     _manager.refresh_server_version()
+
+
+func _on_godot_version_selected(index: int) -> void:
+    if not _manager.can_start_action():
+        _refresh_state()
+        return
+    ProjectSettings.set_setting(_manager.SETTING_GODOT_VERSION, _godot_version.get_item_metadata(index))
+    _save_settings()
+    _refresh_state()
 
 
 func _on_optimization_selected(index: int) -> void:

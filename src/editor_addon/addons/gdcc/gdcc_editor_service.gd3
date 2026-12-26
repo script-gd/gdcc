@@ -486,6 +486,7 @@ func notify_source_changed(path: String, text: String) -> int:
 # Setting name as a var, not a const: class-level const is outside gdcc's bootstrap MVP.
 # The interpreted plugin registers the property under this exact name.
 var EXCLUDED_GLOBS_SETTING: String = "gdcc/sync/excluded_globs"
+var _godot_target: String = "V451"
 
 
 ## Default exclusion set, applied while the project setting is absent: the addon's own
@@ -846,10 +847,27 @@ func retarget_rpc_endpoint(host: String, port: int) -> void:
     if _rpc_client != null:
         _rpc_client.host = host
         _rpc_client.port = port
+    _reset_diag_channel(true)
+
+
+func godot_target() -> String:
+    return _godot_target
+
+
+func set_godot_target(target: String) -> void:
+    if _godot_target == target:
+        return
+    _godot_target = target
+    # The endpoint and module id are unchanged. Let create resolve a stale id;
+    # a queued orphan delete could otherwise remove the replacement module.
+    _reset_diag_channel(false)
+
+
+func _reset_diag_channel(endpoint_changed: bool) -> void:
     _revalidate_pending.clear()
     if not _active:
         return
-    _lifecycle.service_reset_channel()
+    _lifecycle.service_reset_channel(endpoint_changed)
     _reconciler.service_reset_channel()
     _scheduler.service_reset_channel()
     _cache.service_reset_channel()

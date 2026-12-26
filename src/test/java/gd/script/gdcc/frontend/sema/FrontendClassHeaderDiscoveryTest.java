@@ -1,5 +1,6 @@
 package gd.script.gdcc.frontend.sema;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
@@ -19,6 +20,8 @@ import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -459,6 +462,70 @@ class FrontendClassHeaderDiscoveryTest {
                         && diagnostic.message().contains("missing a class name")
         ));
         assertNotNull(registry.findGdccClass("ManualMissingInner"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(GodotVersion.class)
+    void engineClassNameRejectsOnlyTheConflictingSubtree(GodotVersion target) throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("node.gd3"), """
+                extends RefCounted
+                class Hidden:
+                    pass
+                """, diagnostics);
+        var valid = parser.parseUnit(Path.of("player.gd3"), """
+                class_name Player
+                extends Node
+                class Sprite2D:
+                    pass
+                """, diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadVersion(target));
+        var data = FrontendAnalysisData.bootstrap();
+        var result = buildSkeleton("names", List.of(conflict, valid), Map.of(), registry, diagnostics, data);
+
+        assertEquals(1, result.diagnostics().size());
+        var error = result.diagnostics().asList().getFirst();
+        assertEquals("sema.class_skeleton", error.category());
+        assertEquals("node.gd3", error.sourcePath());
+        assertTrue(error.message().contains("Node"));
+        assertTrue(data.skippedSubtreeRoots().containsKey(conflict.ast()));
+        assertNull(registry.findGdccClass("Node"));
+        assertNull(registry.findGdccClass("Node__sub__Hidden"));
+        assertEquals("Node", findSourceRelation(result, "Player").topLevelClassDef().getSuperName());
+        assertNotNull(registry.findGdccClass("Player__sub__Sprite2D"));
+    }
+
+    @Test
+    void onlyTheMappedRegistrationNameMustBeFreeInTheEngine() throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("actor.gd3"), "class_name Actor\n", diagnostics);
+        var renamed = parser.parseUnit(Path.of("sprite.gd3"), "class_name Sprite2D\n", diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var result = buildSkeleton("names", List.of(conflict, renamed),
+                Map.of("Actor", "Sprite2D", "Sprite2D", "MySprite"), registry, diagnostics);
+
+        assertEquals(1, result.diagnostics().size());
+        var error = result.diagnostics().asList().getFirst();
+        assertEquals("actor.gd3", error.sourcePath());
+        assertTrue(error.message().contains("Actor") && error.message().contains("Sprite2D"));
+        assertNull(registry.findGdccClass("Sprite2D"));
+        assertEquals("MySprite", findSourceRelation(result, "Sprite2D").canonicalName());
+    }
+
+    @Test
+    void engineClassNamesFollowTheSelectedApi() throws IOException {
+        var parser = new GdScriptParserService();
+        for (var target : List.of(GodotVersion.V451, GodotVersion.V480)) {
+            var diagnostics = new DiagnosticManager();
+            var unit = parser.parseUnit(Path.of("access.gd3"), "class_name AccessibilityServer\n", diagnostics);
+            var registry = new ClassRegistry(ExtensionApiLoader.loadVersion(target));
+            var result = buildSkeleton("names", List.of(unit), registry, diagnostics);
+
+            assertEquals(target == GodotVersion.V480, result.diagnostics().hasErrors());
+            assertEquals(target == GodotVersion.V451, registry.isGdccClass("AccessibilityServer"));
+        }
     }
 
     @Test

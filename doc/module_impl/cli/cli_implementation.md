@@ -99,7 +99,7 @@ gdcc game/project.godot [options] [explicit.gd ...]
 - `-o` / `--output <output>`：可选 output target path；项目模式下仅选择内部构建目录，不改变 `bin/` 发布目的地。
 - `--prefix <prefix>`：为顶层 source name 生成 canonical prefix。
 - `--class-map Source=Canonical`：显式顶层 source-to-canonical mapping，可重复传入。
-- `--gde <version>`：Godot GDExtension API 版本。当前唯一支持值是 `4.5.1`。
+- `--gde <version>`：Godot GDExtension API 版本。支持 `4.5.1`（默认）、`4.8.0`（也可写作 `4.8`）。
 - `--opt` / `--optimize <level>`：C backend 编译优化等级。支持 `debug`、`release`，默认 `debug`。
 - `--target <platform>`：C backend 目标平台。默认 native host platform。
 - `--backend <backend>`：支持 `justclang`、`zig`、`tcc`。省略时读取项目设置，自动选择只看目标平台。
@@ -355,7 +355,8 @@ CLI 可以在成功编译后生成 Godot 可读取的 `.gdextension` metadata �
 - `web-wasm32` 产物的 `.wasm` 文件也可以作为 metadata `[libraries]` entry 的 library path。
 - macOS 产物使用 `lib*.dylib`，metadata 平台名为 `macos`；arch-qualified 键里 AArch64 写 Godot 的 `arm64`（`macos.debug.arm64`）。
 
-生成内容复用 C backend 的 `GdextensionMetadataFile` 规则，与 Godot runtime 测试项目使用的 metadata 形状一致：
+生成内容复用 C backend 的 `GdextensionMetadataFile` 规则，与 Godot runtime 测试项目使用的 metadata 形状一致。
+以下为默认目标的例子，4.8.0 目标写入 `compatibility_minimum = "4.8"`：
 
 ```text
 [configuration]
@@ -384,8 +385,9 @@ Godot 的 extension loading 流程启用该文件。
   PDB 等留在工作目录。编译前在锁内完成 `bin/`、既有描述文件、所有权元数据与全量
   `[libraries]` 合并计划的校验；描述文件不存在时按新建处理，存在但未托管/坏类型/畸形键
   直接拒绝，不创建 module。
-- 描述文件写入 `entry_symbol = "gdextension_entry"`、`compatibility_minimum = "4.5"`、
-  `reloadable = true`、`gdcc_managed = true`。
+- 描述文件写入 `entry_symbol = "gdextension_entry"`、`reloadable = true`、`gdcc_managed = true`。
+  `compatibility_minimum` 由最后一次发布的编译目标决定（`4.5` 或 `4.8`），整个描述文件共用一个值，
+  不按其他平台保留的库条目推断。
 - 库按 `[lib]<安全项目名>_<平台>_<debug|release>_<架构>-<sha256[:16]>` 命名，经同目录暂存后以
   hard link 免覆盖安装；同名文件仅在非符号链接且完整 hash 一致时被采纳。
 - `[libraries]` 使用 `platform.arch` 规范键；旧 `platform.mode.arch` 三段式键迁移（debug/release
@@ -426,7 +428,8 @@ new CompileOptions(
 
 当前 `--gde` 规则：
 
-- 接受 `4.5.1`，映射到 `GodotVersion.V451`。
+- `4.5.1` 映射到 `GodotVersion.V451`，`4.8.0` 和 `4.8` 映射到 `GodotVersion.V480`。
+- 文件和项目模式均默认使用 `4.5.1`，不读取插件的 `gdcc/build/godot_version`。使用 4.8 API 的项目需显式传入 `--gde 4.8.0`。
 - 拒绝所有其他值，并在错误信息中列出支持版本。
 - 不允许静默 fallback 到 `4.5.1`。
 - unsupported `--gde` 在 API state mutation 和 compile task 创建前返回 usage error。

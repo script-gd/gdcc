@@ -524,7 +524,7 @@ public final class FrontendClassSkeletonBuilder {
         for (var statement : statements) {
             if (statement instanceof EnumDeclaration
                     || (statement instanceof VariableDeclaration variableDeclaration
-                            && variableDeclaration.kind() == DeclarationKind.CONST)) {
+                    && variableDeclaration.kind() == DeclarationKind.CONST)) {
                 hasPrepassWork = true;
                 break;
             }
@@ -577,17 +577,17 @@ public final class FrontendClassSkeletonBuilder {
 
     /// Name views collected once per class for the joint const/enum pre-pass.
     ///
-    /// @param claimedMemberNames     name -> declaration identity for conflict-claim checks:
+    /// @param claimedMemberNames      name -> declaration identity for conflict-claim checks:
     ///                               starts with every non-constant member name (var, functions,
     ///                               `_init`, signals, inner classes) and grows as each
     ///                               const/enum claims its names in source order
-    /// @param declaredMemberNames    name -> first declaration across every member kind (const
+    /// @param declaredMemberNames     name -> first declaration across every member kind (const
     ///                               and enum-exposed names included); lookup mask only, never a
     ///                               conflict-claim source
     /// @param rejectedConstantsByName name -> failure record for class `const` declarations that
     ///                                could not produce a usable value this pre-pass; mutable
     ///                                because failed names must stay blocked for later statements
-    /// @param ancestorMemberBlocker  script+engine ancestor member-name blocker shared by all
+    /// @param ancestorMemberBlocker   script+engine ancestor member-name blocker shared by all
     ///                               initializers of this class
     private record PrepassNameViews(
             @NotNull Map<String, Node> claimedMemberNames,
@@ -727,10 +727,8 @@ public final class FrontendClassSkeletonBuilder {
                     }
                 }
                 case SignalStatement signalStatement -> memberNames.add(signalStatement.name().trim());
-                case VariableDeclaration variableDeclaration ->
-                        memberNames.add(variableDeclaration.name().trim());
-                case FunctionDeclaration functionDeclaration ->
-                        memberNames.add(functionDeclaration.name().trim());
+                case VariableDeclaration variableDeclaration -> memberNames.add(variableDeclaration.name().trim());
+                case FunctionDeclaration functionDeclaration -> memberNames.add(functionDeclaration.name().trim());
                 case ConstructorDeclaration _ -> memberNames.add("_init");
                 case ClassDeclaration classDeclaration -> memberNames.add(classDeclaration.name().trim());
                 default -> {
@@ -748,8 +746,8 @@ public final class FrontendClassSkeletonBuilder {
             case FunctionDeclaration function -> StringUtil.trimToNull(function.name()) != null;
             case VariableDeclaration variable -> StringUtil.trimToNull(variable.name()) != null
                     && (variable.kind() != DeclarationKind.VAR
-                        || variableRecoveries(variable, context.analysisData()).isEmpty()
-                        && !containsDamagedSyntax(variable.value()));
+                    || variableRecoveries(variable, context.analysisData()).isEmpty()
+                    && !containsDamagedSyntax(variable.value()));
             case EnumDeclaration declaration -> enumRecoveries(declaration, context.analysisData()).isEmpty()
                     && declaration.members().stream().noneMatch(memberNode -> containsDamagedSyntax(memberNode.value()));
             default -> true;
@@ -1162,7 +1160,7 @@ public final class FrontendClassSkeletonBuilder {
         var ownerRecoveries = variable.kind() == DeclarationKind.CONST
                 ? recoveriesFor(variable, data, "declaration.name", "constant.type", "constant.value", "type.argument")
                 : recoveriesFor(variable, data, "declaration.name", "variable.type", "variable.initializer",
-                                "variable.property", "type.argument");
+                "variable.property", "type.argument");
         if (variable.type() == null) {
             return ownerRecoveries;
         }

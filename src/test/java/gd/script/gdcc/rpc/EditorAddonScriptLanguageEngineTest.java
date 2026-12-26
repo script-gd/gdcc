@@ -2,6 +2,8 @@ package gd.script.gdcc.rpc;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
+import gd.script.gdcc.enums.GodotVersion;
 import com.sun.net.httpserver.HttpServer;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.ApiCompileTestSupport;
@@ -31,13 +33,15 @@ import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -204,6 +208,10 @@ class EditorAddonScriptLanguageEngineTest {
             // against the idle beat), the version-advance and same-version-remerge
             // positive/negative pair, the non-current-tab drop, the dock status area, and
             // endpoint single-sourcing with live retarget across a plugin toggle.
+            Map.entry("legacy_target", List.of("config", "target_rejected", "target_recovered")),
+            Map.entry("godot_target", List.of("config", "auto_target", "persisted_target", "old_api",
+                    "analysis_switch", "new_api", "target_build", "create_switch", "unchanged_source",
+                    "uninstall_after_switch", "survived")),
             Map.entry("diag_revalidate", List.of(
                     "config", "service_ready", "fixtures_written", "analysis_ready",
                     "editor_opened", "signal_revalidates", "same_version_remerge_quiet",
@@ -299,7 +307,7 @@ class EditorAddonScriptLanguageEngineTest {
     /// results — method calls are not compile-time constant expressions, so javac emits a
     /// runtime concat instead of folding the parts back into a single oversized constant.
     private static final String DRIVER_PLUGIN = driverPluginCore() + driverPluginLifecycle() + driverPluginCompletion()
-            + driverPluginRevalidate() + driverPluginBuildToolbar() + driverPluginBuild() + driverPluginClassMetadata() + driverPluginWorkspace()
+            + driverPluginRevalidate() + driverPluginTarget() + driverPluginBuildToolbar() + driverPluginBuild() + driverPluginClassMetadata() + driverPluginWorkspace()
             + driverPluginLookup() + driverPluginExclusions() + driverPluginSyntaxHighlighter() + driverPluginOutline();
 
     private static String driverPluginCore() {
@@ -428,6 +436,8 @@ class EditorAddonScriptLanguageEngineTest {
                         await get_tree().process_frame
                 
                 func _run() -> void:
+                    # Headless Godot 4.8 defaults to 64x64. Use an editor-sized viewport for hit testing.
+                    get_tree().root.size = Vector2i(1440, 900)
                     # Let the editor settle; the gdcc plugin's `_enter_tree` already ran (plugin
                     # load order follows the enabled list, gdcc first).
                     await get_tree().process_frame
@@ -445,7 +455,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _config = parsed
                     _step("config", true)
                     var mode := str(_config.get("mode", ""))
-                    if mode == "dock_compile":
+                    if mode in ["dock_compile", "godot_target"]:
                         # The harness is pathless so Godot's normal extension-membership script
                         # reload does not cancel it. All shipped addon scripts retain their paths.
                         get_script().resource_path = ""
@@ -477,6 +487,10 @@ class EditorAddonScriptLanguageEngineTest {
                         await _run_build_toolbar_mode()
                     elif mode == "lsp_completion":
                         await _run_lsp_completion_mode()
+                    elif mode == "godot_target":
+                        await _run_target_mode()
+                    elif mode == "legacy_target":
+                        await _run_legacy_target_mode()
                     elif mode == "diag_revalidate":
                         await _run_diag_revalidate_mode()
                     elif mode == "class_name_erasure":
@@ -1695,7 +1709,7 @@ class EditorAddonScriptLanguageEngineTest {
                         await get_tree().process_frame
                         result = lang._complete_code(code, path, null)
                     return result
-
+                
                 func _options_include(options: Array, display: String) -> bool:
                     for opt in options:
                         if opt is Dictionary and str(opt.get("display", "")) == display:
@@ -1757,7 +1771,7 @@ class EditorAddonScriptLanguageEngineTest {
                     hint_ok = hint_ok and lang._completion_call_hint({"signatures": []}) == ""
                     hint_ok = hint_ok and lang._completion_call_hint({"signatures": [{}], "activeParameter": 2}) == ""
                     _step("call_hint_mapping", hint_ok)
-
+                
                     # Class-body keyword completion behind an identifier prefix: an empty line
                     # yields COMPLETION_NONE (no token sits at the cursor, so the parser never
                     # assigns a context) and legitimately zero options — keywords are offered
@@ -1818,7 +1832,7 @@ class EditorAddonScriptLanguageEngineTest {
                             hint_result.get("result", -1) == OK \\
                                     and str(hint_result.get("call_hint", "")) == expected_live_hint,
                             str(hint_result.get("call_hint", "")))
-
+                
                     # R11 residual anchor: an emoji sits BEFORE the caret on the same line and
                     # `x` follows it — a UTF-16/byte miscount would push the server-side
                     # sentinel past the `v.` member context and `y` would vanish from the
@@ -1955,6 +1969,160 @@ class EditorAddonScriptLanguageEngineTest {
                 """;
     }
 
+    private static String driverPluginTarget() {
+        return """
+                
+                func _wait_target(service: Node, target: String, path: String, version: int) -> bool:
+                    var deadline := Time.get_ticks_msec() + 30000
+                    while Time.get_ticks_msec() < deadline:
+                        if service.godot_target() == target and service.is_diag_ready() \\
+                                and service.is_diag_version_current(path, version):
+                            var reply: Dictionary = await service.rpc_client().get_compile_options(service.get_diag_module_id()).completed
+                            return reply["ok"] and reply["result"]["godotVersion"] == target
+                        await get_tree().process_frame
+                    return false
+                
+                func _wait_target_marker(edit: CodeEdit, expected: bool) -> bool:
+                    var deadline := Time.get_ticks_msec() + 8000
+                    while Time.get_ticks_msec() < deadline:
+                        if (edit.get_line_background_color(3).a > 0.0) == expected:
+                            return true
+                        await get_tree().process_frame
+                    return false
+                
+                func _run_legacy_target_mode() -> void:
+                    var service := _service()
+                    var dock: Variant = _find_gdcc_dock()
+                    var manager: Variant = dock._manager
+                    var plugin: Variant = manager.get_parent()
+                    var toolbar: Variant = plugin._build_toolbar
+                    TranslationServer.get_or_add_domain(plugin.TRANSLATION_DOMAIN).set_locale_override("en")
+                    if Engine.get_version_info().hex < 0x040800:
+                        toolbar._godot_version.item_selected.emit(2)
+                    service.install(EditorInterface, "127.0.0.1", int(_config["lsp_port"]), "127.0.0.1", int(_config["rpc_port"]))
+                    var deadline := Time.get_ticks_msec() + 15000
+                    while not toolbar._version_label.text.contains("0.0.3") and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    toolbar._open_menu()
+                    dock._refresh_status()
+                    var warning: String = toolbar._warning_label.text
+                    _step("target_rejected", not service.is_diag_ready() and service.godot_target() == "V480" \\
+                            and toolbar._build_button.disabled and toolbar._warning_row.visible \\
+                            and warning.contains("4.8.0") and warning.contains("4.5.1") and warning.contains("Update") \\
+                            and toolbar._build_button.tooltip_text == warning and dock._status_label.text.contains("4.8.0") \\
+                            and toolbar._version_label.text.contains("0.0.3") and not toolbar._godot_version.disabled,
+                            str([service.diag_channel_status(), toolbar._build_button.tooltip_text, warning, dock._status_label.text]))
+                    toolbar._godot_version.item_selected.emit(1)
+                    deadline = Time.get_ticks_msec() + 15000
+                    while toolbar._build_button.disabled and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    _step("target_recovered", service.is_diag_ready() and service.godot_target() == "V451" \\
+                            and not toolbar._build_button.disabled and not toolbar._warning_row.visible \\
+                            and toolbar._build_button.tooltip_text == "Compile GDCC scripts", toolbar._build_button.tooltip_text)
+                    toolbar._popup.hide()
+                
+                func _run_target_mode() -> void:
+                    var service := _service()
+                    var manager: Variant = _find_gdcc_dock()._manager
+                    var plugin: Variant = manager.get_parent()
+                    var toolbar: Variant = plugin._build_toolbar
+                    var selector: OptionButton = toolbar._godot_version
+                    var modern: bool = Engine.get_version_info().hex >= 0x040800
+                    var setting := "gdcc/build/godot_version"
+                    var path := "res://target_probe.gd3"
+                    var source := "class_name TargetProbe\\nextends Node\\nfunc reciprocal(v: Vector2) -> Vector2:\\n    return v.inverse()\\n"
+                    _write_text_file(path, source)
+                    # The 4.5 GDScript server independently rejects inverse(), regardless of
+                    # gdcc's target. Isolate the gdcc marker there; keep both services on 4.8.
+                    var lsp := int(_config["lsp_port"] if modern else _config["closed_port"])
+                    service.install(EditorInterface, "127.0.0.1", lsp, "127.0.0.1", int(_config["rpc_port"]))
+                    service.notify_filesystem_changed()
+                    var edit := await _open_in_script_editor(path)
+                    var auto_ready := await _wait_target(service, "V480" if modern else "V451", path, 1)
+                    _step("auto_target", auto_ready and edit != null and selector.selected == 0 \\
+                            and selector.text.contains("4.8.0" if modern else "4.5.1"), selector.text)
+                    if not auto_ready or edit == null:
+                        return
+                    selector.item_selected.emit(1)
+                    var config := ConfigFile.new()
+                    _step("persisted_target", config.load("res://project.godot") == OK \\
+                            and config.get_value("gdcc", "build/godot_version", "") == "4.5.1")
+                    var old_ready := await _wait_target(service, "V451", path, 1)
+                    _step("old_api", old_ready and await _wait_target_marker(edit, true) \\
+                            and str(service.gdcc_diagnostics_for(path, 1)).contains("inverse"), str(service.gdcc_diagnostics_for(path, 1)))
+                
+                    # A full round needs no uploads. Switch after enqueueing analyze, before
+                    # the serialized HTTP client can deliver it. The ping fences that reply.
+                    service.scheduler().request_full_reanalysis()
+                    var deadline := Time.get_ticks_msec() + 5000
+                    while not service.scheduler().flight_active() and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var analyzing: bool = service.scheduler().flight_active()
+                    selector.item_selected.emit(2)
+                    plugin._on_project_settings_changed()
+                    await service.rpc_client().ping().completed
+                    _step("analysis_switch", analyzing and not service.is_diag_version_current(path, 1))
+                    var new_ready := await _wait_target(service, "V480", path, 1)
+                    _step("new_api", new_ready and service.gdcc_diagnostics_for(path, 1).is_empty() \\
+                            and await _wait_target_marker(edit, false),
+                            str([new_ready, service.gdcc_diagnostics_for(path, 1), service.lsp_diagnostics_for(path), edit.get_line_background_color(3)]))
+                
+                    deadline = Time.get_ticks_msec() + 15000
+                    while (not manager.can_start_action() or not manager.is_server_connected() \\
+                            or (modern and manager.build_warning() != "")) and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var warnings: Array = []
+                    manager.log_message.connect(func(message: String): warnings.append(message))
+                    # The native settings window remains editable while Build waits for source sync.
+                    if modern:
+                        ProjectSettings.set_setting.call_deferred(setting, "4.5.1")
+                    await manager.build_project()
+                    var descriptor := ConfigFile.new()
+                    if modern:
+                        deadline = Time.get_ticks_msec() + 20000
+                        while manager.is_building() and Time.get_ticks_msec() < deadline:
+                            await get_tree().process_frame
+                        _step("target_build", not manager.last_build_failed and ClassDB.class_exists("TargetProbe") \\
+                                and descriptor.load("res://bin/gdcc.gdextension") == OK \\
+                                and descriptor.get_value("configuration", "compatibility_minimum") == "4.8", str(warnings))
+                    else:
+                        _step("target_build", str(warnings).contains("4.8") and toolbar._build_button.tooltip_text.contains("4.8") \\
+                                and not DirAccess.dir_exists_absolute("res://bin") \\
+                                and not DirAccess.dir_exists_absolute("res://.godot/gdcc"), str(warnings))
+                
+                    # Pause the reply to a successful create on the server. The independent
+                    # control client can release it while the diagnostics client is blocked.
+                    var control := GdccRpcClient.new()
+                    add_child(control)
+                    control.host = "127.0.0.1"
+                    control.port = int(_config["rpc_port"])
+                    var applied: bool = not modern or await _wait_target(service, "V451", path, 1)
+                    var intermediate := "4.8.0" if modern else "4.5.1"
+                    var restored := "4.5.1" if modern else "4.8.0"
+                    await control.call_rpc("test.arm", {}).completed
+                    ProjectSettings.set_setting(setting, intermediate)
+                    var held: Dictionary = await control.call_rpc("test.created", {}).completed
+                    ProjectSettings.set_setting(setting, restored)
+                    plugin._on_project_settings_changed()
+                    await control.call_rpc("test.release", {}).completed
+                    var ready := await _wait_target(service, "V451" if modern else "V480", path, 1)
+                    var trace: Dictionary = await control.call_rpc("test.trace", {}).completed
+                    _step("create_switch", applied and held.get("result") == true and ready \\
+                            and trace.get("result") == ["module.create", "module.delete", "module.create"], str(trace))
+                    _step("unchanged_source", edit.text == source and FileAccess.get_file_as_string(path) == source \\
+                            and service.registry().live_version(path) == 1)
+                    var module_id: String = service.get_diag_module_id()
+                    ProjectSettings.set_setting(setting, intermediate)
+                    plugin._on_project_settings_changed()
+                    service.uninstall()
+                    var remaining: Dictionary = await service.rpc_client().call_rpc("module.get", {"moduleId": module_id}).completed
+                    _step("uninstall_after_switch", not remaining["ok"] and remaining["error"]["code"] == -32000, str(remaining))
+                    control.queue_free()
+                    _step("survived", true)
+                
+                """;
+    }
+
     private static String driverPluginBuildToolbar() {
         return """
                 func _project_settings_labels(toolbar: Variant) -> Dictionary:
@@ -1968,7 +2136,7 @@ class EditorAddonScriptLanguageEngineTest {
                     for property in toolbar._settings_dialog.find_children("*", "EditorProperty", true, false):
                         labels[str(property.get_edited_property()).get_file()] = property.label
                     return labels
-
+                
                 func _select_project_settings_section(toolbar: Variant, section: String) -> bool:
                     var items: Array = [toolbar._settings_sections.get_root()]
                     while not items.is_empty():
@@ -1980,7 +2148,7 @@ class EditorAddonScriptLanguageEngineTest {
                                 return true
                             items.append_array(item.get_children())
                     return false
-
+                
                 # Verify the shared editor views against the real title bar and settings dialog.
                 func _run_build_toolbar_mode() -> void:
                     var dock: Variant = _find_gdcc_dock()
@@ -2076,10 +2244,12 @@ class EditorAddonScriptLanguageEngineTest {
                             "first=" + str(first_content_height) + " opened=" + str(opened_content_height) \\
                             + " settled=" + str(settled_content_height) + " actual=" + str(popup_content.size.y))
                     cold_toolbar._popup.hide()
-                    cold_toolbar._popup.popup(Rect2i(Vector2i.ZERO, cold_toolbar._popup.get_contents_minimum_size()))
+                    var reopened_min: Vector2i = cold_toolbar._popup.get_contents_minimum_size()
+                    cold_toolbar._popup.popup(Rect2i(Vector2i.ZERO, reopened_min))
                     await get_tree().process_frame
                     _step("popup_reopen_size", abs(popup_content.size.y - settled_content_height) <= 1,
-                            "expected=" + str(settled_content_height) + " actual=" + str(popup_content.size.y))
+                            str([first_size, reopened_min, cold_toolbar._popup.size, cold_toolbar._popup.get_contents_minimum_size(),
+                            settled_content_height, popup_content.size, popup_content.get_combined_minimum_size()]))
                     cold_toolbar._popup.hide()
                     cold_toolbar.free()
                     var button_viewport: Viewport = toolbar._menu_button.get_viewport()
@@ -2292,6 +2462,7 @@ class EditorAddonScriptLanguageEngineTest {
                             and dock._clear_button.atr(dock._clear_button.tooltip_text) == "清空 GDCC 输出" \\
                             and dock._status_label.text.contains("诊断：") \\
                             and toolbar._last_build_label.text.begins_with("上次成功构建：") \\
+                            and toolbar._godot_version.get_item_text(0) == ("自动（4.8.0）" if Engine.get_version_info().hex >= 0x040800 else "自动（4.5.1）") \\
                             and manager.relative_time_text(90) == "1.5分钟前" \\
                             and manager.relative_time_text(5400) == "1.5小时前" \\
                             and manager.relative_time_text(129600) == "1.5天前" \\
@@ -2786,7 +2957,9 @@ class EditorAddonScriptLanguageEngineTest {
                     succeeded = succeeded and DirAccess.dir_exists_absolute(build_dir) \
                             and (DirAccess.get_directories_at(build_dir).size() \
                             + DirAccess.get_files_at(build_dir).size()) > 0
-                    succeeded = succeeded and last_result["compileOptions"]["optimizationLevel"] == "DEBUG" \\
+                    var target48: bool = Engine.get_version_info().hex >= 0x040800
+                    succeeded = succeeded and last_result["compileOptions"]["godotVersion"] == ("V480" if target48 else "V451") \\
+                            and last_result["compileOptions"]["optimizationLevel"] == "DEBUG" \\
                             and last_result["compileOptions"]["strictMode"] == false \\
                             and last_result["compileOptions"]["cCompilerKind"] == null
                     ProjectSettings.set_setting("gdcc/build/optimization_level", "DEBUG")
@@ -2809,7 +2982,7 @@ class EditorAddonScriptLanguageEngineTest {
                         var feature_key := OS.get_name().to_lower() + "." + Engine.get_architecture_name()
                         library_path = str(metadata.get_value("libraries", feature_key, ""))
                         metadata_ok = metadata.get_value("configuration", "entry_symbol", "") == "gdextension_entry" \\
-                                and metadata.get_value("configuration", "compatibility_minimum", "") == "4.5" \\
+                                and metadata.get_value("configuration", "compatibility_minimum", "") == ("4.8" if target48 else "4.5") \\
                                 and metadata.get_value("configuration", "reloadable", false) == true \\
                                 and metadata.get_section_keys("libraries") == PackedStringArray([feature_key]) \\
                                 and not metadata.has_section_key("configuration", "gdcc_library_aliases")
@@ -3076,7 +3249,7 @@ class EditorAddonScriptLanguageEngineTest {
                                 menu.id_pressed.emit(menu.get_item_id(idx))
                                 return true
                     return false
-
+                
                 func _build_value(manager: Node, expected: int) -> bool:
                     await manager.build_project()
                     var deadline := Time.get_ticks_msec() + 20000
@@ -3086,7 +3259,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var value: int = instance.call("build_value")
                     instance.free()
                     return not manager.last_build_failed and not manager.is_building() and value == expected
-
+                
                 func _build_inputs(manager: Node, toolbar: Node, service: Node, client: Node, path: String, src: String, extension: String) -> void:
                     ProjectSettings.set_setting("gdcc/build/c_compiler_kind", "AUTO")
                     ProjectSettings.set_setting("gdcc/build/optimization_level", "DEBUG")
@@ -3140,12 +3313,9 @@ class EditorAddonScriptLanguageEngineTest {
                     _write_text_file(path, src.replace("return 1", "return 5"))
                     _step("rapid_disk", pending and await _build_value(manager, 5))
                     var editor := EditorInterface.get_script_editor()
-                    _write_text_file("res://aaa_notes.txt", "notes")
-                    if _script_action("Open..."):
-                        for dialog in editor.get_children():
-                            if dialog is EditorFileDialog and dialog.visible:
-                                dialog.hide()
-                                dialog.file_selected.emit("res://aaa_notes.txt")
+                    # JSON opens in the text editor without depending on the file dialog's parent.
+                    _write_text_file("res://aaa_notes.json", "{}")
+                    EditorInterface.edit_resource(ResourceLoader.load("res://aaa_notes.json"))
                     await get_tree().process_frame
                     edit = await _open_in_script_editor(path)
                     var tabs := editor.get_open_script_editors()
@@ -3178,7 +3348,14 @@ class EditorAddonScriptLanguageEngineTest {
                     edit = await _open_in_script_editor(path)
                     await _open_in_script_editor("res://src/test.gd")
                     _write_text_file(path, src.replace("return 1", "return 9"))
-                    _step("background_disk", service.is_path_open_in_editor(path) and await _build_value(manager, 9))
+                    ProjectSettings.set_setting("gdcc/build/godot_version", "4.5.1")
+                    manager.get_parent()._on_project_settings_changed()
+                    var switch_deadline := Time.get_ticks_msec() + 30000
+                    while (not service.is_diag_ready() or manager.build_warning() != "") and Time.get_ticks_msec() < switch_deadline:
+                        await get_tree().process_frame
+                    var old_target := ConfigFile.new()
+                    _step("background_disk", service.is_path_open_in_editor(path) and await _build_value(manager, 9) \\
+                            and old_target.load(extension) == OK and old_target.get_value("configuration", "compatibility_minimum") == "4.5")
                     var control := GdccRpcClient.new()
                     add_child(control)
                     control.host = "127.0.0.1"
@@ -3195,7 +3372,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var rebuilt := await _build_value(manager, 10)
                     var old: Dictionary = await client.get_compile_task(delayed_id).completed
                     _step("delayed_cancel_rebuild", rebuilt and old["ok"] and old["result"]["state"] == "CANCELED")
-
+                
                 func _run_diag_revalidate_mode() -> void:
                     TranslationServer.set_locale("en")
                     var service := _service()
@@ -3698,7 +3875,7 @@ class EditorAddonScriptLanguageEngineTest {
                             if candidate is CodeEdit:
                                 code_edit = candidate as CodeEdit
                     _step("editor_opened", code_edit != null)
-
+                
                     # The outline's erased root is a filename, but lookup/docs must still
                     # use the source class_name and keep navigation in the script editor.
                     var lookup = service.lookup()
@@ -3724,7 +3901,7 @@ class EditorAddonScriptLanguageEngineTest {
                                 and EditorInterface.get_script_editor().get_current_script() == subject_res \\
                                 and subject_res.resource_path == subject_path
                     _step("lookup_named_erased", named_erased_ok)
-
+                
                     # Decision flip: the signal must clear the memoized admissions, RE-SYNC the
                     # current document (anchored by the LSP document version advancing), and fire a
                     # revalidation (validate counter advances with no driver-side edit).
@@ -3844,7 +4021,7 @@ class EditorAddonScriptLanguageEngineTest {
                     for message in real_messages:
                         filter_ok = filter_ok and not lang._is_lsp_erased_class_type_error(message, subject_path, type_view)
                     _step("self_type_filter_matrix", filter_ok)
-
+                
                     var self_src: String = subject_src + "\\nfunc self_usage() -> void:\\n    var a: Gd3Phase7Subject = self\\n"
                     if code_edit != null:
                         code_edit.set_text(self_src)
@@ -3863,7 +4040,7 @@ class EditorAddonScriptLanguageEngineTest {
                         self_filtered = self_filtered and not error_message.begins_with("Cannot assign a value of type ")
                         gdcc_kept = gdcc_kept or error_message.begins_with("[gdcc ")
                     _step("self_type_error_filtered", self_filtered and gdcc_kept, str(self_result))
-
+                
                     var wrong_src: String = self_src.replace("= self", "= 42")
                     if code_edit != null:
                         code_edit.set_text(wrong_src)
@@ -4236,7 +4413,7 @@ class EditorAddonScriptLanguageEngineTest {
                             "value": "Example:\\n\\n\\tif true:\\n\\t    print(1)\\n\\t\\n\\tprint(2)"}}) \\
                             == "Example:\\n\\n[codeblock]if true:\\n    print(1)\\n\\nprint(2)[/codeblock]"
                     _step("lookup_markup", md_ok)
-
+                
                     # Native symbols use original engine docs. The script outline excludes
                     # locals, so a same-named local cannot be mistaken for a class member.
                     var typed_path := "res://gd3_lookup_typed.gd3"
@@ -4333,7 +4510,7 @@ class EditorAddonScriptLanguageEngineTest {
                     service.notify_source_changed(typed_path, typed_resource.get_source_code())
                     typed_ok = typed_ok and typed_resource.published_lookup_documentation().is_empty()
                     _step("lookup_classification", typed_ok and member_doc_ok and method_doc_ok and signal_doc_ok, typed_details)
-
+                
                     # Named scripts use their source class_name, including nested owners
                     # and inherited members reached through a different script path.
                     var named_path := "res://gd3_lookup_named.gd3"
@@ -4382,7 +4559,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("lookup_class_names", names_ok,
                             str(named_answer) + " inner=" + str(inner_answer) + " inherited=" + str(inherited_answer) \\
                                     + " renamed=" + str(renamed_answer) + " inherited_renamed=" + str(inherited_renamed))
-
+                
                     # Same-file lookup: the sentinel sits at the CALL site of a local method;
                     # the definition points at its declaration line (0-based line 2 → engine
                     # location 3) and stays inside the current tab (no `script` key).
@@ -4584,7 +4761,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var outline: Dictionary = await _validate_until_outline(lang, code_edit.get_text(), path, PackedStringArray(["_process:5"]))
                     _step("outline_keeps_path", outline.get("functions") == PackedStringArray(["_process:5"]) and script.resource_path == path \\
                             and ResourceLoader.get_cached_ref(path) == script, str(outline))
-
+                
                     var line: int = 5
                     var column: int = code_edit.get_line(line).find("rotating_speed") + 2
                     var version_before_signals: int = client.document_version_for(uri)
@@ -5513,6 +5690,87 @@ class EditorAddonScriptLanguageEngineTest {
         }
     }
 
+    @Test
+    void legacyServerRejectingGodot48ExplainsHowToRecover() throws Exception {
+        var config = new JsonObject();
+        config.addProperty("lsp_port", findFreePort());
+        var normal = JsonRpcMethodRegistry.create(RpcServerShutdown.systemExit());
+        var methods = new LinkedHashMap<String, JsonRpcMethodRegistry.RpcHandler>();
+        methods.put("server.info", (_, _, _) -> new JsonRpcMethodRegistry.ServerInfo("0.0.3", "legacy", "test", 100));
+        for (var method : List.of("server.ping", "server.availableCCompilerKinds",
+                "module.create", "module.delete", "vfs.putFile", "vfs.deletePath", "analyze.run")) {
+            methods.put(method, Objects.requireNonNull(normal.find(method)));
+        }
+        var setOptions = Objects.requireNonNull(normal.find("options.set"));
+        methods.put("options.set", (api, codec, params) -> {
+            if (params.getAsJsonObject("compileOptions").get("godotVersion").getAsString().equals("V480")) {
+                throw new JsonSyntaxException("Unknown GodotVersion value 'V480'");
+            }
+            return setOptions.invoke(api, codec, params);
+        });
+        try (var api = new API();
+             var server = JsonRpcServer.start(new JsonRpcDispatcher(api, new RpcJsonCodec(), new JsonRpcMethodRegistry(methods)),
+                     "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
+            config.addProperty("rpc_port", server.port());
+            runCase("legacy_target", config);
+        }
+    }
+
+    @Test
+    void targetSwitchRevalidatesTheOpenTabAndBuildsForTheSelectedApi() throws Exception {
+        var config = new JsonObject();
+        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("closed_port", findFreePort());
+        var created = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var armed = new AtomicBoolean();
+        var trace = new ConcurrentLinkedQueue<String>();
+        var normal = JsonRpcMethodRegistry.create(RpcServerShutdown.systemExit());
+        var methods = new LinkedHashMap<String, JsonRpcMethodRegistry.RpcHandler>();
+        for (var method : List.of("server.ping", "server.info", "server.availableCCompilerKinds", "module.create",
+                "module.get", "module.list", "module.delete", "module.copy", "vfs.putFile", "vfs.deletePath",
+                "options.get", "options.set", "compile.start", "compile.getTask", "compile.cancel", "analyze.run")) {
+            var handler = Objects.requireNonNull(normal.find(method));
+            methods.put(method, (api, codec, params) -> {
+                if (created.getCount() == 0 && (method.equals("module.create") || method.equals("module.delete"))) {
+                    trace.add(method);
+                }
+                var result = handler.invoke(api, codec, params);
+                if (method.equals("module.create") && armed.compareAndSet(true, false)) {
+                    created.countDown();
+                    assertTrue(awaitGate(release), "target switch did not release module.create");
+                }
+                return result;
+            });
+        }
+        methods.put("test.arm", (_, _, _) -> armed.compareAndSet(false, true));
+        methods.put("test.created", (_, _, _) -> awaitGate(created));
+        methods.put("test.release", (_, _, _) -> {
+            release.countDown();
+            return null;
+        });
+        methods.put("test.trace", (_, _, _) -> List.copyOf(trace));
+        try (var api = new API();
+             var server = JsonRpcServer.start(new JsonRpcDispatcher(api, new RpcJsonCodec(), new JsonRpcMethodRegistry(methods)), "127.0.0.1", 0,
+                     JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
+            config.addProperty("rpc_port", server.port());
+            try {
+                runCase("godot_target", config);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    private static boolean awaitGate(CountDownLatch gate) {
+        try {
+            return gate.await(15, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
     /// Both editor views share one project node; the real title bar, popup, project settings
     /// navigation, option persistence and disable/enable lifecycle are checked inside Godot.
     @Test
@@ -5611,12 +5869,12 @@ class EditorAddonScriptLanguageEngineTest {
 
     private static String driverPluginOutline() {
         return """
-
+                
                 var _outline_refreshes: int = 0
-
+                
                 func _on_outline_refresh(_path: String, _version: int) -> void:
                     _outline_refreshes += 1
-
+                
                 func _validate_until_outline(lang: ScriptLanguage, source: String, path: String, expected: PackedStringArray) -> Dictionary:
                     var deadline := Time.get_ticks_msec() + 15000
                     var answer: Dictionary = lang._validate(source, path, true, true, true, false)
@@ -5624,7 +5882,7 @@ class EditorAddonScriptLanguageEngineTest {
                         await get_tree().process_frame
                         answer = lang._validate(source, path, true, true, true, false)
                     return answer
-
+                
                 # No frame or socket pump runs during these probes. Real replies stay in
                 # the socket while controlled responses test delayed/out-of-order completion.
                 func _exercise_outline_cache() -> void:
@@ -5662,7 +5920,7 @@ class EditorAddonScriptLanguageEngineTest {
                         outline.service_tick(Time.get_ticks_msec())
                     _step("outline_stale", stale_dropped and client._next_id == before \\
                             and service.outline_functions(path, fresh) == PackedStringArray(["fresh:2"]))
-
+                
                     var timed := fresh + "# timeout\\n"
                     service.notify_source_changed(path, timed)
                     service.outline_functions(path, timed)
@@ -5677,7 +5935,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("outline_timeout", client.is_ready() and client.get_ready_epoch() == epoch \\
                             and not client._pending.has(id) and client._next_id == before \\
                             and service.outline_functions(path, timed) == PackedStringArray(["fresh:2"]))
-
+                
                     var empty := "extends RefCounted\\n"
                     service.notify_source_changed(path, empty)
                     service.outline_functions(path, empty)
@@ -5689,7 +5947,7 @@ class EditorAddonScriptLanguageEngineTest {
                     outline.service_tick(Time.get_ticks_msec())
                     _step("outline_empty_cache", outline._entries[path]["current"] \\
                             and service.outline_functions(path, empty).is_empty() and client._next_id == before)
-
+                
                     service.lsp_blocking_unsafe = true
                     service.notify_source_changed(path, old)
                     service.outline_functions(path, old)
@@ -5720,10 +5978,24 @@ class EditorAddonScriptLanguageEngineTest {
                     outline.service_tick(Time.get_ticks_msec())
                     _step("outline_eviction", evicted and not outline._entries.has(excluded_path))
                     ProjectSettings.set_setting(service.EXCLUDED_GLOBS_SETTING, exclusions)
-
+                
                 # Match the real Members Overview by both its labels and goto-line metadata.
-                func _find_outline_list(node: Node, entries: PackedStringArray) -> ItemList:
-                    if node is ItemList and node.item_count == entries.size():
+                func _outline_items(parent: TreeItem, prefix: String, items: Dictionary) -> void:
+                    for item in parent.get_children():
+                        var name: String = prefix + item.get_text(0)
+                        if item.get_child_count() > 0:
+                            _outline_items(item, name + ".", items)
+                        elif item.get_metadata(0) is int:
+                            items[name + ":" + str(item.get_metadata(0) + 1)] = item
+                
+                func _find_outline_list(node: Node, entries: PackedStringArray) -> Variant:
+                    if Engine.get_version_info().hex >= 0x040800:
+                        if node is Tree and node.get_root() != null:
+                            var items := {}
+                            _outline_items(node.get_root(), "", items)
+                            if items.size() == entries.size() and items.has_all(Array(entries)):
+                                return items[entries[-1]]
+                    elif node is ItemList and node.item_count == entries.size():
                         var matches := true
                         for entry in entries:
                             var found := false
@@ -5735,20 +6007,20 @@ class EditorAddonScriptLanguageEngineTest {
                         if matches:
                             return node as ItemList
                     for child in node.get_children():
-                        var found := _find_outline_list(child, entries)
+                        var found: Variant = _find_outline_list(child, entries)
                         if found != null:
                             return found
                     return null
-
-                func _wait_outline_list(entries: PackedStringArray) -> ItemList:
+                
+                func _wait_outline_list(entries: PackedStringArray) -> Variant:
                     var deadline := Time.get_ticks_msec() + 15000
                     while Time.get_ticks_msec() < deadline:
-                        var found := _find_outline_list(EditorInterface.get_script_editor(), entries)
+                        var found: Variant = _find_outline_list(EditorInterface.get_script_editor(), entries)
                         if found != null:
                             return found
                         await get_tree().process_frame
                     return null
-
+                
                 func _run_lsp_outline_mode() -> void:
                     var lang := _find_gd3_language()
                     var service := _service()
@@ -5769,7 +6041,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var mapped: PackedStringArray = lang._outline_functions(sample)
                     _step("outline_mapping", mapped == PackedStringArray(["top:3", "Inner.static_method:9", "Inner.Deep.deep:13"]) \\
                             and lang._outline_functions(null).is_empty() and lang._outline_functions([null]).is_empty(), str(mapped))
-
+                
                     var path := "res://gd3_lsp_outline.gd3"
                     var source := "class_name Gd3OutlineSample extends RefCounted\\n" \\
                             + "signal changed\\nconst LABEL: int = 1\\n" \\
@@ -5800,7 +6072,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("lsp_ready", ready)
                     if not ready:
                         return
-
+                
                     var answer: Dictionary = {}
                     var max_elapsed := 0
                     var deadline := Time.get_ticks_msec() + 15000
@@ -5813,7 +6085,7 @@ class EditorAddonScriptLanguageEngineTest {
                         await get_tree().process_frame
                     _step("outline_functions", answer.get("valid") == true and answer.get("functions") == expected \\
                             and max_elapsed < 400, str(answer) + " max_elapsed=" + str(max_elapsed))
-
+                
                     var client = service.get_lsp_client()
                     var requests_before: int = client._next_id
                     var no_functions: Dictionary = lang._validate(source, path, false, true, true, false)
@@ -5825,28 +6097,34 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("outline_error", broken.get("valid") == false and not broken.get("errors", []).is_empty(), str(broken))
                     var empty: Dictionary = lang._validate("extends RefCounted\\n", "res://gd3_outline_empty.gd3", true, true, true, false)
                     _step("outline_empty", empty.get("valid") == true and empty.get("functions").is_empty(), str(empty))
-
+                
                     var code_edit: CodeEdit = await _open_in_script_editor(path)
                     service.outline_revalidation_requested.connect(_on_outline_refresh)
-                    var overview: ItemList = await _wait_outline_list(expected)
+                    var overview: Variant = await _wait_outline_list(expected)
                     _step("editor_outline", code_edit != null and overview != null)
                     if code_edit == null or overview == null:
                         return
-                    var last := overview.item_count - 1
-                    overview.emit_signal("item_selected", last)
+                    var jump_line: int
+                    if overview is TreeItem:
+                        jump_line = overview.get_metadata(0)
+                        overview.select(0)
+                    else:
+                        var last: int = overview.item_count - 1
+                        jump_line = overview.get_item_metadata(last)
+                        overview.emit_signal("item_selected", last)
                     await get_tree().process_frame
-                    _step("outline_navigation", code_edit.get_caret_line() == overview.get_item_metadata(last),
+                    _step("outline_navigation", code_edit.get_caret_line() == jump_line,
                             "caret=" + str(code_edit.get_caret_line()))
                     var edited := source.replace("outline_top", "outline_edited")
                     var edited_entries := PackedStringArray(expected)
                     edited_entries[0] = expected[0].replace("outline_top", "outline_edited")
                     var refreshes_before := _outline_refreshes
                     code_edit.set_text(edited)
-                    var updated: ItemList = await _wait_outline_list(edited_entries)
+                    var updated: Variant = await _wait_outline_list(edited_entries)
                     _step("outline_unsaved", updated != null and _outline_refreshes > refreshes_before \\
                             and not service.is_diag_ready() and FileAccess.get_file_as_string(path) == source \\
                             and EditorInterface.get_script_editor().get_current_script().resource_path == path)
-
+                
                     var epoch_before: int = client.get_ready_epoch()
                     _steer_lsp_client(int(_config["closed_port"]))
                     await get_tree().process_frame
@@ -5860,7 +6138,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("outline_reconnect", cleared and reconnected \\
                             and service.outline()._entries[path].get("current", false) \\
                             and await _wait_outline_list(edited_entries) != null)
-
+                
                     EditorInterface.set_plugin_enabled("gdcc", false)
                     await get_tree().process_frame
                     var resident: ScriptLanguage = service.get_language_instance()
@@ -5889,28 +6167,8 @@ class EditorAddonScriptLanguageEngineTest {
     /// code-point caret anchor, and the sentinel-less fallback.
     @Test
     void lspLookupProxiesHoverAndDefinition() throws Exception {
-        var godotBinary = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
-        Assumptions.assumeTrue(godotBinary != null, "GODOT_BIN not found");
-        var process = new ProcessBuilder(godotBinary.toString(), "--version").redirectErrorStream(true).start();
-        var output = new StringBuffer();
-        var reader = startLineReader(process.getInputStream(), output);
-        try {
-            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "Godot version probe timed out");
-            reader.join(5_000);
-            assertEquals(0, process.exitValue(), "Godot version probe failed");
-            var version = output.toString().trim();
-            var match = Pattern.compile("(?m)^(\\d+)\\.(\\d+)(?:\\.|$)").matcher(version);
-            assertTrue(match.find(), () -> "Unrecognized Godot version: " + version);
-            var major = Integer.parseInt(match.group(1));
-            var minor = Integer.parseInt(match.group(2));
-            Assumptions.assumeTrue(major > 4 || major == 4 && minor >= 6,
-                    "LSP lookup requires Godot >= 4.6.0: " + version);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-            }
-            reader.join(5_000);
-        }
+        var version = GodotGdextensionTestRunner.engineVersion();
+        Assumptions.assumeTrue(version.atLeast(4, 6), "LSP lookup requires Godot >= 4.6.0: " + version);
         var config = new JsonObject();
         config.addProperty("lsp_port", findFreePort());
         config.addProperty("closed_port", findFreePort());
@@ -5970,7 +6228,7 @@ class EditorAddonScriptLanguageEngineTest {
         var caseDir = CASE_ROOT.resolve(caseName);
         var projectDir = caseDir.resolve("project");
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
-        if (caseName.equals("dock_compile")) {
+        if (caseName.equals("dock_compile") || caseName.equals("godot_target")) {
             // Match the shipped addon: its compiled sources must not count as excluded user scripts.
             for (var file : EditorAddonProjectInstaller.listAddonSources()) {
                 Files.delete(projectDir.resolve(ADDON_PROJECT_DIR.relativize(file)));
@@ -6039,10 +6297,10 @@ class EditorAddonScriptLanguageEngineTest {
         var subjectSource = """
                 class_name Gd3Phase7Subject
                 extends Node
-
+                
                 class Inner extends RefCounted:
                     pass
-
+                
                 func outline_erased() -> void:
                     pass
                 """;
@@ -6097,7 +6355,7 @@ class EditorAddonScriptLanguageEngineTest {
                 extensionDir.resolve("gdcc_phase7_fixture.gdextension"),
                 GdextensionMetadataFile.render(
                         "res://addons/gdcc_phase7_fixture/bin/" + fixtureLibrary.getFileName(),
-                        COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform()),
+                        COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotVersion.V451),
                 StandardCharsets.UTF_8);
         // The addon install already wrote `.godot/extension_list.cfg` with only its own entry;
         // rewrite it to load BOTH extensions.

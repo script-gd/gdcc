@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -166,6 +167,6 @@ class GodotEditorHotReloadTestSessionTest {
         return GdextensionMetadataFile.render(
                 "res://bin/" + publishedFileName,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform());
+                TargetPlatform.getNativePlatform(), GodotVersion.V451);
     }
 }

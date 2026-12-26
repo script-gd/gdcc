@@ -730,7 +730,7 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
    副作用与恢复义务见 §2.6/§4.1）。
 4. 注册项目设置 schema（`gdcc/compilation_server/host|port|launch_command`、
    `gdcc/sync/excluded_globs`、`gdcc/build/optimization_level|strict_mode|
-   c_compiler_kind`）并做旧键一次性迁移（§3.7 配置项）；配置非法时 fail-closed
+   c_compiler_kind|godot_version`）并做旧键一次性迁移（§3.7 配置项）；配置非法时 fail-closed
    回退默认值并 push_error。
 5. 初始化低功耗 busy 协调器（计数 0，此时**不触碰** `OS.low_processor_usage_mode`；
    仅登记保存/恢复逻辑，首个 busy 0→1 时才保存原值并置 `false`，§3.5）。协调器
@@ -879,8 +879,15 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   显式选择同样禁用 Build，用户可重新选择 Auto 或可用后端。下拉修改即时更新
   ProjectSettings 并检查 `ProjectSettings.save()` 返回值。构建点击时冻结选择，
   `options.get` 获取完整副本快照，仅改 `projectPath`、`optimizationLevel`、
-  `strictMode`、`cCompilerKind` 后整体回传（Auto 显式覆盖继承的后端选择，不修改诊断
+  `strictMode`、`cCompilerKind`、`godotVersion` 后整体回传（Auto 显式覆盖继承的后端选择，不修改诊断
   模块选项）；构建中的设置编辑只影响下一次构建。
+- **目标版本**：`gdcc/build/godot_version` 可选 `AUTO`（默认）、`4.5.1` 或 `4.8.0`。
+  `AUTO` 在 4.8 及以上编辑器取 4.8.0，否则取 4.5.1。低版本编辑器可选择 4.8.0 做诊断，
+  但不能构建。切换时重置诊断通道，沿用同一端点的模块所有权；新模块设置目标后才就绪。
+  正在构建时延后重置，避免中断源码同步和编译副本的创建。老服务器可正常响应 ping，
+  但在诊断模块的 `options.set` 拒绝 `V480`（`-32602`）。此时仍显示服务器版本，
+  构建按钮、菜单和 GDCC 面板提示升级服务器或改选 4.5.1，不自动降级，不允许构建。
+  更换目标或端点、实际断连或重试成功时清除此提示。
 - **GDCC Project Settings 入口**：弹出窗底部全宽按钮打开真实的 Project Settings
   General 页面、启用 Advanced Settings 并过滤 `gdcc`，选中可编辑的 `gdcc/build` 子
   分类（`gdcc` 父分类不可选）。4.5.1 没有公开的项目设置导航入口，适配器先核验
@@ -901,7 +908,7 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   右侧使用编辑器原生 `StatusError` 红色图标（替换正常左侧 GDCC 图标），菜单单独显示
   红色"上次构建失败"；失败不禁用重试，取消不作为编译失败；尚在构建或等待启用时卸载
   插件按未完成构建保存失败状态（避免重新启用后误显成功）。按钮悬浮提示按优先级：
-  断连 `Cannot connect to the GDCC compilation server` → 后端不可用
+  目标版本错误或被服务器拒绝 → 断连 `Cannot connect to the GDCC compilation server` → 后端不可用
   `No compilation backend available` → 上次失败 `Compile GDCC scripts [last build
   failed]` → 默认 `Compile GDCC scripts`（中文编辑器使用翻译目录对应中文）。最近保存
   时间、构建尝试时间和失败状态分别保存在项目 editor metadata
@@ -1532,7 +1539,7 @@ CompileOptions、顶层类名映射、moduleName；**不复制运行态**（last
   `RISCV64 → rv64`。只有动态库进入 `bin`，生成 C、对象文件及辅助调试文件保留在内部
   构建目录。
 - 描述文件固定为 `res://bin/gdcc.gdextension`，避免项目改名留下多个启用同组类的
-  描述文件。`entry_symbol = "gdextension_entry"`、`compatibility_minimum = "4.5"`、
+  描述文件。`entry_symbol = "gdextension_entry"`、`compatibility_minimum` 取已完成构建的目标版本（`4.5` 或 `4.8`）、
   `reloadable = true`；`gdcc_managed = true` 标记插件管理的文件，拒绝覆盖未标记或
   无法解析的已有文件。用 ConfigFile 正确转义路径并保留其他目标条目。
   `[libraries]` 只生成 `<platform>.<architecture>`（例如 `windows.x86_64`），不使用

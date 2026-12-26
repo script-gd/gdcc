@@ -1,6 +1,9 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.LinkedHashMap;
 
@@ -12,41 +15,43 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /// builds of the same platform family would otherwise collide on one key. Both render entry
 /// points must also declare `reloadable = true` — the editor-side hot reload prerequisite.
 class GdextensionMetadataFileTest {
-    @Test
-    void renderEmitsReloadableConfigurationWithCompatibilityKeys() {
+    @ParameterizedTest
+    @CsvSource({"V451,4.5", "V480,4.8"})
+    void renderEmitsReloadableConfigurationWithCompatibilityKeys(GodotVersion version, String minimum) {
         var rendered = GdextensionMetadataFile.render(
                 "res://addons/gdcc/bin/libgdcc_for_editor_debug_x86_64.so",
                 COptimizationLevel.DEBUG,
-                TargetPlatform.LINUX_X86_64);
+                TargetPlatform.LINUX_X86_64, version);
 
         assertEquals("""
                 [configuration]
-                
+
                 entry_symbol = "gdextension_entry"
-                compatibility_minimum = "4.5"
+                compatibility_minimum = "%s"
                 reloadable = true
-                
+
                 [libraries]
                 linux.debug = "res://addons/gdcc/bin/libgdcc_for_editor_debug_x86_64.so"
                 linux.release = "res://addons/gdcc/bin/libgdcc_for_editor_debug_x86_64.so"
-                """, rendered);
+                """.formatted(minimum), rendered);
     }
 
-    @Test
-    void renderMultiPlatformEmitsArchQualifiedKeysWithCompatibilityAliases() {
+    @ParameterizedTest
+    @CsvSource({"V451,4.5", "V480,4.8"})
+    void renderMultiPlatformEmitsArchQualifiedKeysWithCompatibilityAliases(GodotVersion version, String minimum) {
         var libraryPathByPlatform = new LinkedHashMap<TargetPlatform, String>();
         libraryPathByPlatform.put(TargetPlatform.WINDOWS_X86_64, "res://addons/gdcc/bin/gdcc_for_editor_debug_x86_64.dll");
         libraryPathByPlatform.put(TargetPlatform.LINUX_X86_64, "res://addons/gdcc/bin/libgdcc_for_editor_debug_x86_64.so");
         libraryPathByPlatform.put(TargetPlatform.LINUX_AARCH64, "res://addons/gdcc/bin/libgdcc_for_editor_debug_aarch64.so");
         libraryPathByPlatform.put(TargetPlatform.MACOS_AARCH64, "res://addons/gdcc/bin/libgdcc_for_editor_debug_aarch64.dylib");
 
-        var rendered = GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, COptimizationLevel.DEBUG);
+        var rendered = GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, COptimizationLevel.DEBUG, version);
 
         assertEquals("""
                 [configuration]
 
                 entry_symbol = "gdextension_entry"
-                compatibility_minimum = "4.5"
+                compatibility_minimum = "%s"
                 reloadable = true
 
                 [libraries]
@@ -58,7 +63,7 @@ class GdextensionMetadataFileTest {
                 linux.release.arm64 = "res://addons/gdcc/bin/libgdcc_for_editor_debug_aarch64.so"
                 macos.debug.arm64 = "res://addons/gdcc/bin/libgdcc_for_editor_debug_aarch64.dylib"
                 macos.release.arm64 = "res://addons/gdcc/bin/libgdcc_for_editor_debug_aarch64.dylib"
-                """, rendered);
+                """.formatted(minimum), rendered);
     }
 
     @Test
@@ -86,6 +91,6 @@ class GdextensionMetadataFileTest {
     @Test
     void renderMultiPlatformRejectsEmptyInput() {
         assertThrows(IllegalArgumentException.class,
-                () -> GdextensionMetadataFile.renderMultiPlatform(new LinkedHashMap<>(), COptimizationLevel.DEBUG));
+                () -> GdextensionMetadataFile.renderMultiPlatform(new LinkedHashMap<>(), COptimizationLevel.DEBUG, GodotVersion.V451));
     }
 }

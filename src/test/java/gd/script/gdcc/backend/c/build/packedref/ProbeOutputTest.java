@@ -12,6 +12,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// output must survive noise, and malformed PROBE lines must be rejected (they indicate
 /// probe-generator bugs that would otherwise silently corrupt golden comparisons).
 class ProbeOutputTest {
+    @Test
+    void versionOverridesCannotAddCasesOrChangeTheCompilerBaseline() {
+        var baseline = ProbeOutput.parse("PROBE|A|1\nPROBE|B|2");
+        var interpreter = baseline.withOverrides(ProbeOutput.parse("PROBE|A|3"));
+        assertEquals(List.of("PROBE|A|3", "PROBE|B|2"), interpreter.probeLines());
+        assertEquals("1", baseline.requirePayload("A"));
+        assertThrows(IllegalArgumentException.class, () -> baseline.withOverrides(ProbeOutput.parse("PROBE|C|4")));
+    }
 
     @Test
     void parsesProbeLinesInOrderIgnoringEngineNoise() {

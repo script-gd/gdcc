@@ -17,9 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// (semantics matrix + documented ABI exceptions).
 ///
 /// The same `packed_ref_probes.gd` source runs once under the Godot interpreter and once
-/// compiled by gdcc; both sides must reproduce the committed golden file in full. Truth
-/// sources: the golden file owns case PAYLOADS and is always validated against the
-/// interpreter side first (it is the baseline the golden was locked with), while
+/// compiled by gdcc. Only the interpreter applies engine-specific overrides. The
+/// golden file owns the payloads for both runs, while
 /// {@link PackedRefSemanticsGoldenInventoryTest} anchors the case inventory
 /// (names + order, Godot-independent) so coverage cannot silently shrink.
 ///
@@ -29,6 +28,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
 
     private static PackedRefSemanticsDualRunHarness.DualRunResult dualRun;
     private static ProbeOutput golden;
+    private static ProbeOutput interpreterGolden;
 
     @BeforeAll
     static void runBothSides() throws IOException, InterruptedException {
@@ -38,6 +38,8 @@ public class PackedArrayReferenceSemanticsDualRunTest {
                 "GODOT_BIN not found; skipping Packed*Array reference-semantics dual-run test"
         );
         golden = PackedRefSemanticsDualRunHarness.loadGolden();
+        interpreterGolden = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8)
+                ? PackedRefSemanticsDualRunHarness.loadInterpreter48Golden() : golden;
         dualRun = PackedRefSemanticsDualRunHarness.runBothSides(godotBinary);
     }
 
@@ -46,7 +48,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
     /// the machine surfaces here rather than corrupting comparisons against the gdcc side).
     @Test
     void interpreterRunMatchesGolden() {
-        var comparison = ProbeGoldenComparison.compare(dualRun.interpreterOutput(), golden);
+        var comparison = ProbeGoldenComparison.compare(dualRun.interpreterOutput(), interpreterGolden);
         assertTrue(
                 comparison.matches(),
                 () -> "Interpreter run diverges from golden.\n" + comparison.describe()
@@ -86,7 +88,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
     private static void assertCaseAlignment(String caseName) {
         var expectedPayload = golden.requirePayload(caseName);
         assertEquals(
-                expectedPayload,
+                interpreterGolden.requirePayload(caseName),
                 dualRun.interpreterOutput().requirePayload(caseName),
                 "Interpreter payload diverges from golden for case " + caseName
         );

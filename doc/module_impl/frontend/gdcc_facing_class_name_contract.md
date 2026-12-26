@@ -87,6 +87,7 @@ inner class canonical spelling 已冻结为：
 
 - top-level gdcc class 在无 mapping 时满足 `sourceName == canonicalName`
 - top-level gdcc class 若命中 `topLevelCanonicalNameMap`，则允许 `sourceName != canonicalName`
+- 顶层类最终的 `canonicalName` 不得与目标 Godot API 的引擎类同名。检查覆盖显式声明、文件名推导和映射结果；映射到未占用名称时，不因原 `sourceName` 与引擎类同名而拒绝。
 - inner class 的 `sourceName` 继续是局部源码名
 - inner class 的 `canonicalName` 固定派生为 `Outer__sub__Inner...`
 

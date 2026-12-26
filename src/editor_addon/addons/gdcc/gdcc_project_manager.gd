@@ -25,6 +25,9 @@ const SETTING_LAUNCH_COMMAND := "gdcc/compilation_server/launch_command"
 const SETTING_SERVER_HOST := "gdcc/compilation_server/host"
 const SETTING_SERVER_PORT := "gdcc/compilation_server/port"
 const SETTING_OPTIMIZATION_LEVEL := "gdcc/build/optimization_level"
+const SETTING_GODOT_VERSION := "gdcc/build/godot_version"
+const GODOT_TARGETS := {"4.5.1": "V451", "4.8.0": "V480"}
+const GODOT_MINIMUM := {"V451": "4.5", "V480": "4.8"}
 const SETTING_STRICT_MODE := "gdcc/build/strict_mode"
 const SETTING_C_COMPILER_KIND := "gdcc/build/c_compiler_kind"
 
@@ -67,7 +70,8 @@ var _busy_count: int = 0
 var _build_in_progress: bool = false
 var _pending_activation: Dictionary = {}
 var _filesystem_generation: int = 0
-var _build_options: Dictionary = {"optimizationLevel": "DEBUG", "strictMode": false, "cCompilerKind": null}
+var _build_options: Dictionary = {"optimizationLevel": "DEBUG", "strictMode": false, "cCompilerKind": null,
+        "godotVersion": godot_target()}
 
 
 # Dependencies are injected before this shared node enters the editor tree.
@@ -111,25 +115,54 @@ func is_building() -> bool:
     return _build_in_progress or not _pending_activation.is_empty()
 
 
+func refresh_godot_target() -> void:
+    # Resetting diagnostics would invalidate the source sync or a pending module.copy retry.
+    if not _build_in_progress:
+        _service.set_godot_target(godot_target())
+
+
 func _refresh_diagnostics_module() -> void:
     _refresh_source_save_time()
     var module_id := "" if _service == null else _service.get_diag_module_id()
     if module_id != diagnostics_module_id:
         diagnostics_module_id = module_id
         diagnostics_module_changed.emit(module_id)
-    if _service == null or not _service.is_diag_ready() \
+    if not is_server_connected() \
             or _version_endpoint != [_service.rpc_host(), _service.rpc_port()]:
         _version_endpoint.clear()
         server_version = "Not connected"
         available_c_compiler_kinds.clear()
         _compiler_warning = ""
     state_changed.emit()
-    if _service != null and _service.is_diag_ready() and not _version_busy \
+    if is_server_connected() and not _version_busy \
             and (_version_endpoint.is_empty() or Time.get_ticks_msec() - _server_refresh_msec >= 5000):
         refresh_server_version()
 
 
+static func auto_godot_version() -> String:
+    return "4.8.0" if Engine.get_version_info().hex >= 0x040800 else "4.5.1"
+
+
+static func godot_target() -> String:
+    var selected := str(ProjectSettings.get_setting(SETTING_GODOT_VERSION, "AUTO"))
+    return GODOT_TARGETS.get(selected, GODOT_TARGETS[auto_godot_version()])
+
+
+func _target_warning() -> String:
+    var selected_version := str(ProjectSettings.get_setting(SETTING_GODOT_VERSION, "AUTO"))
+    if selected_version != "AUTO" and not GODOT_TARGETS.has(selected_version):
+        return tr("Invalid Godot target version.")
+    if _target_rejected():
+        return tr("Server rejected Godot 4.8.0.") + "\n" + tr("Update the server or select 4.5.1.")
+    if selected_version == "4.8.0" and Engine.get_version_info().hex < 0x040800:
+        return tr("Godot 4.8.0 builds require an editor running Godot 4.8 or later.")
+    return ""
+
+
 func build_warning() -> String:
+    var warning := _target_warning()
+    if warning != "":
+        return warning
     if _service == null or not _service.is_diag_ready():
         return tr("Compilation server is not connected.")
     if _version_endpoint != [_service.rpc_host(), _service.rpc_port()]:
@@ -156,6 +189,9 @@ func has_saved_changes() -> bool:
 
 
 func build_tooltip() -> String:
+    var warning := _target_warning()
+    if warning != "":
+        return warning
     if _service == null or not _service.is_diag_ready():
         return tr("Cannot connect to the GDCC compilation server")
     if build_warning() != "":
@@ -164,6 +200,8 @@ func build_tooltip() -> String:
 
 
 func server_version_text() -> String:
+    if server_version == "Not connected" and _target_rejected():
+        return tr("Connected")
     if server_version == "Unavailable: invalid server info":
         return tr("Unavailable: invalid server info")
     if server_version.begins_with("Unavailable: "):
@@ -180,6 +218,8 @@ func _set_last_build_failed(failed: bool) -> void:
 
 
 func status_text() -> String:
+    if _target_rejected():
+        return _target_warning().replace("\n", " ")
     var status: Dictionary = {} if _service == null else _service.diag_channel_status()
     var last_round := int(status.get("last_round_msec", 0))
     var round_text := tr("Never") if last_round == 0 else relative_time_text(int((Time.get_ticks_msec() - last_round) / 1000.0))
@@ -187,8 +227,12 @@ func status_text() -> String:
             % [tr("Connected") if status.get("ready", false) else tr("Disconnected"), round_text, last_build_age_text()]
 
 
+func _target_rejected() -> bool:
+    return _service != null and _service.is_active() and _service.lifecycle().target_rejected()
+
+
 func is_server_connected() -> bool:
-    return _service != null and _service.is_diag_ready()
+    return _service != null and (_service.is_diag_ready() or _target_rejected())
 
 
 func last_build_age_text() -> String:
@@ -516,6 +560,7 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
         _log_error("get options", fetched)
         return ""
     var compile_options: Dictionary = fetched["result"]
+    compile_options["godotVersion"] = _build_options["godotVersion"]
     # Different servers have independent reservations and no cross-process build lock. Give
     # each endpoint a stable subdirectory, including when an old endpoint's task still runs.
     var endpoint := _client.host + "\n" + str(_client.port)
@@ -532,6 +577,14 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
         return ""
     _log("compile copy ready: %s (projectPath: %s)", [copy_module_id, project_path])
     return copy_module_id
+
+
+func _source_session_current(session: int) -> bool:
+    # Reconnecting may recreate the same module id with an incomplete source mirror.
+    if _service.is_diag_ready() and _service.lifecycle().session() == session:
+        return true
+    _log("build skipped: diagnostics channel is not ready yet")
+    return false
 
 
 # Build snapshots the service's private diagnostics module, kept
@@ -553,6 +606,7 @@ func build_project() -> void:
     # copy always targets the server that owns the diagnostics module. Its separate reservation
     # prevents the -32001 replace path from touching another editor's build.
     var source_module_id: String = _service.get_diag_module_id()
+    var source_session: int = _service.lifecycle().session()
     if source_module_id == "":
         _log("build skipped: diagnostics module id is not available yet")
         return
@@ -567,7 +621,7 @@ func build_project() -> void:
         return
     # Freeze user choices before the first await; edits during a build affect the next one.
     var kind := str(ProjectSettings.get_setting(SETTING_C_COMPILER_KIND, "AUTO"))
-    _build_options = {"optimizationLevel": level, "strictMode": strict,
+    _build_options = {"optimizationLevel": level, "strictMode": strict, "godotVersion": godot_target(),
             "cCompilerKind": null if kind == "AUTO" else kind}
     # Saves after this snapshot belong to the next build, even if this one finishes later.
     _refresh_source_save_time()
@@ -578,24 +632,21 @@ func build_project() -> void:
     while _service.is_diag_ready() and not _service.build_sync_complete():
         await get_tree().process_frame
     # A skipped build must not clear the previous failure or advance the save watermark.
-    if not _service.is_diag_ready() or _service.get_diag_module_id() != source_module_id:
-        _build_in_progress = false
-        _end_busy()
-        _log("build skipped: diagnostics channel is not ready yet")
+    if not _source_session_current(source_session):
+        _release_build()
         return
     if _service.build_script_count() == 0:
         var message := tr("No scripts to compile. GDCC recognizes .gd3 files. Create a .gd3 script or rename a .gd script to .gd3.")
         if _service.has_excluded_scripts():
             message = tr("All .gd3 scripts are excluded. Check gdcc/sync/excluded_globs.")
-        _build_in_progress = false
-        _end_busy()
+        _release_build()
         log_message.emit(message)
         no_build_scripts.emit(message)
         return
     last_compile_time = snapshot_time
     EditorInterface.get_editor_settings().set_project_metadata("gdcc", "last_compile_time", last_compile_time)
     var module_id: String = await _prepare_compile_copy(source_module_id, project_name)
-    if module_id == "":
+    if module_id == "" or not _source_session_current(source_session):
         _end_build(true)
         return
     var started: Dictionary = await _client.start_compile(module_id).completed
@@ -654,9 +705,14 @@ func build_project() -> void:
 
 
 func _end_build(failed: bool = false) -> void:
-    _build_in_progress = false
     if failed or _pending_activation.is_empty():
         _set_last_build_failed(failed)
+    _release_build()
+
+
+func _release_build() -> void:
+    _build_in_progress = false
+    refresh_godot_target()
     _end_busy()
 
 
@@ -721,7 +777,8 @@ func _deploy_build_result(result: Dictionary, project_name: String) -> bool:
         _log("build deployment failed: invalid library ownership/alias metadata in %s", [BUILD_EXTENSION_PATH])
         return false
     config.set_value("configuration", "entry_symbol", "gdextension_entry")
-    config.set_value("configuration", "compatibility_minimum", "4.5")
+    # A settings edit during compilation must not relabel the library that just finished.
+    config.set_value("configuration", "compatibility_minimum", GODOT_MINIMUM[options["godotVersion"]])
     config.set_value("configuration", "reloadable", true)
     config.set_value("configuration", "gdcc_managed", true)
     var library_key := platform + "." + architecture
@@ -904,7 +961,7 @@ func auto_setup_module() -> void:
 
 ## Server metadata uses its own client so menu queries cannot retarget a live build.
 func refresh_server_version() -> void:
-    if _version_busy or _service == null or not _service.is_diag_ready():
+    if _version_busy or not is_server_connected():
         return
     var endpoint := [_service.rpc_host(), _service.rpc_port()]
     if endpoint != _version_endpoint:
@@ -935,7 +992,7 @@ func _on_compiler_kinds_received(compilers: Dictionary, version_client: GdccRpcC
     _version_busy = false
     if _report_busy.is_valid():
         _report_busy.call(-1)
-    if _service == null or not _service.is_diag_ready() \
+    if not is_server_connected() \
             or endpoint != [_service.rpc_host(), _service.rpc_port()]:
         _version_endpoint.clear()
         server_version = "Not connected"

@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Assumptions;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import gd.script.gdcc.util.FileUtil;
 import gd.script.gdcc.util.StringUtil;
@@ -67,6 +69,47 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     public static final int DEFAULT_QUIT_AFTER_FRAMES = 10;
     private static final String GDEXTENSION_FILE_NAME = "GDExtensionTest.gdextension";
     private static final String GDEXTENSION_RESOURCE_PATH = "res://" + GDEXTENSION_FILE_NAME;
+    private static @Nullable EngineVersion cachedVersion;
+
+    /// Runtime behavior follows the editor binary, not the API used to compile the library.
+    public record EngineVersion(int major, int minor) {
+        public static @NotNull EngineVersion parse(@NotNull String banner) {
+            var match = Pattern.compile("(?m)^(\\d+)\\.(\\d+)(?:\\.|$)").matcher(banner);
+            if (!match.find()) {
+                throw new IllegalArgumentException("Unrecognized Godot version: " + banner);
+            }
+            return new EngineVersion(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)));
+        }
+
+        public boolean atLeast(int requiredMajor, int requiredMinor) {
+            return major > requiredMajor || major == requiredMajor && minor >= requiredMinor;
+        }
+    }
+
+    public static synchronized @NotNull EngineVersion engineVersion() throws IOException, InterruptedException {
+        if (cachedVersion == null) {
+            var binary = findGodotBinaryFromEnv();
+            Assumptions.assumeTrue(binary != null, "GODOT_BIN not found");
+            var process = new ProcessBuilder(binary.toString(), "--version").redirectErrorStream(true).start();
+            try {
+                if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                    throw new IOException("Godot version probe timed out: " + binary);
+                }
+                var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                if (process.exitValue() != 0) {
+                    throw new IOException("Godot version probe failed: " + output);
+                }
+                cachedVersion = EngineVersion.parse(output);
+            } finally {
+                process.destroyForcibly();
+            }
+        }
+        return cachedVersion;
+    }
+
+    public @NotNull Path descriptorPath() {
+        return testProjectDir.resolve(GDEXTENSION_FILE_NAME);
+    }
 
     private final @NotNull Path testProjectDir;
     private final @NotNull Path mainScenePath;
@@ -108,6 +151,10 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     /// is replaced with the requested scene graph. The rest of the reusable Godot fixture stays
     /// untouched.
     public void prepareProject(@NotNull ProjectSetup setup) throws IOException {
+        prepareProject(setup, GodotVersion.V451);
+    }
+
+    public void prepareProject(@NotNull ProjectSetup setup, @NotNull GodotVersion version) throws IOException {
         Objects.requireNonNull(setup);
 
         var binDir = testProjectDir.resolve("bin");
@@ -118,7 +165,7 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
         var targetPlatform = TargetPlatform.getNativePlatform();
         var dynamicLibrary = findDynamicLibrary(copiedArtifacts, librarySuffix(targetPlatform));
         var dynamicLibraryPath = testProjectDir.relativize(dynamicLibrary).toString();
-        writeGdextensionFile("res://" + dynamicLibraryPath, setup.optimizationLevel(), targetPlatform);
+        writeGdextensionFile("res://" + dynamicLibraryPath, setup.optimizationLevel(), targetPlatform, version);
         writeExtensionListFile();
         writeScriptResources(setup.scriptResources());
         if (setup.testScript() != null) {
@@ -155,6 +202,16 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     /// On the stop-signal path, `exitCode` can remain `-1` because the process may still be
     /// shutting down after the Java test has already received enough output to continue.
     public @NotNull GodotRunResult run(@NotNull RunOptions options) throws IOException, InterruptedException {
+        return run(options, false);
+    }
+
+    /// A stdout stop marker does not fence the independent stderr reader. Assertions about
+    /// missing engine diagnostics need both streams drained, even on a successful run.
+    public @NotNull GodotRunResult runWithCompleteOutput(@NotNull RunOptions options) throws IOException, InterruptedException {
+        return run(options, true);
+    }
+
+    private @NotNull GodotRunResult run(@NotNull RunOptions options, boolean drainOutput) throws IOException, InterruptedException {
         Objects.requireNonNull(options);
 
         var totalStart = System.nanoTime();
@@ -221,7 +278,7 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
                 exitCode.compareAndSet(-1, process.exitValue());
             }
             var streamCollectionStart = System.nanoTime();
-            if (completedBy == RunCompletion.PROCESS_EXIT) {
+            if (drainOutput || completedBy == RunCompletion.PROCESS_EXIT) {
                 joinStreamReader(stdoutReader, "stdout");
                 joinStreamReader(stderrReader, "stderr");
             }
@@ -593,14 +650,15 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     private void writeGdextensionFile(
             @NotNull String libraryPath,
             @NotNull COptimizationLevel optimizationLevel,
-            @NotNull TargetPlatform targetPlatform
+            @NotNull TargetPlatform targetPlatform,
+            @NotNull GodotVersion version
     ) throws IOException {
         Files.writeString(
-                testProjectDir.resolve(GDEXTENSION_FILE_NAME),
+                descriptorPath(),
                 GdextensionMetadataFile.render(
                         libraryPath.replace('\\', '/'),
                         optimizationLevel,
-                        targetPlatform
+                        targetPlatform, version
                 ),
                 StandardCharsets.UTF_8
         );

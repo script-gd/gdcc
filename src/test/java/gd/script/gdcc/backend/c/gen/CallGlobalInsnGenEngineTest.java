@@ -224,7 +224,8 @@ class CallGlobalInsnGenEngineTest {
                         ".",
                         Map.of()
                 )),
-                new GodotGdextensionTestRunner.TestScriptSpec(languageFunctionTestScript())
+                new GodotGdextensionTestRunner.TestScriptSpec(languageFunctionTestScript(
+                        GodotGdextensionTestRunner.engineVersion().atLeast(4, 8)))
         ));
 
         var runResult = runner.run(true);
@@ -269,11 +270,9 @@ class CallGlobalInsnGenEngineTest {
         return clazz;
     }
 
-    private static String languageFunctionTestScript() {
-        // Note: `char(0xD800)`/`char(0x110000)` exercise the Godot 4.5 contract where surrogates
-        // and out-of-range code points are replaced with U+FFFD by String.chr without a CallError;
-        // both sides must agree. `probe_len(42)`/`probe_char(-1)`/`probe_ord("ab")` hit the
-        // gdcc_* error paths, which print a runtime error and return the type default.
+    private static String languageFunctionTestScript(boolean strictChar) {
+        // The 4.8 interpreter aborts char() on invalid scalars. gdcc keeps String.chr's
+        // replacement character on both targets, including for embedded NUL.
         return """
                 extends Node
                 
@@ -313,8 +312,13 @@ class CallGlobalInsnGenEngineTest {
                         print("len checks passed.")
                 
                     var char_ok = true
-                    for code in [0, 65, 0xD800, 0x110000, 4294967295]:
+                    for code in [65, 0xE9, 0x1F4AF]:
                         if str(target.call("probe_char", code)) != char(code):
+                            push_error("char check failed for code: " + str(code))
+                            char_ok = false
+                    for code in [0, 0xD800, 0x110000, 4294967295]:
+                        var expected = %s
+                        if str(target.call("probe_char", code)) != expected:
                             push_error("char check failed for code: " + str(code))
                             char_ok = false
                     if str(target.call("probe_char", -1)) != "":
@@ -336,7 +340,7 @@ class CallGlobalInsnGenEngineTest {
                         ord_ok = false
                     if ord_ok:
                         print("ord checks passed.")
-                """;
+                """.formatted(strictChar ? "String.chr(0xFFFD)" : "char(code)");
     }
 
     @Test

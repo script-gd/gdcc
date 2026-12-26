@@ -389,10 +389,12 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 
 - `FrontendClassSkeletonBuilder` 已不再使用裸 `List<FrontendDiagnostic>` 透传
 - skeleton 现先进行 module 级 class header discovery；duplicate class、inner class source-name/canonical-name 冲突、inheritance cycle、malformed nested class 都统一先写入 manager，再跳过受影响 subtree，而不是直接中断整个 module skeleton 过程
+- 顶层注册名与目标 API 的引擎类冲突时，在 `class_name` 声明处（未声明时用脚本范围）报 `sema.class_skeleton` ERROR。跳过该子树且不将冲突类头加入继承查找索引，其他文件仍可继承同名引擎类。
 - skeleton 会把 annotation side-table 写入共享 `FrontendAnalysisData`
 - builder 不会创造或重复导入第二份 parse diagnostics
 - GDCC signal 若与 inherited engine/native signal 同名，skeleton 发 `sema.class_skeleton` 并跳过该 `SignalStatement`；inherited GDCC signal 的 nearest-child shadow 仍合法
 - `FrontendMemberCollisionCheck` 在成员填充结束后报告用户类的 ClassDB 名字冲突（`sema.class_skeleton` ERROR，两个目标相同）。诊断锚定子类声明，同类冲突锚定方法，消息含双方类名及成员种类。不同于引擎信号覆盖，这些声明仍发布并继续分析；实例方法覆写、GDCC 信号之间同名、父子分别声明静态 `_static_init` 不报错。
+- 4.8.0 目标下，同一检查沿继承链找到实际占名的引擎声明。方法与引擎属性、信号、常量、枚举或枚举值重名给出 `sema.class_skeleton` WARNING，说明按名称调用的限制；与引擎非虚方法重名、实例属性或信号占用引擎名字均为 ERROR。引擎虚方法不占名，覆写签名仍由 `sema.virtual_override` 负责。4.5.1 目标不增加这些诊断。
 - 类体（含 inner class 体）内的枚举由 skeleton 枚举预 pass 处理。名称冲突（成员重名、组名/匿名成员名与同类成员冲突、枚举间冲突）发 `sema.class_skeleton`；空枚举与成员初值无法求成 int（含语法合法的非 int 字面量）发 `sema.enum_declaration`。求值失败锚定成员，空枚举与名字冲突锚定声明；失败枚不发布常量行或 type-meta
 - 枚举结构被 owner/facet recovery 判为损坏时，在求值前跳过；优先沿用活跃原始 ERROR 或 claim，未覆盖时在枚举声明报告 `sema.enum_declaration`。不会把恢复丢掉的初值当成省略值
 

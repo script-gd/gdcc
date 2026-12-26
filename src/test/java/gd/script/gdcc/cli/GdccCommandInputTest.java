@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -232,14 +233,15 @@ class GdccCommandInputTest {
         assertEquals(0, terminal.api.getModule("demo").rootEntryCount());
     }
 
-    @Test
-    void setsCompileOptionsFromOutputTargetAndGdeVersion(@TempDir Path tempDir) throws IOException {
+    @ParameterizedTest
+    @CsvSource({"4.5.1,V451", "4.8,V480", "4.8.0,V480"})
+    void setsCompileOptionsFromOutputTargetAndGdeVersion(String gde, GodotVersion expected, @TempDir Path tempDir) throws IOException {
         var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
         var terminal = new Terminal();
 
         var exitCode = terminal.command().commandLine().execute(
                 "--gde",
-                "4.5.1",
+                gde,
                 "-o",
                 tempDir.resolve("build/demo").toString(),
                 source.toString()
@@ -247,9 +249,21 @@ class GdccCommandInputTest {
 
         assertEquals(0, exitCode);
         var options = terminal.api.getCompileOptions("demo");
-        assertEquals(GodotVersion.V451, options.godotVersion());
+        assertEquals(expected, options.godotVersion());
         assertEquals(tempDir.resolve("build/demo").toAbsolutePath().normalize(), options.projectPath());
         assertDefaultNonCliCompileOptions(options);
+    }
+
+    @Test
+    void unsupportedGdeReportsSupportedVersionsBeforeCreatingModule(@TempDir Path tempDir) throws IOException {
+        var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
+        var terminal = new Terminal();
+        assertEquals(GdccCommand.EXIT_USAGE, terminal.command().commandLine().execute(
+                "--gde", "4.8.1", "-o", tempDir.resolve("build/demo").toString(), source.toString()));
+        var error = terminal.errText();
+        assertTrue(error.contains("4.8.1") && error.contains("4.5.1") && error.contains("4.8.0"), error);
+        terminal.assertCompilerNotInvoked();
+        assertTrue(terminal.api.listModules().isEmpty());
     }
 
     @Test

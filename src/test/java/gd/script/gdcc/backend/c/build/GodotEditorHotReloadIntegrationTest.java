@@ -1377,6 +1377,20 @@ public class GodotEditorHotReloadIntegrationTest {
     private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
                                             Map<String, String> topLevelCanonicalNameMap, Path buildDir,
                                             COptimizationLevel level, CCompilerKind compiler) throws IOException {
+        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, level, compiler, GodotVersion.V451);
+    }
+
+    static Path buildReloadLibrary(String scenario, Map<String, String> sources, Path buildDir,
+                                   GodotVersion version) throws IOException {
+        var specs = sources.entrySet().stream()
+                .map(e -> new SourceFileSpec(sourceLabel(scenario, e.getKey()), e.getValue())).toList();
+        return requireSharedLibrary(buildModule(scenario, specs, Map.of(), buildDir,
+                COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC, version));
+    }
+
+    private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
+                                            Map<String, String> topLevelCanonicalNameMap, Path buildDir,
+                                            COptimizationLevel level, CCompilerKind compiler, GodotVersion version) throws IOException {
         var parser = new GdScriptParserService();
         var parseDiagnostics = new DiagnosticManager();
         var units = sources.stream()
@@ -1386,7 +1400,7 @@ public class GodotEditorHotReloadIntegrationTest {
         var module = new FrontendModule(moduleName, units, topLevelCanonicalNameMap);
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(version));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
@@ -1394,7 +1408,7 @@ public class GodotEditorHotReloadIntegrationTest {
         Files.createDirectories(buildDir);
         var projectInfo = new CProjectInfo(
                 moduleName,
-                GodotVersion.V451,
+                version,
                 buildDir,
                 level,
                 TargetPlatform.getNativePlatform(),

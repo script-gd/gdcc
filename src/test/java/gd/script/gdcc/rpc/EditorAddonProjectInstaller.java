@@ -249,10 +249,10 @@ public final class EditorAddonProjectInstaller {
 
     /// The virtual file and its origin must agree with the class metadata Godot sees.
     ///
-    /// @param virtualPath path in the compiler module
-    /// @param displayPath Godot `res://` path
+    /// @param virtualPath  path in the compiler module
+    /// @param displayPath  Godot `res://` path
     /// @param absolutePath source path on the host filesystem
-    /// @param source script text
+    /// @param source       script text
     record FixtureSource(
             String virtualPath,
             String displayPath,
@@ -381,7 +381,7 @@ public final class EditorAddonProjectInstaller {
         writeExtensionMetadata(
                 extensionDir.resolve(extensionFileName),
                 GdextensionMetadataFile.render(
-                        resourcePrefix + "bin/" + library.getFileName(), optimizationLevel, targetPlatform));
+                        resourcePrefix + "bin/" + library.getFileName(), optimizationLevel, targetPlatform, GodotVersion.V451));
         if (writeExtensionList) {
             writeExtensionListFile(projectDir, resourcePrefix + extensionFileName);
         }
@@ -409,7 +409,7 @@ public final class EditorAddonProjectInstaller {
         }
         writeExtensionMetadata(
                 extensionDir.resolve(extensionFileName),
-                GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, optimizationLevel));
+                GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, optimizationLevel, GodotVersion.V451));
         if (writeExtensionList) {
             writeExtensionListFile(projectDir, resourcePrefix + extensionFileName);
         }

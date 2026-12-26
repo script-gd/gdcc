@@ -147,6 +147,13 @@ public final class PackedRefSemanticsDualRunHarness {
         return ProbeOutput.parse(loadResource(GOLDEN_RESOURCE));
     }
 
+    static @NotNull ProbeOutput loadInterpreter48Golden() throws IOException {
+        var overrides = ProbeOutput.parse(String.join("\n", loadResource(GOLDEN_RESOURCE).lines()
+                .filter(line -> line.startsWith("INTERPRETER_48|"))
+                .map(line -> line.replaceFirst("^INTERPRETER_48", "PROBE")).toList()));
+        return loadGolden().withOverrides(overrides);
+    }
+
     /// Assembles and runs the interpreter project for one module, returning its streams.
     private static @NotNull ScriptProjectRun runInterpreterModule(@NotNull Path godotBinary, @NotNull ProbeModuleSpec spec) throws IOException, InterruptedException {
         var projectDir = WORK_DIR.resolve("interpreter_" + spec.moduleName());
@@ -181,7 +188,7 @@ public final class PackedRefSemanticsDualRunHarness {
                 GdextensionMetadataFile.render(
                         "res://bin/" + libraryName,
                         COptimizationLevel.DEBUG,
-                        TargetPlatform.getNativePlatform()
+                        TargetPlatform.getNativePlatform(), GodotVersion.V451
                 ),
                 StandardCharsets.UTF_8
         );

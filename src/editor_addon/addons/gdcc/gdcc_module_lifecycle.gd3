@@ -15,6 +15,7 @@ extends Node
 # never delete another editor's module.
 var _diag_module_id: String = ""
 var _module_ready: bool = false
+var _target_rejected: bool = false
 # True from this session's successful module.create until uninstall deletes it or an
 # endpoint retarget (`service_reset_channel`) drops ownership; deliberately survives outages
 # (a failed RPC does not prove the server forgot the module).
@@ -27,7 +28,7 @@ var _diag_session: int = 0
 # alone cannot tell an old in-flight ping apart from a new one.
 var _setup_session: int = -1
 # Setup state machine: 0 idle, 1 ping in flight, 2 module.create in flight, 3 delete of a
-# stale same-id module in flight (a successful create follows), 4 heartbeat ping in flight.
+# stale same-id module in flight, 4 heartbeat ping, 5 setting the module's target API.
 var _setup_stage: int = 0
 # First setup conclusion (module ready, or the first failed ensure cycle) keeps the editor
 # awake; afterwards an absent server degrades silently without holding busy.
@@ -102,6 +103,10 @@ func module_id() -> String:
 
 func is_ready() -> bool:
     return _module_ready
+
+
+func target_rejected() -> bool:
+    return _target_rejected
 
 
 ## Most recent setup/heartbeat failure text ("" = none since the last ready entry).
@@ -245,16 +250,22 @@ func _on_diag_create_done(response: Dictionary) -> void:
             service.rpc_client().delete_module(module_id())
         return
     if _setup_stage != 2 or _setup_session != _diag_session:
-        # Stale answer: a retarget/outage bumped the session while the create was in flight.
-        # A SUCCESS means the module now exists on the endpoint the create was SENT to while
-        # the reset dropped its ownership — owe that endpoint a delete.
+        # Only a departed endpoint needs cleanup. Same-server resets reclaim the
+        # module via the serialized create/conflict/delete sequence below.
         if service.response_ok(response) and _create_sent_port != 0:
-            service.enqueue_orphan_cleanup(_create_sent_host, _create_sent_port, module_id())
+            if _create_sent_host == service.rpc_host() and _create_sent_port == service.rpc_port():
+                _module_created = true
+            else:
+                service.enqueue_orphan_cleanup(_create_sent_host, _create_sent_port, module_id())
         return
     _setup_stage = 0
     if service.response_ok(response):
         _module_created = true
-        _enter_module_ready()
+        var snapshot: Dictionary = response["result"]
+        var options: Dictionary = snapshot["compileOptions"]
+        options["godotVersion"] = service.godot_target()
+        _setup_stage = 5
+        service.rpc_client().set_compile_options(module_id(), options).completed.connect(_on_target_set)
         return
     if service.response_error_code(response) == -32001:
         if _stale_deleted:
@@ -262,7 +273,7 @@ func _on_diag_create_done(response: Dictionary) -> void:
             # contradictory server must not spin the delete/create pair in a tight loop;
             # share the bounded backoff path instead.
             _stale_deleted = false
-            _defer_setup_retry()
+            _defer_setup_retry(false)
             return
         # The flag is armed only once the delete SUCCEEDS (see `_on_diag_stale_delete_done`):
         # a failed delete (-32002 module-busy) must leave it false, or the next -32001 would
@@ -272,7 +283,22 @@ func _on_diag_create_done(response: Dictionary) -> void:
         service.rpc_client().delete_module(module_id()).completed.connect(_on_diag_stale_delete_done)
         return
     _last_failure = "module create failed (code %d)" % service.response_error_code(response)
-    _defer_setup_retry()
+    _defer_setup_retry(false)
+
+
+func _on_target_set(response: Dictionary) -> void:
+    if not service.is_active() or _setup_stage != 5 or _setup_session != _diag_session:
+        return
+    _setup_stage = 0
+    if service.response_ok(response):
+        _enter_module_ready()
+        return
+    var code: int = service.response_error_code(response)
+    _last_failure = "setting diagnostics target failed (code %d)" % code
+    _stale_deleted = false
+    # Only godotVersion differs from the server's own options. Older servers
+    # reject the unknown enum as invalid params, not a transport failure.
+    _defer_setup_retry(code == -32602 and service.godot_target() == "V480")
 
 
 func _on_diag_stale_delete_done(response: Dictionary) -> void:
@@ -280,6 +306,7 @@ func _on_diag_stale_delete_done(response: Dictionary) -> void:
         return
     _setup_stage = 0
     if service.response_ok(response):
+        _module_created = false
         # Arm the double--32001 guard only now: a create conflict AFTER this successful
         # delete is the real "contradictory server" case.
         _stale_deleted = true
@@ -297,11 +324,12 @@ func _on_diag_stale_delete_done(response: Dictionary) -> void:
     _last_failure = "stale module delete failed (code %d)" % service.response_error_code(response)
     push_warning(tr("GDCC: deleting the stale diagnostics module failed (code %d); will retry.") \
             % service.response_error_code(response))
-    _defer_setup_retry()
+    _defer_setup_retry(false)
 
 
 func _enter_module_ready() -> void:
     _module_ready = true
+    _target_rejected = false
     _setup_concluded = true
     _setup_fail_streak = 0
     _stale_deleted = false
@@ -316,7 +344,8 @@ func _enter_module_ready() -> void:
 ## Ping already succeeded here, so the server is reachable and only the module dance failed:
 ## this is NOT the concluded-degraded state — keep `_setup_concluded` false so the retry
 ## keeps holding busy (a low-power idle window must not starve it).
-func _defer_setup_retry() -> void:
+func _defer_setup_retry(rejected: bool) -> void:
+    _target_rejected = rejected
     _setup_fail_streak += 1
     if _setup_fail_streak >= SETUP_FAIL_CAP:
         _setup_concluded = true
@@ -337,6 +366,7 @@ func notify_outage(reason: String) -> void:
     if reason != "":
         _last_failure = reason
     _module_ready = false
+    _target_rejected = false
     # `_module_created` deliberately survives an outage: a failed RPC does not mean the
     # server forgot the module, and uninstall() must still be allowed to delete it (only an
     # endpoint retarget — `service_reset_channel` — or the actual deletion may clear it).
@@ -399,14 +429,14 @@ func _on_ensure_ready(err: int, _spawned_by_us: bool) -> void:
     service.refresh_busy()
 
 
-## Endpoint retarget: the diagnostics module may not exist on the new server, so the whole
-## channel state is rebuilt there (outage-like, but the old server did not vanish — the
-## ownership flag and the concluded window reset with it). Sibling state resets through
-## `service_reset_channel` on each feature.
-func service_reset_channel() -> void:
+## A target change invalidates results but still owes a delete if the plugin is
+## unloaded before the same endpoint's create/conflict cycle can reclaim the id.
+func service_reset_channel(endpoint_changed: bool) -> void:
     _diag_session += 1
     _module_ready = false
-    _module_created = false
+    _target_rejected = false
+    if endpoint_changed:
+        _module_created = false
     _setup_stage = 0
     # The pending hook's reply token is staled by the session bump; just release the flag.
     _hook_inflight = false
@@ -424,6 +454,7 @@ func service_reset_channel() -> void:
 func service_shutdown() -> void:
     _diag_session += 1
     _module_ready = false
+    _target_rejected = false
     _setup_stage = 0
     # Uninstalling with a hook pending (e.g. plugin disabled mid-probe): the old launcher's
     # teardown may never call back — the session bump stales its token either way.
