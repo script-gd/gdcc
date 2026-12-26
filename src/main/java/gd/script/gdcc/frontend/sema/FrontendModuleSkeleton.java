@@ -7,6 +7,7 @@ import gd.script.gdcc.scope.ResolveRestriction;
 import gd.script.gdcc.scope.Scope;
 import gd.script.gdcc.scope.ScopeLookupResult;
 import gd.script.gdcc.scope.ScopeTypeMeta;
+import gd.script.gdcc.scope.ScopeTypeMetaKind;
 import gd.script.gdcc.scope.resolver.ScopeTypeResolver;
 import gd.script.gdcc.type.GdType;
 import org.jetbrains.annotations.NotNull;
@@ -103,11 +104,28 @@ public record FrontendModuleSkeleton(
         if (lexicalResult.isFound()) {
             return lexicalResult;
         }
+        return resolveMappedTypeMeta(scope, sourceName, restriction, topLevelCanonicalNameMap);
+    }
+
+    private static @NotNull ScopeLookupResult<ScopeTypeMeta> resolveMappedTypeMeta(
+            @NotNull Scope scope,
+            @NotNull String sourceName,
+            @NotNull ResolveRestriction restriction,
+            @NotNull Map<String, String> topLevelCanonicalNameMap
+    ) {
         var mappedCanonicalName = findMappedTopLevelCanonicalName(sourceName, topLevelCanonicalNameMap);
         if (mappedCanonicalName == null) {
-            return lexicalResult;
+            return ScopeLookupResult.notFound();
         }
-        return scope.resolveTypeMeta(mappedCanonicalName, restriction);
+        // The mapping names a registered top-level script, not an engine class or a same-named inner class.
+        for (var current = scope; current != null; current = current.getParentScope()) {
+            var mapped = current.resolveTypeMetaHere(mappedCanonicalName, restriction);
+            if (mapped.isFound() && mapped.requireValue().kind() == ScopeTypeMetaKind.GDCC_CLASS
+                    && mappedCanonicalName.equals(mapped.requireValue().canonicalName())) {
+                return mapped;
+            }
+        }
+        return ScopeLookupResult.notFound();
     }
 
     public static @Nullable GdType tryResolveSourceFacingDeclaredType(
@@ -122,16 +140,8 @@ public record FrontendModuleSkeleton(
                 scope,
                 typeText,
                 (lookupScope, unresolvedTypeText) -> {
-                    var mappedCanonicalName = findMappedTopLevelCanonicalName(
-                            unresolvedTypeText,
-                            topLevelCanonicalNameMap
-                    );
-                    if (mappedCanonicalName == null) {
-                        return null;
-                    }
-                    var mappedTypeMeta = lookupScope.resolveTypeMeta(
-                            mappedCanonicalName,
-                            ResolveRestriction.unrestricted()
+                    var mappedTypeMeta = resolveMappedTypeMeta(
+                            lookupScope, unresolvedTypeText, ResolveRestriction.unrestricted(), topLevelCanonicalNameMap
                     ).allowedValueOrNull();
                     return mappedTypeMeta != null ? mappedTypeMeta.instanceType() : null;
                 }

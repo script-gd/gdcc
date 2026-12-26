@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -92,14 +93,19 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
             Assumptions.assumeTrue(binary != null, "GODOT_BIN not found");
             var process = new ProcessBuilder(binary.toString(), "--version").redirectErrorStream(true).start();
             try {
+                // Godot on Windows can block flushing even a short version line until the pipe is read.
+                var reader = new FutureTask<>(process.getInputStream()::readAllBytes);
+                Thread.startVirtualThread(reader);
                 if (!process.waitFor(10, TimeUnit.SECONDS)) {
                     throw new IOException("Godot version probe timed out: " + binary);
                 }
-                var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                var output = new String(reader.get(5, TimeUnit.SECONDS), StandardCharsets.UTF_8);
                 if (process.exitValue() != 0) {
                     throw new IOException("Godot version probe failed: " + output);
                 }
                 cachedVersion = EngineVersion.parse(output);
+            } catch (ExecutionException | TimeoutException e) {
+                throw new IOException("Failed to read Godot version: " + binary, e);
             } finally {
                 process.destroyForcibly();
             }

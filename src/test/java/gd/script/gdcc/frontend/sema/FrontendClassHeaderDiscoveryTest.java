@@ -12,6 +12,9 @@ import gd.script.gdcc.gdextension.ExtensionHeader;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.scope.ResolveRestriction;
+import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdVariantType;
 import dev.superice.gdparser.frontend.ast.Block;
 import dev.superice.gdparser.frontend.ast.ClassDeclaration;
 import dev.superice.gdparser.frontend.ast.ClassNameStatement;
@@ -512,6 +515,44 @@ class FrontendClassHeaderDiscoveryTest {
         assertTrue(error.message().contains("Actor") && error.message().contains("Sprite2D"));
         assertNull(registry.findGdccClass("Sprite2D"));
         assertEquals("MySprite", findSourceRelation(result, "Sprite2D").canonicalName());
+    }
+
+    @Test
+    void mappedNamesOnlyBindTheRegisteredTopLevelScript() throws IOException {
+        var parser = new GdScriptParserService();
+        var diagnostics = new DiagnosticManager();
+        var conflict = parser.parseUnit(Path.of("actor.gd3"), "class_name Actor\n", diagnostics);
+        var valid = parser.parseUnit(Path.of("hero.gd3"), "class_name Hero\n", diagnostics);
+        var consumer = parser.parseUnit(Path.of("consumer.gd3"), """
+                class_name Consumer
+                var actor: Actor
+                var sprite: Sprite2D
+                """, diagnostics);
+        var shadow = parser.parseUnit(Path.of("shadow.gd3"), """
+                class_name Shadow
+                class Sprite2D:
+                    pass
+                class RuntimeHero:
+                    pass
+                var actor: Actor
+                var sprite: Sprite2D
+                var hero: Hero
+                var local_hero: RuntimeHero
+                """, diagnostics);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var result = buildSkeleton("names", List.of(conflict, valid, consumer, shadow),
+                Map.of("Actor", "Sprite2D", "Hero", "RuntimeHero"), registry, diagnostics);
+
+        var properties = findSourceRelation(result, "Consumer").topLevelClassDef().getProperties();
+        assertEquals(GdVariantType.VARIANT, properties.getFirst().getType());
+        assertEquals(new GdObjectType("Sprite2D"), properties.getLast().getType());
+        var shadowProperties = findSourceRelation(result, "Shadow").topLevelClassDef().getProperties();
+        assertEquals(GdVariantType.VARIANT, shadowProperties.getFirst().getType());
+        assertEquals(new GdObjectType("Shadow__sub__Sprite2D"), shadowProperties.get(1).getType());
+        assertEquals(new GdObjectType("RuntimeHero"), shadowProperties.get(2).getType());
+        assertEquals(new GdObjectType("Shadow__sub__RuntimeHero"), shadowProperties.getLast().getType());
+        assertTrue(result.resolveSourceFacingTypeMeta(registry, "Actor", ResolveRestriction.unrestricted()).isNotFound());
+        assertTrue(result.resolveSourceFacingTypeMeta(registry, "Sprite2D", ResolveRestriction.unrestricted()).isAllowed());
     }
 
     @Test

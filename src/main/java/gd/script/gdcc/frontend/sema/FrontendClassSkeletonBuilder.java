@@ -1968,6 +1968,7 @@ public final class FrontendClassSkeletonBuilder {
             var topLevelHeader = discoverTopLevelHeader(
                     unit,
                     module.topLevelCanonicalNameMap(),
+                    classRegistry,
                     discoveredHeadersInOrder,
                     rejectedCandidates,
                     rejectedSubtreeRoots,
@@ -2036,6 +2037,7 @@ public final class FrontendClassSkeletonBuilder {
     private @NotNull MutableClassHeader discoverTopLevelHeader(
             @NotNull FrontendSourceUnit unit,
             @NotNull Map<String, String> topLevelCanonicalNameMap,
+            @NotNull ClassRegistry classRegistry,
             @NotNull List<MutableClassHeader> discoveredHeadersInOrder,
             @NotNull List<RejectedClassHeader> rejectedCandidates,
             @NotNull List<Node> rejectedSubtreeRoots,
@@ -2056,6 +2058,17 @@ public final class FrontendClassSkeletonBuilder {
                 FrontendRange.fromAstRange(topLevelClassRange(unit)),
                 true
         );
+        if (classRegistry.isGdClass(topLevelCanonicalName)) {
+            var message = topLevelSourceName.equals(topLevelCanonicalName)
+                    ? "Class name '" + topLevelSourceName + "' conflicts with a built-in Godot engine class. "
+                    + (classNameStatement == null ? "Rename the file or specify a different class_name." : "Rename the class.")
+                    : "Class '" + topLevelSourceName + "' maps to the built-in Godot engine class '"
+                    + topLevelCanonicalName + "'. Choose a different class mapping.";
+            diagnosticManager.error(CLASS_SKELETON_CATEGORY, message, unit.path(), topLevelHeader.range());
+            // Indexing even a rejected header here would shadow the engine class in other scripts' extends clauses.
+            rejectDiscoveredSubtree(topLevelHeader, rejectedCandidates, rejectedSubtreeRoots);
+            return topLevelHeader;
+        }
         discoveredHeadersInOrder.add(topLevelHeader);
         // Reject compiler-owned class-level identities at the source boundary: the coroutine
         // state-class prefix (contract §1.3 rule 1) and the reserved sequences (`__sub__` /
