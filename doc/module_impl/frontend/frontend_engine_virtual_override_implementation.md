@@ -78,7 +78,7 @@ gdcc 当前需要同时解决两件事：
   - source method 的 instance/static、参数个数、参数类型、返回类型是否与 metadata 完全一致
 - dispatch/codegen-level：
   - 只有严格匹配的 method 才能被 backend 视为 engine virtual override
-  - 只有这类 method 才能参与 `get_virtual_with_data(...)` / `call_virtual_with_data(...)`
+  - 用户方法只有通过该检查，才会成为 `<C>_class_get_virtual_with_data` 的候选。所有类共用调用入口，见[引擎虚回调](../backend/virtual_override_vtable_implementation.md#5-引擎虚回调)。
 
 后续工程不得把 backend 的严格识别误当成 frontend 诊断的替代品，也不得把 frontend 已识别的错误 header 留给 runtime 暴露。
 
@@ -154,7 +154,7 @@ compile-only gate 的职责固定为：
 
 ### 4.4 backend 不依赖 `p_hash` 判定 override 成立
 
-Godot 上游传给 `get_virtual_with_data(...)` 的 `p_hash` 表达的是 virtual compatibility hash。
+引擎传给 `get_virtual_call_data_func` 的 `p_hash` 是虚函数兼容性哈希。
 
 但对 gdcc 当前实现来说：
 

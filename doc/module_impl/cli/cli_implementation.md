@@ -340,7 +340,7 @@ build/demo/demo_debug_x86_64.dll
 
 ### 4.4 `.gdextension` metadata 生成
 
-CLI 可以在成功编译后生成 Godot 可读取的 `.gdextension` metadata 文件。该行为由 `--project <project.godot>`
+文件模式下，CLI 可以在成功编译后生成 Godot 可读取的 `.gdextension` 文件。该行为由 `--project <project.godot>`
 启用，但是否写文件取决于输入脚本是否都属于同一个 Godot 项目：
 
 - `--project` 必须指向真实存在的 `project.godot` regular file，否则在创建 API module 前返回 usage error；
@@ -355,17 +355,18 @@ CLI 可以在成功编译后生成 Godot 可读取的 `.gdextension` metadata �
 - `web-wasm32` 产物的 `.wasm` 文件也可以作为 metadata `[libraries]` entry 的 library path。
 - macOS 产物使用 `lib*.dylib`，metadata 平台名为 `macos`；arch-qualified 键里 AArch64 写 Godot 的 `arm64`（`macos.debug.arm64`）。
 
-生成内容复用 C backend 的 `GdextensionMetadataFile` 规则，与 Godot runtime 测试项目使用的 metadata 形状一致。
-以下为默认目标的例子，4.8.0 目标写入 `compatibility_minimum = "4.8"`：
+`GdextensionMetadataFile` 从编译结果的 `godotVersion.compatibilityMinimum` 取最低版本。以下为 Linux x86_64 上默认目标的 Debug 示例：
 
 ```text
 [configuration]
 
 entry_symbol = "gdextension_entry"
 compatibility_minimum = "4.5"
+reloadable = true
 
 [libraries]
-<platform>.<debug|release> = "<relative-library-path>"
+linux.debug = "libdemo_debug_x86_64.so"
+linux.release = "libdemo_debug_x86_64.so"
 ```
 
 CLI 只生成 `.gdextension` 文件，不修改 Godot 的 `.godot/extension_list.cfg` 或编辑器缓存。用户仍可在 Godot 项目中按
@@ -386,8 +387,7 @@ Godot 的 extension loading 流程启用该文件。
   `[libraries]` 合并计划的校验；描述文件不存在时按新建处理，存在但未托管/坏类型/畸形键
   直接拒绝，不创建 module。
 - 描述文件写入 `entry_symbol = "gdextension_entry"`、`reloadable = true`、`gdcc_managed = true`。
-  `compatibility_minimum` 由最后一次发布的编译目标决定（`4.5` 或 `4.8`），整个描述文件共用一个值，
-  不按其他平台保留的库条目推断。
+  各平台共用一个 `compatibility_minimum`，取最后一次成功发布的编译目标对应的最低版本。
 - 库按 `[lib]<安全项目名>_<平台>_<debug|release>_<架构>-<sha256[:16]>` 命名，经同目录暂存后以
   hard link 免覆盖安装；同名文件仅在非符号链接且完整 hash 一致时被采纳。
 - `[libraries]` 使用 `platform.arch` 规范键；旧 `platform.mode.arch` 三段式键迁移（debug/release
@@ -412,27 +412,10 @@ Godot 的 extension loading 流程启用该文件。
 
 ## 5. CompileOptions 合同
 
-CLI 直接构造 API `CompileOptions`，不引入平行配置对象：
+文件与项目模式均由 `GdccCommand` 构造 `CompileOptions`。`--gde` 选择 `godotVersion`，
+决定分析与编译所用的 API 和绑定；`--target` 独立选择输出平台。
 
-```java
-new CompileOptions(
-        parsedGodotVersion,
-        outputTarget.projectPath(),
-        parsedOptimizationLevel,
-        parsedTargetPlatformOrNativeHost,
-        false,
-        CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT,
-        parsedCCompilerKindOrNullForAuto
-)
-```
-
-当前 `--gde` 规则：
-
-- `4.5.1` 映射到 `GodotVersion.V451`，`4.8.0` 和 `4.8` 映射到 `GodotVersion.V480`。
-- 文件和项目模式均默认使用 `4.5.1`，不读取插件的 `gdcc/build/godot_version`。使用 4.8 API 的项目需显式传入 `--gde 4.8.0`。
-- 拒绝所有其他值，并在错误信息中列出支持版本。
-- 不允许静默 fallback 到 `4.5.1`。
-- unsupported `--gde` 在 API state mutation 和 compile task 创建前返回 usage error。
+两种模式均使用 [CLI 的目标默认值](../backend/multi_godot_target_implementation.md#1-目标与选择入口)，独立于插件的 `gdcc/build/godot_version`。
 
 `--opt` / `--optimize` 规则：
 
@@ -486,6 +469,7 @@ CLI 当前没有 strict flag。后续除非明确扩展 CLI surface，否则不�
 - 每个显式 entry 必须只有一个 `=`。
 - 重复显式 `Source` key 在 CLI 边界 early fail。
 - blank、reserved `__sub__`、canonical collision 等名称合法性继续由 `FrontendClassNameContract` / API boundary 统一校验。
+- 前端按最终注册名检查[名称冲突](../backend/multi_godot_target_implementation.md#4-名称冲突)。
 
 ### 6.2 `--prefix`
 
@@ -719,7 +703,7 @@ CLI 聚焦测试：
   文件）；隔离 Godot editor（`HOME`/`XDG_*` 指向临时目录，`--headless --editor
   --quit-after 600`，较长存活窗口规避上游 godot#111048 的关闭竞态）扫描生成
   `extension_list.cfg` 并加载扩展后，解释型 driver 验证 ClassDB 注册、跨文件调用、
-  `_gdcc_get_metadata` 来源元数据与 Godot `ConfigFile` 往返；超时与中断路径终止整棵进程树
+  `_gdcc_get_metadata_<类名>` 来源元数据与 Godot `ConfigFile` 往返；超时与中断路径终止整棵进程树
   （需要已构建的 launcher/dist jar/tinycc bundle 与 `GODOT_BIN`，缺失时按用例跳过）。
 
 推荐聚焦命令：

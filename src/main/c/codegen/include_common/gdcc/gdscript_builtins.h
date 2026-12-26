@@ -144,9 +144,8 @@ static inline godot_int gdcc_len(const godot_Variant *value) {
     }
 }
 
-/// `char(code)` — Godot 4.5 semantics: only `code < 0 || code > UINT32_MAX` is an error;
-/// `code == 0` yields the NUL character, and surrogates or values above U+10FFFF are delegated
-/// to `String.chr` (which substitutes U+FFFD) without an additional error, matching the engine.
+/// Both targets keep the unsigned 32-bit range check. Unlike Godot 4.8's `char`,
+/// `String.chr` substitutes U+FFFD for NUL, surrogates and values above U+10FFFF.
 static inline godot_String gdcc_char(godot_int code) {
     if (code < 0 || code > 4294967295LL) {
         GDCC_PRINT_RUNTIME_ERROR(

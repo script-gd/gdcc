@@ -48,7 +48,6 @@
 
 - 引擎 READY 分发经 `<C>__gdcc_onready_ready` 组合 impl：构造守卫 → 置位 DONE → 链 apply → 转发用户 `_ready`；每次 READY 重放（`request_ready()` 由此获得重放语义）。
 - 非引擎路径（内部 vtable/`call_method`、super、外部 `call("_ready")`、coroutine start thunk）在 `_ready` 入口注入根 helper 调用，按**实例实际最派生类型**经类级查询表分发一次完整链（DONE 守卫）。
-- 已被否决的机制不得复活：构造期直接初始化、`super._ready()` 裸重放、LIR 层注入、bridge token、实例函数字段/类标签/查询缓存、ptrcall 转发组合 impl、setter route 写字段。
 
 ### 1.3 生成符号清单
 
@@ -141,7 +140,7 @@ HAS 是类型事实，DONE 是执行事实，不能互相替代或由一次查�
 
 ### 5.3 链函数与根适配器
 
-`<C>_class_apply_onready_inits(<C>* self)`：先递归同模块 GDCC 父类链函数（父链事实为真时），再按声明顺序调本类各 per-property apply。「本类无 initializer 但祖先有」的中间类也必须生成转发函数。链函数只做字段初始化，不转发用户 `_ready`。`<C>__gdcc_onready_apply_root(<R>* root)` 是各链事实类的根签名适配器（offset-0 受控数据指针转换，与 vtable trampoline 同一豁免先例），经表行完成实例类型分发；链函数本体签名 `(<C>* self)` 永远不经表调用。
+`<C>_class_apply_onready_inits` 先递归执行父类的初始化链，再按声明顺序初始化本类属性。即使本类没有初始化器，也会转发祖先的初始化。查询表通过 `<C>__gdcc_onready_apply_root` 适配根 wrapper，指针转换见[继承布局](explicit_c_inheritance_layout_contract.md)。
 
 ### 5.4 组合 impl（引擎入口）
 
@@ -158,9 +157,8 @@ if ((<根段 flags 访问> & GDCC_FLAG_CTOR_COMPLETE) == 0) {
 ```
 
 - 构造守卫失败的语义：不置 DONE、不 apply，但用户 `_ready` 仍转发；此时派生字段槽尚未 first-write，无条件 overwrite 会销毁未初始化值（UB）。
-- 转发规则：声明类符号直调；声明类不同先 `(Decl*)self` offset-0 转换，再 `renderOwnerFatSelfFromWrapperPtr` 渲染 fat self；coroutine `_ready` 必须转发同步 shell（shell 内部自转 start thunk 并负责 `release_object`；直转 thunk 会泄漏 state object）；链上无用户 `_ready` 时省略转发。
-- `get_virtual_with_data`：链事实为真时 `_ready` 特判在 own-function 循环**之前**返回 `&<C>__gdcc_onready_ready`——真实函数地址，仍属既有 impl 地址类 userdata，不新增种类。
-- `call_virtual_with_data`：own-function 分支**之前**匹配组合 impl 地址，dispatcher 直接调用 `<C>__gdcc_onready_ready((<C>*)p_instance); return;`——**不走 ptrcall**（ptrcall wrapper 把 userdata 当 fat 函数指针调用，与组合 impl 的 wrapper 签名 ABI 不符）。
+- 组合函数按声明类转发到用户 `_ready`。协程通过同步入口启动，由该入口释放状态对象。
+- 链上有初始化器时，`<C>_class_get_virtual_with_data` 为 `_ready` 返回本类的 `&<C>__ready$virtual`，即使本类没有声明 `_ready`。该入口的 `ptrcall` 适配器把 `p_instance` 交给 `<C>__gdcc_onready_ready`。
 
 ### 5.5 非引擎 `_ready` 入口按需初始化
 
@@ -175,7 +173,7 @@ if ((<根段 flags 访问> & GDCC_FLAG_CTOR_COMPLETE) == 0) {
 
 - 注入点：普通 `_ready` 在 `generateFuncBody` 的 `goto entry` 前（排除 `func.isCoroutine()`）；coroutine `_ready` 在 **start thunk 最前、首次 `mco_resume` 之前**——内部 direct/vtable/super 调用全部直进 start thunk，只注同步 shell 会漏掉全部内部路径。
 - 入口侧只物化根指针 + 调用 helper，以 appendRaw 发射，不经 CBodyBuilder slot-write 体系；全部判优算法集中在 `onready_lookup.ftl` 的根 helper 内。
-- 注入条件是「本类或**后代**链事实」：`_ready` 可能被有 onready 的后代继承；「无链事实不生成」只约束链函数/适配器/组合 impl/get_virtual/call_virtual 段，不约束用户 `_ready` 函数体。
+- 注入条件包括后代：没有自身初始化器的类也可能把 `_ready` 传给有初始化器的子类。组合入口则只取决于本类及祖先。
 
 ### 5.6 根 helper 算法（`onready_lookup.ftl`）
 

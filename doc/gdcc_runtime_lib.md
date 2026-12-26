@@ -1,11 +1,8 @@
 # GDCC Runtime Library
 
-This document is the current fact source for the C backend runtime library shipped under
-`src/main/c/codegen/include_common/gdcc` and versioned `include_<version>/godot` trees. It replaces the historical `gdextension-lite` naming note:
-GDCC no longer vendors or compiles `gdextension-lite`; generated projects compile the current
-module `entry.c` plus the runtime `.c` translation units `godot/godot_binding.c`,
-`gdcc/minicoro.c` and `gdcc/gdcc_coroutine.c`, and include the `godot/**` and `gdcc/**`
-helper trees extracted by `CProjectBuilder`.
+`CProjectBuilder` combines the shared runtime in `src/main/c/codegen/include_common/gdcc/`
+with the bindings for the selected Godot API. See the [build system](module_impl/backend/backend_build_system_implementation.md)
+for the source layout and include paths.
 
 ## Runtime Layout
 
@@ -113,9 +110,9 @@ extend the runtime-provided `godot_*` surface.
     `gdcc_len_dictionary` / `gdcc_len_packed_*_array` take the concrete payload pointer and may be
     called directly by the intrinsic channel when the argument type is statically known. Any other
     Variant type prints a runtime error and returns `0`.
-  - `gdcc_char(code)`: Godot 4.5 `char()` semantics — only `code < 0 || code > UINT32_MAX` is an
-    error (prints and returns an empty String); `0` yields NUL, and surrogates or values above
-    U+10FFFF are delegated to `String.chr` (U+FFFD substitution) without an extra error.
+  - `gdcc_char(code)`: delegates unsigned 32-bit values to `String.chr` on both targets.
+    See [language functions](module_impl/backend/gdscript_language_functions_implementation.md#2-共享语言语义)
+    for the replacement rules.
   - `gdcc_ord(value)`: Godot 4.5 `ord()` semantics — requires a string of exactly one character
     (otherwise prints a runtime error and returns `0`) and returns its Unicode code point via
     `String.unicode_at(0)`.
@@ -670,6 +667,31 @@ tree, so the new files need no extra extraction rules.
 
 `gd.script.gdcc.backend.c.gen.binding.GodotBindingTool` owns the versioned runtime generation flow.
 It supports Godot `4.5.1` (default) and `4.8.0` (also accepted as `4.8`).
+
+Use the [API dump and interface header](module_impl/backend/godot_binding_implementation.md#按目标生成绑定)
+from the same release. Run this Bash example from the repository root with Java 25.
+It writes the generated bindings to `tmp/` for review. Set `dest=$root` to regenerate in place.
+
+```bash
+set -e
+./gradlew classes syncRuntimeLibs --no-daemon --info --console=plain
+root=src/main/c/codegen
+dest=tmp/godot-bindings
+binding() {
+  java -cp 'build/classes/java/main:build/resources/main:build/libs/lib/*' \
+    gd.script.gdcc.backend.c.gen.binding.GodotBindingTool "$@"
+}
+for version in 4.5.1 4.8.0; do
+  tree=include_${version//./}/godot
+  header="$root/$tree/gdextension/gdextension_interface.h"
+  for family in abi-support builtin utility fixed binding; do
+    binding "generate-$family" --gde "$version" --out "$dest/$tree"
+  done
+  binding generate-interface --gde "$version" --header "$header" --out "$dest/$tree"
+  binding check-fixed --gde "$version" --header "$header" \
+    --helper-root "$root/include_common/gdcc" --template-root "$root/template"
+done
+```
 
 - `generate-abi-support` reads `extension_api.json` and writes the ABI declaration headers:
   macros, global enums/constants, built-in sizes/layout/types, native structures and `godot_abi.h`.

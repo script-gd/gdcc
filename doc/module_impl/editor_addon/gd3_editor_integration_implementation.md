@@ -20,7 +20,7 @@
     翻译/图标）
   - `src/main/java/gd/script/gdcc/rpc/**` 与 `api/**`（`server.shutdown`、`module.copy`、
     `vfs.putFile` 的 `absolutePath` 等服务端配套）
-  - `src/main/java/gd/script/gdcc/backend/**`（`_gdcc_get_metadata` 合成与类元数据通道）
+  - `src/main/java/gd/script/gdcc/backend/**`（`_gdcc_get_metadata_<类名>` 合成与类元数据通道）
   - `src/test/java/gd/script/gdcc/**`（编辑器集成测试与锚定测试）
   - `src/test/resources/editor_addon_probe/**`（自举探针 fixture）
 - 直接事实源：
@@ -28,7 +28,7 @@
     约束、自举测试模式）
   - `doc/module_impl/api/rpc_api_implementation.md`（`analyze.run` / `module.copy` 合同）
   - `doc/module_impl/common_rules.md`
-  - `src/main/resources/extension_api_451.json`（Godot 4.5.1 绑定元数据，签名事实源）
+  - `src/main/resources/extension_api_451.json` 与 `extension_api_480.json`（按[编译目标](../backend/multi_godot_target_implementation.md)选择 API）
   - Godot 4.5 分支源码（见 §2 各节引用）
 - 明确非目标：
   - `.gd3` 的运行时执行、调试器、性能分析、重构工具、`.gd3` 间的脚本继承。
@@ -1675,18 +1675,14 @@ LSP 的同步等待是紧凑 `poll` 循环，不是协程）。
 
 ## 7. 特性合同
 
-### 7.1 编译期类元数据（`_gdcc_get_metadata`）
+### 7.1 编译期类元数据
 
-背景：运行时设施（及 §7.2 的擦除准入）需要按类查询"该类由本项目编译而来"的来源
-证明。所需事实（源路径、类名、模块、版本）在编译期全部可得，故**不提供调用方自定义
-元数据入口**——元数据完全由编译器自动生成，`gdcc.format` 版本号为未来演进（如调试器
-行号表）预留。
+`CClassMetadataSupport` 为每个编译类合成静态方法 `_gdcc_get_metadata_<类名>() -> Dictionary`。
+后缀使用 ClassDB 注册名，内部类用 `Outer__sub__Inner`。这样父子类可以分别查询自己的来源。
 
-- 每个编译类生成合成静态方法 `static func _gdcc_get_metadata() -> Dictionary`：C 实现
-  返回从内嵌 JSON 字符串字面量**惰性解析**（解析一次后缓存）的 Dictionary，且返回
-  **深拷贝**（载荷自身含嵌套 `gdcc` 子字典，浅拷贝共享子表会让调用方污染共享缓存）。
-  运行时经 `ClassDB.class_call_static(name, "_gdcc_get_metadata")` 读取。内部类同样
-  逐类生成（注册名即 canonical `Outer__sub__Inner`），每个内部类携带自己的元数据。
+- 调用方以注册名 `X` 拼出 `accessor = "_gdcc_get_metadata_" + X`，先检查
+  `ClassDB.class_has_method(X, accessor)`，存在时才调用 `ClassDB.class_call_static(X, accessor)`。
+- 访问器在 `CCodegen.prepare` 收集绑定形状前合成，按普通静态方法注册。首次读取时解析并缓存内嵌 JSON，每次返回深拷贝。
 - 运行时 Dictionary 形状（全部键由编译器生成，收进 `gdcc` 子字典）：
 
   ```gdscript
@@ -1702,85 +1698,22 @@ LSP 的同步等待是紧凑 `poll` 循环，不是协程）。
     }
   }
   ```
-- 编译期事实来源（全部自动，无调用方输入）：
-  - `source_res_path` ← 源快照 `displayPath`（复用诊断的 logical→display 重映射通道，
-    `DiagnosticSourcePathRemapper` 同款；仅当形如 `res://` 且可编码为 UTF-8 时产出该键，
-    孤立代理项不能写入原生字符串，省略此可选键而不改动诊断标签）；
-  - `source_path` ← 源快照可选 `absolutePath` 字段（`vfs.putFile` 的可选参数，向后
-    兼容；addon 上传时填 `ProjectSettings.globalize_path(path)`，CLI 填规范化绝对输入
-    路径；缺省时省略该键）。**消费方自行 globalize `source_res_path` 的兜底已删除**——
-    res 标签无法证明同项目来源（同类名+同 res 相对路径的第三方扩展会误判），缺省即
-    不擦除（§7.2）；
-  - `source_name` ← 骨架 relation：前端骨架构建期把点号源级名直接写入
-    `LirClassDef.sourceClassName`（顶层 = relation `sourceName`，嵌套沿 inner 链拼点号），
-    codegen 只读该字段；LIR XML 装载的类无此字段，回退 canonical 名（仅测试夹具路径，
-    生产不经 XML）；
-  - `module` / `compiled_at` / `version` ← 编译上下文。
-  plumbing：`vfs.putFile` 的可选 `absolutePath` 经 `RpcParams`/API/`ModuleState`/
-  `VfsNode`/`SourceSnapshot`/`CompileTaskRunner.SourceSnapshot` 透传，codegen 经
-  `CodegenContext.sourceFileFacts`（键 = 与 `LirClassDef.sourceFile` 同规约的 logical
-  路径文本，两侧统一走 `FrontendDiagnostic.sourcePathText` /
-  `DiagnosticSourcePathRemapper.logicalPathKey`）取回；`entry.c.ftl` 逐类生成；JSON→C
-  转义复用 `StringUtil.escapeStringLiteral`。
-- 合成时机在 `CCodegen.prepare`（`CGenHelper` 收集绑定形状之前），且幂等：管线夹具
-  会对同一 module 二次 prepare，重复合成会触发 `validateFileScopeSymbolsDisjoint`
-  冲突（已加 `hasFunction` 守卫）。`compiled_at` 使同一模块两次编译的 entry.c 不再
-  逐字节相等——名称稳定性断言归一化该字段后比较（该断言的本意是符号名稳定，时间戳
-  是唯一已知变动字段）。
-- `_gdcc_` 前缀保留：前端语义分析拒绝用户声明 `_gdcc_` 前缀成员（落入既有 member 级
-  `RESERVED_PREFIXES`，与类级 `_gdcc_coro_state_` 保留前缀同族——类名合同）；合成
-  符号纳入 `validateFileScopeSymbolsDisjoint()`。边界：const/enum 不纳入拒绝——
-  `RESERVED_PREFIXES` 机制对 const/enum 本就同样不覆盖（与 `_field_*` 同边界）；
-  const/enum 不产生 ClassDB 方法或 C 文件级符号，与合成访问器无碰撞面。
-- 插件侧通道边界：**ClassDB 枚举 + 元数据探测只服务已编译类**的身份与来源证明
-  （§7.2 擦除、未来调试器）——初次编译前它天然为空，不承担"项目里有哪些类"的发现；
-  枚举 `ClassDB.get_class_list()` + 探测 `class_has_method(name, "_gdcc_get_metadata")`
-  即得 `源文件 ↔ 注册类名` 映射（自描述含嵌套类），备忘后随
-  `GDExtensionManager.extensions_reloaded` 失效。未编译类清单属编译器分析面事实
-  （骨架 relation 已含 sourceName/canonicalName/unit 路径），若 Stage C 需要，从同一
-  analyze 管线收割（§9 Stage B 大纲的最小子集）。注：配置 canonical 重命名后注册名
-  ≠ 源类名，撞名根本不发生——擦除仅在默认无映射配置下需要。
-- C 侧调用卫生：静态访问器体内失败分支销毁已构造的 `result` Variant（引擎
-  `gdextension_object_method_bind_call` 对 r_return 总是 placement 构造）；兄弟路径
-  （`godot_fixed_binding.c` 的 `godot_Object_call`、`engine_method_binds.h.ftl` 的
-  call helper、`gdcc_helper.h` 的 `godot_Variant_call`）同规约——错误分支先
-  `godot_Variant_destroy`，成功路径在 unpack/consume 之后销毁，每路恰销毁一次。
-  字面量由编译器生成且经测试验证可解析，惰性解析失败闩锁是有意选择（失败重试无
-  收益）；编辑器消费路径在主线程，竞争代价最多一次重复解析。
+- `source_res_path` 来自源快照的 `res://` 显示路径；`source_path` 来自上传的绝对路径。
+  两者按可用性写入。不同项目可能有相同的 `res://` 路径，只有绝对路径可用于 §7.2 的来源核对。
+- `source_name` 是 `LirClassDef.sourceClassName` 携带的源级名，内部类用点号连接；
+  `module`、`compiled_at` 与 `version` 来自编译上下文，`version` 指 gdcc 版本。
+- 该通道只描述已加载的编译类，不代替编译器对项目源码的分析。
 
 ### 7.2 `class_name` 条件擦除（LSP 同步视图）
 
-背景：编译安装扩展后 `class_name Test2` 与 ClassDB 扩展类同名，GDScript analyzer 报
-error 级 `Class "X" hides a native class.`（`gdscript_analyzer.cpp:394-403`——
-`push_error` 而非 warning，`@warning_ignore` 与项目设置均不可抑制），既污染显示又
-触发 `_validate` 的 LSP-error 抑制门禁（§4.2 第 3 步）压制 gdcc 诊断。已否决方案：
-仅在显示端过滤 `hides a native class`（服务端视图仍被污染——标识符解析 ClassDB
-优先于 ScriptServer，`gdscript_analyzer.cpp:4530`，补全仍解析到滞后的编译类）；
-全项目合成改名（跨文件成员解析对非 `.gd` 脚本类走 `ResourceLoader.load` + Script
-资源内省——`gdscript_analyzer.cpp:787-801`、`gdscript_editor.cpp:1266-1333`——不读
-LSP 同步文本，中心赌注不成立；另需令牌级改写、逐行映射表、诊断消息回译，且合成名经
-`_get_global_class_name` 注册会污染创建对话框且无干净隐藏手段）。
+已加载的扩展类与同名 `class_name` 会触发 GDScript 的 `Class "X" hides a native class.`
+错误。插件仅从发往 LSP 的文本中移除已证明属于当前文件的声明，保留磁盘源码和 gdcc 的分析输入。
 
-实施形态：
-
-1. 统一入口 `GdccEditorService.lsp_safe_text(path, text)`：`_validate` 同步、补全同步
-   与镜像发送共用；只改 LSP 视图，磁盘内容与 gdcc 分析输入不变。逻辑落在子节点
-   `GdccClassNameEraser`（hub-and-spoke，§3.5）：视图变换/双向映射/扫描器/准入探测/
-   备忘/三个 GDExtensionManager 信号监听全在子节点；service 保留
-   `lsp_safe_text`/`lsp_safe_forward_position`/`lsp_safe_reverse_column`/
-   `erasure_memo_size` 四个 facade 委托与翻转的编辑器侧重同步
-   `resync_current_document_lsp()`（依赖编辑器上下文/registry/LSP/重校验队列）；
-   卸载延迟重同步经 `_on_diag_frame` 在 `_pump_revalidation` 前调用子节点
-   `process_deferred_resync()`。
-2. 准入四条件（全部满足才擦除）：本文件声明 `class_name X`（行首无缩进、首个匹配）；
-   `ClassDB.class_exists(X)`；`ClassDB.class_get_api_type(X)` ∈ {API_EXTENSION,
-   API_EDITOR_EXTENSION}；`ClassDB.class_call_static(X, "_gdcc_get_metadata")` 的
-   `gdcc` 命名空间 `source_path` 绝对路径与本文件一致（§7.1 产物；无元数据 → 不擦除，
-   安全默认；同时排除非 gdcc 编译的第三方扩展撞名）。附加校验：
-   `ClassDB.get_parent_class(X)` 与声明基类一致。撞核心/编辑器原生类
-   （API_CORE/API_EDITOR，如 `class_name Node`）不擦除——错误保留以促改名。准入的
-   路径比较双侧归一化为 `/` 形态（Windows 下 globalize 与编译期绝对路径的反斜杠
-   分歧）。
+1. `GdccEditorService.lsp_safe_text(path, text)` 是校验、补全和镜像发送的共用入口。
+   `GdccClassNameEraser` 负责扫描声明、验证来源及映射变换前后的行列。
+2. 对顶层 `class_name X`，要求 `X` 已在 ClassDB 中注册为扩展类或编辑器扩展类，且注册父类与源码声明一致（省略 `extends` 时为 `RefCounted`）。
+   按 §7.1 探测 `X` 自己的访问器，比较 `gdcc.source_path` 与 `ProjectSettings.globalize_path(path)`，
+   两侧路径分隔符统一为 `/`。仅在路径一致时擦除声明。
 3. 两种行形式：独立行 → 整行等长空白（行列零漂移）；`class_name X extends Y` 同行 →
    删除 `class_name X ` 前缀、保留 `extends Y`（仅该行尾部列漂移；helper 返回双向
    映射：补全/查找请求位置正映射、返回诊断列反映射；映射随诊断缓存按代存储）。
@@ -1792,13 +1725,10 @@ LSP 同步文本，中心赌注不成立；另需令牌级改写、逐行映射�
    二元组，理解转义对、`#` 注释、`"""`/`'''` 两种三引号（闭合需未转义三连）、
    **普通字符串跨物理行**（4.5 tokenizer 的字符串读取循环从不把换行当终止符）。
    已知残余为词法近似的极端角落（§10 R25）；根治待编译器引用区间输出（评估项）。
-5. 决策翻转：监听 `GDExtensionManager` 的 `extension_loaded` / `extension_unloading`
-   / `extensions_reloaded` 三个信号 → 失效按类名的备忘缓存；unloading（类集合变化
-   **前**触发）只清备忘不重同步（类消失后伪错误不可能存在），loaded/reloaded 清备忘
-   + 重同步当前文档 + 触发 §4.5 的重校验。白盒可观察性：`erasure_memo_size()` 与
-   `GdccLspClient.document_version_for` / `debug_sent_text`（卸载后发送的是原文、
-   加载后是擦除视图）。
-6. 性能：C 侧元数据惰性解析缓存（§7.1）；addon 按类名备忘、重载信号失效。
+5. 插件按类名、基类和文件路径缓存判定结果。`extension_loaded` 和 `extensions_reloaded`
+   清空缓存并重同步当前文档，触发 §4.5 重校验。`extension_unloading` 在类移除前发出，
+   因此先清缓存，下一帧再同步，恢复未擦除的视图。
+6. `erasure_memo_size()` 与 `GdccLspClient.debug_sent_text` 可用于核对缓存失效和实际发送的视图。
 7. 擦除视图携带通过准入的 `class_name`（未擦除时为空），供 §4.2 精确过滤同一类型的
    路径/原生类身份误报。例如 `var a: Test2 = self` 的路径类型不兼容诊断不会显示；
    `int` 赋给 `Test2` 等真实错误不受影响。这不替代服务端视图修复：`hides a native
@@ -2080,7 +2010,7 @@ nightly.link、依赖解包、缓存复用（主目录/随机副本/大写校验
 | R7 | `.gd3` 被误挂载到节点时无占位实例（`void*` 虚函数未实现） | 低 | `_can_instantiate() == false` + `_supports_builtin_mode() == false` 双重拒绝；文档声明非目标 |
 | R8 | LSP 同步模式假设不成立 | 低 | 握手校验 `textDocumentSync`（int `1` 或 `{change: 1}` 两种形状），否则 DEGRADED |
 | R9 | 诊断行号 0/1-based 转换错误 | 中 | 与同内容 `.gd` 文件逐条对比验收（§8.3） |
-| R10 | Godot 版本漂移（master 已废弃 `_create_script`/`_get_recognized_extensions`） | 低 | 锁定 4.5 元数据；升级 Godot 时重跑 §2 核查 |
+| R10 | Godot 版本间的脚本语言接口差异 | 低 | 插件自身以 4.5.1 为目标；更新引擎时核对 §2 接口，并在两版编辑器上验证 |
 | R11 | 非 ASCII 文本下 LSP `character` 与 Godot 列口径不一致（UTF-16 vs 码点） | 中 | §2.6：4.5/4.6 诊断列为行首非空白字符，4.7 为真实 token 列，两者均按码点而非 UTF-16 单元计数；非 BMP emoji 回归分别锚定旧版缩进列与 4.7 引号列。补全光标也按码点索引，`complete_cjk` 以"emoji 在光标同行之前且光标后有文本"的样例钉死（误算会丢失成员补全上下文） |
 | R12 | 编辑器-only 类进入导出构建 | 低 | 本扩展仅 addon 内使用，文档声明不随项目导出 |
 | R13 | `analyze.run` 是整模块分析，大项目延迟高 | 中 | 异步 + 防抖 + 单飞；服务专用客户端与项目管理器队列隔离（§4.4）；后续在 RPC 侧评估增量分析 |

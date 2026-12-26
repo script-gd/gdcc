@@ -16,8 +16,7 @@
   - `src/main/c/codegen/include_common/gdcc/intrinsic/for_packed_array_iter.h`
   - `src/test/resources/packed_ref_semantics/**`
   - `src/test/java/gd/script/gdcc/backend/c/build/packedref/**`
-- 更新时间：2026-09-25
-- 语义基线：Godot 4.5.2 解释器实测
+- 语义基线：两个[编译目标](multi_godot_target_implementation.md)共用 Godot 4.5.2 的解释器基线。
 - 关联文档：
   - `doc/gdcc_c_backend.md`
   - `doc/gdcc_low_ir.md`
@@ -36,18 +35,15 @@ mutation 互相可见。
 
 由此产生的行为分歧（实机探针证实）：局部别名不可见、形参 mutation 对调用方不可见、
 `for-in` 迭代期间新增元素不被访问、Variant 双向转换后身份分裂。当前实现已将存储与
-运算语义严格对齐解释器引用语义，覆盖：局部变量、参数、脚本属性、静态变量、
+运算语义对齐 4.5.2 解释器的引用语义，覆盖：局部变量、参数、脚本属性、静态变量、
 Array/Dictionary 元素、信号参数、lambda 捕获、协程 frame、`for-in` 迭代、Variant
 双向转换、`duplicate()`、`+=` 重绑定、cast/类型测试、运算符与索引读写。
 
 ## 2. 语义合同（解释器实测基线）
 
-以下矩阵是已实现并由双跑测试锁定的行为合同。每行对应
-`src/test/resources/packed_ref_semantics/packed_ref_semantics_golden.txt` 中由
-Godot 4.5.2 解释器锁定的 golden 行，用例名与顺序另由
-`PackedRefSemanticsGoldenInventoryTest.MATRIX_CASE_NAMES` 独立锚定。
+以下矩阵对应 `src/test/resources/packed_ref_semantics/packed_ref_semantics_golden.txt` 的双跑用例。
 
-| # | 场景 | 解释器行为（= gdcc 行为） |
+| # | 场景 | gdcc 行为（4.5.2 解释器基线） |
 |---|---|---|
 | 1 | `var b := a; a.push_back(7)` | `b` 可见（共享） |
 | 2 | callee 对形参 mutation | 调用方可见（共享） |
@@ -57,7 +53,7 @@ Godot 4.5.2 解释器锁定的 golden 行，用例名与顺序另由
 | 6 | Dictionary 值中的 packed mutation | 持久可见 |
 | 7a | 内建属性 getter mutation（`poly.polygon.push_back`） | **不持久**（getter 返回副本） |
 | 7b | 内建属性重赋值（取出 mutation 后赋回） | 持久 |
-| 7c | 内建属性索引写（`poly.polygon[0] = v`） | **持久**（read-modify-write，赋值 route 写回） |
+| 7c | 内建属性索引写（`poly.polygon[0] = v`） | **持久**。gdcc 将修改后的副本写回属性，Godot 4.8 解释器则不写回。 |
 | 8 | `a += b` | 产生新数组并**重绑定**，旧别名不可见 |
 | 9 | `a.duplicate()` | 独立副本 |
 | 10 | 信号参数 mutation | 发射方可见 |
@@ -238,10 +234,8 @@ by-value struct）：
 
 - `src/test/resources/packed_ref_semantics/packed_ref_probes.gd`：双跑共用探针库，
   按固定顺序输出 `PROBE|<CASE>|<payload>`。
-- `packed_ref_semantics_golden.txt`：Godot 4.5.2 解释器锁定的 payload 事实源；golden
-  行序即用例顺序。
-- `PackedArrayReferenceSemanticsDualRunTest`：双跑入口，两侧均对完整 golden 断言；
-  缺 Godot 或 Zig 时按条件跳过相应部分。
+- `packed_ref_semantics_golden.txt`：`PROBE` 行定义共享基线与顺序。`INTERPRETER_48` 仅覆盖解释器侧的 `BUILTIN_PROPERTY_SUBSCRIPT_WRITE`。
+- `PackedArrayReferenceSemanticsDualRunTest` 分别比对解释器与编译结果；`Godot48TargetEngineTest` 验证 4.8.0 目标的索引写回。
 - `PackedRefSemanticsDualRunHarness` / `ProbeOutput` / `ProbeGoldenComparison`：
   运行编排、输出解析（拒绝 malformed/重复 case）、golden 比对（缺失/payload 分歧/
   未知用例/相对顺序四类差异逐一定名）。

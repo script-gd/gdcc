@@ -184,10 +184,8 @@ public final class CGenHelper {
     /// Packed returns also keep the raw struct carrier: the evaluator writes the fresh array into
     /// it and the helper returns it to the call site for `wrap_temp` (whitelist (c)).
     ///
-    /// Defensive: Godot 4.5.1 `extension_api` has no builtin operator with `return_type: Object`
-    /// (Object appears only as a right operand; returns are bool/String). Object/object `==`/`!=` also
-    /// bypass evaluators via `OBJECT_COMPARISON`. This branch stays so a future metadata surface
-    /// keeps the same raw-carrier → ownership-neutral `_from_raw` shape as other raw producers.
+    /// Neither bundled API declares a builtin operator returning `Object`. Object equality
+    /// uses `OBJECT_COMPARISON` rather than an operator evaluator.
     public @NotNull String renderOperatorEvaluatorResultCarrierTypeInC(@NotNull GdType type) {
         if (type instanceof GdObjectType) {
             return "GDExtensionObjectPtr";
@@ -2339,11 +2337,8 @@ public final class CGenHelper {
         return "gdcc_" + className + "_vslot_" + methodName;
     }
 
-    /// Whole trampoline definition adapting an inherited slot's introducer signature to this
-    /// class's overriding implementation. The `(D*)self.ptr` downcast is the single sanctioned
-    /// exception to the no-bare-GDCC-cast contract (explicit_c_inheritance_layout_contract.md
-    /// §5): reached through D's own vtable the dynamic type is always D or a descendant, and
-    /// the offset-0 wrapper embedding makes the pointer adjustment-free.
+    /// The internal slot takes the introducer's self type. Only D and its descendants
+    /// select D's trampoline, so `(D*)self.ptr` recovers the enclosing wrapper at offset zero.
     public @NotNull String renderVtableTrampolineDefinition(
             @NotNull String className,
             @NotNull CVtablePlanner.VtableSlotEntry entry
@@ -2374,8 +2369,7 @@ public final class CGenHelper {
                 + "}";
     }
 
-    /// One nested initializer segment: `.{ ._super = <parent segment>, .m_x = value, ... }`
-    /// rendered recursively from the root-most introducer up to the instance's own type.
+    /// Each introducer's segment embeds the preceding one before its own `m_` / `b_` pairs.
     private @NotNull String renderVtableInitializerSegment(
             @NotNull List<List<CVtablePlanner.VtableSlotEntry>> segments,
             int segmentIndex

@@ -84,7 +84,7 @@
 - lambda **作为默认表达式**也不支持；参数 island 没有 executable lambda 的 suite/录制路径（§3.2）。
 - signal 声明参数默认值、`@rpc` 参数、`Callable.bind` / callable-value invocation 的参数省略。
 - **GDScript 侧静态分析分歧**：`method_info.default_argument_count` 恒 0（§5.2），因此 GDScript 调用者对 GDCC 方法省略实参会被 GDScript analyzer 报静态 too-few——这是 GDExtension ABI 的固有分歧（注册真实默认值会让 VM 用 bind 期常量先行填充、prologue 失效），文档化不解决。
-- **override 默认值语义**：只按静态解析到的 `FunctionDef` 的 `defaultValueFunc` 补全；不继承/合并父类默认值，子类 override 可声明不同默认值但只对静态类型为子类的调用生效；engine virtual override 的签名匹配不因默认值差异额外报错（签名仍不含 defaults）。dynamic/prologue 路径按实际注册类的 wrapper 执行。
+- **覆写与默认值**：静态解析的调用使用声明处的 `defaultValueFunc`，即使实际实现来自子类。动态调用先选最终覆写者，再由它的包装函数补全。默认值不参与引擎虚函数覆写的签名匹配。
 
 ---
 
@@ -107,7 +107,7 @@
 | lowering prep | `FrontendLoweringFunctionPreparationPass` | 为每个带 `defaultValueFunc` 的参数物化 hidden synthetic shell 并发布 `PARAMETER_DEFAULT_INIT` context（§4.2） |
 | CFG | `FrontendLoweringBuildCfgPass` | `PARAMETER_DEFAULT_INIT`：复用 `buildPropertyInitializer()` 范式（§4.3） |
 | body lowering | `FrontendLoweringBodyInsnPass` | `PARAMETER_DEFAULT_INIT`：复用 property-init 的 return-stop body lowering（§4.3） |
-| backend | `CGenHelper` / `CallMethodInsnGen` / binding 生成 | 静态路由调用点补全（§5.1）；`defaultVariables`/`method_info` 通道恒空（§5.2）；`defaultValueFunc` 经 `defaultSlotCount` + 注册点 userdata 通道进入 prologue wrapper（§5.3） |
+| backend | `CGenHelper` / `CallMethodInsnGen` / binding 生成 | 静态调用点补全（§5.1）；注册元数据不含默认值（§5.2）；动态调用由实现方法的绑定入口提供默认函数（§5.3） |
 
 ### 3.1 默认值分析 owner（单 owner、三阶段 sweep 合同）
 
@@ -193,28 +193,14 @@ C 侧实现细节的事实源为 `call_method_implementation.md`。
 
 ### 5.2 ClassDB binding 与 `method_info` 隔离
 
-- `defaultVariables` / `method_info.default_arguments` 通道对 GDCC source function **恒为空**（`default_argument_count == 0`）；extension/utility 的 literal default 路径不受影响。**理由**：注册真实默认值会让 GDScript VM 在调用点用 bind 期 Variant 常量先行填充，§5.3 的 prologue 将永远收不到缺参，且常量语义与 §1.2 的逐调用求值不等价。
-- `BindingData` 构造器对非空 `defaultVariables` fail-fast，把该隔离钉为不变量。
-- source function 的 `defaultValueFunc` 经独立通道（`BindingData.defaultSlotCount` + 注册点 userdata 结构，§5.3）流入 call wrapper 生成——两条通道（method_info 注册 vs wrapper 填充）完全分离，不得复用 `defaultVariables`。
-- 命名终态合同：`defaultVariables` 通道永不产生 `_N_default_` bind 名后缀；`_K_defslot` 仅由 `defaultSlotCount` 产生——三处 `renderFuncBindName` 与 `collectBindingData` 统一经 `CGenHelper.countDefaultSlots` 计数，否则 wrapper 符号与 `entry.c.ftl` 注册点对不上。
+GDCC 默认表达式在每次缺参调用时求值。ClassDB 只接受绑定时确定的常量，因此源码方法的
+`method_info.default_argument_count` 为 0。引擎和 utility 函数自身的字面量默认值仍按 API 元数据处理。
 
-### 5.3 argc 感知 callee-prologue wrapper（dynamic/引擎侧补全）
+### 5.3 动态调用的缺参补全
 
-带默认值参数的 source 方法使用专用 `call<bindName>` wrapper flavor（`entry.h.ftl`）。wrapper 按 `BindingData` ABI shape 去重共享（`bindingDataList` + `HashSet`），bind 名编码 arity/类型/static/`defaultSlotCount`，`method_userdata` 通道按 flavor 区分——默认函数名**不得**硬编码进模板，必须经 userdata 传入。
-
-1. **shape 与元数据通道**：`BindingData.defaultSlotCount`（int，默认 0；顺序规则保证默认值必为连续后缀，slot 数即可定位填充区间）参与 record 相等性与 `_K_defslot` bind 名编码，保证同 shape 但默认值槽数不同的方法不共享 wrapper；**不**进 `method_info.default_argument_count`（§5.2 隔离不变）。
-2. **userdata 由注册点独占创建并填充**：`defaultSlotCount > 0` 的方法在 `entry.c.ftl` **文件作用域**建立 per-method 独占 `static` 实例 `<Class>_<method>$default_ud`（`$` 分隔符使合法用户标识符不可能撞名，并登记进 `CCodegen` file-scope 冲突检查兜底），结构类型按 wrapper shape 以 named typedef 随 `bindingDataList` 发射进 `entry.h`（`gdcc_default_ud<bindName>`）：`impl` 为精确函数指针类型（不引入 function-pointer↔`void*` 往返）+ 按槽位类型化的默认函数指针（`defK` 返回该槽参数的 C storage 类型，异构默认值禁止单一 typedef；instance flavor 的 `defK` 首参为 owner fat self，static flavor 无参）。注册点经 bind helper **现有 `void* function` 形参**以 `&ud` 传入——helper 签名不变、不新增 default-fn 形参、不填充任何共享静态块（helper 按 shape 共享，填充会被同 shape 方法互相覆盖）。engine virtual dispatch（`get_virtual_with_data` / `call_virtual_with_data`）与 ClassDB 注册共享同一实例——裸 impl 地址永远不会被 defslot wrapper 当作结构体解引用。`defaultSlotCount == 0` 的方法维持 `method_userdata = function`（实参即 impl 指针），零回归。
-3. **固定执行顺序**（仅对 `defaultSlotCount > 0` 的 call wrapper flavor）：
-   - argc 守卫：`p_argument_count < required_count`（= `param_count - defaultSlotCount`）→ `TOO_FEW_ARGUMENTS`，`expected = required_count`；非 vararg 且 `p_argument_count > param_count` → `TOO_MANY_ARGUMENTS`，`expected = param_count`。
-   - 类型门 + typed Array/Dictionary probe：**仅对 `i < p_argument_count`** 的实参执行，保持在任何 unpack/fill 之前（中途 return 不涉及已物化 `argN` 的清理）。
-   - 逐槽物化：默认后缀槽 `i` 一律生成**非 const** 声明；`p_argument_count > i` 时走既有 unpack，否则调用默认函数——instance flavor `argN = ud->def<i - required_count>(self_fat)`，static flavor `argN = ud->def<i - required_count>()`。按槽位类型化的函数指针返回内部 C storage 类型，与 `argN` 同型直接赋值，**不做 Variant 往返**。按声明顺序填充（§1.2/§1.3）。非默认槽维持 const + 无条件 unpack。instance flavor 的 `self_fat` 求值点先于任何默认填充。
-4. **生命周期**：填充产生的 object/容器/Variant-owned 值纳入 wrapper 既有逆序 cleanup epilogue，与实参解包值同等对待；object 类型默认槽经 `argN_from_default` 运行期标记区分来源，epilogue 仅释放 default 分支产生的 OWNED 引用（Variant 解包参数保持 BORROWED 不释放）。
-5. **vararg 边界**：`BindingData` 无 `isVararg`，wrapper 对 `p_argument_count > param_count` 一律 TOO_MANY——引擎/dynamic 路径的 vararg rest 透传是既有缺口（§7）；prologue 只承诺固定前缀填充。
-6. **ptrcall**：ABI 固定全参，不做 argc 守卫与默认填充；但 `defaultSlotCount > 0` flavor 的 ptrcall wrapper 必须与 call wrapper **同一套 userdata 解包**（`function = ud->impl` 后再调），否则会把结构体当函数地址调用（UB）。`defaultSlotCount == 0` 的 ptrcall 维持 `method_userdata` 直存 impl 不变。仓库无独立 validated_call 路径。
-7. **获益路径**：gdcc 内部 dynamic 路由（`godot_Object_call`）、`Object.call`、ClassDB 对**已注册方法**的分发统一经 `GDExtensionMethodBind::call` 到达本 wrapper，缺参自动补全——frontend 与 exact 路由零改动。virtual 回调（`_process` 等走 `get_virtual_with_data`）不经过本 wrapper，不在获益范围。前提：Godot 4.5 `GDExtensionMethodBind::call` 不做前置 argc 校验，透传实参数并把 `GDExtensionCallError`（含 `expected`）回译给调用方（已核对 godotengine/godot 源码）。
-8. **ABI 扩展点**：未来支持先行参数引用时，synthetic 函数在 `self`（instance）之后再追加先行参数值，改动集中在 wrapper 填充循环与 caller-side 补全两处（传入已物化的前序 `argN`）。
-
-C 模板层细节的事实源为 `godot_binding_implementation.md` 的参数默认值绑定合同节。
+`Object.call` 和 `Variant` 接收者的调用保留实际参数个数。多态分派选出最终覆写者后，
+`call` 包装函数按声明顺序计算缺省参数。实例方法以当前实例的 `self` 求值。
+引擎虚回调使用全参 `ptrcall`。包装函数与实现的关联见[默认值绑定](../backend/godot_binding_implementation.md#gdcc-注册方法的参数默认值绑定合同)。
 
 ---
 
@@ -240,13 +226,11 @@ C 模板层细节的事实源为 `godot_binding_implementation.md` 的参数默�
 ## 7. 已知限制与后续方向
 
 - **constructor / `_init` 参数默认值（永久非目标，无需实现）**：GDExtension 的 class constructor 回调没有实参通道，runtime 入口只在零参时调用 `_init`，因此有参 `_init` 本身不可实现，参数默认值自然也不支持。sweep 范围排除 `_init` 的条款（§3.1）即由此而来。
-- **先行参数引用**：Godot 允许 `b = a`，当前排除。`self`/实例成员已支持（instance synthetic 首参为 `self`）；后续方向是在 `self` 之后再向 synthetic 追加先行参数值（§5.3 扩展点），需同步修订 func_pre_pass §7 合同与 `ExactCallableBoundary` 载荷范围。
+- **先行参数引用**：默认表达式可引用 `self` 和实例成员，尚不支持 `b = a` 这样的先行参数引用。
 - **无类型参数从默认值推导类型**：需在参数 typed baseline 之后引入 post-patch 推导师（参照 `FrontendVarTypePostPatch` 机制），属独立特性。
-- **override 默认值**：只按静态解析到的 `FunctionDef` 补全（§2.4）；Godot 级继承语义另开。
-- **引擎/dynamic 路径的 vararg rest 透传**：`BindingData` 无 `isVararg`，call wrapper 对超参一律 TOO_MANY——`func f(a = 1, ...rest)` 经引擎/`Object.call` 传入 rest 实参是既有缺口，prologue 只承诺固定前缀填充；如需支持，另行立项（`BindingData.isVararg` + 放宽 TOO_MANY + rest → Array）。
+- **动态调用的 vararg**：包装函数只处理固定参数列表的默认值，不透传额外的 rest 参数。
 - **lambda 参数默认值**：随 lambda 参数默认值元数据接通单独开放。
 - **默认表达式内 `await`**：维持 fail-closed；与 coroutine 合同联动评估。
-- **GDScript 源码直调缺参被静态拒绝**：`method_info.default_argument_count == 0` 使 GDScript analyzer 对 GDCC 方法的省略显式调用报编译期 too-few（§2.4），经 `Object.call` / Variant 接收者的动态调用不受此限。
 
 ---
 
@@ -255,10 +239,6 @@ C 模板层细节的事实源为 `godot_binding_implementation.md` 的参数默�
 - `FrontendClassSkeletonBuilder.fillFunctionParameters()` 创建 `LirParameterDef` 时 `defaultValueFunc` 恒为 `null`；只有 `FrontendParameterDefaultMetadataOwner` 能写入或回收该元数据，不得出现第二 owner 或平行 side table。
 - lambda 参数创建（preparation pass）恒写 `null` default metadata；lambda 参数默认值维持 fail-closed。
 - compile gate 只消费 published facts，不回读 LIR 元数据，不重扫被拒绝的默认表达式根。
-- `method_info.default_argument_count` 恒为 0；`defaultVariables` 非空即 `BindingData` 构造器 fail-fast。
-- `defaultSlotCount == 0` 的 wrapper 必须继续把 `method_userdata` 当 impl 指针直存直用，不得误解释为 userdata 结构。
-- 默认函数指针必须按槽位返回类型分别类型化；instance flavor 必须携带 owner fat self 首参。
-- `_default_<func>$<param>` 与 `<Class>_<method>$default_ud` 的 `$` 拼写在定义点、调用点、注册点与冲突检查中必须一致；工具链变更时统一改 sanitize 映射。
 - 默认表达式 domain 的新形态必须先显式扩展 §3.2 的 domain 规则再开放。
 - 元数据与 AST 不一致、shell 名不一致、shell 形状损坏等内部不变量问题必须 fail-fast；普通源码语义错误采用诊断、跳过子树并继续分析。
 

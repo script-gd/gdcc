@@ -844,11 +844,8 @@ public class CCodegenTest {
         assertFalse(entrySource.contains("gdcc_is_editor_hint()"), entrySource);
     }
 
-    /// A subclass with a GDCC parent must fall through to the parent callbacks when
-    /// no own override matches — the engine only ever invokes the most-derived instance's
-    /// registered callbacks and never walks extension parents itself. The parent (engine super)
-    /// keeps the plain `return NULL;` tail, and the child forwarding trails every own branch so
-    /// editor gates remain inside their own-hit branches.
+    /// Godot asks only the most-derived class for a virtual entry. Lookup must visit
+    /// GDCC parents after local overrides and stop at the native parent.
     @Test
     public void generateShouldForwardVirtualCallbacksToGdccParent() throws Exception {
         var parentClass = new LirClassDef("VirtualFwdParent", "Node");
@@ -924,9 +921,7 @@ public class CCodegenTest {
         );
     }
 
-    /// Forwarding composes level by level — a grandchild with no own overrides must hop
-    /// through the intermediate GDCC class (not directly to the root), so each level's own
-    /// overrides and editor gates keep their chance to match.
+    /// Skipping an intermediate class would bypass its virtual overrides.
     @Test
     public void generateShouldChainVirtualForwardingAcrossMultipleGdccLevels() throws Exception {
         var rootClass = new LirClassDef("VirtualChainRoot", "Node");
@@ -4725,8 +4720,7 @@ public class CCodegenTest {
         assertFalse(ptrcallBody.contains("p_argument_count"), ptrcallBody);
         assertFalse(ptrcallBody.contains("ud->def"), ptrcallBody);
 
-        // The registration site owns a per-method exclusive static userdata instance, filled
-        // in declaration order, passed through the existing void* function formal.
+        // The wrapper shape can be shared, but its defaults belong to the selected implementation.
         assertOrdered(
                 cCode,
                 "static gdcc_default_ud_DefaultWrapperWorker_3_arg_int_int_String_ret_int_2_defslot DefaultWrapperWorker_describe$default_ud = {",
@@ -4792,10 +4786,8 @@ public class CCodegenTest {
         var files = codegen.generate();
         var cCode = generatedFileText(files, "entry.c");
 
-        // The engine's virtual callback reaches the defslot ptrcall flavor through
-        // p_virtual_call_userdata; it must be the same per-method userdata instance the ClassDB
-        // registration handed over, never the raw impl address (which the wrapper would
-        // dereference as a struct).
+        // The editor gate needs a separate virtual entry, but both entries must pass
+        // the same default data to the wrapper, not a raw implementation address.
         assertOrdered(
                 cCode,
                 "static gdcc_default_ud_VirtualDefaultDispatch_1_arg_float_no_ret_1_defslot VirtualDefaultDispatch__process$default_ud = {",

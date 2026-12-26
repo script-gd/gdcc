@@ -561,8 +561,8 @@ instance wrapper：
 
 ### 9.4 Virtual method
 
-`class_call_virtual_with_data(...)` 必须调用 owner-aware ptrcall wrapper。wrapper name/lookup 不能只由 ABI param/return
-shape 决定，否则同 signature 的不同 GDCC owner 会构造错误 self type。
+[引擎虚回调](virtual_override_vtable_implementation.md#5-引擎虚回调)保留原始 `p_instance`。
+普通实例方法由实现类的包装函数构造 fat self，[onready 组合入口](onready_class_implementation.md)直接接收 wrapper 指针。
 
 ---
 

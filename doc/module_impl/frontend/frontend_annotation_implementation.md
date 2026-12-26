@@ -85,7 +85,7 @@
 
 - `CGenHelper.renderPropertyMetadata` 是 property outward metadata 的唯一入口：annotation 驱动的 hint/hint_string/usage（§5.5）。
 - `entry.c.ftl` 的 property 注册经 `gdcc_bind_property_full(...)` 传递 `propertyMetadata.classNameExpr`（不再是 owner 类名）。
-- `@tool` 帧循环 gate 生成在 per-class `call_virtual_with_data` 的 `_process` / `_physics_process` 分派分支内（§5.6）。
+- `@tool` 决定帧回调是否需要编辑器专用的虚调用适配器（§5.6）。
 - `CCodegen` 按同模块继承关系为每个注册名计算有效图标。`entry.c.ftl` 在注册用户类前设置 `creation_info.icon_path`，不写 `.gdextension` 的 `[icons]`。
 
 ## 4. 输入输出与 diagnostic owner
@@ -214,10 +214,8 @@ usage analyzer 的有效类型判定为四态（`resolveEffectiveExportType`）�
 
 ### 5.6 `@tool` 帧循环 gate 合同
 
-- 语义：`isTool==false` 的类在编辑器内（`Engine.is_editor_hint()` 为 true）不执行 `_process` / `_physics_process`；`isTool==true` 的类（含 `@tool` 文件传播置位的 inner class）照常执行；运行时两类都执行。
-- 插入点：per-class `call_virtual_with_data` 中 `_process` / `_physics_process` 的 userdata 匹配分支**内部、`ptrcall` 之前**；gate 直接 `return`、不写 `r_ret`（两者为 void 虚函数）。不得放在函数入口统一拦截（会误闸 `_ready` 等非帧循环虚函数）。
-- 编译期按 `LirClassDef.isTool` 决定是否生成：tool 类零开销不生成检查。
-- 运行时检测复用 `gdcc_is_editor_hint()`（`godot_Engine_singleton()` 由 `gdcc_init()` 在 initialize 时缓存），不新增引擎访问通道。
+- 非 `@tool` 类声明的 `_process` / `_physics_process` 经 `$virtual` 的 `ptrcall` 适配器进入。适配器用 `gdcc_is_editor_hint()` 抑制编辑器帧回调，运行时转发到该方法的普通 `ptrcall` 包装函数。
+- `@tool` 类的帧回调直接使用 `$bound`。继承的回调沿 GDCC 父链查找，采用声明类的入口。显式调用不经过这个检查，见[引擎虚回调](../backend/virtual_override_vtable_implementation.md#5-引擎虚回调)。
 - Godot 的完整抑制靠 `PlaceHolderScriptInstance`（非 tool 脚本在编辑器内不创建真实例、一切回调不执行）；GDExtension 无此机制，gdcc 只 gate 帧循环，`_ready` / `_notification` / `_input` 等不 gate（§7）。
 
 ### 5.7 `@icon` 路径与继承

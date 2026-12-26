@@ -763,9 +763,8 @@ public class CCodegen implements Codegen {
             throw new IllegalStateException("CCodegen not prepared. Call prepare() before generateBlock().");
         }
         if (CClassMetadataSupport.isMetadataAccessor(metadataJsonByClass, clazz, func)) {
-            // Class metadata: the LIR stub only exists so registration/validation treat
-        // `_gdcc_get_metadata_<class>` as an ordinary static function; the C body is intrinsic
-            // (function-local `static` cache + JSON lazy parse cannot be expressed in LIR).
+            // Registration uses an ordinary static method, but its lazy, function-local
+            // metadata cache cannot be expressed in LIR.
             return CClassMetadataSupport.renderAccessorBody(metadataJsonByClass.get(clazz.getName()));
         }
         controlFlowValidator.validateFunction(func);

@@ -152,8 +152,7 @@ public final class ExplicitCastSupport {
                 && first.getTypeName().equals(second.getTypeName()));
     }
 
-    /// Godot {@code Variant::can_convert} ({@code core/variant/variant.cpp}; table identical on
-    /// 4.5.1-stable and 4.7.1-stable; project runtime ABI remains 4.5.1).
+    /// Both API targets use the same explicit-cast rules from `Variant::can_convert`.
     /// Identity is handled by the caller; trailing {@code NIL} sentinels in Godot lists are not types.
     @SuppressWarnings("DataFlowIssue")
     static boolean canConvert(@NotNull GdExtensionTypeEnum from, @NotNull GdExtensionTypeEnum to) {

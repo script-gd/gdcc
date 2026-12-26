@@ -56,9 +56,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
         );
     }
 
-    /// The gdcc side must reproduce the same full golden: every case present, every payload
-    /// equal, no unknown cases, golden relative order. This is the executable form of the
-    /// behavior matrix plus the documented ABI exceptions.
+    /// Compiled code keeps the shared baseline even when the interpreter changes its writeback behavior.
     @Test
     void gdccRunMatchesGolden() {
         Assumptions.assumeTrue(

@@ -65,10 +65,23 @@ native input。
 - exact engine method helper 是 backend-owned `gdcc_engine_*` symbol，不属于 public
   `godot_*` wrapper surface。
 
+## 按目标生成绑定
+
+每个[编译目标](multi_godot_target_implementation.md)使用同版 Godot 导出的两份输入：
+
+| 编辑器命令参数 | 仓库路径 |
+|---|---|
+| `--headless --dump-extension-api` | `src/main/resources/extension_api_<后缀>.json` |
+| `--headless --dump-gdextension-interface` | `src/main/c/codegen/include_<后缀>/godot/gdextension/gdextension_interface.h` |
+
+`GodotBindingTool` 用 `--gde` 选择 API，`generate-interface` 用 `--header` 读取接口定义。
+[运行库生成命令](../../gdcc_runtime_lib.md#binding-generator-overview)逐目标生成下列文件，并用 `check-fixed` 核对共享代码的符号依赖。
+
+只改共享 helper 或模板时，可单独运行 `check-fixed`。它从 `--helper-root` 与目标版本推断仓库内的接口头，也接受显式 `--header`。
+
 ## 静态 Runtime Binding 分层
 
-`src/main/c/codegen/` 下的 `include_451/godot/` 和 `include_480/godot/` 分别对应 Godot 4.5.1 和 4.8.0。
-两套绑定由 `GodotBindingTool` 按目标版本生成，分层如下：
+`include_451/godot/` 和 `include_480/godot/` 的文件布局一致：
 
 - ABI support：
   - `godot_macros.h`
@@ -106,8 +119,7 @@ native input。
 - aggregation pair：
   - `godot_binding.h` 聚合所有静态 Godot binding headers
   - `godot_binding.c` 聚合对应 `.c` files，并且是唯一加入 native compiler input 的
-    `godot/**` runtime binding source（`gdcc/**` 侧另有 `minicoro.c` 与
-    `gdcc_coroutine.c` 两个协程 runtime TU）
+    `godot/**` runtime binding source。共享运行库的编译单元见下文「构建输入与旧残留规则」。
 
 `godot_initialize_interface(...)` 在 `gdextension_entry(...)` 内最早运行，通过 Godot
 提供的 `get_proc_address` eager resolve interface pointer table。缺失 interface entry
@@ -351,28 +363,13 @@ wrapper。`GameSingleton -> Node` 这类 runtime 未提供的 singleton 才进�
 
 ## GDCC 注册方法的参数默认值绑定合同
 
-source function 的参数默认值（`LirParameterDef.defaultValueFunc`）走独立的 callee-prologue
-通道，与 bind 期 Variant 默认值通道严格隔离（详细语义合同见
-`frontend_parameter_default_implementation.md` §5.2/§5.3）：
+`gdcc_bind_method*` 从 `const gdcc_bound_entry*` 取得 `call`、`ptrcall` 和 userdata。
+[方法分派](virtual_override_vtable_implementation.md#32-classdb-注册)先选实现，再由该实现的包装函数处理参数。
+默认表达式按调用求值，ClassDB 的 `method_info.default_argument_count` 为 0，详见[默认参数语义](../frontend/frontend_parameter_default_implementation.md)。
 
-- **method_info 通道恒空**：`CGenHelper` 三条收集路径（`collectBindingData`、两处
-  `renderFuncBindName` 的 FunctionDef 重载）不再把 `defaultValueFunc` 写入
-  `BindingData.defaultVariables`；生成的 bind helper 不带 `default_N_value` 形参，
-  `method_info.default_argument_count == 0`——注册 bind 期常量会让 GDScript VM 先行填充，
-  与逐调用重新求值语义不等价。
-- **`BindingData.defaultSlotCount`**：记录带默认值的连续尾部槽数（frontend 顺序规则保证后缀
-  连续），参与 record 相等性与 `_K_defslot` bind 名编码；三处命名与 `collectBindingData`
-  统一经 `CGenHelper.countDefaultSlots` 计数，同 shape 不同槽数的方法不共享 wrapper。
-- **userdata 通道**：`defaultSlotCount > 0` 的 shape 在 `entry.h` 随 `bindingDataList`
-  发射 named typedef（`gdcc_default_ud<bindName>`：`impl` 为精确函数指针类型（不引入
-  function-pointer↔`void*` 往返）+ 按槽位类型化的默认函数指针，instance flavor 首参为
-  owner fat self）；`entry.c` 在文件作用域为每个方法建立独占 `static` 实例
-  （`<Class>_<method>$default_ud`，`$` 分隔符使合法用户标识符不可能与之撞名，并登记进
-  file-scope 冲突检查兜底），ClassDB 注册点经 bind helper 现有 `void* function`
-  形参以 `&ud` 传入，helper 签名不变；engine virtual dispatch（`get_virtual_with_data` /
-  `call_virtual_with_data`）对带默认值的 override 同样返回并比较 `&ud`，两条 userdata
-  协议共享同一实例——裸 impl 地址永远不会被 defslot wrapper 当作结构体解引用。
-  `defaultSlotCount == 0` 的方法保持 `method_userdata` 直存 impl 指针，零回归。
+- **包装函数**：`BindingData.defaultSlotCount` 记录尾部默认槽数，参与包装函数去重和 `_K_defslot` 命名。
+- **userdata**：无默认值时 `$bound` 保存实现地址。有默认值时保存该方法的 `<Class>_<method>$default_ud`
+  地址，其中包含实现指针和各槽的类型化默认函数指针。实例方法的默认函数接收声明类的 fat self。
 - **call wrapper flavor**（`defaultSlotCount > 0`）：argc 守卫 TOO_FEW
   `expected = required_count` / TOO_MANY `expected = param_count` → 类型门与 typed
   Array/Dictionary probe 仅对 `i < p_argument_count` 的实参执行 → instance 的 `self_fat`
@@ -380,12 +377,7 @@ source function 的参数默认值（`LirParameterDef.defaultValueFunc`）走独
   否则调 `ud->def<i - required_count>(self_fat)`（static flavor 无参直调），填充值纳入既有
   逆序 cleanup epilogue；object 类型默认槽经 `argN_from_default` 运行期标记区分来源，
   epilogue 仅释放 default 分支产生的 OWNED 引用（Variant 解包参数保持 BORROWED 不释放）。
-- **ptrcall flavor**：保持全参 ABI、不做填充，但同一套 userdata 解包（`function =
-  ud->impl`），避免把结构体地址当函数指针调用。
-- 前提核对：Godot 4.5 `GDExtensionMethodBind::call` 不做前置 argc 校验，透传实参数并把
-  `GDExtensionCallError`（含 `expected`）回译给调用方；因此 `Object.call` / gdcc 内部
-  dynamic 路由的缺参调用会到达本 wrapper。GDScript 源码直调的缺参由 GDScript analyzer 按
-  method_info 在编译期拒绝，与引擎内置方法行为一致。
+- **ptrcall**：按全参 ABI 调用，带默认值的实现从同一份 userdata 取得 `ud->impl`。
 
 ## 动态路径与固定 Helper 边界
 

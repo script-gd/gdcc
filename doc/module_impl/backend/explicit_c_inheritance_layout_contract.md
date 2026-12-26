@@ -56,7 +56,10 @@
 - GDCC 子类不保证存在直接 `_object` 字段，任何新代码都不能重新依赖 `self->_object` 作为通用对象指针访问方式。
 - `*_class_create_instance(...)` 构造最近 native ancestor，不构造直接 GDCC 父类。
 - `godot_object_set_instance(...)` 与 `godot_object_set_instance_binding(...)` 只在最派生 GDCC 创建路径执行一次。
-- GDCC->GDCC 转换只允许可证明的上行转换，生成 `_super` 链表达式；不可证明路径必须 fail-fast。除该链表达式外，受控的 offset-0 数据指针直转仅存在于下列豁免点，均不属于本条款放宽：vtable trampoline 下行（`virtual_override_vtable_implementation.md`）；onready 三处（`onready_class_implementation.md`）——根适配器下行 `(<C>*)root`、`_ready` 入口按需初始化物理根 wrapper `(<Root>*)$self.ptr`、组合 impl 用户 `_ready` 声明 owner `(<Decl>*)self`。
+- 普通 GDCC 上行转换生成可证明的 `_super` 链。以下适配点依赖偏移 0 的 wrapper 布局，不是通用的类型转换：
+  - [vtable](virtual_override_vtable_implementation.md) 的 `m_` 列由 trampoline 将引入者的 self 下转为最终覆写者。`b_` 列的 `$dispatch` 只把 `p_instance` 作为引入者指针读取表，原指针交给选中的 owner wrapper 构造 fat self。
+  - 引擎虚回调同样保留原始 `p_instance`。`_ready$virtual` 的专用 `ptrcall` 适配器将它作为当前类 wrapper 传入组合函数。
+  - [onready](onready_class_implementation.md) 内部有三处 wrapper 转换：根适配器转到实际类、按需初始化转到物理根、组合函数转到用户 `_ready` 的声明类。
 - `CALL_METHOD` 在 GDCC 子类 receiver 调用 GDCC 父类 owner 方法时，必须复用上述安全上行路径，不能退回裸 C cast。
 - `entry.h` 的 wrapper struct 定义与 `entry.c` 的 ClassDB 注册都按模块继承拓扑 base-before-derived 生成（`inheritanceOrderedClassDefs`），不直接使用原始 `module.classDefs` 顺序；module 顺序由源文件顺序决定，可以是 derived-first。
 
@@ -130,7 +133,7 @@
 
 ### 5. GDCC 上行转换合同
 
-- GDCC->GDCC 转换只支持可证明的上行转换。
+- 普通 GDCC 值转换只支持可证明的上行转换。回调和 vtable 的偏移 0 适配点见上文「当前最终状态」。
 - 可证明条件必须来自 `ClassRegistry#checkAssignable(from, to)` 以及完整的 GDCC 父链解析。
 - 生成表达式必须使用 `_super` 链，例如：
   - `&($child->_super)`

@@ -282,11 +282,8 @@ static void ${helper.renderStaticInitializersSymbol(classDef.name)}(void) {
 }
 </#list>
 
-<#-- Per-method exclusive default-fill userdata at file scope: the ClassDB registration
-     below and the virtual dispatch path share these instances, so both userdata protocols resolve
-     impl through the same struct — a raw function address is never reinterpreted as userdata.
-     Default slots form a contiguous trailing suffix, so the filtered initializer order matches
-     the typedef's def0..defK layout. -->
+<#-- Wrappers may be shared, but each implementation owns its default functions.
+     Trailing defaults occur in the same order as the typedef's def0..defK fields. -->
 <#list module.classDefs as classDef>
 <#list classDef.functions as function>
     <#if helper.needsBoundEntry(classDef, function) && helper.countDefaultSlots(function) gt 0>
@@ -367,14 +364,8 @@ static const gdcc_bound_entry ${dispatchName} = { ${dispatchName}_call, ${dispat
 </#list>
 </#list>
 
-<#-- Vtable trampolines and instances. A trampoline adapts an inherited slot's introducer -->
-<#-- signature to the final overrider's implementation (its downcast is the single sanctioned -->
-<#-- exception to the no-bare-GDCC-cast contract); instances fill each slot with the final -->
-<#-- overrider — direct impl symbol, trampoline, or NULL for an abstract hole. Iteration uses -->
-<#-- the base-before-derived inheritance order (never raw module order): a derived class's -->
-<#-- instance takes the address of an ANCESTOR's trampoline (when the ancestor stays the final -->
-<#-- overrider of an inherited slot), and static trampolines have no header prototype, so every -->
-<#-- trampoline must be defined before any instance that can reference it. -->
+<#-- Derived tables may reference an ancestor's static trampoline before any prototype
+     is visible, so definitions must precede all tables that inherit them. -->
 <#list inheritanceOrderedClassDefs as classDef>
     <#list helper.vtablePlanner().slots(classDef.name) as slotEntry>
         <#if slotEntry.finalOverriderClassName == classDef.name && slotEntry.slot.introducerClassName != classDef.name>

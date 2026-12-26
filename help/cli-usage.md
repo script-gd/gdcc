@@ -28,6 +28,7 @@ To compile a whole Godot project at once, pass `project.godot` itself as the pos
 
 ```sh
 gdcc game/project.godot
+gdcc --gde 4.8.0 game/project.godot
 gdcc game/project.godot game/src/explicit_helper.gd
 ```
 
@@ -36,7 +37,7 @@ In project mode, `gdcc/build/*` entries in `project.godot` supply the default op
 Useful options:
 
 - `-o` / `--output <output>`: output target path. In file mode, if omitted, GDCC derives a name from the input files; in project mode it only selects the internal build directory (default `.godot/gdcc/cli/<project-identity>/`).
-- `--gde <version>`: Godot GDExtension API version. Currently only `4.5.1` is supported.
+- `--gde <version>`: select the Godot API for files or projects. The CLI defaults to `4.5.1` independently of the editor setting. Use `4.8.0` or `4.8` for the 4.8 API.
 - `--opt` / `--optimize <level>`: `debug` or `release`.
 - `--target <platform>`: target platform, such as `linux-x86-64`, `windows-x86-64`, `linux-aarch64`, or `macos-aarch64`.
 - `--prefix <prefix>` and `--class-map Source=Canonical`: control generated top-level canonical class names.
