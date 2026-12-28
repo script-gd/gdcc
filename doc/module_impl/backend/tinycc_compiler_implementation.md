@@ -18,7 +18,7 @@
 ## 1. 定位与支持集
 
 - 定位：显式可选的本机后端。libtcc 经 FFM 在 JVM 进程内调用，无子进程开销；代价是优化能力弱（不宣称与 zig `-O2`/LTO 对等）且无故障隔离（native 崩溃可终止 JVM，属已接受的取舍，worker 进程隔离列后续方向）。
-- 支持集 `{LINUX_X86_64, WINDOWS_X86_64, LINUX_AARCH64, MACOS_AARCH64}`，仅 host == target，不支持交叉编译；目标平台不等于本机或不在支持集时快速失败（不触碰 native 库），并指引改用 zig。macOS x86_64、Android、Web、linux-riscv64 不在路线图。
+- 支持集 `{LINUX_X86_64, WINDOWS_X86_64, LINUX_AARCH64, MACOS_AARCH64}`，仅 host == target，不支持交叉编译；目标平台不等于本机或不在支持集时快速失败（不触碰 native 库），Web 指引改用 JustClang，其他目标指引改用 zig。macOS x86_64、Android、Web、linux-riscv64 不在路线图。
 - 编译器选择以 [JustClang 与 C 编译器选择](justclang_compiler_implementation.md) 为准；TinyCC 仅在显式选择时使用。
 - 非目标：`TCC_OUTPUT_MEMORY` JIT 执行、`tcc_run`、PCH、LTO/ThinLTO、PDB 生成；`CCompiler` 接口签名、`CProjectBuilder` 输入收集顺序、`.gdextension` 由 CLI 写入的合同不变。
 

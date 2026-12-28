@@ -3,6 +3,7 @@ package gd.script.gdcc.cli;
 import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.exception.GdccPublishException;
 import gd.script.gdcc.exception.GodotConfigException;
@@ -30,12 +31,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /// Publishes one successful compile result into `<project>/bin`: installs the shared library
 /// under a content-hashed name and merges `bin/gdcc.gdextension`, following the same descriptor
 /// contract the editor addon maintains (`entry_symbol`, `compatibility_minimum`, `reloadable`,
-/// `gdcc_managed`, `platform.arch` library keys and the `gdcc_libraries` ownership list).
+/// `gdcc_managed`, per-target library keys and the `gdcc_libraries` ownership list).
 ///
 /// Publishing is two-phase so every usage-level problem surfaces before the module exists:
 /// [prepare] (run under the project + output locks, before `createModule`) validates `bin`, the
@@ -104,11 +106,37 @@ final class GodotProjectPublisher {
         @NotNull Path publish(@NotNull CompileResult result) {
             return GodotProjectPublisher.publish(this, result);
         }
+
+        @Nullable String compatibilityMinimum() {
+            return descriptor.get(SECTION_CONFIGURATION, KEY_COMPATIBILITY_MINIMUM)
+                    instanceof GodotConfigFile.StringValue value ? value.text() : null;
+        }
+
+        /// Read the committed keys, not legacy aliases removed or renamed during publication.
+        @Nullable String versionWarning(@Nullable String previous) {
+            var current = compatibilityMinimum();
+            if (previous == null || previous.isEmpty() || previous.equals(current)) {
+                return null;
+            }
+            var installed = Objects.requireNonNull(
+                    (GodotConfigFile.StringValue) descriptor.get(SECTION_LIBRARIES, merge.targetKey())).text();
+            var path = resolveManagedLibraryPath(projectRoot, installed);
+            var others = descriptor.entries(SECTION_LIBRARIES).stream()
+                    .filter(entry -> entry.getValue() instanceof GodotConfigFile.StringValue value
+                            && !installed.equals(value.text())
+                            && (path == null || !path.equals(resolveManagedLibraryPath(projectRoot, value.text()))))
+                    .map(Map.Entry::getKey)
+                    .sorted().toList();
+            return others.isEmpty() ? null : ("WARNING: compatibility_minimum changed from %s to %s. "
+                    + "Rebuild these targets with Godot %s: %s.").formatted(previous, current, current, String.join(", ", others));
+        }
     }
 
-    /// The validated `[libraries]` merge: canonical `platform.arch` entries to (re)write for
-    /// surviving targets, every key that must be deleted (legacy mode keys plus alternate
-    /// canonical spellings), and this build's canonical target key.
+    /// The validated `[libraries]` merge.
+    ///
+    /// @param canonicalValues mappings to install for surviving targets with their original paths
+    /// @param keysToRemove legacy aliases and previous spellings of the target being replaced
+    /// @param targetKey canonical key of this build
     record LibraryMerge(
             @NotNull LinkedHashMap<String, GodotConfigFile.Value> canonicalValues,
             @NotNull List<String> keysToRemove,
@@ -355,8 +383,12 @@ final class GodotProjectPublisher {
         var retained = new ArrayList<String>();
         if (owned instanceof GodotConfigFile.StringArrayValue arrayValue) {
             for (var entry : arrayValue.items()) {
-                if (ownedLibraryExists(plan, entry) && !retained.contains(entry)) {
-                    retained.add(entry);
+                var path = resolveManagedLibraryPath(plan.projectRoot(), entry);
+                if (path != null && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    var normalized = RES_PREFIX + plan.projectRoot().relativize(path).toString().replace('\\', '/');
+                    if (!retained.contains(normalized)) {
+                        retained.add(normalized);
+                    }
                 }
             }
         }
@@ -364,13 +396,6 @@ final class GodotProjectPublisher {
             retained.add(resLibrary);
         }
         return retained;
-    }
-
-    /// An ownership entry is retained only when it still points at a real regular file inside
-    /// `bin` — stale or suspicious entries are dropped rather than carried forward.
-    private static boolean ownedLibraryExists(@NotNull PreparedPublish plan, @NotNull String entry) {
-        var resolved = resolveManagedLibraryPath(plan.projectRoot(), entry);
-        return resolved != null && Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS);
     }
 
     /// The gdcc ownership contract on an existing descriptor: `gdcc_managed` must literally be
@@ -393,7 +418,8 @@ final class GodotProjectPublisher {
 
     /// Classifies every `[libraries]` key and builds the merge for this publish:
     ///
-    /// - `platform.arch` keys (tag set is exactly one platform + one architecture) are canonical;
+    /// - `platform.arch` keys are canonical except for Web, which also requires the single-thread
+    ///   and extension features. Old broad Web entries migrate even on desktop republishes;
     ///   alternate spellings fold into the `platform.arch` spelling, and conflicting values for
     ///   the same non-current target are rejected.
     /// - `platform.<debug|release>.arch` keys are the legacy format. They migrate to their
@@ -413,10 +439,10 @@ final class GodotProjectPublisher {
             @NotNull Path descriptorPath,
             @NotNull GodotProjectInput project
     ) {
-        var targetKey = platform + "." + architecture;
+        var targetKey = projectKey(platform, architecture);
         var keysToRemove = new ArrayList<String>();
         var canonicalValues = new LinkedHashMap<String, GodotConfigFile.Value>();
-        var canonicalSeen = new LinkedHashMap<String, String>();
+        var canonicalSeen = new LinkedHashMap<String, Path>();
         var managedTargets = new LinkedHashSet<String>();
         var legacyByTarget = new LinkedHashMap<String, List<Map.Entry<String, GodotConfigFile.Value>>>();
         var otherKeys = new ArrayList<Map.Entry<String, GodotConfigFile.Value>>();
@@ -429,10 +455,11 @@ final class GodotProjectPublisher {
                 // when a canonical key will discard it anyway.
                 requireLibraryPath(descriptorPath, project, entry);
                 keysToRemove.add(entry.getKey());
-                legacyByTarget.computeIfAbsent(tags[0] + "." + tags[2], _ -> new ArrayList<>()).add(entry);
+                legacyByTarget.computeIfAbsent(projectKey(tags[0], tags[2]), _ -> new ArrayList<>()).add(entry);
                 continue;
             }
-            var canonicalKey = canonicalKey(tags);
+            var canonicalKey = entry.getKey().equals(GdextensionMetadataFile.WEB_PROJECT_KEY)
+                    ? GdextensionMetadataFile.WEB_PROJECT_KEY : canonicalKey(tags);
             if (canonicalKey != null) {
                 managedTargets.add(canonicalKey);
                 var path = requireLibraryPath(descriptorPath, project, entry);
@@ -448,8 +475,11 @@ final class GodotProjectPublisher {
                 }
                 if (!entry.getKey().equals(canonicalKey)) {
                     keysToRemove.add(entry.getKey());
+                    canonicalValues.putIfAbsent(canonicalKey, entry.getValue());
+                } else {
+                    // Prefer the original canonical spelling even if an equivalent reverse alias came first.
+                    canonicalValues.put(canonicalKey, entry.getValue());
                 }
-                canonicalValues.putIfAbsent(canonicalKey, entry.getValue());
                 continue;
             }
             otherKeys.add(entry);
@@ -487,33 +517,30 @@ final class GodotProjectPublisher {
                     throw new GodotProjectException(descriptorPath
                             + ": unsupported libraries key '" + entry.getKey()
                             + "' — its feature tags can match managed target '" + managed
-                            + "' and shadow it; remove the key or use a '<platform>.<arch>' entry");
+                            + "' and shadow it; remove the key or use '" + managed + "'");
                 }
             }
         }
         return new LibraryMerge(canonicalValues, keysToRemove, targetKey);
     }
 
-    /// Decoded `res://bin/...` path of a libraries entry GDCC carries forward or compares. Only
+    /// Resolved path of a libraries entry GDCC carries forward or compares. Only
     /// strings are meaningful library paths, and a managed mapping must resolve inside `bin` —
     /// anything else is broken managed metadata, not user content to preserve.
-    private static @NotNull String requireLibraryPath(
+    private static @NotNull Path requireLibraryPath(
             @NotNull Path descriptorPath,
             @NotNull GodotProjectInput project,
             @NotNull Map.Entry<String, GodotConfigFile.Value> entry
     ) {
         if (entry.getValue() instanceof GodotConfigFile.StringValue stringValue) {
-            var text = stringValue.text();
-            requireManagedLibraryPath(descriptorPath, entry.getKey(), project, text);
-            return text;
+            return requireManagedLibraryPath(descriptorPath, entry.getKey(), project, stringValue.text());
         }
         throw new GodotProjectException(descriptorPath
                 + ": libraries key '" + entry.getKey() + "' must hold a string library path");
     }
 
-    /// Resolves a managed `res://bin/...` reference to a host path, or null when it is not a
-    /// valid managed library reference: it must literally start `res://bin/`, stay inside `bin`
-    /// after normalization (ruling out `../` escapes), and no existing component of the resolved
+    /// Godot resolves relative library references from the descriptor's directory, not the project root.
+    /// A managed reference must stay inside `bin` after normalization and no existing component of the resolved
     /// path may be a symlink — an intermediate link could redirect the file outside `bin` while
     /// the lexical path still looks contained. The file itself need not exist: carried mappings
     /// for foreign platforms stay valid even when their library is absent locally.
@@ -521,16 +548,19 @@ final class GodotProjectPublisher {
             @NotNull Path projectRoot,
             @NotNull String resPath
     ) {
-        if (!resPath.startsWith(RES_PREFIX + BIN_DIR_NAME + "/")) {
+        var bin = projectRoot.resolve(BIN_DIR_NAME);
+        var resource = resPath.startsWith(RES_PREFIX);
+        var path = (resource ? resPath.substring(RES_PREFIX.length()) : resPath).replace('\\', '/');
+        if (path.isEmpty() || path.startsWith("/") || path.contains(":")) {
             return null;
         }
         final Path resolved;
         try {
-            resolved = projectRoot.resolve(resPath.substring(RES_PREFIX.length())).normalize();
+            resolved = (resource ? projectRoot : bin).resolve(path).normalize();
         } catch (InvalidPathException e) {
             return null;
         }
-        if (!resolved.startsWith(projectRoot.resolve(BIN_DIR_NAME))) {
+        if (!resolved.startsWith(bin) || resolved.equals(bin)) {
             return null;
         }
         var cursor = projectRoot;
@@ -567,17 +597,21 @@ final class GodotProjectPublisher {
                 && ARCHITECTURE_TAGS.contains(tags[2]);
     }
 
-    /// A key whose tag set is exactly {platform, architecture}; returns its normalized
-    /// `platform.arch` spelling regardless of the order the file used.
+    private static @NotNull String projectKey(@NotNull String platform, @NotNull String architecture) {
+        return platform.equals("web") && architecture.equals("wasm32")
+                ? GdextensionMetadataFile.WEB_PROJECT_KEY : platform + "." + architecture;
+    }
+
+    /// Normalizes two-tag keys regardless of the order the file used.
     private static @Nullable String canonicalKey(String @NotNull [] tags) {
         if (tags.length != 2) {
             return null;
         }
         if (PLATFORM_TAGS.contains(tags[0]) && ARCHITECTURE_TAGS.contains(tags[1])) {
-            return tags[0] + "." + tags[1];
+            return projectKey(tags[0], tags[1]);
         }
         if (ARCHITECTURE_TAGS.contains(tags[0]) && PLATFORM_TAGS.contains(tags[1])) {
-            return tags[1] + "." + tags[0];
+            return projectKey(tags[1], tags[0]);
         }
         return null;
     }

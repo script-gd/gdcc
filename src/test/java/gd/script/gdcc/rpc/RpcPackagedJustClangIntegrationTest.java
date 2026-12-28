@@ -1,5 +1,6 @@
 package gd.script.gdcc.rpc;
 
+import gd.script.gdcc.backend.c.build.JustClangCompiler;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,29 @@ class RpcPackagedJustClangIntegrationTest {
             for (var level : List.of("DEBUG", "RELEASE")) {
                 options.addProperty("optimizationLevel", level);
                 RpcPackagedServer.assertBuild(rpc, options, "clang object cache");
+            }
+        });
+    }
+
+    @Test
+    void automaticWebBuildUsesPackagedClangWithEmptyPath(@TempDir Path tempDir) throws Exception {
+        assumeTrue(JustClangCompiler.isAvailable(), "No bundled JustClang for this host");
+        RpcPackagedServer.run(tempDir, (rpc, kinds, _) -> {
+            assertTrue(kinds.contains("JUSTCLANG"), kinds::toString);
+            var options = RpcPackagedServer.options(rpc, tempDir);
+            options.addProperty("targetPlatform", "WEB_WASM32");
+            for (var level : List.of("DEBUG", "RELEASE")) {
+                options.addProperty("optimizationLevel", level);
+                RpcPackagedServer.assertBuild(rpc, options, "clang object cache");
+            }
+            for (var backend : List.of("ZIG_CC", "TINY_CC")) {
+                options.addProperty("cCompilerKind", backend);
+                var task = RpcPackagedServer.compile(rpc, options);
+                assertEquals("FAILED", task.get("state").getAsString(), task::toString);
+                var result = task.getAsJsonObject("result");
+                assertEquals("BUILD_FAILED", result.get("outcome").getAsString());
+                assertTrue(result.getAsJsonArray("artifacts").isEmpty());
+                assertTrue(result.get("buildLog").getAsString().contains("Web targets require the JustClang backend"));
             }
         });
     }

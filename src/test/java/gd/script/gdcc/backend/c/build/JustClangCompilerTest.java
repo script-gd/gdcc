@@ -90,10 +90,21 @@ class JustClangCompilerTest {
     void unavailableHostOrUnsupportedTargetNeverInvokesClang() {
         assertEquals(List.of(CCompilerKind.ZIG_CC), CProjectBuilder.availableCCompilerKinds(Map.of(
                 CCompilerKind.JUSTCLANG, () -> session.isAvailable(LINUX_RISCV64), CCompilerKind.ZIG_CC, () -> true)));
-        assertFalse(compiler.compile(root, List.of(), List.of(source), "test", DEBUG, WEB_WASM32).success());
+        assertFalse(compiler.compile(root, List.of(), List.of(source), "test", DEBUG, LINUX_RISCV64).success());
         assertFalse(compiler.compile(root, List.of(), List.of(), "test", DEBUG, LINUX_X86_64).success());
         assertTrue(nativeTools.emits.isEmpty());
         assertTrue(nativeTools.links.isEmpty());
+    }
+
+    @Test
+    void webEngineLoadFailureDoesNotSuggestUnsupportedZig() {
+        var broken = compiler(new JustClangSession(() -> {
+            throw new IOException("extraction");
+        }));
+        var result = broken.compile(root, List.of(), List.of(source), "test", DEBUG, WEB_WASM32);
+        assertFalse(result.success());
+        assertTrue(result.buildLog().contains("Cannot load JustClang"), result::buildLog);
+        assertFalse(result.buildLog().contains("zig"), result::buildLog);
     }
 
     @Test

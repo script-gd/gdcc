@@ -7,6 +7,7 @@ signal log_message(message: String)
 signal state_changed
 signal diagnostics_module_changed(module_id: String)
 signal no_build_scripts(message: String)
+signal missing_current_library(message: String)
 
 var build_timeout_msec := 600000
 var cancel_timeout_msec := 120000
@@ -21,6 +22,11 @@ const ERR_METHOD_NOT_FOUND := -32601
 const COMPILE_MODULE_PREFIX := "gdcc_editor_compile_"
 const ERR_MODULE_NOT_FOUND := -32000
 const BUILD_EXTENSION_PATH := "res://bin/gdcc.gdextension"
+const WEB_LIBRARY_KEY := "web.wasm32.nothreads.web_extensions"
+# A shared descriptor can also contain targets that this compiler cannot build.
+const PLATFORM_TAGS := ["windows", "linux", "macos", "android", "ios", "visionos", "web",
+        "linuxbsd", "bsd", "freebsd", "netbsd", "openbsd"]
+const ARCHITECTURE_TAGS := ["x86_64", "x86_32", "arm64", "arm32", "rv64", "ppc64", "wasm32", "loongarch64"]
 const SETTING_LAUNCH_COMMAND := "gdcc/compilation_server/launch_command"
 const SETTING_SERVER_HOST := "gdcc/compilation_server/host"
 const SETTING_SERVER_PORT := "gdcc/compilation_server/port"
@@ -28,8 +34,22 @@ const SETTING_OPTIMIZATION_LEVEL := "gdcc/build/optimization_level"
 const SETTING_GODOT_VERSION := "gdcc/build/godot_version"
 const GODOT_TARGETS := {"4.5.1": "V451", "4.8.0": "V480"}
 const GODOT_MINIMUM := {"V451": "4.5", "V480": "4.8"}
+const SETTING_TARGET_PLATFORM := "gdcc/build/target_platform"
+# RPC names differ from Godot feature tags for ARM and RISC-V.
+const TARGET_PLATFORMS := {
+    "WINDOWS_X86_64": "windows.x86_64", "WINDOWS_AARCH64": "windows.arm64",
+    "LINUX_X86_64": "linux.x86_64", "LINUX_AARCH64": "linux.arm64", "LINUX_RISCV64": "linux.rv64",
+    "MACOS_X86_64": "macos.x86_64", "MACOS_AARCH64": "macos.arm64",
+    "ANDROID_X86_64": "android.x86_64", "ANDROID_AARCH64": "android.arm64",
+    "WEB_WASM32": "web.wasm32",
+}
 const SETTING_STRICT_MODE := "gdcc/build/strict_mode"
 const SETTING_C_COMPILER_KIND := "gdcc/build/c_compiler_kind"
+const WEB_COROUTINE_SETTINGS := {
+    "gdcc/build/web_coro_stack_kib": {"field": "webCoroStackKiB", "default": 256, "min": 32},
+    "gdcc/build/web_coro_asyncify_kib": {"field": "webCoroAsyncifyKiB", "default": 16, "min": 1},
+}
+const WEB_MAX_TOTAL_KIB := 4194302
 
 var _client: GdccRpcClient
 # Low-power busy reporting goes to the plugin's coordinator (the single writer of
@@ -55,23 +75,23 @@ var available_c_compiler_kinds: Array[String] = []
 var _compiler_warning: String = ""
 var _server_refresh_msec: int = -5000
 
-var _current_task_id: int = -1
-# Endpoint captured at compile start: task ids are scoped to one server instance, so the
-# Cancellation must talk to the server that owns the task, not to whatever endpoint the
-# service has since been retargeted to.
-var _current_task_host: String = ""
-var _current_task_port: int = 0
-# Compile copies created by this manager, as {"host", "port", "module_id"} entries. The endpoint
-# is recorded per copy because the endpoint can be retargeted between compiles; the
-# unload cleanup must talk to the server that actually owns each copy.
+# A timed-out compile can outlive the endpoint and build settings currently selected in the editor.
+var _current_task: Dictionary = {}
+var _current_task_id: int:
+    get:
+        return _current_task.get("taskId", -1)
+# A copy keeps its task even after the Cancel button stops targeting it. A terminal snapshot
+# may be visible before the server has released the copy for deletion.
 var _owned_copies: Array = []
 var _compile_owner_token: String = Crypto.new().generate_random_bytes(16).hex_encode()
 var _busy_count: int = 0
 var _build_in_progress: bool = false
 var _pending_activation: Dictionary = {}
+var _request_build_scan: Callable = EditorInterface.get_resource_filesystem().scan
+var _request_build_reload: Callable = GDExtensionManager.reload_extension
 var _filesystem_generation: int = 0
 var _build_options: Dictionary = {"optimizationLevel": "DEBUG", "strictMode": false, "cCompilerKind": null,
-        "godotVersion": godot_target()}
+        "godotVersion": godot_target(), "targetPlatform": target_platform()}
 
 
 # Dependencies are injected before this shared node enters the editor tree.
@@ -148,7 +168,25 @@ static func godot_target() -> String:
     return GODOT_TARGETS.get(selected, GODOT_TARGETS[auto_godot_version()])
 
 
+static func current_platform() -> String:
+    var features := OS.get_name().to_lower() + "." + Engine.get_architecture_name()
+    var platform: Variant = TARGET_PLATFORMS.find_key(features)
+    return "" if platform == null else platform
+
+
+static func target_platform() -> String:
+    var selected := str(ProjectSettings.get_setting(SETTING_TARGET_PLATFORM, "AUTO"))
+    return current_platform() if selected == "AUTO" else selected
+
+
+static func platform_label(platform: String) -> String:
+    var tags := str(TARGET_PLATFORMS[platform]).split(".")
+    return ("macOS" if tags[0] == "macos" else tags[0].capitalize()) + " " + tags[1]
+
+
 func _target_warning() -> String:
+    if not TARGET_PLATFORMS.has(target_platform()):
+        return tr("Invalid target platform.")
     var selected_version := str(ProjectSettings.get_setting(SETTING_GODOT_VERSION, "AUTO"))
     if selected_version != "AUTO" and not GODOT_TARGETS.has(selected_version):
         return tr("Invalid Godot target version.")
@@ -303,7 +341,11 @@ func _log(message: String, arguments: Array = []) -> void:
 
 func _log_error(action: String, rpc: Dictionary) -> void:
     var error: Dictionary = rpc["error"]
-    _log("%s failed [%s]: %s", [tr(action), error["code"], error["message"]])
+    var message: String = error["message"]
+    var data: Variant = error.get("data")
+    if int(error["code"]) == -32602 and data is Dictionary and data.get("message") is String:
+        message += ": " + data["message"]
+    _log("%s failed [%s]: %s", [tr(action), error["code"], message])
 
 
 # Busy bookkeeping for the editor-idle liveness mitigation; nesting-safe via a counter. The
@@ -476,6 +518,13 @@ func _compile_module_id(project_name: String) -> String:
     return COMPILE_MODULE_PREFIX + _project_filename(project_name).left(32) + "_" + identity.sha256_text().left(16)
 
 
+func _owned_copy(module_id: String) -> Dictionary:
+    for entry in _owned_copies:
+        if entry["module_id"] == module_id and entry["host"] == _client.host and entry["port"] == _client.port:
+            return entry
+    return {}
+
+
 # Creates (or refreshes) the compile copy of the diagnostics module and points the copy's
 # build directory at its own `.godot/gdcc/<copy>/<endpoint>` host dir. Returns the copy's module id, or
 # "" after logging why the build cannot proceed. `call_rpc` is used instead of typed
@@ -496,15 +545,13 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
         if not owner["ok"] or str(owner["result"]["moduleName"]) != _compile_owner_token:
             _log("build skipped: this project's compile module is owned by another editor; close that editor or restart the gdcc server after an abnormal exit")
             return ""
-    var owned_entry: Dictionary = {}
-    for entry in _owned_copies:
-        if entry["module_id"] == copy_module_id and entry["host"] == _client.host and entry["port"] == _client.port:
-            owned_entry = entry
+    var owned_entry := _owned_copy(copy_module_id)
     if owned_entry.is_empty():
         owned_entry = {"host": _client.host, "port": _client.port, "module_id": copy_module_id, "copy_created": false}
         _owned_copies.append(owned_entry)
     if new_claim:
         owned_entry["copy_created"] = false
+        owned_entry.erase("task")
     var copy_params := {"sourceModuleId": source_module_id, "newModuleId": copy_module_id,
             "newModuleName": project_name}
     var copied: Dictionary = await _client.call_rpc("module.copy", copy_params).completed
@@ -519,28 +566,34 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
                 return ""
             # Replace only this owner's previous snapshot; never adopt a foreign crash remnant.
             var deleted: Dictionary = await _client.delete_module(copy_module_id).completed
+            var stale: Dictionary = owned_entry.get("task", {})
             if not deleted["ok"] and int(deleted["error"]["code"]) == ERR_MODULE_BUSY \
-                    and _current_task_id > 0 \
-                    and _current_task_host == _client.host and _current_task_port == _client.port:
-                # The previous compile (started by this manager on THIS endpoint, e.g. its poll
-                # timed out) still holds the copy's gate: cancel it, wait for a terminal
-                # state, retry once. A task recorded for a different endpoint is not ours to
-                # cancel here — fall through to the plain failure log.
-                await _client.cancel_compile_task(_current_task_id).completed
+                    and not stale.is_empty() and not stale.get("invalid", false):
                 var cancel_deadline := Time.get_ticks_msec() + cancel_timeout_msec
-                var terminal := false
+                var canceled := await _cancel_owned_task(_client, stale)
+                if canceled.is_empty():
+                    return ""
+                var terminal: bool = canceled["state"] in ["SUCCEEDED", "FAILED", "CANCELED"]
                 while Time.get_ticks_msec() < cancel_deadline and not terminal:
-                    var task_view: Dictionary = await _client.get_compile_task(_current_task_id).completed
-                    terminal = task_view["ok"] and str(task_view["result"]["state"]) in ["SUCCEEDED", "FAILED", "CANCELED"]
+                    var task_view: Dictionary = await _client.get_compile_task(stale["taskId"]).completed
+                    if not task_view["ok"]:
+                        _log_error("compile poll", task_view)
+                        return ""
+                    if not _check_task_identity(task_view["result"], stale):
+                        return ""
+                    terminal = str(task_view["result"]["state"]) in ["SUCCEEDED", "FAILED", "CANCELED"]
                     if not terminal:
                         await get_tree().create_timer(0.25).timeout
-                if terminal:
-                    _current_task_id = -1
+                while terminal and Time.get_ticks_msec() < cancel_deadline:
                     deleted = await _client.delete_module(copy_module_id).completed
+                    if deleted["ok"] or int(deleted["error"]["code"]) != ERR_MODULE_BUSY:
+                        break
+                    await get_tree().create_timer(0.1).timeout
             if not deleted["ok"]:
                 _log_error("delete stale compile copy", deleted)
                 return ""
             owned_entry["copy_created"] = false
+            owned_entry.erase("task")
             copied = await _client.call_rpc("module.copy", copy_params).completed
         if not copied["ok"]:
             _log_error("copy diagnostics module", copied)
@@ -549,6 +602,7 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
     # busy-gated button handlers (disabled while this flow is in flight) and Cancel now uses
     # its own pinned client instead of mutating the shared one.
     owned_entry["copy_created"] = true
+    owned_entry.erase("task")
     if str(copied["result"]["moduleName"]) != project_name:
         _log("build failed: the gdcc server does not support named module copies; upgrade the server")
         return ""
@@ -560,16 +614,15 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
         _log_error("get options", fetched)
         return ""
     var compile_options: Dictionary = fetched["result"]
-    compile_options["godotVersion"] = _build_options["godotVersion"]
     # Different servers have independent reservations and no cross-process build lock. Give
     # each endpoint a stable subdirectory, including when an old endpoint's task still runs.
     var endpoint := _client.host + "\n" + str(_client.port)
     var project_path: String = ProjectSettings.globalize_path(
             "res://.godot/gdcc/" + copy_module_id + "/" + endpoint.sha256_text().left(16))
-    compile_options["projectPath"] = project_path
-    compile_options["optimizationLevel"] = _build_options["optimizationLevel"]
-    compile_options["strictMode"] = _build_options["strictMode"]
-    compile_options["cCompilerKind"] = _build_options["cCompilerKind"]
+    _build_options["projectPath"] = project_path
+    for setting in WEB_COROUTINE_SETTINGS.values():
+        compile_options.erase(setting["field"])
+    compile_options.merge(_build_options, true)
     var applied: Dictionary = await _client.call_rpc(
             "options.set", {"moduleId": copy_module_id, "compileOptions": compile_options}).completed
     if not applied["ok"]:
@@ -579,11 +632,52 @@ func _prepare_compile_copy(source_module_id: String, project_name: String) -> St
     return copy_module_id
 
 
+func _capture_web_settings(options: Dictionary) -> bool:
+    for property in ProjectSettings.get_property_list():
+        for key in WEB_COROUTINE_SETTINGS:
+            if str(property["name"]).begins_with(key + "."):
+                _log("build skipped: unsupported feature override %s", [property["name"]])
+                return false
+    var remaining := WEB_MAX_TOTAL_KIB
+    for key in WEB_COROUTINE_SETTINGS:
+        var setting: Dictionary = WEB_COROUTINE_SETTINGS[key]
+        var size: Variant = ProjectSettings.get_setting(key, setting["default"])
+        if not size is int:
+            _log("build skipped: %s must be an integer in KiB", [key])
+            return false
+        if size < setting["min"]:
+            _log("build skipped: %s must be at least %d KiB", [key, setting["min"]])
+            return false
+        if size > remaining:
+            _log("build skipped: %s exceed the combined limit of %d KiB",
+                    [", ".join(WEB_COROUTINE_SETTINGS.keys()), WEB_MAX_TOTAL_KIB])
+            return false
+        remaining -= size
+        options[setting["field"]] = size
+    return true
+
+
 func _source_session_current(session: int) -> bool:
     # Reconnecting may recreate the same module id with an incomplete source mirror.
     if _service.is_diag_ready() and _service.lifecycle().session() == session:
         return true
     _log("build skipped: diagnostics channel is not ready yet")
+    return false
+
+
+func _check_current_library(target: String) -> bool:
+    var config := ConfigFile.new()
+    var target_key := _library_key(TARGET_PLATFORMS[target])
+    # Use the same in-memory migration as deployment so a legacy mode entry selects the same library.
+    if not _load_build_descriptor(config) or not _migrate_library_keys(config, target_key, {}):
+        return false
+    var host_key := OS.get_name().to_lower() + "." + Engine.get_architecture_name()
+    var path: Variant = config.get_value("libraries", host_key, "")
+    if path is String and FileAccess.file_exists(_resolve_library_path(path)):
+        return true
+    var message := tr("The library for the current platform is missing. Select Native and build once, then switch back and build the other platform.")
+    log_message.emit(message)
+    missing_current_library.emit(message)
     return false
 
 
@@ -619,14 +713,20 @@ func build_project() -> void:
     if level not in ["DEBUG", "RELEASE"] or not strict is bool:
         _log("build skipped: invalid gdcc/build project settings")
         return
-    # Freeze user choices before the first await; edits during a build affect the next one.
+    # Project settings can still change while the diagnostics channel is syncing.
     var kind := str(ProjectSettings.get_setting(SETTING_C_COMPILER_KIND, "AUTO"))
     _build_options = {"optimizationLevel": level, "strictMode": strict, "godotVersion": godot_target(),
-            "cCompilerKind": null if kind == "AUTO" else kind}
+            "targetPlatform": target_platform(), "cCompilerKind": null if kind == "AUTO" else kind}
+    if _build_options["targetPlatform"] != current_platform() and not _check_current_library(_build_options["targetPlatform"]):
+        return
+    if _build_options["targetPlatform"] == "WEB_WASM32" and not _capture_web_settings(_build_options):
+        _set_last_build_failed(true)
+        return
     # Saves after this snapshot belong to the next build, even if this one finishes later.
     _refresh_source_save_time()
     var snapshot_time := Time.get_unix_time_from_system()
     _build_in_progress = true
+    _current_task = {}
     _begin_busy()
     _service.request_build_sync()
     while _service.is_diag_ready() and not _service.build_sync_complete():
@@ -654,12 +754,12 @@ func build_project() -> void:
         _end_build(true)
         _log_error("compile start", started)
         return
-    _current_task_id = int(started["result"]["taskId"])
-    _current_task_host = _client.host
-    _current_task_port = _client.port
-    # Snapshot the identity locally: Cancel may clear the shared field while this coroutine is
-    # suspended, so the whole poll loop, logs, and terminal handling use the local copy.
-    var task_id: int = _current_task_id
+    var task_id := int(started["result"]["taskId"])
+    var identity := {"taskId": task_id, "moduleId": module_id, "host": _client.host, "port": _client.port,
+            "targetPlatform": _build_options["targetPlatform"], "projectPath": _build_options["projectPath"]}
+    _current_task = identity
+    var owned_entry := _owned_copy(module_id)
+    owned_entry["task"] = identity
     _log("compile started: task %s", [task_id])
     # Wall-clock deadline polling on the task snapshot — the only progress channel that does
     # not block behind the module gate while the compile runs.
@@ -672,6 +772,9 @@ func build_project() -> void:
             _log_error("compile poll", polled)
             return
         var task: Dictionary = polled["result"]
+        if not _check_task_identity(task, identity):
+            _end_build(true)
+            return
         var state: String = str(task["state"])
         var progress_line: String = state + " " + str(task["stage"]) + " " \
                 + str(task["completedUnits"]) + "/" + str(task["totalUnits"])
@@ -692,16 +795,42 @@ func build_project() -> void:
                     log_message.emit(result["buildLog"])
             if state == "SUCCEEDED":
                 # Deploy this task's frozen result, never a later module result or stale files.
-                failed = task["result"] == null or not await _deploy_build_result(task["result"], project_name)
-            if _current_task_id == task_id:
-                _current_task_id = -1
+                failed = not await _deploy_build_task(task, identity, project_name)
+            if is_same(_current_task, identity):
+                _current_task = {}
             _end_build(failed)
             return
         await get_tree().create_timer(0.25).timeout
     _end_build(true)
-    # The task keeps running server-side and `_current_task_id` is deliberately kept: pressing
-    # Build again cancels it through the stale-copy busy path.
+    # Cancel can still reach the timed-out task until the next build starts.
     _log("build poll timed out (task %s still running; press Cancel, or Build again to cancel and replace it)", [task_id])
+
+
+func _check_task_identity(task: Dictionary, identity: Dictionary) -> bool:
+    # Task numbers are local to a server process. Only the first matching poll can pin creation time.
+    var created: String = task.get("createdAt", "")
+    var matches: bool = not identity.get("invalid", false) and task.get("taskId") == identity["taskId"] \
+            and task.get("moduleId") == identity["moduleId"] and created != "" \
+            and created == identity.get("createdAt", created)
+    if matches and task.get("state") == "SUCCEEDED" and task.get("result") != null:
+        var options: Dictionary = task["result"].get("compileOptions", {})
+        matches = options.get("targetPlatform") == identity["targetPlatform"] \
+                and str(options.get("projectPath", "")).replace("\\", "/") == identity["projectPath"].replace("\\", "/")
+    if matches:
+        identity["createdAt"] = created
+        return true
+    identity["invalid"] = true
+    if is_same(_current_task, identity):
+        _current_task = {}
+    _log("Compile task identity changed. The server may have restarted. Build again.")
+    _set_last_build_failed(true)
+    return false
+
+
+func _deploy_build_task(task: Dictionary, identity: Dictionary, project_name: String) -> bool:
+    if not _check_task_identity(task, identity) or task.get("result") == null:
+        return false
+    return await _deploy_build_result(task["result"], project_name)
 
 
 func _end_build(failed: bool = false) -> void:
@@ -716,6 +845,184 @@ func _release_build() -> void:
     _end_busy()
 
 
+func _load_build_descriptor(config: ConfigFile) -> bool:
+    if FileAccess.file_exists(BUILD_EXTENSION_PATH):
+        var loaded := config.load(BUILD_EXTENSION_PATH)
+        var managed: Variant = config.get_value("configuration", "gdcc_managed", false)
+        if loaded != OK or not managed is bool or not managed:
+            _log("build deployment failed: refusing to overwrite an unmanaged or invalid %s", [BUILD_EXTENSION_PATH])
+            return false
+    var aliases_value: Variant = config.get_value("configuration", "gdcc_library_aliases", PackedStringArray())
+    var owned_value: Variant = config.get_value("configuration", "gdcc_libraries", PackedStringArray())
+    if not aliases_value is PackedStringArray or not owned_value is PackedStringArray:
+        _log("build deployment failed: invalid library ownership/alias metadata in %s", [BUILD_EXTENSION_PATH])
+        return false
+    return true
+
+
+# Godot resolves a relative library from the descriptor's directory, not from res://.
+static func _resolve_library_path(path: String) -> String:
+    var base := BUILD_EXTENSION_PATH.get_base_dir()
+    var resource := path.begins_with("res://")
+    var local := path.trim_prefix("res://").replace("\\", "/")
+    if local.is_empty() or local.begins_with("/") or local.contains(":"):
+        return ""
+    var resolved := ("res://" + local if resource else base.path_join(local)).simplify_path()
+    if not resolved.begins_with(base + "/"):
+        return ""
+    var root := DirAccess.open("res://")
+    var part := ""
+    for segment in resolved.trim_prefix("res://").split("/"):
+        part = part.path_join(segment)
+        if root.is_link(part):
+            return ""
+    return resolved
+
+
+static func _library_key(features: String) -> String:
+    return WEB_LIBRARY_KEY if features == "web.wasm32" else features
+
+
+static func _canonical_library_key(key: String, tags: PackedStringArray) -> String:
+    if key == WEB_LIBRARY_KEY:
+        return key
+    if tags.size() == 3 and tags[1] in ["debug", "release"] \
+            and tags[0] in PLATFORM_TAGS and tags[2] in ARCHITECTURE_TAGS:
+        return _library_key(tags[0] + "." + tags[2])
+    if tags.size() == 2:
+        if tags[0] in PLATFORM_TAGS and tags[1] in ARCHITECTURE_TAGS:
+            return _library_key(key)
+        if tags[1] in PLATFORM_TAGS and tags[0] in ARCHITECTURE_TAGS:
+            return _library_key(tags[1] + "." + tags[0])
+    return ""
+
+
+static func _has_foreign_tag(tags: PackedStringArray, managed: String) -> bool:
+    for tag in tags:
+        if (tag in PLATFORM_TAGS and tag != managed.get_slice(".", 0)) \
+                or (tag in ARCHITECTURE_TAGS and tag != managed.get_slice(".", 1)):
+            return true
+    return false
+
+
+func _migrate_library_keys(config: ConfigFile, target_key: String, replaced: Dictionary) -> bool:
+    if not config.has_section("libraries"):
+        return true
+    var canonical := {}
+    var legacy := {}
+    var managed := {target_key: true}
+    var other := PackedStringArray()
+    var preserved := {}
+    var remove := PackedStringArray()
+    for key in config.get_section_keys("libraries"):
+        var tags := key.split(".")
+        var normalized := _canonical_library_key(key, tags)
+        var path: Variant = config.get_value("libraries", key)
+        if normalized == "":
+            other.append(key)
+            continue
+        var resolved := _resolve_library_path(path) if path is String else ""
+        if resolved.is_empty():
+            _log("build deployment failed: invalid library path for %s", [key])
+            return false
+        managed[normalized] = true
+        if normalized == target_key:
+            replaced[resolved] = true
+            remove.append(key)
+            continue
+        preserved[resolved] = true
+        if key != normalized:
+            remove.append(key)
+        if tags.size() == 3:
+            if not legacy.has(normalized):
+                legacy[normalized] = []
+            legacy[normalized].append(path)
+        elif canonical.has(normalized) and _resolve_library_path(canonical[normalized]) != resolved:
+            _log("build deployment failed: conflicting libraries for %s", [normalized])
+            return false
+        elif key == normalized or not canonical.has(normalized):
+            canonical[normalized] = path
+    # Explicit target mappings take precedence over legacy modes, regardless of file order.
+    for key in legacy:
+        if not canonical.has(key):
+            var paths: Array = legacy[key]
+            if paths.size() > 1 and _resolve_library_path(paths[0]) != _resolve_library_path(paths[1]):
+                _log("build deployment failed: conflicting libraries for %s", [key])
+                return false
+            canonical[key] = paths[0]
+    for key in other:
+        var tags := key.split(".")
+        for target in managed:
+            if tags.size() >= 2 and not _has_foreign_tag(tags, target):
+                _log("build deployment failed: library key %s can shadow %s", [key, target])
+                return false
+    for key in remove:
+        config.erase_section_key("libraries", key)
+    for key in canonical:
+        config.set_value("libraries", key, canonical[key])
+    # A migrated mode entry may still be mapped by the editor even if the descriptor no longer names it.
+    for path in preserved:
+        replaced.erase(path)
+    return true
+
+
+# Buffered writes can report OK even if the filesystem truncates the file on close.
+static func _write_verified(path: String, content: PackedByteArray) -> Error:
+    var file := FileAccess.open(path, FileAccess.WRITE)
+    if file == null:
+        return FileAccess.get_open_error()
+    var written := file.store_buffer(content)
+    var error := file.get_error()
+    file.close()
+    if not written or error != OK or FileAccess.get_file_as_bytes(path) != content:
+        return ERR_FILE_CANT_WRITE
+    return OK
+
+
+func _publish_build_files(source: String, library: String, expected_hash: String, config: ConfigFile) -> bool:
+    var original := PackedByteArray()
+    if FileAccess.file_exists(BUILD_EXTENSION_PATH):
+        original = FileAccess.get_file_as_bytes(BUILD_EXTENSION_PATH)
+        if original.is_empty():
+            _log("build deployment failed: cannot publish library/metadata (error %s)", [ERR_FILE_CANT_READ])
+            return false
+    var content := config.encode_to_text().to_utf8_buffer()
+    var prefix := BUILD_EXTENSION_PATH + ".%d.%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+    var library_temp := prefix + ".lib.tmp"
+    var descriptor_temp := prefix + ".tmp"
+    var copy := not FileAccess.file_exists(library)
+    var error := OK
+    if copy:
+        error = DirAccess.copy_absolute(source, ProjectSettings.globalize_path(library_temp))
+        if error == OK and FileAccess.get_sha256(library_temp) != expected_hash:
+            error = ERR_FILE_CORRUPT
+    elif FileAccess.get_sha256(library) != expected_hash:
+        _log("build deployment failed: hash-named library has unexpected contents: %s", [library])
+        return false
+    if error == OK:
+        error = _write_verified(descriptor_temp, content)
+        if FileAccess.file_exists(descriptor_temp):
+            var removed := DirAccess.remove_absolute(ProjectSettings.globalize_path(descriptor_temp))
+            if removed != OK:
+                error = removed
+    if error == OK and copy:
+        error = DirAccess.rename_absolute(ProjectSettings.globalize_path(library_temp), ProjectSettings.globalize_path(library))
+    if error != OK:
+        if copy and FileAccess.file_exists(library_temp):
+            var removed := DirAccess.remove_absolute(ProjectSettings.globalize_path(library_temp))
+            if removed != OK:
+                error = removed
+        _log("build deployment failed: cannot publish library/metadata (error %s)", [error])
+        return false
+    # Windows rename deletes the destination first. A failed in-place write may also prevent recovery.
+    if _write_verified(BUILD_EXTENSION_PATH, content) != OK:
+        if not original.is_empty():
+            _write_verified(BUILD_EXTENSION_PATH, original)
+        _log("build deployment failed: could not verify %s; the descriptor may need recovery", [BUILD_EXTENSION_PATH])
+        return false
+    return true
+
+
 func _deploy_build_result(result: Dictionary, project_name: String) -> bool:
     if str(result.get("outcome", "")) != "SUCCESS":
         _log("build deployment failed: compile result is not successful")
@@ -727,19 +1034,15 @@ func _deploy_build_result(result: Dictionary, project_name: String) -> bool:
             _log("build deployment failed: editor addon sources are included; close those tabs or restore sync exclusions")
             return false
     var options: Dictionary = result["compileOptions"]
-    var target_parts := str(options["targetPlatform"]).split("_", true, 1)
-    var platform_features := {"WINDOWS": "windows", "LINUX": "linux", "MACOS": "macos",
-            "ANDROID": "android", "WEB": "web"}
-    var architecture_features := {"X86_64": "x86_64", "AARCH64": "arm64",
-            "RISCV64": "rv64", "WASM32": "wasm32"}
+    var target := str(options["targetPlatform"])
     var library_extensions := {"windows": "dll", "linux": "so", "macos": "dylib",
             "android": "so", "web": "wasm"}
-    if target_parts.size() != 2 or not platform_features.has(target_parts[0]) \
-            or not architecture_features.has(target_parts[1]):
+    if not TARGET_PLATFORMS.has(target):
         _log("build deployment failed: unsupported target %s", [options["targetPlatform"]])
         return false
-    var platform: String = platform_features[target_parts[0]]
-    var architecture: String = architecture_features[target_parts[1]]
+    var target_parts := str(TARGET_PLATFORMS[target]).split(".")
+    var platform := target_parts[0]
+    var architecture := target_parts[1]
     var level := str(options["optimizationLevel"]).to_lower()
     if level not in ["debug", "release"]:
         _log("build deployment failed: unsupported optimization level %s", [level])
@@ -762,56 +1065,54 @@ func _deploy_build_result(result: Dictionary, project_name: String) -> bool:
     # A fresh path defeats dyld's same-path image cache and never overwrites a mapped library.
     var basename := _project_filename(project_name) + "_" + platform + "_" + level + "_" + architecture \
             + "-" + library_hash.left(16)
+    if platform == "web":
+        basename = basename.replace("#", "_").replace("?", "_").replace("%", "_")
+        if basename.begins_with("godot."):
+            basename = "gdcc_" + basename
     var library_path := "res://bin/" + ("" if platform == "windows" or platform == "web" else "lib") \
             + basename + "." + str(library_extensions[platform])
     var config := ConfigFile.new()
-    if FileAccess.file_exists(BUILD_EXTENSION_PATH):
-        var loaded := config.load(BUILD_EXTENSION_PATH)
-        var managed: Variant = config.get_value("configuration", "gdcc_managed", false)
-        if loaded != OK or not managed is bool or not managed:
-            _log("build deployment failed: refusing to overwrite an unmanaged or invalid %s", [BUILD_EXTENSION_PATH])
-            return false
-    var aliases_value: Variant = config.get_value("configuration", "gdcc_library_aliases", PackedStringArray())
-    var owned_value: Variant = config.get_value("configuration", "gdcc_libraries", PackedStringArray())
-    if not aliases_value is PackedStringArray or not owned_value is PackedStringArray:
-        _log("build deployment failed: invalid library ownership/alias metadata in %s", [BUILD_EXTENSION_PATH])
+    if not _load_build_descriptor(config):
         return false
     config.set_value("configuration", "entry_symbol", "gdextension_entry")
     # A settings edit during compilation must not relabel the library that just finished.
-    config.set_value("configuration", "compatibility_minimum", GODOT_MINIMUM[options["godotVersion"]])
+    var previous_version: Variant = config.get_value("configuration", "compatibility_minimum", "")
+    var version: String = GODOT_MINIMUM[options["godotVersion"]]
+    config.set_value("configuration", "compatibility_minimum", version)
     config.set_value("configuration", "reloadable", true)
     config.set_value("configuration", "gdcc_managed", true)
-    var library_key := platform + "." + architecture
+    var library_key := _library_key(TARGET_PLATFORMS[target])
     var legacy_level := "debug" if OS.has_feature("debug") else "release"
     var legacy_active_key := platform + "." + legacy_level + "." + architecture
-    var previous_active_library := str(config.get_value("libraries", legacy_active_key,
-            config.get_value("libraries", library_key, "")))
-    # More-specific legacy mode tags would override the new OS.arch entry. Keep existing
-    # generic targets; otherwise prefer the editor's prior mode when merging old entries.
-    if config.has_section("libraries"):
-        for key in config.get_section_keys("libraries"):
-            var tags := key.split(".")
-            if tags.size() == 3 and tags[1] in ["debug", "release"]:
-                var target_key := tags[0] + "." + tags[2]
-                if not config.has_section_key("libraries", target_key):
-                    var preferred_key := tags[0] + "." + legacy_level + "." + tags[2]
-                    config.set_value("libraries", target_key, config.get_value("libraries", preferred_key,
-                            config.get_value("libraries", key)))
-                config.erase_section_key("libraries", key)
+    var previous_active_library := _resolve_library_path(str(config.get_value("libraries", legacy_active_key,
+            config.get_value("libraries", library_key, ""))))
+    var replaced := {}
+    if not _migrate_library_keys(config, library_key, replaced):
+        return false
     config.set_value("libraries", library_key, library_path)
     if config.has_section_key("configuration", "gdcc_library_aliases"):
         config.erase_section_key("configuration", "gdcc_library_aliases")
-    var owned_libraries: PackedStringArray = owned_value
+    var owned_libraries: PackedStringArray = config.get_value("configuration", "gdcc_libraries", PackedStringArray())
     var retained_libraries := PackedStringArray()
     var obsolete_libraries := PackedStringArray()
+    var referenced := {}
+    var others := PackedStringArray()
+    for key in config.get_section_keys("libraries"):
+        var value: Variant = config.get_value("libraries", key)
+        if value is String:
+            var resolved := _resolve_library_path(value)
+            referenced[resolved] = true
+            if resolved != library_path:
+                others.append(key)
+    # An unresolved fallback may still refer to any owned library through a link or a host path.
+    var can_cleanup := not referenced.has("")
     for owned_path in owned_libraries:
-        if FileAccess.file_exists(owned_path):
-            retained_libraries.append(owned_path)
-            var referenced := false
-            for key in config.get_section_keys("libraries"):
-                referenced = referenced or str(config.get_value("libraries", key)) == owned_path
-            if not referenced:
-                obsolete_libraries.append(owned_path)
+        var normalized := _resolve_library_path(owned_path)
+        if not normalized.is_empty() and not retained_libraries.has(normalized) and FileAccess.file_exists(normalized):
+            retained_libraries.append(normalized)
+            # An earlier CLI publish can leave the resident library unreferenced until a native reload.
+            if can_cleanup and not referenced.has(normalized) and (target == current_platform() or replaced.has(normalized)):
+                obsolete_libraries.append(normalized)
     if not retained_libraries.has(library_path):
         retained_libraries.append(library_path)
     config.set_value("configuration", "gdcc_libraries", retained_libraries)
@@ -822,28 +1123,26 @@ func _deploy_build_result(result: Dictionary, project_name: String) -> bool:
     if filesystem.is_scanning():
         _log("build deployment failed: editor filesystem scan did not finish")
         return false
+    for destination in [BUILD_EXTENSION_PATH, library_path]:
+        if _resolve_library_path(destination).is_empty():
+            _log("build deployment failed: invalid library path for %s", [destination])
+            return false
     var error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://bin"))
     if error != OK:
         _log("build deployment failed: cannot create bin (error %s)", [error])
         return false
-    var library_temp := ProjectSettings.globalize_path(library_path + ".tmp")
-    if not FileAccess.file_exists(library_path):
-        error = DirAccess.copy_absolute(library_source, library_temp)
-        if error == OK:
-            error = DirAccess.rename_absolute(library_temp, ProjectSettings.globalize_path(library_path))
-    elif FileAccess.get_sha256(library_path) != library_hash:
-        _log("build deployment failed: hash-named library has unexpected contents: %s", [library_path])
-        return false
-    if error == OK:
-        # Windows rename deletes an existing destination first; do not use it for the descriptor.
-        error = config.save(BUILD_EXTENSION_PATH)
-    if error != OK:
-        DirAccess.remove_absolute(library_temp)
-        _log("build deployment failed: cannot publish library/metadata (error %s)", [error])
+    if not _publish_build_files(library_source, library_path, library_hash, config):
         return false
     _log("build deployed: %s (%s)", [library_path, BUILD_EXTENSION_PATH])
-    _pending_activation = {"project_name": project_name, "target": platform + "." + architecture,
-            "native": OS.has_feature(platform) and OS.has_feature(architecture),
+    if previous_version is String and previous_version != "" and previous_version != version and not others.is_empty():
+        others.sort()
+        _log("WARNING: compatibility_minimum changed from %s to %s. Rebuild these targets with Godot %s: %s.",
+                [previous_version, version, version, ", ".join(others)])
+    if target != current_platform():
+        _log("build installed for %s; not the current editor target", [TARGET_PLATFORMS[target]])
+        _finish_deployment(obsolete_libraries)
+        return true
+    _pending_activation = {"project_name": project_name,
             "reload": GDExtensionManager.is_extension_loaded(BUILD_EXTENSION_PATH) \
                     and previous_active_library != library_path,
             "obsolete": obsolete_libraries, "generation": _filesystem_generation,
@@ -867,7 +1166,7 @@ func _poll_build_activation() -> void:
     # on the timer; only filesystem_changed confirms main-thread extension reconciliation.
     var filesystem := EditorInterface.get_resource_filesystem()
     if not filesystem.is_scanning():
-        filesystem.scan()
+        _request_build_scan.call()
 
 
 func _on_build_filesystem_changed() -> void:
@@ -880,28 +1179,46 @@ func _on_build_filesystem_changed() -> void:
     var activation := _pending_activation
     _pending_activation = {}
     state_changed.emit()
-    if not activation["native"]:
-        _log("build installed for %s; not the current editor target", [activation["target"]])
-    elif not GDExtensionManager.is_extension_loaded(BUILD_EXTENSION_PATH):
+    if not GDExtensionManager.is_extension_loaded(BUILD_EXTENSION_PATH):
         _set_last_build_failed(true)
         _log("build activation failed: Godot did not load the extension; check engine errors and restart the editor")
         return
-    else:
-        if activation["reload"]:
-            var status := GDExtensionManager.reload_extension(BUILD_EXTENSION_PATH)
-            if status != GDExtensionManager.LOAD_STATUS_OK:
-                _set_last_build_failed(true)
-                _log("build activation failed: extension reload status %s; restart the editor", [status])
-                return
-        _log("build enabled: %s", [activation["project_name"]])
+    if activation["reload"]:
+        var status: int = _request_build_reload.call(BUILD_EXTENSION_PATH)
+        if status != GDExtensionManager.LOAD_STATUS_OK:
+            _set_last_build_failed(true)
+            _log("build activation failed: extension reload status %s; restart the editor", [status])
+            return
+    _log("build enabled: %s", [activation["project_name"]])
+    _finish_deployment(activation["obsolete"])
+
+
+func _finish_deployment(obsolete_libraries: PackedStringArray) -> void:
     last_build_time = int(Time.get_unix_time_from_system())
     EditorInterface.get_editor_settings().set_project_metadata("gdcc", "last_build_time", last_build_time)
     _set_last_build_failed(false)
-    for obsolete in activation["obsolete"]:
-        if str(obsolete).get_base_dir() == "res://bin":
+    for obsolete in obsolete_libraries:
+        if _resolve_library_path(obsolete).get_base_dir() == BUILD_EXTENSION_PATH.get_base_dir():
             var error := DirAccess.remove_absolute(ProjectSettings.globalize_path(str(obsolete)))
             if error != OK:
                 _log("build cleanup deferred: %s (error %s)", [obsolete, error])
+
+
+func _cancel_owned_task(client: GdccRpcClient, identity: Dictionary) -> Dictionary:
+    var checked: Dictionary = await client.get_compile_task(identity["taskId"]).completed
+    if not checked["ok"]:
+        _log_error("cancel preflight", checked)
+        return {}
+    var task: Dictionary = checked["result"]
+    if not _check_task_identity(task, identity):
+        return {}
+    if task["state"] in ["SUCCEEDED", "FAILED", "CANCELED"]:
+        return task
+    var canceled: Dictionary = await client.cancel_compile_task(identity["taskId"]).completed
+    if not canceled["ok"]:
+        _log_error("cancel", canceled)
+        return {}
+    return canceled["result"] if _check_task_identity(canceled["result"], identity) else {}
 
 
 func cancel_build() -> void:
@@ -910,26 +1227,24 @@ func cancel_build() -> void:
         return
     # Snapshot the identity locally: the compile poll may clear the shared field while this
     # coroutine is suspended, so the request and the log line must use the local copy.
-    var task_id: int = _current_task_id
+    var identity := _current_task
     # Cancel must reach the server that owns the task WITHOUT mutating the shared client: the
     # client reads host/port when the queue sends (not when calls enqueue), so rewriting it
     # here could reroute an in-flight compile flow's later RPCs.
     var cancel_client := GdccRpcClient.new()
     add_child(cancel_client)
-    cancel_client.host = _current_task_host
-    cancel_client.port = _current_task_port
+    cancel_client.host = identity["host"]
+    cancel_client.port = identity["port"]
     _begin_busy()
-    var rpc: Dictionary = await cancel_client.cancel_compile_task(task_id).completed
+    var task := await _cancel_owned_task(cancel_client, identity)
     cancel_client.queue_free()
     _end_busy()
-    if rpc["ok"]:
-        var state: String = str(rpc["result"]["state"])
-        _log("cancel requested: task %s state %s", [task_id, state])
+    if not task.is_empty():
+        var state: String = str(task["state"])
+        _log("cancel requested: task %s state %s", [identity["taskId"], state])
         if (state == "SUCCEEDED" or state == "FAILED" or state == "CANCELED") \
-                and _current_task_id == task_id:
-            _current_task_id = -1
-    else:
-        _log_error("cancel", rpc)
+                and is_same(_current_task, identity):
+            _current_task = {}
 
 
 # Plugin-load entry point (called once after this node enters the tree): ensures

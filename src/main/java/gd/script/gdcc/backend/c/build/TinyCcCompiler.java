@@ -141,6 +141,9 @@ public class TinyCcCompiler implements CCompiler {
 
     @Override
     public CCompileResult compile(@NotNull Path projectDir, @NotNull List<Path> includeDirs, @NotNull List<Path> cFiles, @NotNull String outputBaseName, @NotNull COptimizationLevel optimizationLevel, @NotNull TargetPlatform targetPlatform) {
+        if (targetPlatform == TargetPlatform.WEB_WASM32) {
+            return CCompileResult.unsupportedWebBackend();
+        }
         final Path bundleRoot;
         try {
             bundleRoot = bundleResolver.resolve();

@@ -3,6 +3,7 @@ package gd.script.gdcc.api;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
@@ -45,6 +46,8 @@ import java.util.Objects;
 ///                      symbols according to the selected toolchain. Boxed so an absent or
 ///                      explicit-null wire field reads as the `false` default via
 ///                      [isStripNativeSymbols]; only the editor addon distribution packaging sets it.
+/// @param webCoroStackKiB    Optional per-coroutine Web C stack size, in KiB.
+/// @param webCoroAsyncifyKiB Optional per-coroutine Web Asyncify buffer size, in KiB.
 public record CompileOptions(
         @NotNull GodotVersion godotVersion,
         @Nullable Path projectPath,
@@ -53,7 +56,9 @@ public record CompileOptions(
         boolean strictMode,
         @NotNull String outputMountRoot,
         @Nullable CCompilerKind cCompilerKind,
-        @Nullable Boolean stripNativeSymbols
+        @Nullable Boolean stripNativeSymbols,
+        @Nullable Integer webCoroStackKiB,
+        @Nullable Integer webCoroAsyncifyKiB
 ) {
     /// Default VFS mount root reserved for compiler-generated files and final artifacts.
     public static final String DEFAULT_OUTPUT_MOUNT_ROOT = "/__build__";
@@ -64,6 +69,9 @@ public record CompileOptions(
         Objects.requireNonNull(optimizationLevel, "optimizationLevel must not be null");
         Objects.requireNonNull(targetPlatform, "targetPlatform must not be null");
         outputMountRoot = normalizeOutputMountRoot(outputMountRoot);
+        if (targetPlatform == TargetPlatform.WEB_WASM32) {
+            WebCoroutineBudget.resolve(webCoroStackKiB, webCoroAsyncifyKiB);
+        }
     }
 
     /// Constructor without an explicit C compiler, which resolves through the target-based default
@@ -90,6 +98,25 @@ public record CompileOptions(
             @Nullable CCompilerKind cCompilerKind
     ) {
         this(godotVersion, projectPath, optimizationLevel, targetPlatform, strictMode, outputMountRoot, cCompilerKind, null);
+    }
+
+    public CompileOptions(
+            @NotNull GodotVersion godotVersion,
+            @Nullable Path projectPath,
+            @NotNull COptimizationLevel optimizationLevel,
+            @NotNull TargetPlatform targetPlatform,
+            boolean strictMode,
+            @NotNull String outputMountRoot,
+            @Nullable CCompilerKind cCompilerKind,
+            @Nullable Boolean stripNativeSymbols
+    ) {
+        this(godotVersion, projectPath, optimizationLevel, targetPlatform, strictMode, outputMountRoot,
+                cCompilerKind, stripNativeSymbols, null, null);
+    }
+
+    public @Nullable WebCoroutineBudget effectiveWebCoroutineBudget() {
+        return targetPlatform == TargetPlatform.WEB_WASM32
+                ? WebCoroutineBudget.resolve(webCoroStackKiB, webCoroAsyncifyKiB) : null;
     }
 
     /// Returns the bootstrap profile used for new modules before callers provide an explicit build

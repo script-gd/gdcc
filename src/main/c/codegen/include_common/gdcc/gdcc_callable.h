@@ -7,6 +7,11 @@
 #include <stdint.h>
 #include <string.h>
 
+// Web shares the payload declarations but never links the executable thunk runtime.
+#if defined(__wasm32__) && defined(__EMSCRIPTEN__)
+#define GDCC_NO_HRX 1
+#endif
+
 /// Heap-interned identity for a no-receiver custom Callable (`construct_standalone_callable`).
 /// Each unique `(kind, owner, name)` owns one `godot_mem_alloc`'d spec. `free_func` is a no-op
 /// because many Callable values share that pointer; the table is freed on library unload.
@@ -375,6 +380,7 @@ static inline godot_Callable gdcc_new_standalone_callable(
         godot_bool returns_value,
         const gdcc_hrx_identity *hrx_identity
 ) {
+#ifndef GDCC_NO_HRX
     switch (gdcc_hrx_get_mode()) {
         case GDCC_HRX_MODE_ACTIVE:
             // HRX: interning lives in the hub; the payload is heap-cloned inside.
@@ -390,6 +396,7 @@ static inline godot_Callable gdcc_new_standalone_callable(
         default:
             break; // DIRECT (and UNINITIALIZED pure-C fixtures): legacy path below
     }
+#endif
     const gdcc_standalone_callable_spec *spec = gdcc_standalone_callable_spec_of(
             kind,
             owner ? owner : "",
@@ -450,6 +457,7 @@ static inline godot_Callable gdcc_new_lambda_callable_ex(
     if (out_hrx_spec != NULL) {
         *out_hrx_spec = NULL;
     }
+#ifndef GDCC_NO_HRX
     switch (gdcc_hrx_get_mode()) {
         case GDCC_HRX_MODE_ACTIVE:
             return gdcc_hrx_create_lambda(
@@ -467,6 +475,7 @@ static inline godot_Callable gdcc_new_lambda_callable_ex(
         default:
             break;
     }
+#endif
     godot_Callable result;
     if (call_func == NULL) {
         memset(&result, 0, sizeof(result));

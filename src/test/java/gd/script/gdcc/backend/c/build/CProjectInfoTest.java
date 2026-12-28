@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// and the kind participates in value equality (two infos differing only in kind must never
 /// collapse in maps/caches keyed by project info).
 class CProjectInfoTest {
+    @Test
+    void onlyWebProjectsCarryACoroutineBudget() {
+        var legacy = new CProjectInfo("demo", GodotVersion.V451, Path.of("p"),
+                COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32, CCompilerKind.JUSTCLANG, false);
+        var defaults = new CProjectInfo("demo", GodotVersion.V451, Path.of("p"),
+                COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32, CCompilerKind.JUSTCLANG, false,
+                new WebCoroutineBudget(256, 16));
+        var custom = new CProjectInfo("demo", GodotVersion.V451, Path.of("p"),
+                COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32, CCompilerKind.JUSTCLANG, false,
+                new WebCoroutineBudget(320, 24));
+        assertEquals(defaults, legacy);
+        assertEquals(defaults.hashCode(), legacy.hashCode());
+        assertNotEquals(defaults, custom);
+        assertEquals(new WebCoroutineBudget(320, 24), custom.getWebCoroutineBudget());
+        assertNull(new CProjectInfo("demo", GodotVersion.V451, Path.of("p"),
+                COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64, CCompilerKind.JUSTCLANG, false,
+                new WebCoroutineBudget(320, 24)).getWebCoroutineBudget());
+    }
+
     @Test
     void fiveArgCompatibilityConstructorPinsTheZigBackend() {
         var debug = new CProjectInfo(

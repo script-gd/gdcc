@@ -16,6 +16,7 @@ import com.google.gson.reflect.TypeToken;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
+import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.VfsEntrySnapshot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 
 /// Shared Gson codec for the JSON-RPC adaptation layer's DTO wire format.
 ///
@@ -35,6 +37,7 @@ import java.time.Instant;
 /// Wire rules pinned here:
 /// - records serialize by component name; derived methods (`success()`, `completed()`, ...)
 ///   are not components and never appear on the wire;
+/// - the two optional Web coroutine sizes are omitted when unset to preserve older result shapes;
 /// - enums serialize as their Java `name()` (e.g. `"V451"`, `"DEBUG"`, `"LINUX_X86_64"`), and
 ///   unknown enum names in params fail binding with Gson's `JsonSyntaxException`;
 /// - `Path` round-trips through `Path.toString()` / `Path.of(...)` (host path text);
@@ -62,6 +65,7 @@ public final class RpcJsonCodec {
                 // Gson's stock enum adapter silently maps unknown names to `null`; fail fast with
                 // `JsonSyntaxException` so bad enum spellings bind as `-32602` with a clear cause.
                 .registerTypeAdapterFactory(new StrictEnumTypeAdapterFactory())
+                .registerTypeAdapterFactory(new CompileOptionsAdapterFactory())
                 // Hierarchy-wide: snapshot results surface as concrete record types (fields like
                 // `List<LinkEntrySnapshot>` included), which an exact-type registration misses.
                 .registerTypeHierarchyAdapter(VfsEntrySnapshot.class, new VfsEntrySnapshotSerializer())
@@ -117,6 +121,54 @@ public final class RpcJsonCodec {
             cause = cause.getCause();
         }
         return exception;
+    }
+
+    private static final class CompileOptionsAdapterFactory implements TypeAdapterFactory {
+        private static final List<String> WEB_SIZES = List.of("webCoroStackKiB", "webCoroAsyncifyKiB");
+
+        @Override
+        public <T> @Nullable TypeAdapter<T> create(@NotNull Gson gson, @NotNull TypeToken<T> type) {
+            if (type.getRawType() != CompileOptions.class) {
+                return null;
+            }
+            var record = gson.getDelegateAdapter(this, type);
+            var tree = gson.getAdapter(JsonElement.class);
+            return new TypeAdapter<T>() {
+                @Override
+                public void write(JsonWriter out, T value) throws IOException {
+                    var options = record.toJsonTree(value).getAsJsonObject();
+                    for (var key : WEB_SIZES) {
+                        if (options.get(key).isJsonNull()) {
+                            options.remove(key);
+                        }
+                    }
+                    tree.write(out, options);
+                }
+
+                @Override
+                public T read(JsonReader in) throws IOException {
+                    var options = tree.read(in);
+                    if (options.isJsonObject()) {
+                        for (var key : WEB_SIZES) {
+                            var size = options.getAsJsonObject().get(key);
+                            if (size == null || size.isJsonNull()) {
+                                continue;
+                            }
+                            // JsonTreeReader.nextInt() can silently truncate fractions and overflow.
+                            if (!(size instanceof JsonPrimitive number && number.isNumber())) {
+                                throw new JsonSyntaxException(key + " must be an integer in KiB");
+                            }
+                            try {
+                                number.getAsBigDecimal().intValueExact();
+                            } catch (ArithmeticException | NumberFormatException exception) {
+                                throw new JsonSyntaxException(key + " must be an integer in KiB", exception);
+                            }
+                        }
+                    }
+                    return record.fromJsonTree(options);
+                }
+            }.nullSafe();
+        }
     }
 
     /// Strings must arrive as JSON strings; the stock adapter would stringify numbers/booleans.

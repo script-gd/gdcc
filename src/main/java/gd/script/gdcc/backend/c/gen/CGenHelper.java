@@ -1,6 +1,8 @@
 package gd.script.gdcc.backend.c.gen;
 
 import gd.script.gdcc.backend.CodegenContext;
+import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.gen.binding.BindingData;
 import gd.script.gdcc.backend.c.gen.binding.BoundMetadata;
 import gd.script.gdcc.backend.c.gen.binding.EngineMethodHelperParam;
@@ -461,6 +463,11 @@ public final class CGenHelper {
 
     public @NotNull String renderLambdaGetArgumentCountFuncName(@NotNull ClassDef classDef, @NotNull FunctionDef function) {
         return renderLambdaImplName(classDef, function) + "_get_argument_count";
+    }
+
+    public boolean supportsHotReload() {
+        return !(context.projectInfo() instanceof CProjectInfo project)
+                || project.getTargetPlatform() != TargetPlatform.WEB_WASM32;
     }
 
     /// Identity-struct symbol for one lambda: the emitted `gdcc_hrx_identity` static that

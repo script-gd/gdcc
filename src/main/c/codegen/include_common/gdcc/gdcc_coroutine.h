@@ -16,10 +16,14 @@
 /// object bindings. ASCII "GDCCOROS".
 #define GDCC_CORO_STATE_MAGIC UINT64_C(0x474443434F524F53)
 
-/// Centralized coroutine stack reservation (1 MiB). Engine calls (Variant/ClassDB/regex/
+#if defined(__wasm32__) && defined(__EMSCRIPTEN__)
+#define GDCC_CORO_STACK_SIZE ((size_t)GDCC_WEB_CORO_STACK_BYTES)
+#else
+/// Desktop coroutine stack reservation (1 MiB). Engine calls (Variant/ClassDB/regex/
 /// JSON...) execute on the coroutine stack, so stack depth is not statically bounded; with
 /// the vmem allocator the reservation is address space, not committed memory.
 #define GDCC_CORO_STACK_SIZE ((size_t)1024u * 1024u)
+#endif
 
 typedef struct gdcc_coro_state_header gdcc_coro_state_header;
 

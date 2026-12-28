@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.gen.binding;
 
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionEnumValue;
@@ -8,6 +9,8 @@ import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -74,17 +77,14 @@ class GodotBindingToolAbiSupportTest {
                 () -> assertTrue(enums.contains("godot_METHOD_FLAG_STATIC = 32")),
                 () -> assertTrue(constants.contains("Godot 4.5.1 exports no standalone global constants")),
                 () -> assertTrue(sizes.contains("#error \"GDCC C backend supports only single-precision Godot real_t builds\"")),
-                () -> assertTrue(sizes.contains("#error \"GDCC C backend does not support 32-bit Godot builtin ABI\"")),
                 () -> assertTrue(sizes.contains("#define GDCC_GODOT_BUILD_FLOAT_64")),
                 () -> assertTrue(sizes.contains("#define GDCC_GODOT_SIZE_Variant 24")),
                 () -> assertTrue(sizes.contains("#define GDCC_GODOT_SIZE_Vector3 12")),
-                () -> assertFalse(sizes.contains("GDCC_GODOT_BUILD_FLOAT_32")),
                 () -> assertFalse(sizes.contains("GDCC_GODOT_BUILD_DOUBLE_32")),
                 () -> assertFalse(sizes.contains("GDCC_GODOT_BUILD_DOUBLE_64")),
                 () -> assertTrue(layout.contains("#define GDCC_GODOT_OFFSET_Vector3_z 8")),
                 () -> assertTrue(layout.contains("#define GDCC_GODOT_META_Vector3_z float")),
                 () -> assertTrue(layout.contains("#define GDCC_GODOT_META_Color_r float")),
-                () -> assertFalse(layout.contains("GDCC_GODOT_BUILD_FLOAT_32")),
                 () -> assertFalse(layout.contains("GDCC_GODOT_BUILD_DOUBLE_32")),
                 () -> assertFalse(layout.contains("GDCC_GODOT_BUILD_DOUBLE_64")),
                 () -> assertTrue(builtinTypes.contains("typedef struct godot_Vector3")),
@@ -97,32 +97,13 @@ class GodotBindingToolAbiSupportTest {
         );
     }
 
-    @Test
-    void generateAbiSupportShouldRequireOnlySupportedFloat64Metadata() throws IOException {
-        var baseApi = ExtensionApiLoader.loadDefault();
-        var api = new ExtensionAPI(
-                baseApi.header(),
-                baseApi.builtinClassSizes().stream()
-                        .filter(sizes -> sizes.buildConfiguration().equals("float_64"))
-                        .toList(),
-                baseApi.builtinClassMemberOffsets().stream()
-                        .filter(offsets -> offsets.buildConfiguration().equals("float_64"))
-                        .toList(),
-                baseApi.globalConstants(),
-                baseApi.globalEnums(),
-                baseApi.utilityFunctions(),
-                baseApi.builtinClasses(),
-                baseApi.classes(),
-                baseApi.singletons(),
-                baseApi.nativeStructures()
-        );
-
-        var headers = GodotBindingTool.renderAbiHeaders(api);
-
-        assertAll(
-                () -> assertTrue(headers.get("godot_builtin_sizes.h").contains("GDCC_GODOT_BUILD_FLOAT_64")),
-                () -> assertTrue(headers.get("godot_builtin_layout.h").contains("GDCC_GODOT_META_Vector3_z float"))
-        );
+    @ParameterizedTest
+    @CsvSource({"true,false,builtin member layout", "false,true,builtin class size"})
+    void rejectsIncompleteWebAbi(boolean includeSizes, boolean includeOffsets, String missing) throws IOException {
+        var api = GodotAbiFixture.singlePrecisionApi(GodotVersion.V451, includeSizes, includeOffsets);
+        var failure = assertThrows(IllegalStateException.class, () -> GodotBindingTool.renderAbiHeaders(api));
+        assertTrue(failure.getMessage().contains("float_32"), failure::getMessage);
+        assertTrue(failure.getMessage().contains(missing), failure::getMessage);
     }
 
     @Test

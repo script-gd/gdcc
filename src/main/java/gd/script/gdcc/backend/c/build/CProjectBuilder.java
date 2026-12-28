@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
 import static java.time.Duration.ofNanos;
 
@@ -30,14 +31,14 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     /// Package-visible so incremental-build tests mirror the exact runtime TU list instead of
     /// hardcoding a copy that silently drifts when runtime sources are added or removed.
     static final String GODOT_RUNTIME_SOURCE_PATH = GODOT_INCLUDE_DIR_NAME + "/godot_binding.c";
-    /// GDCC-owned runtime translation units (coroutine + hot-reload thunk support). Extracted
-    /// with the rest of the `gdcc/**` tree and compiled alongside `godot_binding.c`.
-    /// Contract: doc/gdcc_runtime_lib.md §Coroutine Runtime, §HRX (gdcc_hrx).
-    static final List<String> GDCC_RUNTIME_SOURCE_PATHS = List.of(
+    private static final List<String> COROUTINE_RUNTIME_SOURCE_PATHS = List.of(
             GDCC_INCLUDE_DIR_NAME + "/minicoro.c",
-            GDCC_INCLUDE_DIR_NAME + "/gdcc_coroutine.c",
-            GDCC_INCLUDE_DIR_NAME + "/gdcc_hrx.c"
+            GDCC_INCLUDE_DIR_NAME + "/gdcc_coroutine.c"
     );
+    /// Desktop builds always include the coroutine runtime, even for synchronous modules.
+    static final List<String> GDCC_RUNTIME_SOURCE_PATHS = Stream.concat(
+            COROUTINE_RUNTIME_SOURCE_PATHS.stream(), Stream.of(GDCC_INCLUDE_DIR_NAME + "/gdcc_hrx.c")
+    ).toList();
 
     /// Backend availability probes are deliberately cheap and side-effect-free: they never spawn
     /// a process or a compile, never install a bundle or load native code, and never touch the
@@ -159,7 +160,6 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
         var generatedFileWriteDuration = elapsedSince(generatedFileWriteStart);
 
         var compileInputStart = System.nanoTime();
-        // Native compiler inputs are exactly this codegen pass plus the fixed runtime sources.
         // ResourceExtractor intentionally leaves stale files alone, so old vendor files are never scanned.
         var cFiles = new ArrayList<Path>();
         for (var generatedFile : generatedFiles) {
@@ -173,7 +173,13 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
             throw new IOException("Required Godot runtime binding source is missing: " + godotRuntimeSource);
         }
         cFiles.add(godotRuntimeSource);
-        for (var gdccRuntimeSourcePath : GDCC_RUNTIME_SOURCE_PATHS) {
+        var tp = projectInfo.getTargetPlatform();
+        var hasCoroutines = codegen.hasCoroutineFunctions();
+        var runtimeSources = GDCC_RUNTIME_SOURCE_PATHS;
+        if (tp == TargetPlatform.WEB_WASM32) {
+            runtimeSources = hasCoroutines ? COROUTINE_RUNTIME_SOURCE_PATHS : List.of();
+        }
+        for (var gdccRuntimeSourcePath : runtimeSources) {
             var gdccRuntimeSource = includeRoot.resolve(gdccRuntimeSourcePath);
             if (!Files.isRegularFile(gdccRuntimeSource)) {
                 throw new IOException("Required GDCC runtime source is missing: " + gdccRuntimeSource);
@@ -193,14 +199,14 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
 
         // optimization level and platform from projectInfo
         var opt = projectInfo.getOptimizationLevel();
-        var tp = projectInfo.getTargetPlatform();
 
         var compileInputCollectionDuration = elapsedSince(compileInputStart);
         var nativeCompileStart = System.nanoTime();
         // The forced shape deliberately ignores the requested kind: pinning a compiler must pin
         // it for every project info, which is what existing single-compiler callers rely on.
         var compiler = forcedCompiler != null ? forcedCompiler : compilers.get(projectInfo.getCCompilerKind());
-        var compileResult = compiler.compile(projectPath, includeDirs, cFiles, outputName, opt, tp, projectInfo.isStripNativeSymbols());
+        var compileResult = compiler.compile(projectPath, includeDirs, cFiles, outputName, opt, tp,
+                projectInfo.isStripNativeSymbols(), hasCoroutines, projectInfo.getWebCoroutineBudget());
         var nativeCompileDuration = elapsedSince(nativeCompileStart);
         var timing = new CBuildResult.Timing(
                 includeDuration,

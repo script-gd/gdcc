@@ -26,7 +26,13 @@ import java.util.Set;
 /// This is intentionally a small local tool: it generates ABI declaration headers
 /// from the already-loaded `ExtensionAPI` model and does not participate in module codegen.
 public final class GodotBindingTool {
-    private static final @NotNull List<String> SUPPORTED_BUILD_CONFIGURATIONS = List.of("float_64");
+    /// Sizes and offsets are selected together so that C assertions refer to the active ABI.
+    private record BuiltinAbi(
+            @NotNull String configuration,
+            @NotNull List<ExtensionBuiltinClassSizes.ClassSizeInfo> sizes,
+            @NotNull List<ExtensionBuiltinClassMemberOffsets.ClassMemberData> offsets
+    ) {}
+
     private static final @NotNull Set<String> PRIMITIVE_NATIVE_TYPES = Set.of(
             "bool",
             "char",
@@ -134,9 +140,10 @@ public final class GodotBindingTool {
         files.put("godot_macros.h", renderMacrosHeader());
         files.put("godot_global_enums.h", renderGlobalEnums(api, exportedGlobalNames));
         files.put("godot_global_constants.h", renderGlobalConstants(api, exportedGlobalNames));
-        files.put("godot_builtin_sizes.h", renderBuiltinSizes(api));
-        files.put("godot_builtin_layout.h", renderBuiltinLayout(api));
-        files.put("godot_builtin_types.h", renderBuiltinTypes(api));
+        var abis = requireBuiltinAbis(api);
+        files.put("godot_builtin_sizes.h", renderBuiltinSizes(abis));
+        files.put("godot_builtin_layout.h", renderBuiltinLayout(abis));
+        files.put("godot_builtin_types.h", renderBuiltinTypes(abis));
         files.put("godot_native_structures.h", renderNativeStructures(api));
         files.put("godot_abi.h", renderAbiHeader(api));
         return files;
@@ -360,30 +367,37 @@ public final class GodotBindingTool {
         return out.toString();
     }
 
-    private static @NotNull String renderBuiltinSizes(@NotNull ExtensionAPI api) {
-        var sizesByConfiguration = requireSizesByConfiguration(api);
+    private static @NotNull String renderBuiltinSizes(@NotNull List<BuiltinAbi> abis) {
         var out = new StringBuilder(generatedHeaderPreamble("GDCC_GODOT_BUILTIN_SIZES_H"));
         out.append("""
                 
                 #include <stdint.h>
                 
-                /* GDCC supports only Godot float_64 ABI: 64-bit pointers with single-precision real_t. */
+                /* Godot's float suffix denotes the pointer width, not the width of real_t. */
                 #ifdef REAL_T_IS_DOUBLE
                 #error "GDCC C backend supports only single-precision Godot real_t builds"
                 #endif
                 
                 #if INTPTR_MAX == INT64_MAX
                 #define GDCC_GODOT_BUILD_FLOAT_64
+                """);
+        if (abis.stream().anyMatch(abi -> abi.configuration().equals("float_32"))) {
+            out.append("""
+                    #elif INTPTR_MAX == INT32_MAX && defined(__wasm32__) && defined(__EMSCRIPTEN__)
+                    #define GDCC_GODOT_BUILD_FLOAT_32
+                    """);
+        }
+        out.append("""
                 #elif INTPTR_MAX == INT32_MAX
-                #error "GDCC C backend does not support 32-bit Godot builtin ABI"
+                #error "GDCC C backend does not support 32-bit Godot builtin ABI on this target"
                 #else
                 #error "Unsupported pointer width for Godot builtin ABI sizes"
                 #endif
                 
                 """);
-        for (var buildConfiguration : SUPPORTED_BUILD_CONFIGURATIONS) {
-            out.append("#ifdef ").append(buildMacro(buildConfiguration)).append('\n');
-            for (var size : sizesByConfiguration.get(buildConfiguration)) {
+        for (var abi : abis) {
+            out.append("#ifdef ").append(buildMacro(abi.configuration())).append('\n');
+            for (var size : abi.sizes()) {
                 out.append("#define GDCC_GODOT_SIZE_")
                         .append(GodotBindingSupport.cIdentifier(size.name()))
                         .append(' ')
@@ -396,17 +410,16 @@ public final class GodotBindingTool {
         return out.toString();
     }
 
-    private static @NotNull String renderBuiltinLayout(@NotNull ExtensionAPI api) {
-        var offsetsByConfiguration = requireOffsetsByConfiguration(api);
+    private static @NotNull String renderBuiltinLayout(@NotNull List<BuiltinAbi> abis) {
         var out = new StringBuilder(generatedHeaderPreamble("GDCC_GODOT_BUILTIN_LAYOUT_H"));
         out.append("""
                 
                 #include <godot_builtin_sizes.h>
                 
                 """);
-        for (var buildConfiguration : SUPPORTED_BUILD_CONFIGURATIONS) {
-            out.append("#ifdef ").append(buildMacro(buildConfiguration)).append('\n');
-            for (var classData : offsetsByConfiguration.get(buildConfiguration)) {
+        for (var abi : abis) {
+            out.append("#ifdef ").append(buildMacro(abi.configuration())).append('\n');
+            for (var classData : abi.offsets()) {
                 var className = GodotBindingSupport.cIdentifier(classData.name());
                 var seenMembers = new LinkedHashSet<String>();
                 for (var member : classData.members()) {
@@ -414,7 +427,7 @@ public final class GodotBindingTool {
                     if (!seenMembers.add(memberName)) {
                         throw new IllegalStateException(
                                 "Duplicate builtin member layout metadata: buildConfiguration='"
-                                        + buildConfiguration + "', builtinClass='" + classData.name()
+                                        + abi.configuration() + "', builtinClass='" + classData.name()
                                         + "', member='" + member.member() + "'"
                         );
                     }
@@ -440,7 +453,7 @@ public final class GodotBindingTool {
         return out.toString();
     }
 
-    private static @NotNull String renderBuiltinTypes(@NotNull ExtensionAPI api) {
+    private static @NotNull String renderBuiltinTypes(@NotNull List<BuiltinAbi> abis) {
         var out = new StringBuilder(generatedHeaderPreamble("GDCC_GODOT_BUILTIN_TYPES_H"));
         out.append("""
                 
@@ -461,25 +474,41 @@ public final class GodotBindingTool {
                 typedef float godot_real_t;
                 #define godot_inf INFINITY
                 
-                typedef struct godot_String { uint8_t _[GDCC_GODOT_SIZE_String]; } godot_String;
-                typedef struct godot_StringName { uint8_t _[GDCC_GODOT_SIZE_StringName]; } godot_StringName;
-                typedef struct godot_NodePath { uint8_t _[GDCC_GODOT_SIZE_NodePath]; } godot_NodePath;
-                typedef struct godot_RID { uint8_t _[GDCC_GODOT_SIZE_RID]; } godot_RID;
-                typedef struct godot_Callable { uint8_t _[GDCC_GODOT_SIZE_Callable]; } godot_Callable;
-                typedef struct godot_Signal { uint8_t _[GDCC_GODOT_SIZE_Signal]; } godot_Signal;
-                typedef struct godot_Dictionary { uint8_t _[GDCC_GODOT_SIZE_Dictionary]; } godot_Dictionary;
-                typedef struct godot_Array { uint8_t _[GDCC_GODOT_SIZE_Array]; } godot_Array;
-                typedef struct godot_PackedByteArray { uint8_t _[GDCC_GODOT_SIZE_PackedByteArray]; } godot_PackedByteArray;
-                typedef struct godot_PackedInt32Array { uint8_t _[GDCC_GODOT_SIZE_PackedInt32Array]; } godot_PackedInt32Array;
-                typedef struct godot_PackedInt64Array { uint8_t _[GDCC_GODOT_SIZE_PackedInt64Array]; } godot_PackedInt64Array;
-                typedef struct godot_PackedFloat32Array { uint8_t _[GDCC_GODOT_SIZE_PackedFloat32Array]; } godot_PackedFloat32Array;
-                typedef struct godot_PackedFloat64Array { uint8_t _[GDCC_GODOT_SIZE_PackedFloat64Array]; } godot_PackedFloat64Array;
-                typedef struct godot_PackedStringArray { uint8_t _[GDCC_GODOT_SIZE_PackedStringArray]; } godot_PackedStringArray;
-                typedef struct godot_PackedVector2Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector2Array]; } godot_PackedVector2Array;
-                typedef struct godot_PackedVector3Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector3Array]; } godot_PackedVector3Array;
-                typedef struct godot_PackedColorArray { uint8_t _[GDCC_GODOT_SIZE_PackedColorArray]; } godot_PackedColorArray;
-                typedef struct godot_PackedVector4Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector4Array]; } godot_PackedVector4Array;
-                typedef struct godot_Variant { uint8_t _[GDCC_GODOT_SIZE_Variant]; } godot_Variant;
+                /* The API dump specifies byte counts but not alignment. Web storage follows
+                   the engine's pointer or 64-bit member, even inside a native structure.
+                   Keep the existing byte-aligned desktop wrappers ABI-compatible. */
+                #ifdef GDCC_GODOT_BUILD_FLOAT_32
+                #define GDCC_GODOT_OPAQUE_ALIGN(type) alignas(type)
+                #else
+                #define GDCC_GODOT_OPAQUE_ALIGN(type)
+                #endif
+                #define GDCC_GODOT_OPAQUE_VALUE(name, alignment) \\
+                    typedef struct godot_##name { \\
+                        GDCC_GODOT_OPAQUE_ALIGN(alignment) uint8_t _[GDCC_GODOT_SIZE_##name]; \\
+                    } godot_##name
+
+                GDCC_GODOT_OPAQUE_VALUE(String, void *);
+                GDCC_GODOT_OPAQUE_VALUE(StringName, void *);
+                GDCC_GODOT_OPAQUE_VALUE(NodePath, void *);
+                GDCC_GODOT_OPAQUE_VALUE(RID, uint64_t);
+                GDCC_GODOT_OPAQUE_VALUE(Callable, uint64_t);
+                GDCC_GODOT_OPAQUE_VALUE(Signal, uint64_t);
+                GDCC_GODOT_OPAQUE_VALUE(Dictionary, void *);
+                GDCC_GODOT_OPAQUE_VALUE(Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedByteArray, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedInt32Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedInt64Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedFloat32Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedFloat64Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedStringArray, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedVector2Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedVector3Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedColorArray, void *);
+                GDCC_GODOT_OPAQUE_VALUE(PackedVector4Array, void *);
+                GDCC_GODOT_OPAQUE_VALUE(Variant, uint64_t);
+                #undef GDCC_GODOT_OPAQUE_VALUE
+                #undef GDCC_GODOT_OPAQUE_ALIGN
+
                 typedef struct godot_Object godot_Object;
                 
                 typedef struct godot_Vector2 {
@@ -621,8 +650,12 @@ public final class GodotBindingTool {
                 } godot_Color;
                 
                 """);
-        appendBuiltinSizeAsserts(api, out);
-        appendBuiltinLayoutAsserts(api, out);
+        for (var abi : abis) {
+            out.append("#ifdef ").append(buildMacro(abi.configuration())).append('\n');
+            appendBuiltinSizeAsserts(abi, out);
+            appendBuiltinLayoutAsserts(abi, out);
+            out.append("#endif\n");
+        }
         out.append("\n#endif\n");
         return out.toString();
     }
@@ -727,26 +760,25 @@ public final class GodotBindingTool {
         }
     }
 
-    private static void appendBuiltinSizeAsserts(@NotNull ExtensionAPI api, @NotNull StringBuilder out) {
-        var firstConfiguration = requireSizesByConfiguration(api).get(SUPPORTED_BUILD_CONFIGURATIONS.getFirst());
-        for (var size : firstConfiguration) {
+    private static void appendBuiltinSizeAsserts(@NotNull BuiltinAbi abi, @NotNull StringBuilder out) {
+        for (var size : abi.sizes()) {
             var name = size.name();
-            if (name.equals("Nil") || name.equals("Object")) {
+            if (name.equals("Nil")) {
+                continue;
+            }
+            if (name.equals("Object")) {
+                out.append("""
+                        GDCC_GODOT_STATIC_ASSERT(sizeof(godot_Object *) == GDCC_GODOT_SIZE_Object, "Incompatible size for Object pointer");
+                        """);
                 continue;
             }
             out.append("GDCC_GODOT_ASSERT_SIZE(").append(GodotBindingSupport.cIdentifier(name)).append(");\n");
         }
     }
 
-    private static void appendBuiltinLayoutAsserts(@NotNull ExtensionAPI api, @NotNull StringBuilder out) {
-        var seen = new LinkedHashSet<String>();
-        var supportedConfiguration = requireOffsetsByConfiguration(api).get(SUPPORTED_BUILD_CONFIGURATIONS.getFirst());
-        for (var classData : supportedConfiguration) {
+    private static void appendBuiltinLayoutAsserts(@NotNull BuiltinAbi abi, @NotNull StringBuilder out) {
+        for (var classData : abi.offsets()) {
             for (var member : classData.members()) {
-                var key = classData.name() + "." + member.member();
-                if (!seen.add(key)) {
-                    continue;
-                }
                 out.append("GDCC_GODOT_ASSERT_LAYOUT(")
                         .append(GodotBindingSupport.cIdentifier(classData.name()))
                         .append(", ")
@@ -855,6 +887,27 @@ public final class GodotBindingTool {
         return "godot_" + GodotBindingSupport.cIdentifier(type);
     }
 
+    private static @NotNull List<BuiltinAbi> requireBuiltinAbis(@NotNull ExtensionAPI api) {
+        var sizes = requireSizesByConfiguration(api);
+        var offsets = requireOffsetsByConfiguration(api);
+        // Desktop-only API models remain valid. Never pair a Web table with desktop metadata.
+        var configurations = sizes.containsKey("float_32") || offsets.containsKey("float_32")
+                ? List.of("float_64", "float_32") : List.of("float_64");
+        var abis = new ArrayList<BuiltinAbi>();
+        for (var configuration : configurations) {
+            var sizeTable = sizes.get(configuration);
+            if (sizeTable == null) {
+                throw new IllegalStateException("Missing builtin class size metadata: buildConfiguration='" + configuration + "'");
+            }
+            var offsetTable = offsets.get(configuration);
+            if (offsetTable == null) {
+                throw new IllegalStateException("Missing builtin member layout metadata: buildConfiguration='" + configuration + "'");
+            }
+            abis.add(new BuiltinAbi(configuration, sizeTable, offsetTable));
+        }
+        return List.copyOf(abis);
+    }
+
     private static @NotNull LinkedHashMap<String, List<ExtensionBuiltinClassSizes.ClassSizeInfo>>
     requireSizesByConfiguration(@NotNull ExtensionAPI api) {
         var byConfiguration = new LinkedHashMap<String, List<ExtensionBuiltinClassSizes.ClassSizeInfo>>();
@@ -874,7 +927,6 @@ public final class GodotBindingTool {
                 }
             }
         }
-        requireBuildConfigurations(byConfiguration.keySet(), "builtin class size");
         return byConfiguration;
     }
 
@@ -899,18 +951,7 @@ public final class GodotBindingTool {
                 }
             }
         }
-        requireBuildConfigurations(byConfiguration.keySet(), "builtin member layout");
         return byConfiguration;
-    }
-
-    private static void requireBuildConfigurations(@NotNull Set<String> actual, @NotNull String metadataName) {
-        for (var buildConfiguration : SUPPORTED_BUILD_CONFIGURATIONS) {
-            if (!actual.contains(buildConfiguration)) {
-                throw new IllegalStateException(
-                        "Missing " + metadataName + " metadata: buildConfiguration='" + buildConfiguration + "'"
-                );
-            }
-        }
     }
 
     private static void recordExportedGlobalName(

@@ -152,7 +152,7 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction<
                     );
                 }
                 case ConstructCallableInsn(_, var receiver, var methodName) -> {
-                var receiverVarId = useId(receiver);
+                    var receiverVarId = useId(receiver);
                     if (!(resultVar.type() instanceof GdCallableType)) {
                         throw bodyBuilder.invalidInsn(
                                 "Result variable ID '" + resultVar.id() + "' must be Callable type for construct_callable"
@@ -316,7 +316,9 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction<
         }
         // The trailing identity argument is consumed only in thunk (editor) mode; the
         // symbol is defined at the top of entry.c by the module identity catalog.
-        var identitySymbol = CHrxIdentityCatalog.standaloneIdentitySymbol(kind, spec.ownerName(), spec.callableName());
+        var identity = bodyBuilder.helper().supportsHotReload()
+                ? "&" + CHrxIdentityCatalog.standaloneIdentitySymbol(kind, spec.ownerName(), spec.callableName())
+                : "NULL";
         bodyBuilder.assignVar(
                 target,
                 bodyBuilder.valueOfExpr(
@@ -328,7 +330,7 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction<
                                 + spec.argumentCount() + ", "
                                 + spec.vararg() + ", "
                                 + spec.returnsValue() + ", "
-                                + "&" + identitySymbol
+                                + identity
                                 + ")",
                         resultVar.type()
                 )
@@ -454,9 +456,7 @@ public final class ConstructInsnGen implements CInsnGen<ConstructionInstruction<
                                 + helper.renderLambdaIsValidFuncName(clazz, lambda) + ", "
                                 + helper.renderLambdaFreeFuncName(clazz, lambda) + ", "
                                 + helper.renderLambdaGetArgumentCountFuncName(clazz, lambda) + ", "
-                                // Consumed only in thunk (editor) mode; defined at the
-                                // top of entry.c by the module identity catalog.
-                                + "&" + helper.renderLambdaHrxIdentitySymbol(clazz, lambda)
+                                + (helper.supportsHotReload() ? "&" + helper.renderLambdaHrxIdentitySymbol(clazz, lambda) : "NULL")
                                 + ")",
                         resultVar.type()
                 )

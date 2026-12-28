@@ -7,7 +7,7 @@
 
 - 状态：Implemented / Maintained
 - 范围：`gd.script.gdcc.backend.c.build` 包中的 JustClang 组件与对象缓存、编译器选择、运行库裁剪与发布。
-- 上游基线：[justclang](https://github.com/script-gd/justclang) `0.2.2`（LLVM 22.1.8），版本号只在 `build.gradle.kts` 定义一次。
+- 上游基线：[justclang](https://github.com/script-gd/justclang) `0.2.4`（LLVM 22.1.8、Binaryen 125），版本号只在 `build.gradle.kts` 定义一次。
 - 关联文档：
   - [`backend_build_system_implementation.md`](backend_build_system_implementation.md)：构建管线、项目构建锁、缓存根。
   - [`tinycc_compiler_implementation.md`](tinycc_compiler_implementation.md)：TinyCC 后端。
@@ -18,14 +18,14 @@
 
 ## 1. 定位与编译器选择
 
-- 支持集为 Linux、macOS、Windows 的 x86_64 与 AArch64 目标，支持交叉编译。这些目标自动选择 JustClang，其他目标（RISC-V、Android、Web）自动选择 zig。
+- Linux、macOS、Windows 的 x86_64 与 AArch64 目标以及 Web wasm32 自动选择 JustClang。RISC-V 与 Android 自动选择 zig。Web 是交叉编译目标，不是编译器宿主。
 - 自动选择只看请求的目标，不看优化级别、宿主和已安装工具。显式选择优先，不做运行时降级。
 - Debug 与 Release 共用一套工具链，使语言行为、诊断和产物特征一致。为此接受大型工程的 Debug 增量构建明显慢于 TinyCC，也不按工程规模切换后端。
-- TinyCC 计划移除，界面文本、错误提示和用户文档都不推荐它；JustClang 不可用时的备选是 zig。
+- TinyCC 计划移除，界面文本、错误提示和用户文档都不推荐它；JustClang 不可用时的桌面备选是 zig。Web 只能使用 JustClang，显式选 zig 或 TinyCC 会在发现工具链前失败。
 
 | API / RPC | CLI `--backend` | 自动选择 |
 |---|---|---|
-| `JUSTCLANG` | `justclang` | 支持集内的目标 |
+| `JUSTCLANG` | `justclang` | Web 和上述六个桌面目标 |
 | `ZIG_CC` | `zig` | 其他目标 |
 | `TINY_CC` | `tcc` | 从不，只能显式指定 |
 
@@ -51,10 +51,15 @@
 - 不使用 LLD 的 ThinLTO 缓存，增量性能由 TU 缓存提供。大型工程的链接时间主要花在 `entry.c` 上，脚本改动总会改变它，LLD 缓存收益有限。
 - 默认保留便于回溯的符号信息：Windows 生成 PDB，Linux 保留符号表但没有 DWARF；需要源码级调试时改用 zig。`stripNativeSymbols` 用于缩小分发产物。
 - Linux 保留符号表依赖上游把调用方参数排在链接模板之后。
+- `WEB_WASM32` 使用 `WASM32_EMSCRIPTEN`，链接出 Godot Web 的动态侧模块，不使用 zig sysroot、emcc 或外部 `wasm-opt`。
+  C 栈和 Asyncify 缓冲区大小作为编译参数参与每个 TU 的缓存键；最终模块不缓存。有协程（含仅 lambda 使用 `await`）才在
+  链接后执行 Asyncify，保留 `_mco_main` 的原名直到变换结束。0.2.4 默认清理临时局部变量，变换后不保留调试信息。
+  [Web 导入白名单和切栈边界](wasm_target_implementation.md)必须与模板和运行库一起验证。
 
 ### 2.2 TU 缓存
 
 - 位于 `<cacheRoot>/justclang-obj/`。键覆盖工具链版本、目标、编译参数、登记的 include 树、TU 本身及其同目录头文件。缓存不追踪编译器实际读取的其他依赖，新增其他来源的输入时必须一并纳入键。
+- 切回已构建的平台时，只有输入未变的编译单元能命中缓存。CLI 每轮生成的 `entry.c` 含新的 `compiled_at` 时间戳，内容变化后会重新编译。
 - 修改与 TinyCC 共用的缓存部分时，不得使 TinyCC 的已有缓存失效。
 - 缓存是必需的：不缓存时每次构建都要花数秒重编绑定代码。缓存不可用时只降级，不使构建失败；不做淘汰。
 - 缓存可跨项目、跨进程共享，因此清理条目要保守。另一进程清理掉刚命中的条目时，本进程会遇到一次普通链接失败，重新构建即可恢复；这一风险已接受。
@@ -82,7 +87,7 @@
 - 裁剪只移除其他宿主的动态库和索引行，保留全部交叉编译资源与许可证；上游索引格式变化时构建失败。不使用上游裁剪脚本，避免引入 Python 3.11 依赖。
 - 兼容已发布插件（v0.0.4）的硬约束：
   - 保留含全部宿主的通用 `-libs.zip`。旧插件取最后一个以 `-libs.zip` 结尾的资产，平台包因此命名为 `-libs-<platform>.zip`。
-  - 通用包和预览版 `gdcc-jar-and-libs` artifact 都须小于 128 MiB（约 134 MB）；0.2.2 时分别约为 116 MB 和 122 MB。
+  - 通用包和预览版 `gdcc-jar-and-libs` artifact 都须小于 128 MiB，平台包不超过 40 MB。实测值见 [Web 工具链验收](wasm_target_implementation.md#41-工具链和打包)。
   - 旧插件下载有 300 秒总时限，发布说明应建议先升级插件，或下载后从本地安装。
 - 预览版平台 artifact 的根目录只放 `gdcc-<v>.jar` 和 `gdcc-<v>-libs.zip`，内层包沿用通用名称。
 - 插件自身的本地库用 JustClang 构建。从源码构建本仓库仍需要 zig（TinyCC bundle 与启动器）。
@@ -99,6 +104,7 @@ script/run-gradle-targeted-tests.sh --tests RpcPackagedJustClangIntegrationTest
 - `JustClangCompilerIntegrationTest`、`JustClangRuntimeTest`：真实编译、交叉产物和运行库。部分格式检查需要本机的 LLVM 工具，缺失时跳过。
 - `RpcPackagedJustClangIntegrationTest`：在没有 zig 的环境中用打包产物走默认后端；固定系统路径装有 zig 时会跳过。
 - 编辑器热重载：`GodotEditorHotReloadIntegrationTest` 中的 `justClang*` 用例。
+- Web：除编译、链接和 Node 协程测试外，CI 用 [Godot 4.8 官方导出模板](wasm_target_implementation.md#51-环境与流程)运行整个浏览器测试类。需要维护 4.5.1 兼容性时在本机使用 4.5.2 编辑器和模板。
 - CI 在 Linux x64、Linux aarch64、Windows x64、macOS aarch64 上运行测试，不覆盖 macOS x64 和 Windows AArch64，也不加载裁剪后的发布包。平台包需要时在对应宿主上手动构建并用 Godot 加载。
 
 升级 justclang 时：

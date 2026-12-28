@@ -205,6 +205,12 @@ func _enter_tree() -> void:
     ProjectSettings.add_property_info({"name": target_setting, "type": TYPE_STRING,
             "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO,4.5.1,4.8.0"})
     _service.set_godot_target(ProjectManagerScript.godot_target())
+    var platform_setting := ProjectManagerScript.SETTING_TARGET_PLATFORM
+    if not ProjectSettings.has_setting(platform_setting):
+        ProjectSettings.set_setting(platform_setting, "AUTO")
+    ProjectSettings.set_initial_value(platform_setting, "AUTO")
+    ProjectSettings.add_property_info({"name": platform_setting, "type": TYPE_STRING,
+            "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO," + ",".join(ProjectManagerScript.TARGET_PLATFORMS.keys())})
     if not ProjectSettings.has_setting(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL):
         ProjectSettings.set_setting(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL, "DEBUG")
     ProjectSettings.set_initial_value(ProjectManagerScript.SETTING_OPTIMIZATION_LEVEL, "DEBUG")
@@ -219,6 +225,12 @@ func _enter_tree() -> void:
     ProjectSettings.set_initial_value(ProjectManagerScript.SETTING_C_COMPILER_KIND, "AUTO")
     ProjectSettings.add_property_info({"name": ProjectManagerScript.SETTING_C_COMPILER_KIND,
             "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "AUTO,JUSTCLANG,ZIG_CC,TINY_CC"})
+    for key in ProjectManagerScript.WEB_COROUTINE_SETTINGS:
+        var default_size: int = ProjectManagerScript.WEB_COROUTINE_SETTINGS[key]["default"]
+        if not ProjectSettings.has_setting(key):
+            ProjectSettings.set_setting(key, default_size)
+        ProjectSettings.set_initial_value(key, default_size)
+        ProjectSettings.add_property_info({"name": key, "type": TYPE_INT})
 
     # 4) Server launcher (single-flight coordinator shared by project manager and service;
     #    its busy reports point at this plugin's coordinator — see `_report_busy`).

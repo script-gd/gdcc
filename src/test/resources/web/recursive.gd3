@@ -1,0 +1,5 @@
+class_name WebRecursive
+extends Node
+
+func check(driver: Node) -> bool:
+    return int(driver.call("descend", 16)) == 136

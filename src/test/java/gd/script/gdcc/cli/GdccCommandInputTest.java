@@ -11,6 +11,7 @@ import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.ModuleLocalGodotBindingFixtureProjectBuilder;
 import gd.script.gdcc.cli.CliCompileTestSupport.Terminal;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.util.FileLockGuard;
 import org.junit.jupiter.api.AfterEach;
@@ -285,8 +286,37 @@ class GdccCommandInputTest {
         var options = terminal.api.getCompileOptions("demo");
         assertEquals(COptimizationLevel.RELEASE, options.optimizationLevel());
         assertEquals(TargetPlatform.WEB_WASM32, options.targetPlatform());
+        assertEquals(new WebCoroutineBudget(256, 16), options.effectiveWebCoroutineBudget());
         assertFalse(options.strictMode());
         assertEquals(CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT, options.outputMountRoot());
+    }
+
+    @Test
+    void webFileModeUsesOnlyExplicitOptionsAndDefaultsEvenWithProject(@TempDir Path tempDir) throws IOException {
+        var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
+        var project = Files.writeString(tempDir.resolve("project.godot"), """
+                [gdcc]
+                build/web_coro_stack_kib=31
+                build/web_coro_asyncify_kib=24
+                """);
+        var terminal = new Terminal();
+        var code = terminal.command().commandLine().execute("--target", "web-wasm32", "--web-coro-stack-kib", "320",
+                "--project", project.toString(), "-o", tempDir.resolve("demo").toString(), source.toString());
+        assertEquals(0, code, terminal.errText());
+        assertEquals(new WebCoroutineBudget(320, 16), terminal.api.getCompileOptions("demo").effectiveWebCoroutineBudget());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"stack, 31", "asyncify, 0", "stack, 1.5", "asyncify, text", "stack, 4194287", "asyncify, 4294967297"})
+    void invalidWebOptionsAreUsageErrorsBeforeCompilation(String size, String value, @TempDir Path tempDir) throws IOException {
+        var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
+        var terminal = new Terminal();
+        var code = terminal.command().commandLine().execute("--target", "web-wasm32", "--web-coro-" + size + "-kib",
+                value, "-o", tempDir.resolve("demo").toString(), source.toString());
+        assertEquals(GdccCommand.EXIT_USAGE, code);
+        assertTrue(terminal.errText().replace('-', '_').contains("web_coro_" + size + "_kib"), terminal.errText());
+        terminal.assertCompilerNotInvoked();
+        assertTrue(terminal.api.listModules().isEmpty());
     }
 
     @Test

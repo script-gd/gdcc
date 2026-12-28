@@ -37,7 +37,8 @@ class GdccCommandOptionTest {
                 .toList();
 
         assertEquals(
-                Set.of("-o", "--output", "--prefix", "--class-map", "--gde", "--opt", "--optimize", "--target", "--backend", "--project", "-v", "--verbose"),
+                Set.of("-o", "--output", "--prefix", "--class-map", "--gde", "--opt", "--optimize", "--target",
+                        "--web-coro-stack-kib", "--web-coro-asyncify-kib", "--backend", "--project", "-v", "--verbose"),
                 Set.copyOf(optionFields)
         );
     }
@@ -59,7 +60,10 @@ class GdccCommandOptionTest {
         assertTrue(help.contains("--gde"), help);
         assertTrue(help.contains("--opt, --optimize"), help);
         assertTrue(help.contains("--target"), help);
+        assertTrue(help.contains("--web-coro-stack-kib"), help);
+        assertTrue(help.contains("--web-coro-asyncify-kib"), help);
         assertTrue(help.contains("--backend"), help);
+        assertTrue(help.replaceAll("\\s+", " ").contains("Web requires justclang"), help);
         assertTrue(help.contains("--project"), help);
         assertTrue(help.contains("-v, --verbose"), help);
         assertTrue(help.contains("-V, --version"), help);

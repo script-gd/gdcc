@@ -20,25 +20,41 @@ typedef double godot_float;
 typedef float godot_real_t;
 #define godot_inf INFINITY
 
-typedef struct godot_String { uint8_t _[GDCC_GODOT_SIZE_String]; } godot_String;
-typedef struct godot_StringName { uint8_t _[GDCC_GODOT_SIZE_StringName]; } godot_StringName;
-typedef struct godot_NodePath { uint8_t _[GDCC_GODOT_SIZE_NodePath]; } godot_NodePath;
-typedef struct godot_RID { uint8_t _[GDCC_GODOT_SIZE_RID]; } godot_RID;
-typedef struct godot_Callable { uint8_t _[GDCC_GODOT_SIZE_Callable]; } godot_Callable;
-typedef struct godot_Signal { uint8_t _[GDCC_GODOT_SIZE_Signal]; } godot_Signal;
-typedef struct godot_Dictionary { uint8_t _[GDCC_GODOT_SIZE_Dictionary]; } godot_Dictionary;
-typedef struct godot_Array { uint8_t _[GDCC_GODOT_SIZE_Array]; } godot_Array;
-typedef struct godot_PackedByteArray { uint8_t _[GDCC_GODOT_SIZE_PackedByteArray]; } godot_PackedByteArray;
-typedef struct godot_PackedInt32Array { uint8_t _[GDCC_GODOT_SIZE_PackedInt32Array]; } godot_PackedInt32Array;
-typedef struct godot_PackedInt64Array { uint8_t _[GDCC_GODOT_SIZE_PackedInt64Array]; } godot_PackedInt64Array;
-typedef struct godot_PackedFloat32Array { uint8_t _[GDCC_GODOT_SIZE_PackedFloat32Array]; } godot_PackedFloat32Array;
-typedef struct godot_PackedFloat64Array { uint8_t _[GDCC_GODOT_SIZE_PackedFloat64Array]; } godot_PackedFloat64Array;
-typedef struct godot_PackedStringArray { uint8_t _[GDCC_GODOT_SIZE_PackedStringArray]; } godot_PackedStringArray;
-typedef struct godot_PackedVector2Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector2Array]; } godot_PackedVector2Array;
-typedef struct godot_PackedVector3Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector3Array]; } godot_PackedVector3Array;
-typedef struct godot_PackedColorArray { uint8_t _[GDCC_GODOT_SIZE_PackedColorArray]; } godot_PackedColorArray;
-typedef struct godot_PackedVector4Array { uint8_t _[GDCC_GODOT_SIZE_PackedVector4Array]; } godot_PackedVector4Array;
-typedef struct godot_Variant { uint8_t _[GDCC_GODOT_SIZE_Variant]; } godot_Variant;
+/* The API dump specifies byte counts but not alignment. Web storage follows
+   the engine's pointer or 64-bit member, even inside a native structure.
+   Keep the existing byte-aligned desktop wrappers ABI-compatible. */
+#ifdef GDCC_GODOT_BUILD_FLOAT_32
+#define GDCC_GODOT_OPAQUE_ALIGN(type) alignas(type)
+#else
+#define GDCC_GODOT_OPAQUE_ALIGN(type)
+#endif
+#define GDCC_GODOT_OPAQUE_VALUE(name, alignment) \
+    typedef struct godot_##name { \
+        GDCC_GODOT_OPAQUE_ALIGN(alignment) uint8_t _[GDCC_GODOT_SIZE_##name]; \
+    } godot_##name
+
+GDCC_GODOT_OPAQUE_VALUE(String, void *);
+GDCC_GODOT_OPAQUE_VALUE(StringName, void *);
+GDCC_GODOT_OPAQUE_VALUE(NodePath, void *);
+GDCC_GODOT_OPAQUE_VALUE(RID, uint64_t);
+GDCC_GODOT_OPAQUE_VALUE(Callable, uint64_t);
+GDCC_GODOT_OPAQUE_VALUE(Signal, uint64_t);
+GDCC_GODOT_OPAQUE_VALUE(Dictionary, void *);
+GDCC_GODOT_OPAQUE_VALUE(Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedByteArray, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedInt32Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedInt64Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedFloat32Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedFloat64Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedStringArray, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedVector2Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedVector3Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedColorArray, void *);
+GDCC_GODOT_OPAQUE_VALUE(PackedVector4Array, void *);
+GDCC_GODOT_OPAQUE_VALUE(Variant, uint64_t);
+#undef GDCC_GODOT_OPAQUE_VALUE
+#undef GDCC_GODOT_OPAQUE_ALIGN
+
 typedef struct godot_Object godot_Object;
 
 typedef struct godot_Vector2 {
@@ -179,6 +195,7 @@ typedef struct godot_Color {
     };
 } godot_Color;
 
+#ifdef GDCC_GODOT_BUILD_FLOAT_64
 GDCC_GODOT_ASSERT_SIZE(bool);
 GDCC_GODOT_ASSERT_SIZE(int);
 GDCC_GODOT_ASSERT_SIZE(float);
@@ -202,6 +219,7 @@ GDCC_GODOT_ASSERT_SIZE(Color);
 GDCC_GODOT_ASSERT_SIZE(StringName);
 GDCC_GODOT_ASSERT_SIZE(NodePath);
 GDCC_GODOT_ASSERT_SIZE(RID);
+GDCC_GODOT_STATIC_ASSERT(sizeof(godot_Object *) == GDCC_GODOT_SIZE_Object, "Incompatible size for Object pointer");
 GDCC_GODOT_ASSERT_SIZE(Callable);
 GDCC_GODOT_ASSERT_SIZE(Signal);
 GDCC_GODOT_ASSERT_SIZE(Dictionary);
@@ -263,5 +281,93 @@ GDCC_GODOT_ASSERT_LAYOUT(Color, r);
 GDCC_GODOT_ASSERT_LAYOUT(Color, g);
 GDCC_GODOT_ASSERT_LAYOUT(Color, b);
 GDCC_GODOT_ASSERT_LAYOUT(Color, a);
+#endif
+#ifdef GDCC_GODOT_BUILD_FLOAT_32
+GDCC_GODOT_ASSERT_SIZE(bool);
+GDCC_GODOT_ASSERT_SIZE(int);
+GDCC_GODOT_ASSERT_SIZE(float);
+GDCC_GODOT_ASSERT_SIZE(String);
+GDCC_GODOT_ASSERT_SIZE(Vector2);
+GDCC_GODOT_ASSERT_SIZE(Vector2i);
+GDCC_GODOT_ASSERT_SIZE(Rect2);
+GDCC_GODOT_ASSERT_SIZE(Rect2i);
+GDCC_GODOT_ASSERT_SIZE(Vector3);
+GDCC_GODOT_ASSERT_SIZE(Vector3i);
+GDCC_GODOT_ASSERT_SIZE(Transform2D);
+GDCC_GODOT_ASSERT_SIZE(Vector4);
+GDCC_GODOT_ASSERT_SIZE(Vector4i);
+GDCC_GODOT_ASSERT_SIZE(Plane);
+GDCC_GODOT_ASSERT_SIZE(Quaternion);
+GDCC_GODOT_ASSERT_SIZE(AABB);
+GDCC_GODOT_ASSERT_SIZE(Basis);
+GDCC_GODOT_ASSERT_SIZE(Transform3D);
+GDCC_GODOT_ASSERT_SIZE(Projection);
+GDCC_GODOT_ASSERT_SIZE(Color);
+GDCC_GODOT_ASSERT_SIZE(StringName);
+GDCC_GODOT_ASSERT_SIZE(NodePath);
+GDCC_GODOT_ASSERT_SIZE(RID);
+GDCC_GODOT_STATIC_ASSERT(sizeof(godot_Object *) == GDCC_GODOT_SIZE_Object, "Incompatible size for Object pointer");
+GDCC_GODOT_ASSERT_SIZE(Callable);
+GDCC_GODOT_ASSERT_SIZE(Signal);
+GDCC_GODOT_ASSERT_SIZE(Dictionary);
+GDCC_GODOT_ASSERT_SIZE(Array);
+GDCC_GODOT_ASSERT_SIZE(PackedByteArray);
+GDCC_GODOT_ASSERT_SIZE(PackedInt32Array);
+GDCC_GODOT_ASSERT_SIZE(PackedInt64Array);
+GDCC_GODOT_ASSERT_SIZE(PackedFloat32Array);
+GDCC_GODOT_ASSERT_SIZE(PackedFloat64Array);
+GDCC_GODOT_ASSERT_SIZE(PackedStringArray);
+GDCC_GODOT_ASSERT_SIZE(PackedVector2Array);
+GDCC_GODOT_ASSERT_SIZE(PackedVector3Array);
+GDCC_GODOT_ASSERT_SIZE(PackedColorArray);
+GDCC_GODOT_ASSERT_SIZE(PackedVector4Array);
+GDCC_GODOT_ASSERT_SIZE(Variant);
+GDCC_GODOT_ASSERT_LAYOUT(Vector2, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector2, y);
+GDCC_GODOT_ASSERT_LAYOUT(Vector2i, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector2i, y);
+GDCC_GODOT_ASSERT_LAYOUT(Rect2, position);
+GDCC_GODOT_ASSERT_LAYOUT(Rect2, size);
+GDCC_GODOT_ASSERT_LAYOUT(Rect2i, position);
+GDCC_GODOT_ASSERT_LAYOUT(Rect2i, size);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3, y);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3, z);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3i, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3i, y);
+GDCC_GODOT_ASSERT_LAYOUT(Vector3i, z);
+GDCC_GODOT_ASSERT_LAYOUT(Transform2D, x);
+GDCC_GODOT_ASSERT_LAYOUT(Transform2D, y);
+GDCC_GODOT_ASSERT_LAYOUT(Transform2D, origin);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4, y);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4, z);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4, w);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4i, x);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4i, y);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4i, z);
+GDCC_GODOT_ASSERT_LAYOUT(Vector4i, w);
+GDCC_GODOT_ASSERT_LAYOUT(Plane, normal);
+GDCC_GODOT_ASSERT_LAYOUT(Plane, d);
+GDCC_GODOT_ASSERT_LAYOUT(Quaternion, x);
+GDCC_GODOT_ASSERT_LAYOUT(Quaternion, y);
+GDCC_GODOT_ASSERT_LAYOUT(Quaternion, z);
+GDCC_GODOT_ASSERT_LAYOUT(Quaternion, w);
+GDCC_GODOT_ASSERT_LAYOUT(AABB, position);
+GDCC_GODOT_ASSERT_LAYOUT(AABB, size);
+GDCC_GODOT_ASSERT_LAYOUT(Basis, x);
+GDCC_GODOT_ASSERT_LAYOUT(Basis, y);
+GDCC_GODOT_ASSERT_LAYOUT(Basis, z);
+GDCC_GODOT_ASSERT_LAYOUT(Transform3D, basis);
+GDCC_GODOT_ASSERT_LAYOUT(Transform3D, origin);
+GDCC_GODOT_ASSERT_LAYOUT(Projection, x);
+GDCC_GODOT_ASSERT_LAYOUT(Projection, y);
+GDCC_GODOT_ASSERT_LAYOUT(Projection, z);
+GDCC_GODOT_ASSERT_LAYOUT(Projection, w);
+GDCC_GODOT_ASSERT_LAYOUT(Color, r);
+GDCC_GODOT_ASSERT_LAYOUT(Color, g);
+GDCC_GODOT_ASSERT_LAYOUT(Color, b);
+GDCC_GODOT_ASSERT_LAYOUT(Color, a);
+#endif
 
 #endif

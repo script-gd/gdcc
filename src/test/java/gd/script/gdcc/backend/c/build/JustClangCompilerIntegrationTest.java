@@ -81,6 +81,30 @@ class JustClangCompilerIntegrationTest {
     }
 
     @Test
+    void alternatingPlatformsReuseOnlyMatchingObjects(@TempDir Path project) throws Exception {
+        var source = Files.writeString(project.resolve("switch.c"), """
+                int gdextension_entry(int a, int b, int c) { return a + b + c; }
+                """);
+        var clang = compiler();
+        for (var cold : List.of(true, false)) {
+            for (var target : List.of(TargetPlatform.LINUX_X86_64, TargetPlatform.WEB_WASM32, TargetPlatform.LINUX_AARCH64)) {
+                var result = clang.compile(project, List.of(), List.of(source), "probe", COptimizationLevel.DEBUG, target);
+                assertTrue(result.success(), result::buildLog);
+                assertTrue(result.buildLog().contains(cold ? "0 hits, 1 misses" : "1 hits, 0 misses"), result::buildLog);
+                var artifact = result.artifacts().getFirst();
+                assertEquals(project.resolve(target.sharedLibraryFileName("probe")), artifact);
+                var bytes = ByteBuffer.wrap(Files.readAllBytes(artifact)).order(ByteOrder.LITTLE_ENDIAN);
+                if (target == TargetPlatform.WEB_WASM32) {
+                    assertEquals(0x6d736100, bytes.getInt(0));
+                } else {
+                    assertEquals(0x464c457f, bytes.getInt(0));
+                    assertEquals(target == TargetPlatform.LINUX_AARCH64 ? 183 : 62, bytes.getShort(18));
+                }
+            }
+        }
+    }
+
+    @Test
     void alternatingModesReuseOnlyMatchingObjects(@TempDir Path project) throws Exception {
         var host = TargetPlatform.getNativePlatform();
         for (var cold : List.of(true, false)) {

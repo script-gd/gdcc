@@ -58,6 +58,20 @@ To compare with Zig, select it explicitly:
 The `benchmark` task launches `gd.script.gdcc.test_suite.benchmark.GdScriptBenchmarkMain` on the test runtime classpath.
 No benchmark-specific opt-in environment variable is required; `GODOT_BIN` is still required.
 
+### Comparing the compiled backends
+
+Use the same idle machine, Godot executable, target, and benchmark sources. Run the two
+commands above **sequentially**; record the toolchain versions and `uptime` before and
+after the pair. The report contains Godot and the Zig path, not the JustClang version.
+Use the version embedded in `gdcc-version.properties` and the selected `zig version`.
+
+For a [JustClang upgrade](module_impl/backend/justclang_compiler_implementation.md#6-验证与维护),
+check both runs passed and match their `cases` by `case`, not by position. For each pair
+where both `compiled.mean_body_ns` values are positive, divide JustClang by Zig. Compute
+`exp(mean(log(ratio)))` across those pairs, giving each case equal weight. The maintenance
+limit is 1.10. List the two raw values for every other pair; those cases must still pass.
+The `ratio` object compares compiled code to the interpreter, not the two backends.
+
 What each entrypoint covers:
 
 - `GdScriptBenchmarkRunnerTest`

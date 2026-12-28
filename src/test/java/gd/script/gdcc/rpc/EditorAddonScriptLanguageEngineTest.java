@@ -1,5 +1,6 @@
 package gd.script.gdcc.rpc;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
@@ -15,10 +16,16 @@ import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.backend.c.build.ZigUtil;
+import gd.script.gdcc.cli.GdccCommand;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -162,13 +169,24 @@ class EditorAddonScriptLanguageEngineTest {
                     "hook_pending_uninstall_recovers", "survived")),
             // Build compiles an isolated snapshot, deploys it and enables the extension;
             // rebuilding replaces both the snapshot and live native behavior.
+            Map.entry("library_merge", List.of("config", "publish_locations", "library_merge", "quiet_publication")),
+            Map.entry("publish_short_write", List.of("config", "first_install", "short_write", "retry")),
+            Map.entry("task_identity", List.of("config", "snapshot_mismatch", "deployment_mismatch", "queued_cancel",
+                    "endpoint_roundtrip", "terminal_busy", "bounded_delete", "delete_error",
+                    "failed_cancel_check", "stale_cancel_check", "real_restart")),
+            Map.entry("platform_build", List.of("config", "platform_ready", "web_first_blocked", "invalid_descriptor_refused",
+                    "native_entry_required", "native_file_required", "host_first", "indirect_references", "web_options", "web_budget_rejected",
+                    "web_invalid_settings", "legacy_host", "web_deployed", "external_scan",
+                    "web_backend_failure", "other_deployed", "host_reloaded", "deferred_cleanup", "cli_web", "plugin_after_cli", "cli_native",
+                    "web_after_cli_native", "platform_diagnostics")),
             Map.entry("dock_compile", List.of(
                     "config", "service_ready", "fixture_written", "broken_fixture_removed",
                     "fixture_synced", "fixed_compile_identity", "unowned_copy_preserved",
-                    "foreign_owner_preserved", "copy_created", "diag_alive_during_compile",
+                    "foreign_owner_preserved",
+                    "copy_created", "diag_alive_during_compile",
                     "compile_succeeded", "project_module_name", "library_deployed",
                     "extension_enabled", "extension_list_persisted", "invalid_deployment_preserves_build",
-                    "invalid_metadata_preserves_build", "optimization_selection_replaces_current_target",
+                    "invalid_metadata_preserves_build", "version_warning", "optimization_selection_replaces_current_target",
                     "fixture_resynced", "compile_failure_visible", "recompile_replaces_copy", "fixed_build_paths", "rebuilt_extension_enabled",
                     "diag_still_responsive", "server_build_paths_isolated", "compile_owner_released",
                     "new_session_reuses_identity", "no_scripts", "empty_module_idle", "excluded_scripts", "opened_exclusion",
@@ -179,7 +197,9 @@ class EditorAddonScriptLanguageEngineTest {
                     "config", "shared_manager", "toolbar_position", "dock_layout", "dock_minimum_rows", "popup_first_open_size", "popup_reopen_size", "menu_focus",
                     "menu_contents", "saved_changes_marker", "save_failure_unchanged", "build_failure_status",
                     "relative_time_units", "relative_time_refresh", "server_version",
-                    "backend_options", "backend_selection", "backend_unavailable", "backend_query_failure",
+                    "backend_options", "platform_options", "platform_width", "warning_width", "platform_saved",
+                    "native_dismissed", "native_reselected", "platform_invalid",
+                    "backend_selection", "backend_unavailable", "backend_query_failure",
                     "version_endpoint_isolation", "backend_disconnected", "backend_reconnected",
                     "localization_chinese", "localization_tooltip", "localization_english_fallback",
                     "project_options", "output_clear", "shared_busy", "build_spinner", "save_during_build",
@@ -455,7 +475,7 @@ class EditorAddonScriptLanguageEngineTest {
                     _config = parsed
                     _step("config", true)
                     var mode := str(_config.get("mode", ""))
-                    if mode in ["dock_compile", "godot_target"]:
+                    if mode in ["dock_compile", "godot_target", "platform_build"]:
                         # The harness is pathless so Godot's normal extension-membership script
                         # reload does not cancel it. All shipped addon scripts retain their paths.
                         get_script().resource_path = ""
@@ -483,6 +503,14 @@ class EditorAddonScriptLanguageEngineTest {
                         await _run_gdcc_diag_mode()
                     elif mode == "dock_compile":
                         await _run_dock_compile_mode()
+                    elif mode == "library_merge":
+                        await _run_library_merge()
+                    elif mode == "publish_short_write":
+                        await _run_publish_short_write()
+                    elif mode == "task_identity":
+                        await _run_task_identity()
+                    elif mode == "platform_build":
+                        await _run_platform_build()
                     elif mode == "build_toolbar":
                         await _run_build_toolbar_mode()
                     elif mode == "lsp_completion":
@@ -2365,6 +2393,7 @@ class EditorAddonScriptLanguageEngineTest {
                         var labels := {"JUSTCLANG": "Clang (Builtin)", "TINY_CC": "TinyCC (Builtin)", "ZIG_CC": "Zig"}
                         backend_options = backend_options and toolbar._backend.get_item_text(index) == labels[available["result"][index - 1]]
                     _step("backend_options", backend_options, str(available))
+                    await _check_platform_selector(toolbar, manager)
                     probe.queue_free()
                     toolbar._backend.item_selected.emit(1)
                     var selected_config := ConfigFile.new()
@@ -2463,6 +2492,7 @@ class EditorAddonScriptLanguageEngineTest {
                             and dock._status_label.text.contains("诊断：") \\
                             and toolbar._last_build_label.text.begins_with("上次成功构建：") \\
                             and toolbar._godot_version.get_item_text(0) == ("自动（4.8.0）" if Engine.get_version_info().hex >= 0x040800 else "自动（4.5.1）") \\
+                            and toolbar._target_platform.get_item_text(0) == "Native (%s %s)" % [OS.get_name(), Engine.get_architecture_name()] \\
                             and manager.relative_time_text(90) == "1.5分钟前" \\
                             and manager.relative_time_text(5400) == "1.5小时前" \\
                             and manager.relative_time_text(129600) == "1.5天前" \\
@@ -2538,10 +2568,13 @@ class EditorAddonScriptLanguageEngineTest {
                             and ProjectSettings.get_setting("gdcc/build/strict_mode") == true)
                     manager._begin_busy()
                     var disabled: bool = toolbar._build_button.disabled and toolbar._optimization.disabled and toolbar._backend.disabled
+                    disabled = disabled and toolbar._target_platform.disabled
+                    toolbar._target_platform.item_selected.emit(_platform_index(toolbar, "WEB_WASM32"))
                     toolbar._optimization.item_selected.emit(0)
                     toolbar._backend.item_selected.emit(1)
                     toolbar._build_button.pressed.emit()
                     disabled = disabled and manager._busy_count == 1 and manager._current_task_id == -1 \\
+                            and ProjectSettings.get_setting("gdcc/build/target_platform") == "AUTO" \\
                             and ProjectSettings.get_setting("gdcc/build/optimization_level") == "RELEASE" \\
                             and ProjectSettings.get_setting("gdcc/build/c_compiler_kind") == "AUTO"
                     manager.log_message.emit("output before clear")
@@ -2553,7 +2586,7 @@ class EditorAddonScriptLanguageEngineTest {
                     manager._end_busy()
                     manager._pending_activation = {"deadline": Time.get_ticks_msec() + 10000}
                     manager.state_changed.emit()
-                    disabled = disabled and toolbar._build_button.disabled and not manager.can_start_action()
+                    disabled = disabled and toolbar._build_button.disabled and toolbar._target_platform.disabled and not manager.can_start_action()
                     manager._pending_activation.clear()
                     manager.state_changed.emit()
                     _step("shared_busy", disabled and not toolbar._build_button.disabled \\
@@ -2642,6 +2675,9 @@ class EditorAddonScriptLanguageEngineTest {
                             and not settings_labels.has("gdcc/server") \\
                             and settings_labels.get("gdcc/compilation_server") == "编译服务器" \\
                             and settings_labels.get("optimization_level") == "优化级别" \\
+                            and settings_labels.get("target_platform") == "目标平台" \\
+                            and settings_labels.get("web_coro_stack_kib") == "Web 协程 C 栈（KiB）" \\
+                            and settings_labels.get("web_coro_asyncify_kib") == "Web 协程 Asyncify 缓冲区（KiB）" \\
                             and settings_labels.get("strict_mode") == "严格模式" \\
                             and settings_labels.get("c_compiler_kind") == "C 编译器类型"
                     for section in ["gdcc/compilation_server", "gdcc/sync"]:
@@ -2756,6 +2792,797 @@ class EditorAddonScriptLanguageEngineTest {
     }
 
     private static String driverPluginBuild() {
+        return driverPluginWebSettings() + driverPluginPlatformBuild() + driverPluginDesktopBuild();
+    }
+
+    private static String driverPluginPlatformBuild() {
+        return """
+                const PLATFORM_DESCRIPTOR := "res://bin/gdcc.gdextension"
+                const PLATFORM_SETTING := "gdcc/build/target_platform"
+                const WEB_KEY := "web.wasm32.nothreads.web_extensions"
+                var _installed_targets := {}
+                var _platform_build_dir := ""
+                var _scan_requests := 0
+                var _reload_requests := 0
+
+                func _switch_task_endpoint(service, manager, port: int) -> bool:
+                    service.uninstall()
+                    service.install(EditorInterface, "127.0.0.1", int(_config["lsp_port"]), "127.0.0.1", port)
+                    if not await _wait_diag_ready(service, 45.0):
+                        return false
+                    var deadline := Time.get_ticks_msec() + 15000
+                    while manager.build_warning() != "" and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    return service.rpc_port() == port and manager.build_warning() == ""
+
+                func _run_task_identity() -> void:
+                    var dock: Variant = _find_gdcc_dock()
+                    var manager: Variant = dock._manager
+                    var service := _service()
+                    TranslationServer.get_or_add_domain(&"gdcc.editor").set_locale_override("en")
+                    service.install(EditorInterface, "127.0.0.1", int(_config["lsp_port"]), "127.0.0.1", int(_config["rpc_port"]))
+                    var control := GdccRpcClient.new()
+                    add_child(control)
+                    control.host = "127.0.0.1"
+                    control.port = int(_config["control_port"])
+                    if not await _wait_diag_ready(service, 45.0):
+                        return
+                    var deadline := Time.get_ticks_msec() + 15000
+                    while manager.build_warning() != "" and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://bin"))
+                    _write_text_file("res://bin/native.so", "resident")
+                    _write_text_file("res://foreign.so", "foreign")
+                    _write_text_file("res://foreign.wasm", "foreign")
+                    var descriptor := ConfigFile.new()
+                    descriptor.set_value("configuration", "gdcc_managed", true)
+                    descriptor.set_value("libraries", manager.TARGET_PLATFORMS[_config["host"]], "res://bin/native.so")
+                    ProjectSettings.set_setting(PLATFORM_SETTING, "WEB_WASM32")
+                    var failures := []
+                    for fault in ["taskId", "moduleId", "createdAt", "targetPlatform", "projectPath"]:
+                        descriptor.save(PLATFORM_DESCRIPTOR)
+                        var original := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                        var initial: int = dock._log_output.text.length()
+                        await control.call_rpc("test.scenario", {"name": fault}).completed
+                        await manager.build_project()
+                        if not manager.last_build_failed or manager._current_task_id != -1 \\
+                                or FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) != original \\
+                                or not dock._log_output.text.substr(initial).contains("server may have restarted"):
+                            failures.append(fault)
+                    _step("snapshot_mismatch", failures.is_empty(), str(failures) + dock._log_output.text)
+                    var expected := {"taskId": 70, "moduleId": "ours", "createdAt": "2026-01-01T00:00:00.123Z",
+                            "targetPlatform": "WEB_WASM32", "projectPath": "/ours"}
+                    var task := expected.duplicate()
+                    task["state"] = "SUCCEEDED"
+                    task["result"] = {"outcome": "SUCCESS", "sourcePaths": [], "artifacts": ["res://foreign.wasm"],
+                            "compileOptions": {"targetPlatform": "WEB_WASM32", "godotVersion": "V451",
+                            "optimizationLevel": "DEBUG", "projectPath": "/elsewhere"}}
+                    var before := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    var installed: bool = await manager._deploy_build_task(task, expected, "ours")
+                    _step("deployment_mismatch", not installed and before == FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR))
+                    var start: int = dock._log_output.text.length()
+                    await control.call_rpc("test.scenario", {"name": "queued"}).completed
+                    manager.build_project()
+                    deadline = Time.get_ticks_msec() + 15000
+                    while manager.is_building() and not dock._log_output.text.substr(start).contains("QUEUED") and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    await manager.cancel_build()
+                    while manager.is_building() and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var canceled_log: String = dock._log_output.text.substr(start)
+                    _step("queued_cancel", not manager.is_building() and not manager.last_build_failed and manager._current_task_id == -1 \\
+                            and canceled_log.contains("compile outcome: CANCELED") and not canceled_log.contains("restarted"), canceled_log)
+                    await control.call_rpc("test.scenario", {"name": "timeout"}).completed
+                    manager.build_timeout_msec = 750
+                    await manager.build_project()
+                    var first_timeout: bool = manager.last_build_failed and manager._current_task_id == 70
+                    manager.build_timeout_msec = 15000
+                    manager.cancel_timeout_msec = 5000
+                    var switched := await _switch_task_endpoint(service, manager, int(_config["other_rpc_port"]))
+                    await manager.build_project()
+                    var second_ok: bool = not manager.last_build_failed and manager._current_task_id == -1
+                    await manager.cancel_build()
+                    var returned := await _switch_task_endpoint(service, manager, int(_config["rpc_port"]))
+                    await control.call_rpc("test.scenario", {"name": "return"}).completed
+                    await manager.build_project()
+                    var stats: Dictionary = (await control.call_rpc("test.stats", {}).completed)["result"]
+                    _step("endpoint_roundtrip", first_timeout and switched and second_ok and returned and not manager.last_build_failed \\
+                            and stats["replacements"] == 1 and stats["starts"] == 1 and manager._current_task_id == -1,
+                            str([first_timeout, switched, second_ok, returned, stats]) + dock._log_output.text)
+                    await control.call_rpc("test.scenario", {"name": "success"}).completed
+                    await manager.build_project()
+                    await control.call_rpc("test.scenario", {"name": "draining"}).completed
+                    await manager.build_project()
+                    stats = (await control.call_rpc("test.stats", {}).completed)["result"]
+                    _step("terminal_busy", stats["deletes"] == 4 and stats["starts"] == 1 and not manager.last_build_failed, str(stats))
+                    await control.call_rpc("test.scenario", {"name": "stalled"}).completed
+                    manager.cancel_timeout_msec = 800
+                    var started_at := Time.get_ticks_msec()
+                    await manager.build_project()
+                    stats = (await control.call_rpc("test.stats", {}).completed)["result"]
+                    _step("bounded_delete", manager.last_build_failed and stats["deletes"] > 1 and stats["starts"] == 0 \\
+                            and Time.get_ticks_msec() - started_at < 5000, str(stats))
+                    await control.call_rpc("test.scenario", {"name": "denied"}).completed
+                    await manager.build_project()
+                    stats = (await control.call_rpc("test.stats", {}).completed)["result"]
+                    _step("delete_error", manager.last_build_failed and stats["deletes"] == 1 and stats["starts"] == 0, str(stats))
+                    manager.build_timeout_msec = 0
+                    await control.call_rpc("test.scenario", {"name": "unavailable"}).completed
+                    await manager.build_project()
+                    await manager.cancel_build()
+                    var count: Dictionary = await control.call_rpc("test.scenario", {"name": "stale"}).completed
+                    _step("failed_cancel_check", count["ok"] and count["result"] == 0 and dock._log_output.text.contains("poll unavailable"))
+                    await manager.build_project()
+                    count = await control.call_rpc("test.scenario", {"name": "real"}).completed
+                    _step("stale_cancel_check", count["ok"] and count["result"] == 0 and manager.last_build_failed \\
+                            and manager._current_task_id == -1, dock._log_output.text)
+                    await manager.build_project()
+                    var first: Dictionary = await manager._client.get_compile_task(1).completed
+                    var same: Dictionary = await manager._client.get_compile_task(1).completed
+                    var restarted: Dictionary = await control.call_rpc("test.scenario", {"name": "restart"}).completed
+                    var second: Dictionary = await manager._client.get_compile_task(1).completed
+                    await manager.cancel_build()
+                    count = await control.call_rpc("test.scenario", {"name": "done"}).completed
+                    _step("real_restart", first["ok"] and same["ok"] and restarted["ok"] and restarted["result"] == 1 and second["ok"] \\
+                            and first["result"]["moduleId"] != second["result"]["moduleId"] \\
+                            and first["result"]["createdAt"] == same["result"]["createdAt"] \\
+                            and first["result"]["createdAt"] != second["result"]["createdAt"] \\
+                            and count["ok"] and count["result"] == 0 and manager._current_task_id == -1, dock._log_output.text)
+                    DirAccess.remove_absolute(ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR))
+                    control.queue_free()
+
+                func _check_publish_locations(manager, result: Dictionary, messages: Array) -> void:
+                    var root := DirAccess.open("res://")
+                    var failures := []
+                    var bin := ProjectSettings.globalize_path("res://bin")
+                    var descriptor := ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR)
+                    var target := ProjectSettings.globalize_path("res://.godot/link-target")
+                    if OS.get_name() != "Windows":
+                        root.make_dir(target)
+                        _write_text_file(target.path_join("marker"), "untouched")
+                        var linked := root.create_link(target, bin) == OK and root.is_link(bin)
+                        var installed: bool = await manager._deploy_build_result(result, "Location")
+                        if not linked or installed or DirAccess.get_files_at(target) != PackedStringArray(["marker"]) \\
+                                or FileAccess.get_file_as_string(target.path_join("marker")) != "untouched" \\
+                                or not str(messages).contains("invalid library path"):
+                            failures.append("bin link: " + str([linked, installed, DirAccess.get_files_at(target), messages]))
+                        root.remove(bin)
+                    var first: bool = await manager._deploy_build_result(result, "Location")
+                    var config := ConfigFile.new()
+                    if not first or config.load(PLATFORM_DESCRIPTOR) != OK:
+                        failures.append("first publish: " + str(messages))
+                    elif OS.get_name() != "Windows":
+                        var library := ProjectSettings.globalize_path(str(config.get_value("libraries", WEB_KEY)))
+                        var saved := target.path_join("saved.cfg")
+                        root.rename(descriptor, saved)
+                        root.remove(library)
+                        for path in [descriptor, library]:
+                            var source := saved if path == descriptor else ProjectSettings.globalize_path("res://fixture.wasm")
+                            var original := FileAccess.get_file_as_bytes(source)
+                            var linked := root.create_link(source, path) == OK and root.is_link(path)
+                            messages.clear()
+                            var installed: bool = await manager._deploy_build_result(result, "Location")
+                            if not linked or installed or not root.is_link(path) or FileAccess.get_file_as_bytes(source) != original \\
+                                    or not messages.has("build deployment failed: invalid library path for " + ProjectSettings.localize_path(path)) \\
+                                    or DirAccess.get_files_at(bin) != PackedStringArray([path.get_file()]):
+                                failures.append(path.get_file() + ": " + str([linked, installed, DirAccess.get_files_at(bin), messages]))
+                            root.remove(path)
+                            if path == descriptor and FileAccess.file_exists(library):
+                                root.remove(library)
+                    _step("publish_locations", failures.is_empty(), str(failures))
+
+                func _limit_file_size(limit: String) -> int:
+                    return OS.execute("/usr/bin/prlimit", PackedStringArray(["--pid", str(OS.get_process_id()),
+                            "--fsize=" + limit + ":unlimited"]))
+
+                func _run_publish_short_write() -> void:
+                    var manager: Variant = _find_gdcc_dock()._manager
+                    var messages := []
+                    manager.log_message.connect(func(message): messages.append(message))
+                    TranslationServer.get_or_add_domain(&"gdcc.editor").set_locale_override("en")
+                    var host: String = manager.TARGET_PLATFORMS[manager.current_platform()]
+                    var initial := "res://bin/libinitial.so"
+                    var source := "res://.godot/fixture.wasm"
+                    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://bin"))
+                    _write_text_file(initial, "native")
+                    var descriptor := ConfigFile.new()
+                    descriptor.set_value("configuration", "gdcc_managed", true)
+                    descriptor.set_value("configuration", "compatibility_minimum", _config["minimum"])
+                    descriptor.set_value("configuration", "gdcc_libraries", PackedStringArray([initial]))
+                    descriptor.set_value("libraries", host, initial)
+                    descriptor.save(PLATFORM_DESCRIPTOR)
+                    var result := {"outcome": "SUCCESS", "sourcePaths": [], "artifacts": [source],
+                            "compileOptions": {"targetPlatform": "WEB_WASM32", "godotVersion": _config["version"],
+                                    "optimizationLevel": "DEBUG"}}
+                    _write_text_file(source, "first")
+                    var first: bool = await manager._deploy_build_result(result, "Probe")
+                    descriptor.clear()
+                    var loaded := descriptor.load(PLATFORM_DESCRIPTOR)
+                    var previous: String = descriptor.get_value("libraries", WEB_KEY, "")
+                    var original := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    var files := DirAccess.get_files_at("res://bin")
+                    _step("first_install", first and loaded == OK and FileAccess.get_file_as_string(previous) == "first" \\
+                            and original.size() > 128 and original.size() < 1024, str(messages))
+                    # Only one output exceeds the limit, so a descriptor failure cannot mask a bad library copy.
+                    var large_library: bool = _config["part"] == "library"
+                    var payload := "W".repeat(4096) if large_library else "second"
+                    _write_text_file(source, payload)
+                    messages.clear()
+                    var limited := _limit_file_size("1024" if large_library else "128")
+                    var installed: bool = await manager._deploy_build_result(result, "Probe")
+                    var restored := _limit_file_size("unlimited")
+                    var after := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    descriptor.clear()
+                    loaded = descriptor.load(PLATFORM_DESCRIPTOR)
+                    var kept := FileAccess.file_exists(previous) and FileAccess.get_file_as_string(previous) == "first"
+                    _step("short_write", limited == 0 and restored == 0 and not installed and kept and original == after \\
+                            and loaded == OK and descriptor.get_value("libraries", host, "") == initial \\
+                            and descriptor.get_value("libraries", WEB_KEY, "") == previous \\
+                            and FileAccess.get_file_as_string(initial) == "native" and files == DirAccess.get_files_at("res://bin") \\
+                            and str(messages).contains("build deployment failed") and not str(messages).contains("build installed") \\
+                            and not str(messages).contains("build deployed"), \\
+                            str([limited, restored, installed, kept, original.size(), after.size(), loaded, messages]))
+                    messages.clear()
+                    var retry: bool = await manager._deploy_build_result(result, "Probe")
+                    descriptor.clear()
+                    loaded = descriptor.load(PLATFORM_DESCRIPTOR)
+                    var current: String = descriptor.get_value("libraries", WEB_KEY, "")
+                    _step("retry", retry and loaded == OK and FileAccess.get_file_as_string(current) == payload \\
+                            and not FileAccess.file_exists(previous) and FileAccess.get_file_as_string(initial) == "native" \\
+                            and DirAccess.get_files_at("res://bin").size() == files.size(), str(messages))
+                    DirAccess.remove_absolute(ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR))
+
+                func _run_library_merge() -> void:
+                    var manager: Variant = _find_gdcc_dock()._manager
+                    var failures := []
+                    var source := "res://fixture.wasm"
+                    _write_text_file(source, "new")
+                    var result := {"outcome": "SUCCESS", "sourcePaths": [], "artifacts": [source],
+                            "compileOptions": {"targetPlatform": "WEB_WASM32", "godotVersion": "V451", "optimizationLevel": "DEBUG"}}
+                    var messages := []
+                    manager.log_message.connect(func(message): messages.append(message))
+                    TranslationServer.get_or_add_domain(&"gdcc.editor").set_locale_override("en")
+                    await _check_publish_locations(manager, result, messages)
+                    _write_text_file("res://fixture.so", "new")
+                    for sample in _config["samples"]:
+                        var android: bool = sample.has("android")
+                        var target := "ANDROID_X86_64" if android else "WEB_WASM32"
+                        var published := "android.x86_64" if android else WEB_KEY
+                        result["compileOptions"]["targetPlatform"] = target
+                        result["artifacts"] = ["res://fixture.so" if android else source]
+                        var config := ConfigFile.new()
+                        if sample["name"] == "sameFile":
+                            DirAccess.remove_absolute(ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR))
+                            await manager._deploy_build_result(result, sample["name"])
+                            config.load(PLATFORM_DESCRIPTOR)
+                            var relative: String = config.get_value("libraries", WEB_KEY).get_file()
+                            sample["entries"]["web_extensions"] = relative
+                            sample["keep"]["web_extensions"] = relative
+                            config.clear()
+                        messages.clear()
+                        var owned := PackedStringArray(["res://bin/a.so", "res://bin/b.so", "res://bin/old.wasm", "res://bin/other.wasm"])
+                        for path in owned:
+                            _write_text_file(path, "old")
+                        config.set_value("configuration", "gdcc_managed", true)
+                        config.set_value("configuration", "compatibility_minimum", "4.8")
+                        config.set_value("configuration", "gdcc_libraries", PackedStringArray([sample["owner"]]) if sample.has("owner") else owned)
+                        for key in sample["entries"]:
+                            config.set_value("libraries", key, sample["entries"][key])
+                        config.save(PLATFORM_DESCRIPTOR)
+                        var before := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                        var files := DirAccess.get_files_at("res://bin")
+                        var allowed: bool = sample.has("keep")
+                        var checked: bool = manager._check_current_library(target)
+                        if checked != allowed or FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) != before:
+                            failures.append(sample["name"] + ": check")
+                        var installed: bool = await manager._deploy_build_result(result, sample["name"])
+                        if installed != allowed:
+                            failures.append(sample["name"] + ": deployment")
+                        if not allowed:
+                            if FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) != before or files != DirAccess.get_files_at("res://bin"):
+                                failures.append(sample["name"] + ": modified")
+                        else:
+                            config.clear()
+                            var expected: Dictionary = sample["keep"]
+                            if config.load(PLATFORM_DESCRIPTOR) != OK or config.get_section_keys("libraries").size() != expected.size() + 1 \\
+                                    or FileAccess.get_file_as_string(config.get_value("libraries", published, "")) != "new":
+                                failures.append(sample["name"] + ": keys")
+                            for key in expected:
+                                if config.get_value("libraries", key, "") != expected[key]:
+                                    failures.append(sample["name"] + ": " + key)
+                            if sample.has("warn"):
+                                sample["warn"].sort()
+                                var warning := "WARNING: compatibility_minimum changed from 4.8 to 4.5. Rebuild these targets with Godot 4.5: "
+                                if not messages.has(warning + ", ".join(sample["warn"]) + "."):
+                                    failures.append(sample["name"] + ": warning " + str(messages))
+                        for path in owned:
+                            if FileAccess.file_exists(path) == sample.get("remove", []).has(path.get_file()):
+                                failures.append(sample["name"] + ": cleanup " + path)
+                    _step("library_merge", failures.is_empty(), str(failures))
+                    messages.clear()
+                    var quiet := true
+                    var prior_web := ""
+                    for variation in ["missing", "same", "only", "failure"]:
+                        var descriptor := ConfigFile.new()
+                        descriptor.set_value("configuration", "gdcc_managed", true)
+                        if variation != "missing":
+                            descriptor.set_value("configuration", "compatibility_minimum", "4.5" if variation == "same" else "4.8")
+                        if variation != "only":
+                            descriptor.set_value("libraries", "linux.x86_64", "res://bin/a.so")
+                        descriptor.set_value("libraries", "web.wasm32", "res://bin/old.wasm")
+                        descriptor.save(PLATFORM_DESCRIPTOR)
+                        if variation == "failure":
+                            _write_text_file(prior_web, "unexpected")
+                        var published: bool = await manager._deploy_build_result(result, "quiet")
+                        quiet = quiet and published == (variation != "failure")
+                        if variation == "only":
+                            descriptor.clear()
+                            descriptor.load(PLATFORM_DESCRIPTOR)
+                            prior_web = descriptor.get_value("libraries", WEB_KEY, "")
+                    DirAccess.remove_absolute(ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR))
+                    _step("quiet_publication", quiet and not str(messages).contains("compatibility_minimum changed"), str(messages))
+
+                func _check_platform_libraries(updated: String) -> bool:
+                    var descriptor := ConfigFile.new()
+                    if descriptor.load(PLATFORM_DESCRIPTOR) != OK:
+                        return false
+                    var owned: PackedStringArray = descriptor.get_value("configuration", "gdcc_libraries", PackedStringArray())
+                    var latest := str(descriptor.get_value("libraries", updated, ""))
+                    if not latest.begins_with("res://bin/") or _installed_targets.get(updated, "") == latest:
+                        return false
+                    _installed_targets[updated] = latest
+                    for key in _installed_targets:
+                        var expected: String = _installed_targets[key]
+                        if descriptor.get_value("libraries", key, "") != expected or not owned.has(expected) or not FileAccess.file_exists(expected):
+                            return false
+                    print("GDCC_PLATFORM_LIBRARIES: ", _installed_targets, " owned=", owned)
+                    return descriptor.get_section_keys("libraries").size() == _installed_targets.size()
+
+                func _build_platform(manager, toolbar, client, target: String, key: String, native: bool) -> bool:
+                    var selector: OptionButton = toolbar._target_platform
+                    var index := _platform_index(toolbar, "AUTO" if native else target)
+                    if index < 0 or selector.disabled:
+                        return false
+                    selector.item_selected.emit(index)
+                    _scan_requests = 0
+                    _reload_requests = 0
+                    var reload_expected := native and _installed_targets.has(key)
+                    manager.last_build_time = 0
+                    toolbar._build_button.pressed.emit()
+                    if target == "WEB_WASM32":
+                        # Mutations immediately after the click must not affect the pending copy.
+                        ProjectSettings.set_setting(PLATFORM_SETTING, "AUTO")
+                        ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 31)
+                        ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 1.5)
+                    var deadline := Time.get_ticks_msec() + 90000
+                    while manager.is_building() and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var name := str(ProjectSettings.get_setting("application/config/name"))
+                    var reply: Dictionary = await client.get_last_compile_result(manager._compile_module_id(name)).completed
+                    if not reply["ok"] or reply["result"] == null:
+                        return false
+                    var result: Dictionary = reply["result"]
+                    var options: Dictionary = result["compileOptions"]
+                    if _platform_build_dir == "":
+                        _platform_build_dir = str(options["projectPath"])
+                    print("GDCC_PLATFORM_BUILD: ", target, " actual=", options["targetPlatform"], " scans=", _scan_requests, " reloads=", _reload_requests,
+                            " artifacts=", result["artifacts"], " ", result["buildLog"])
+                    if target == "WEB_WASM32" and (options.get("webCoroStackKiB") != 320 or options.get("webCoroAsyncifyKiB") != 24):
+                        return false
+                    return reply["result"]["outcome"] == "SUCCESS" and options["targetPlatform"] == target \\
+                            and options["projectPath"] == _platform_build_dir and (_scan_requests > 0) == native \\
+                            and (_reload_requests > 0) == reload_expected \\
+                            and not manager.last_build_failed and not manager.is_building() and manager.last_build_time > 0 \\
+                            and _check_platform_libraries(key)
+
+                func _check_platform_prerequisites(manager, toolbar, dock, host_key: String) -> bool:
+                    var notice: AcceptDialog
+                    for child in toolbar.get_children():
+                        if child is AcceptDialog:
+                            notice = child
+                    var selector: OptionButton = toolbar._target_platform
+                    selector.item_selected.emit(_platform_index(toolbar, "WEB_WASM32"))
+                    manager._set_last_build_failed(true)
+                    var previous: float = manager.last_compile_time
+                    var no_file: bool = not FileAccess.file_exists(PLATFORM_DESCRIPTOR) and not toolbar._build_button.disabled
+                    toolbar._build_button.pressed.emit()
+                    var stopped: bool = no_file and not manager.is_building() and manager.last_build_failed \\
+                            and manager.last_compile_time == previous and manager._current_task_id == -1 \\
+                            and not FileAccess.file_exists(PLATFORM_DESCRIPTOR) and notice.visible \\
+                            and notice.dialog_text.contains("Select Native and build once") \\
+                            and dock._log_output.text.contains(notice.dialog_text)
+                    _step("web_first_blocked", stopped, dock._log_output.text)
+                    if not stopped:
+                        return false
+                    notice.hide()
+                    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://bin"))
+                    var config := ConfigFile.new()
+                    config.set_value("configuration", "gdcc_managed", false)
+                    config.save(PLATFORM_DESCRIPTOR)
+                    var original := FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    toolbar._build_button.pressed.emit()
+                    var refused: bool = not notice.visible and not manager.is_building() \\
+                            and FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) == original \\
+                            and dock._log_output.text.contains("refusing to overwrite an unmanaged or invalid")
+                    config.set_value("configuration", "gdcc_managed", true)
+                    config.set_value("configuration", "gdcc_libraries", "broken")
+                    config.save(PLATFORM_DESCRIPTOR)
+                    original = FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    toolbar._build_button.pressed.emit()
+                    _step("invalid_descriptor_refused", refused and not notice.visible and not manager.is_building() \\
+                            and FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) == original \\
+                            and dock._log_output.text.contains("invalid library ownership/alias metadata"), dock._log_output.text)
+                    config.erase_section_key("configuration", "gdcc_libraries")
+                    config.set_value("libraries", WEB_KEY, "res://bin/web-only.wasm")
+                    config.save(PLATFORM_DESCRIPTOR)
+                    original = FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    manager._set_last_build_failed(false)
+                    selector.item_selected.emit(_platform_index(toolbar, _config["other"]))
+                    toolbar._build_button.pressed.emit()
+                    _step("native_entry_required", notice.visible and not manager.is_building() and not manager.last_build_failed \\
+                            and FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) == original)
+                    notice.hide()
+                    var path := "res://bin/deleted-library.so"
+                    _write_text_file(path, "removed")
+                    config.set_value("libraries", host_key, path)
+                    config.save(PLATFORM_DESCRIPTOR)
+                    original = FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR)
+                    var deleted := DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK
+                    selector.item_selected.emit(_platform_index(toolbar, "WEB_WASM32"))
+                    toolbar._build_button.pressed.emit()
+                    _step("native_file_required", deleted and notice.visible and not manager.is_building() and not manager.last_build_failed \\
+                            and manager.last_compile_time == previous and manager._current_task_id == -1 \\
+                            and FileAccess.get_file_as_bytes(PLATFORM_DESCRIPTOR) == original, dock._log_output.text)
+                    notice.hide()
+                    return DirAccess.remove_absolute(ProjectSettings.globalize_path(PLATFORM_DESCRIPTOR)) == OK
+
+                func _use_legacy_native_key(host_key: String) -> bool:
+                    var config := ConfigFile.new()
+                    if config.load(PLATFORM_DESCRIPTOR) != OK:
+                        return false
+                    var legacy := host_key.replace(".", ".debug.")
+                    config.set_value("libraries", legacy, config.get_value("libraries", host_key))
+                    config.erase_section_key("libraries", host_key)
+                    return config.save(PLATFORM_DESCRIPTOR) == OK
+
+                func _check_indirect_references(manager, deferred: Array) -> String:
+                    var fixture := "res://.godot/replacement.wasm"
+                    _write_text_file(fixture, "replacement")
+                    var result := {"outcome": "SUCCESS", "sourcePaths": [], "artifacts": [fixture],
+                            "compileOptions": {"targetPlatform": "WEB_WASM32", "godotVersion": manager.godot_target(), "optimizationLevel": "DEBUG"}}
+                    var failures := []
+                    var published := ""
+                    var root := DirAccess.open("res://")
+                    for kind in ["link", "absolute"]:
+                        if kind == "link" and OS.get_name() == "Windows":
+                            continue
+                        var config := ConfigFile.new()
+                        config.load(PLATFORM_DESCRIPTOR)
+                        var old: String = "res://bin/old-" + kind + ".wasm"
+                        var other: String = "res://bin/other-" + kind + ".wasm"
+                        var fallback := ProjectSettings.globalize_path(old)
+                        var owned: PackedStringArray = config.get_value("configuration", "gdcc_libraries")
+                        for path in [old, other]:
+                            _write_text_file(path, "old")
+                            owned.append(path)
+                            deferred.append(path)
+                        if kind == "link":
+                            if root.create_link(fallback, ProjectSettings.globalize_path("res://bin/stable.wasm")) != OK:
+                                failures.append("link setup")
+                            fallback = "stable.wasm"
+                        config.set_value("configuration", "gdcc_libraries", owned)
+                        config.set_value("libraries", WEB_KEY, old)
+                        config.set_value("libraries", "web.debug.wasm32", other)
+                        config.set_value("libraries", "web_extensions", fallback)
+                        config.save(PLATFORM_DESCRIPTOR)
+                        var installed: bool = await manager._deploy_build_result(result, "Fallback")
+                        config.clear()
+                        config.load(PLATFORM_DESCRIPTOR)
+                        published = config.get_value("libraries", WEB_KEY, "")
+                        owned = config.get_value("configuration", "gdcc_libraries")
+                        if not installed or published == old or config.get_value("libraries", "web_extensions") != fallback:
+                            failures.append(kind + ": deployment")
+                        for path in [old, other]:
+                            if not FileAccess.file_exists(path) or not owned.has(path):
+                                failures.append(kind + ": " + path + " exists=" + str(FileAccess.file_exists(path)) + " owned=" + str(owned.has(path)))
+                        config.erase_section_key("libraries", "web_extensions")
+                        config.save(PLATFORM_DESCRIPTOR)
+                        if kind == "link":
+                            root.remove("bin/stable.wasm")
+                    _step("indirect_references", failures.is_empty(), str(failures))
+                    return published
+
+                func _run_platform_build() -> void:
+                    var service := _service()
+                    var dock: Variant = _find_gdcc_dock()
+                    var manager: Variant = dock._manager
+                    var toolbar: Variant = manager.get_parent()._build_toolbar
+                    TranslationServer.get_or_add_domain(&"gdcc.editor").set_locale_override("en")
+                    service.install(EditorInterface, "127.0.0.1", int(_config["lsp_port"]), "127.0.0.1", int(_config["rpc_port"]))
+                    var client := GdccRpcClient.new()
+                    add_child(client)
+                    client.host = "127.0.0.1"
+                    client.port = int(_config["rpc_port"])
+                    var connected := await _wait_diag_ready(service, 45.0)
+                    var deadline := Time.get_ticks_msec() + 15000
+                    while manager.build_warning() != "" and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var diag_id: String = service.get_diag_module_id()
+                    var diagnostics: Dictionary = await client.get_compile_options(diag_id).completed
+                    _step("platform_ready", connected and diagnostics["ok"] and manager.build_warning() == "", dock._log_output.text)
+                    var scan: Callable = manager._request_build_scan
+                    var reload: Callable = manager._request_build_reload
+                    manager._request_build_scan = func():
+                        _scan_requests += 1
+                        scan.call()
+                    manager._request_build_reload = func(path: String):
+                        _reload_requests += 1
+                        return reload.call(path)
+                    var host: String = _config["host"]
+                    var host_key := OS.get_name().to_lower() + "." + Engine.get_architecture_name()
+                    if not _check_platform_prerequisites(manager, toolbar, dock, host_key):
+                        return
+                    var built := await _build_platform(manager, toolbar, client, host, host_key, true)
+                    var probe: Variant = ClassDB.instantiate("PlatformProbe") if ClassDB.class_exists("PlatformProbe") else null
+                    _step("host_first", built and probe != null and int(probe.value()) == 1, dock._log_output.text)
+                    if not built or probe == null:
+                        return
+                    var deferred := []
+                    var direct := await _check_indirect_references(manager, deferred)
+                    await _check_web_settings(manager, dock)
+                    _step("legacy_host", _use_legacy_native_key(host_key))
+                    ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 320)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 24)
+                    var web := await _build_platform(manager, toolbar, client, "WEB_WASM32", WEB_KEY, false)
+                    _step("web_deployed", web and not FileAccess.file_exists(direct) \\
+                            and dock._log_output.text.contains("build installed for web.wasm32; not the current editor target"),
+                            dock._log_output.text)
+                    if not web:
+                        return
+                    var generation: int = manager._filesystem_generation
+                    var filesystem := EditorInterface.get_resource_filesystem()
+                    filesystem.scan()
+                    deadline = Time.get_ticks_msec() + 30000
+                    while manager._filesystem_generation == generation and Time.get_ticks_msec() < deadline:
+                        await get_tree().process_frame
+                    var loaded := GDExtensionManager.is_extension_loaded(PLATFORM_DESCRIPTOR)
+                    _step("external_scan", manager._filesystem_generation > generation and loaded and int(probe.value()) == 1)
+                    var original := FileAccess.get_file_as_string(PLATFORM_DESCRIPTOR)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 256)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 16)
+                    ProjectSettings.set_setting(PLATFORM_SETTING, "WEB_WASM32")
+                    ProjectSettings.set_setting("gdcc/build/c_compiler_kind", "ZIG_CC")
+                    await manager.build_project()
+                    _step("web_backend_failure", manager.last_build_failed and dock._log_output.text.contains("Web targets require the JustClang backend") \\
+                            and FileAccess.get_file_as_string(PLATFORM_DESCRIPTOR) == original, dock._log_output.text)
+                    ProjectSettings.set_setting("gdcc/build/c_compiler_kind", "AUTO")
+                    var other: String = _config["other"]
+                    var other_key: String = _config["other_key"]
+                    var foreign := await _build_platform(manager, toolbar, client, other, other_key, false)
+                    _step("other_deployed", foreign and dock._log_output.text.contains("build installed for %s; not the current editor target" % other_key) \\
+                            and int(probe.value()) == 1, dock._log_output.text)
+                    var path := "res://platform_probe.gd3"
+                    _write_text_file(path, FileAccess.get_file_as_string(path).replace("return 1", "return 2"))
+                    service.notify_filesystem_changed()
+                    var retained := deferred.all(func(file): return FileAccess.file_exists(file))
+                    var rebuilt := await _build_platform(manager, toolbar, client, host, host_key, true)
+                    _step("host_reloaded", rebuilt and int(probe.value()) == 2, dock._log_output.text)
+                    _step("deferred_cleanup", retained and rebuilt and not deferred.any(func(file): return FileAccess.file_exists(file)))
+                    var control := GdccRpcClient.new()
+                    add_child(control)
+                    control.host = "127.0.0.1"
+                    control.port = int(_config["cli_port"])
+                    control.request_timeout = 90.0
+                    var published: Dictionary = await control.call_rpc("test.publishWeb", {}).completed
+                    _step("cli_web", published["ok"] and published["result"] == 0 and _check_platform_libraries(WEB_KEY), str(published))
+                    var again := await _build_platform(manager, toolbar, client, other, other_key, false)
+                    _step("plugin_after_cli", again and int(probe.value()) == 2, dock._log_output.text)
+                    var resident: String = _installed_targets[host_key]
+                    var old_web: String = _installed_targets[WEB_KEY]
+                    published = await control.call_rpc("test.publishNative", {}).completed
+                    control.queue_free()
+                    _step("cli_native", published["ok"] and published["result"] == 0 and _check_platform_libraries(host_key)
+                            and FileAccess.file_exists(resident), str(published))
+                    ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 320)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 24)
+                    var next_web := await _build_platform(manager, toolbar, client, "WEB_WASM32", WEB_KEY, false)
+                    _step("web_after_cli_native", next_web and FileAccess.file_exists(resident)
+                            and not FileAccess.file_exists(old_web) and int(probe.value()) == 2, dock._log_output.text)
+                    var analyzed: Dictionary = await client.analyze(diag_id, false).completed
+                    var current: Dictionary = await client.get_compile_options(diag_id).completed
+                    _step("platform_diagnostics", service.get_diag_module_id() == diag_id and current["ok"] \\
+                            and current["result"] == diagnostics["result"] and analyzed["ok"] and analyzed["result"]["outcome"] == "COMPLETED")
+                    probe.free()
+                    client.queue_free()
+
+                """;
+    }
+
+    private static String driverPluginWebSettings() {
+        return """
+                func _platform_index(toolbar, platform: String) -> int:
+                    var selector: OptionButton = toolbar._target_platform
+                    for i in selector.item_count:
+                        if selector.get_item_metadata(i) == platform:
+                            return i
+                    return -1
+
+                func _check_warning_width(toolbar, manager, content: Control, limit: float) -> void:
+                    var domain := TranslationServer.get_or_add_domain(&"gdcc.editor")
+                    var label: Label = toolbar._warning_label
+                    var warning := "Godot 4.8.0 builds require an editor running Godot 4.8 or later."
+                    var widths := []
+                    var fits := true
+                    for locale in ["en", "zh_CN"]:
+                        domain.set_locale_override(locale)
+                        toolbar.propagate_notification(NOTIFICATION_TRANSLATION_CHANGED)
+                        for show in [false, true, false]:
+                            # 4.8 accepts both targets, so exercise the same translated warning from the backend channel.
+                            if Engine.get_version_info().hex >= 0x040800:
+                                manager._compiler_warning = warning if show else ""
+                            else:
+                                ProjectSettings.set_setting("gdcc/build/godot_version", "4.8.0" if show else "AUTO")
+                            toolbar._refresh_state()
+                            # Applying AUTO reconnects diagnostics after the deferred settings notification.
+                            for frame in 4:
+                                await get_tree().process_frame
+                            if not show:
+                                var deadline := Time.get_ticks_msec() + 30000
+                                while (manager.build_warning() != "" or toolbar._warning_row.visible) and Time.get_ticks_msec() < deadline:
+                                    await get_tree().process_frame
+                                await get_tree().process_frame
+                            widths.append([locale, show, content.size.x, content.get_combined_minimum_size().x, label.size,
+                                    label.get_line_count(), label.get_visible_line_count(), label.text, toolbar._popup.visible,
+                                    toolbar._warning_row.visible, label.text == domain.translate(warning)])
+                            fits = fits and toolbar._popup.visible and toolbar._warning_row.visible == show \\
+                                    and absf(content.size.x - limit) <= 1.0 and content.get_combined_minimum_size().x <= limit + 1.0
+                            if show:
+                                fits = fits and label.text == domain.translate(warning) and label.get_line_count() >= 2 \\
+                                        and label.get_visible_line_count() == label.get_line_count()
+                    _step("warning_width", fits, str(widths))
+                    domain.set_locale_override("en")
+                    toolbar.propagate_notification(NOTIFICATION_TRANSLATION_CHANGED)
+
+                func _check_native_reselection(toolbar, selector: OptionButton, setting: String) -> void:
+                    var menu := selector.get_popup()
+                    var choices := []
+                    menu.index_pressed.connect(func(index): choices.append(index))
+                    var saved := ConfigFile.new()
+                    var seeded: bool = ProjectSettings.save() == OK and saved.load("res://project.godot") == OK \\
+                            and saved.get_value("gdcc", "build/target_platform", "") == _config["host"]
+                    for choose in [false, true]:
+                        if not toolbar._popup.visible:
+                            toolbar._open_menu()
+                        await get_tree().process_frame
+                        selector.show_popup()
+                        await get_tree().process_frame
+                        var opened := menu.visible and selector.selected == 0
+                        if choose:
+                            # Headless windows do not route keyboard focus. Have the open PopupMenu activate its own item.
+                            var enter := InputEventKey.new()
+                            enter.keycode = KEY_ENTER
+                            enter.pressed = true
+                            menu.set_item_accelerator(0, KEY_ENTER)
+                            menu.activate_item_by_event(enter)
+                            menu.set_item_accelerator(0, KEY_NONE)
+                        else:
+                            menu.hide()
+                        await get_tree().process_frame
+                        await get_tree().process_frame
+                        saved.clear()
+                        var loaded := saved.load("res://project.godot") == OK
+                        # ProjectSettings.save() omits values equal to their registered initial value.
+                        var disk: String = saved.get_value("gdcc", "build/target_platform", "AUTO")
+                        var expected: String = "AUTO" if choose else _config["host"]
+                        var selected := choices == [0] if choose else choices.is_empty()
+                        _step("native_reselected" if choose else "native_dismissed",
+                                seeded and opened and not menu.visible and selected and loaded and disk == expected \\
+                                and ProjectSettings.get_setting(setting) == expected and selector.selected == 0,
+                                str([seeded, opened, menu.visible, choices, disk, ProjectSettings.get_setting(setting)]))
+                    toolbar._popup.hide()
+
+                func _check_platform_selector(toolbar, manager) -> void:
+                    var setting := "gdcc/build/target_platform"
+                    var selector: OptionButton = toolbar._target_platform
+                    var expected: Array = _config["platforms"].duplicate()
+                    expected.erase(_config["host"])
+                    var values := []
+                    var labels := []
+                    for index in selector.item_count:
+                        values.append(selector.get_item_metadata(index))
+                        labels.append(selector.get_item_text(index))
+                    var first := "Native (%s %s)" % [OS.get_name(), Engine.get_architecture_name()]
+                    _step("platform_options", values == ["AUTO"] + expected and selector.selected == 0 and not selector.disabled \\
+                            and labels[0] == first and manager.target_platform() == _config["host"] \\
+                            and ProjectSettings.get_setting(setting) == "AUTO", str([values, labels]))
+                    var content: Control = selector.get_parent().get_parent()
+                    var limit := 300.0 * EditorInterface.get_editor_scale()
+                    toolbar._popup.hide()
+                    await get_tree().process_frame
+                    toolbar._open_menu()
+                    var widths := []
+                    var fits := true
+                    for index in selector.item_count:
+                        ProjectSettings.set_setting(setting, values[index])
+                        toolbar._refresh_state()
+                        await get_tree().process_frame
+                        var width := content.get_combined_minimum_size().x
+                        widths.append([width, content.size.x, toolbar._popup.visible, selector.selected])
+                        fits = fits and toolbar._popup.visible and selector.selected == index and width <= limit + 1 \\
+                                and absf(content.size.x - limit) <= 1
+                    var long_label := "Platform with an unusually long architecture name"
+                    selector.set_item_text(1, long_label)
+                    ProjectSettings.set_setting(setting, values[1])
+                    toolbar._refresh_state()
+                    await get_tree().process_frame
+                    _step("platform_width", fits and content.get_combined_minimum_size().x <= limit + 1 and absf(content.size.x - limit) <= 1 \\
+                            and selector.clip_text and selector.tooltip_text == long_label, str([widths, selector.tooltip_text]))
+                    selector.set_item_text(1, labels[1])
+                    ProjectSettings.set_setting(setting, "AUTO")
+                    await _check_warning_width(toolbar, manager, content, limit)
+                    toolbar._popup.hide()
+                    var web := _platform_index(toolbar, "WEB_WASM32")
+                    selector.item_selected.emit(web)
+                    var saved := ConfigFile.new()
+                    _step("platform_saved", web > 0 and selector.selected == web and selector.text == "Web wasm32" \\
+                            and saved.load("res://project.godot") == OK and saved.get_value("gdcc", "build/target_platform") == "WEB_WASM32", selector.text)
+                    ProjectSettings.set_setting(setting, _config["host"])
+                    toolbar._refresh_state()
+                    var explicit_host: bool = selector.selected == 0 and selector.text == first and not toolbar._build_button.disabled
+                    await _check_native_reselection(toolbar, selector, setting)
+                    ProjectSettings.set_setting(setting, "INVALID")
+                    toolbar._refresh_state()
+                    var invalid: bool = selector.selected == -1 and toolbar._build_button.disabled and not selector.disabled \\
+                            and toolbar._warning_row.visible and toolbar._warning_label.text == "Invalid target platform."
+                    selector.item_selected.emit(0)
+                    _step("platform_invalid", explicit_host and invalid and not toolbar._build_button.disabled \\
+                            and selector.selected == 0 and ProjectSettings.get_setting(setting) == "AUTO")
+
+                func _check_web_settings(manager, dock) -> void:
+                    var stack := "gdcc/build/web_coro_stack_kib"
+                    var buffer := "gdcc/build/web_coro_asyncify_kib"
+                    var previous: float = manager.last_compile_time
+                    ProjectSettings.set_setting("gdcc/build/target_platform", "WEB_WASM32")
+                    var mismatches := []
+                    for sample in _config["budgets"]:
+                        if sample["defaults"]:
+                            if ProjectSettings.get_setting(stack) != sample["stack"] or ProjectSettings.get_setting(buffer) != sample["buffer"]:
+                                mismatches.append("defaults")
+                        else:
+                            ProjectSettings.set_setting(stack, int(sample["stack"]))
+                            ProjectSettings.set_setting(buffer, int(sample["buffer"]))
+                        var options := {}
+                        var accepted: bool = manager._capture_web_settings(options)
+                        if accepted != sample["accepted"] or (accepted and (options.get("webCoroStackKiB") != sample["stack"] \\
+                                or options.get("webCoroAsyncifyKiB") != sample["buffer"])):
+                            mismatches.append(sample)
+                    _step("web_options", mismatches.is_empty(), str(mismatches))
+                    var initial: int = dock._log_output.text.length()
+                    ProjectSettings.set_setting(buffer, 16)
+                    ProjectSettings.set_setting(stack, 31)
+                    await manager.build_project()
+                    var log: String = dock._log_output.text.substr(initial)
+                    _step("web_budget_rejected", manager.last_compile_time == previous and manager.last_build_failed \\
+                            and manager._current_task_id == -1 and not log.contains("compile started:") \\
+                            and log.contains(stack) and log.contains("32 KiB"), log)
+                    ProjectSettings.set_setting(stack, 320)
+                    ProjectSettings.set_setting(buffer, 1.5)
+                    await manager.build_project()
+                    ProjectSettings.set_setting(buffer, 4194302)
+                    await manager.build_project()
+                    ProjectSettings.set_setting(buffer, 24)
+                    ProjectSettings.set_setting(stack + ".web", 512)
+                    await manager.build_project()
+                    ProjectSettings.clear(stack + ".web")
+                    log = dock._log_output.text.substr(initial)
+                    _step("web_invalid_settings", log.contains(buffer + " must be an integer") and log.contains("4194302 KiB") \\
+                            and log.contains(stack + ".web") and not log.contains("compile started:") and manager.last_compile_time == previous, log)
+                    ProjectSettings.set_setting("gdcc/build/target_platform", "AUTO")
+
+                """;
+    }
+
+    private static String driverPluginDesktopBuild() {
         return """
                 # Build snapshots diagnostics without holding its gate during native compilation,
                 # then deploys and loads the resulting extension through the real editor APIs.
@@ -2877,6 +3704,13 @@ class EditorAddonScriptLanguageEngineTest {
                             and dock._log_output.text.contains("owned by another editor"))
                     await client.delete_module(copy_module_id).completed
                     await client.delete_module(copy_module_id + "_owner").completed
+                    # Neither stale Web options copied from diagnostics nor invalid project settings belong in a desktop request.
+                    inherited_options["targetPlatform"] = "WEB_WASM32"
+                    inherited_options["webCoroStackKiB"] = 512
+                    inherited_options["webCoroAsyncifyKiB"] = 48
+                    await client.set_compile_options(diag_module_id, inherited_options).completed
+                    ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 31)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 1.5)
                     # Press the title bar's real Build button: its RPC endpoint is sourced from
                     # the service (installed on the test ports above), so no pointing is needed.
                     var compile_button: Button = toolbar._build_button if toolbar != null else null
@@ -2961,7 +3795,10 @@ class EditorAddonScriptLanguageEngineTest {
                     succeeded = succeeded and last_result["compileOptions"]["godotVersion"] == ("V480" if target48 else "V451") \\
                             and last_result["compileOptions"]["optimizationLevel"] == "DEBUG" \\
                             and last_result["compileOptions"]["strictMode"] == false \\
-                            and last_result["compileOptions"]["cCompilerKind"] == null
+                            and last_result["compileOptions"]["cCompilerKind"] == null \\
+                            and last_result["compileOptions"]["targetPlatform"] == _config["host"] \\
+                            and not last_result["compileOptions"].has("webCoroStackKiB") \\
+                            and not last_result["compileOptions"].has("webCoroAsyncifyKiB")
                     ProjectSettings.set_setting("gdcc/build/optimization_level", "DEBUG")
                     ProjectSettings.set_setting("gdcc/build/strict_mode", false)
                     _step("compile_succeeded", succeeded, str(last_result))
@@ -3060,16 +3897,18 @@ class EditorAddonScriptLanguageEngineTest {
                     metadata.erase_section_key("libraries", library_key)
                     metadata.set_value("libraries", debug_key, library_path)
                     metadata.set_value("libraries", release_key, library_path)
-                    metadata.set_value("libraries", "android.x86_64", "res://foreign_generic.so")
-                    metadata.set_value("libraries", "android.debug.x86_64", "res://foreign_debug.so")
-                    metadata.set_value("libraries", "android.release.x86_64", "res://foreign_release.so")
-                    metadata.set_value("libraries", "android.debug.arm64", "res://foreign_debug_arm64.so")
-                    metadata.set_value("libraries", "android.release.arm64", "res://foreign_release_arm64.so")
-                    metadata.set_value("libraries", "web.release.wasm32", "res://foreign_release.wasm")
+                    metadata.set_value("libraries", "android.x86_64", "res://bin/foreign_generic.so")
+                    metadata.set_value("libraries", "android.debug.x86_64", "res://bin/foreign_debug.so")
+                    metadata.set_value("libraries", "android.release.x86_64", "res://bin/foreign_release.so")
+                    metadata.set_value("libraries", "android.debug.arm64", "res://bin/foreign_debug_arm64.so")
+                    metadata.set_value("libraries", "android.release.arm64", "res://bin/foreign_debug_arm64.so")
+                    metadata.set_value("libraries", "web.release.wasm32", "res://bin/foreign_release.wasm")
                     metadata.set_value("configuration", "gdcc_library_aliases", PackedStringArray([release_key]))
                     metadata.save(extension_path)
+                    var web_key := "web.wasm32.nothreads.web_extensions"
                     var release_result: Dictionary = last_result.duplicate(true)
                     release_result["compileOptions"]["optimizationLevel"] = "RELEASE"
+                    release_result["compileOptions"]["godotVersion"] = "V451"
                     var release_installed: bool = await manager._deploy_build_result(release_result, project_name)
                     var activation_deadline := Time.get_ticks_msec() + 30000
                     while not manager._pending_activation.is_empty() and Time.get_ticks_msec() < activation_deadline:
@@ -3083,21 +3922,51 @@ class EditorAddonScriptLanguageEngineTest {
                             and not variants.has_section_key("libraries", release_key) \\
                             and not variants.has_section_key("configuration", "gdcc_library_aliases") \\
                             and variants.get_section_keys("libraries").size() == 4 \\
-                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://foreign_generic.so" \\
-                            and str(variants.get_value("libraries", "android.arm64", "")) == "res://foreign_debug_arm64.so" \\
-                            and str(variants.get_value("libraries", "web.wasm32", "")) == "res://foreign_release.wasm"
+                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://bin/foreign_generic.so" \\
+                            and str(variants.get_value("libraries", "android.arm64", "")) == "res://bin/foreign_debug_arm64.so" \\
+                            and str(variants.get_value("libraries", web_key, "")) == "res://bin/foreign_release.wasm"
                     for key in variants.get_section_keys("libraries"):
-                        variants_ok = variants_ok and key.split(".").size() == 2
-                    var debug_installed: bool = await manager._deploy_build_result(last_result, project_name)
+                        variants_ok = variants_ok and (key == web_key or key.split(".").size() == 2)
+                    variants.set_value("libraries", "web.wasm32", "res://bin/old.wasm")
+                    variants_ok = variants_ok and variants.save(extension_path) == OK
+                    var web_source := "res://.godot/gdcc/web.wasm"
+                    _write_text_file(web_source, "Web deployment fixture")
+                    var web_result: Dictionary = last_result.duplicate(true)
+                    web_result["compileOptions"]["targetPlatform"] = "WEB_WASM32"
+                    web_result["compileOptions"]["godotVersion"] = "V480"
+                    web_result["artifacts"] = [ProjectSettings.globalize_path(web_source)]
+                    var warning_start: int = dock._log_output.text.length()
+                    var web_installed: bool = await manager._deploy_build_result(web_result, "godot.Jam#2?%")
                     activation_deadline = Time.get_ticks_msec() + 30000
                     while not manager._pending_activation.is_empty() and Time.get_ticks_msec() < activation_deadline:
                         await get_tree().process_frame
+                    # ConfigFile.load merges keys, so discard the seeded broad key before checking the file on disk.
+                    variants.clear()
+                    variants_ok = variants_ok and web_installed and variants.load(extension_path) == OK
+                    var web_path := str(variants.get_value("libraries", web_key, ""))
+                    variants_ok = variants_ok and web_path.begins_with("res://bin/gdcc_godot.Jam_2___web_debug_wasm32-") \\
+                            and web_path.ends_with(".wasm") and FileAccess.file_exists(web_path) \\
+                            and not variants.has_section_key("libraries", "web.wasm32") \\
+                            and not variants.has_section_key("libraries", "web.release.wasm32")
+                    var warning := "WARNING: compatibility_minimum changed from "
+                    var up := warning + "4.5 to 4.8. Rebuild these targets with Godot 4.8: android.arm64, android.x86_64, " + library_key
+                    var down := warning + "4.8 to 4.5. Rebuild these targets with Godot 4.5: android.arm64, android.x86_64, " + web_key
+                    var debug_result: Dictionary = last_result.duplicate(true)
+                    debug_result["compileOptions"]["godotVersion"] = "V451"
+                    var debug_installed: bool = await manager._deploy_build_result(debug_result, project_name)
+                    activation_deadline = Time.get_ticks_msec() + 30000
+                    while not manager._pending_activation.is_empty() and Time.get_ticks_msec() < activation_deadline:
+                        await get_tree().process_frame
+                    variants.clear()
                     variants_ok = variants_ok and debug_installed and variants.load(extension_path) == OK \\
                             and str(variants.get_value("libraries", library_key, "")) == library_path \\
                             and not variants.has_section_key("libraries", release_key) \\
-                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://foreign_generic.so" \\
-                            and str(variants.get_value("libraries", "web.wasm32", "")) == "res://foreign_release.wasm" \\
+                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://bin/foreign_generic.so" \\
+                            and str(variants.get_value("libraries", web_key, "")) == web_path \\
+                            and FileAccess.get_file_as_string(web_path) == "Web deployment fixture" \\
                             and FileAccess.get_file_as_string(external_path) == "project-owned file"
+                    var version_messages: String = dock._log_output.text.substr(warning_start)
+                    _step("version_warning", version_messages.contains(up) and version_messages.contains(down) and version_messages.count(warning) == 2, version_messages)
                     _step("optimization_selection_replaces_current_target", variants_ok, dock._log_output.text)
                 
                     # Rebuild through the real UI after a sync: both the new copy's source and
@@ -3176,13 +4045,15 @@ class EditorAddonScriptLanguageEngineTest {
                     idle_deadline = Time.get_ticks_msec() + 30000
                     while compile_button.disabled and Time.get_ticks_msec() < idle_deadline:
                         await get_tree().process_frame
+                    variants.clear()
                     variants_ok = variants.load(extension_path) == OK \\
                             and str(variants.get_value("libraries", library_key, "")).get_file().contains("_release_") \\
                             and not variants.has_section_key("libraries", debug_key) \\
                             and not variants.has_section_key("libraries", release_key) \\
-                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://foreign_generic.so" \\
-                            and str(variants.get_value("libraries", "android.arm64", "")) == "res://foreign_debug_arm64.so" \\
-                            and str(variants.get_value("libraries", "web.wasm32", "")) == "res://foreign_release.wasm"
+                            and str(variants.get_value("libraries", "android.x86_64", "")) == "res://bin/foreign_generic.so" \\
+                            and str(variants.get_value("libraries", "android.arm64", "")) == "res://bin/foreign_debug_arm64.so" \\
+                            and str(variants.get_value("libraries", web_key, "")) == web_path \\
+                            and FileAccess.get_file_as_string(web_path) == "Web deployment fixture"
                     _step("rebuilt_extension_enabled", not compile_button.disabled \\
                             and not manager.last_build_failed and not toolbar._last_failure_label.visible \\
                             and toolbar._build_button.tooltip_text == "Compile GDCC scripts" \\
@@ -3196,7 +4067,10 @@ class EditorAddonScriptLanguageEngineTest {
                     diag_options = await client.call_rpc("options.get", {"moduleId": diag_module_id}).completed
                     _step("diag_still_responsive", final_analyze["ok"]
                             and str(final_analyze["result"]["outcome"]) == "COMPLETED" \\
-                            and diag_options["ok"] and diag_options["result"]["cCompilerKind"] == "ZIG_CC")
+                            and diag_options["ok"] and diag_options["result"]["cCompilerKind"] == "ZIG_CC" \\
+                            and diag_options["result"]["targetPlatform"] == "WEB_WASM32" \\
+                            and diag_options["result"].get("webCoroStackKiB") == 512 \\
+                            and diag_options["result"].get("webCoroAsyncifyKiB") == 48)
                 
                     # Independent server reservations must not let two builders share C/objects.
                     var other_client := GdccRpcClient.new()
@@ -3363,11 +4237,15 @@ class EditorAddonScriptLanguageEngineTest {
                     await control.call_rpc("test.holdUntilCancel", {}).completed
                     control.queue_free()
                     manager.build_timeout_msec = 1000
+                    ProjectSettings.set_setting("gdcc/build/target_platform", "WEB_WASM32")
+                    ProjectSettings.set_setting("gdcc/build/web_coro_stack_kib", 256)
+                    ProjectSettings.set_setting("gdcc/build/web_coro_asyncify_kib", 16)
                     await manager.build_project()
                     var delayed_id: int = manager._current_task_id
                     _step("poll_timeout", manager.last_build_failed and delayed_id > 0)
                     manager.build_timeout_msec = 60000
                     manager.cancel_timeout_msec = 10000
+                    ProjectSettings.set_setting("gdcc/build/target_platform", "AUTO")
                     _write_text_file(path, src.replace("return 1", "return 10"))
                     var rebuilt := await _build_value(manager, 10)
                     var old: Dictionary = await client.get_compile_task(delayed_id).completed
@@ -5771,6 +6649,100 @@ class EditorAddonScriptLanguageEngineTest {
         }
     }
 
+    @Test
+    void rejectsMismatchedTasksAfterRestart() throws Exception {
+        try (var fixture = new EditorTaskIdentityFixture(); var control = fixture.control();
+             var other = new EditorTaskIdentityFixture()) {
+            var config = new JsonObject();
+            config.addProperty("rpc_port", fixture.port());
+            config.addProperty("other_rpc_port", other.port());
+            config.addProperty("control_port", control.port());
+            config.addProperty("lsp_port", findFreePort());
+            runCase("task_identity", config);
+            assertEquals(0, fixture.cancelCount());
+            assertEquals(0, other.cancelCount());
+        }
+    }
+
+    @Test
+    void matchesCliPublication() throws Exception {
+        var host = TargetPlatform.getNativePlatform();
+        var samples = Files.readString(Path.of("src/test/resources/editor_library_merge.json"))
+                .replace("OS", host.godotPlatformFeature()).replace("ARCH", host.godotArchitectureFeature());
+        var config = new JsonObject();
+        config.add("samples", JsonParser.parseString(samples));
+        runCase("library_merge", config);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"descriptor", "library"})
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Injects short writes with Linux prlimit and SIGXFSZ")
+    void rejectsShortWritesDuringPublication(String part) throws Exception {
+        Assumptions.assumeTrue(Files.isExecutable(Path.of("/usr/bin/prlimit")), "Requires util-linux prlimit");
+        var modern = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8);
+        var config = new JsonObject();
+        config.addProperty("part", part);
+        config.addProperty("version", modern ? "V480" : "V451");
+        config.addProperty("minimum", modern ? "4.8" : "4.5");
+        runCase("publish_short_write", config);
+    }
+
+    private static JsonObject budgetSample(Integer stack, Integer buffer) {
+        var sample = new JsonObject();
+        sample.addProperty("defaults", stack == null && buffer == null);
+        try {
+            var budget = WebCoroutineBudget.resolve(stack, buffer);
+            sample.addProperty("stack", budget.stackKiB());
+            sample.addProperty("buffer", budget.asyncifyKiB());
+            sample.addProperty("accepted", true);
+        } catch (IllegalArgumentException _) {
+            sample.addProperty("stack", stack);
+            sample.addProperty("buffer", buffer);
+            sample.addProperty("accepted", false);
+        }
+        return sample;
+    }
+
+    @Test
+    void switchesPlatformsAndPublishesWithCli() throws Exception {
+        var config = new JsonObject();
+        var stack = WebCoroutineBudget.MIN_STACK_KIB;
+        var buffer = WebCoroutineBudget.MIN_ASYNCIFY_KIB;
+        var max = Math.toIntExact(WebCoroutineBudget.MAX_TOTAL_KIB);
+        var budgets = new JsonArray();
+        budgets.add(budgetSample(null, null));
+        budgets.add(budgetSample(stack, buffer));
+        budgets.add(budgetSample(stack - 1, buffer));
+        budgets.add(budgetSample(stack, buffer - 1));
+        budgets.add(budgetSample(max - buffer, buffer));
+        budgets.add(budgetSample(max - buffer + 1, buffer));
+        budgets.add(budgetSample(stack, max - stack));
+        budgets.add(budgetSample(stack, max - stack + 1));
+        config.add("budgets", budgets);
+        var other = TargetPlatform.getNativePlatform() == TargetPlatform.LINUX_X86_64
+                ? TargetPlatform.LINUX_AARCH64 : TargetPlatform.LINUX_X86_64;
+        config.addProperty("other", other.name());
+        config.addProperty("other_key", other.godotPlatformFeature() + "." + other.godotArchitectureFeature());
+        config.addProperty("quit_after", 120000);
+        var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
+        Assumptions.assumeTrue(godot != null);
+        var version = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8) ? "4.8.0" : "4.5.1";
+        var project = CASE_ROOT.resolve("platform_build/project/project.godot").toAbsolutePath().toString();
+        var registry = new JsonRpcMethodRegistry(Map.of(
+                "test.publishWeb", (_, _, _) -> GdccCommand.execute(new String[]{"--target", "web-wasm32", "--gde", version, project}),
+                "test.publishNative", (_, _, _) -> GdccCommand.execute(new String[]{"--gde", version, project})));
+        try (var api = new API();
+             var server = JsonRpcServer.start(new JsonRpcDispatcher(api), "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES);
+             var cli = JsonRpcServer.start(new JsonRpcDispatcher(api, new RpcJsonCodec(), registry),
+                     "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
+            config.addProperty("rpc_port", server.port());
+            config.addProperty("cli_port", cli.port());
+            config.addProperty("lsp_port", findFreePort());
+            var output = runCase("platform_build", config);
+            assertFalse(output.contains("No GDExtension library found"), output);
+        }
+    }
+
     /// Both editor views share one project node; the real title bar, popup, project settings
     /// navigation, option persistence and disable/enable lifecycle are checked inside Godot.
     @Test
@@ -6228,11 +7200,21 @@ class EditorAddonScriptLanguageEngineTest {
         var caseDir = CASE_ROOT.resolve(caseName);
         var projectDir = caseDir.resolve("project");
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
-        if (caseName.equals("dock_compile") || caseName.equals("godot_target")) {
+        var platformCase = caseName.equals("platform_build") || caseName.equals("task_identity");
+        if (caseName.equals("dock_compile") || caseName.equals("godot_target") || platformCase) {
             // Match the shipped addon: its compiled sources must not count as excluded user scripts.
             for (var file : EditorAddonProjectInstaller.listAddonSources()) {
                 Files.delete(projectDir.resolve(ADDON_PROJECT_DIR.relativize(file)));
             }
+        }
+        if (platformCase) {
+            Files.delete(projectDir.resolve("src/test2.gd3"));
+            Files.writeString(projectDir.resolve("platform_probe.gd3"), """
+                    class_name PlatformProbe
+                    extends Node
+                    func value() -> int:
+                        return 1
+                    """);
         }
         // Install over the in-place path so the copy contains exactly one .gdextension (the
         // committed-source one is stale); the editor's own scan and the written extension list
@@ -6261,6 +7243,12 @@ class EditorAddonScriptLanguageEngineTest {
         Files.writeString(driverDir.resolve("plugin.cfg"), DRIVER_MANIFEST);
         Files.writeString(driverDir.resolve("driver_plugin.gd"), DRIVER_PLUGIN);
         config.addProperty("mode", caseName);
+        config.addProperty("host", TargetPlatform.getNativePlatform().name());
+        var platforms = new JsonArray();
+        for (var platform : TargetPlatform.values()) {
+            platforms.add(platform.name());
+        }
+        config.add("platforms", platforms);
         Files.writeString(projectDir.resolve("gd3_test_config.json"), config.toString());
         // `gdcc_enabled_at_boot=false` keeps the gdcc plugin disabled through editor startup
         // (runtime-enable cases); the driver remains enabled so it can flip it on later.
@@ -6273,7 +7261,7 @@ class EditorAddonScriptLanguageEngineTest {
         // much larger quit-after frame budget than interactive-speed cases; the 10-minute
         // process timeout stays the actual backstop.
         var quitAfter = config.has("quit_after") ? config.get("quit_after").getAsInt() : QUIT_AFTER_FRAMES;
-        var output = runEditor(godotBinary, projectDir, caseDir, lspPort, quitAfter);
+        var output = runEditor(godotBinary, projectDir, caseDir, lspPort, quitAfter, caseName.equals("publish_short_write"));
         var summary = extractSummary(output);
         assertDriverStepsOk(caseName, summary, output);
         return output;
@@ -6380,7 +7368,7 @@ class EditorAddonScriptLanguageEngineTest {
         // relative jar command before the driver installs those settings.
         content = content.replaceAll("(?m)^compilation_server/launch_command=.*$", "compilation_server/launch_command=\"\"");
         // Build cases start from defaults, independent of choices saved in the source project.
-        content = content.replaceAll("(?m)^build/(optimization_level|strict_mode|c_compiler_kind)=.*\\R?", "");
+        content = content.replaceAll("(?m)^build/(optimization_level|strict_mode|c_compiler_kind|target_platform|web_coro_stack_kib|web_coro_asyncify_kib)=.*\\R?", "");
         Files.writeString(projectFile, content.replace(anchor,
                 enableGdcc
                         ? "enabled=PackedStringArray(\"res://addons/gdcc/plugin.cfg\", "
@@ -6395,7 +7383,7 @@ class EditorAddonScriptLanguageEngineTest {
     /// Config directories are redirected into the case dir so the editor's settings writes
     /// (use_thread, layout state) never touch the real user profile.
     private static String runEditor(Path godotBinary, Path projectDir, Path caseDir, int lspPort,
-                                    int quitAfterFrames)
+                                    int quitAfterFrames, boolean injectShortWrite)
             throws IOException, InterruptedException {
         var isolatedConfig = Files.createDirectories(caseDir.resolve("config-home"));
         var command = new ArrayList<>(List.of(
@@ -6409,11 +7397,19 @@ class EditorAddonScriptLanguageEngineTest {
         }
         command.add("--quit-after");
         command.add(String.valueOf(quitAfterFrames));
+        if (injectShortWrite) {
+            // Let the isolated editor observe a short write instead of dying on SIGXFSZ.
+            command.addAll(0, List.of("/usr/bin/env", "--ignore-signal=XFSZ"));
+        }
         var processBuilder = new ProcessBuilder(command).directory(projectDir.toFile());
         var environment = processBuilder.environment();
         environment.put("APPDATA", isolatedConfig.toAbsolutePath().toString());
         environment.put("XDG_CONFIG_HOME", isolatedConfig.toAbsolutePath().toString());
         environment.put("HOME", isolatedConfig.toAbsolutePath().toString());
+        if (injectShortWrite) {
+            environment.put("XDG_DATA_HOME", isolatedConfig.toAbsolutePath().toString());
+            environment.put("XDG_CACHE_HOME", isolatedConfig.toAbsolutePath().toString());
+        }
         var process = processBuilder.start();
         var stdout = new StringBuffer();
         var stderr = new StringBuffer();

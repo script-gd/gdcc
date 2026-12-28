@@ -120,13 +120,17 @@ static void ${classDef.name}_class_bind_methods();
 
 GDExtensionObjectPtr ${classDef.name}_class_create_instance(void* p_class_userdata, GDExtensionBool p_notify_postinitialize);
 
+<#if helper.supportsHotReload()>
 GDExtensionClassInstancePtr ${classDef.name}_class_recreate_instance(void* p_class_userdata, GDExtensionObjectPtr p_object);
+</#if>
 
 void ${classDef.name}_class_free_instance(void* p_class_userdata, GDExtensionClassInstancePtr p_instance);
 
 void ${classDef.name}_class_constructor(${classDef.name}* self);
 
+<#if helper.supportsHotReload()>
 void ${classDef.name}_class_init_fields(${classDef.name}* self);
+</#if>
 
 void ${classDef.name}_class_destructor(${classDef.name}* self);
 
@@ -478,7 +482,9 @@ const GDExtensionInstanceBindingCallbacks ${stateName}_class_binding_callbacks =
 
 GDExtensionObjectPtr ${stateName}_class_create_instance(void* p_class_userdata, GDExtensionBool p_notify_postinitialize);
 
+<#if helper.supportsHotReload()>
 GDExtensionClassInstancePtr ${stateName}_class_recreate_instance(void* p_class_userdata, GDExtensionObjectPtr p_object);
+</#if>
 
 void ${stateName}_class_free_instance(void* p_class_userdata, GDExtensionClassInstancePtr p_instance);
 

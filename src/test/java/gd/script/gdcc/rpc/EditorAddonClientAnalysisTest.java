@@ -206,7 +206,8 @@ class EditorAddonClientAnalysisTest {
             }
         }
         assertEquals(Set.of("Gdcc", "Compilation Server", "Launch Command", "Build",
-                "Godot Version", "Optimization Level", "Strict Mode", "C Compiler Kind", "Excluded Globs"), names.keySet());
+                "Godot Version", "Target Platform", "Web Coro Stack Kib", "Web Coro Asyncify Kib",
+                "Optimization Level", "Strict Mode", "C Compiler Kind", "Excluded Globs"), names.keySet());
         assertFalse(source.contains("msgctxt"), "native property names use an empty translation context");
         assertFalse(names.containsKey("Host"), "do not override Godot's built-in property translations");
         assertFalse(names.containsKey("Port"), "do not override Godot's built-in property translations");

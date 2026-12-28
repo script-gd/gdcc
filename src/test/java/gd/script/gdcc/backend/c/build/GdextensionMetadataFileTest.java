@@ -78,7 +78,7 @@ class GdextensionMetadataFileTest {
         expectedKeys.put(TargetPlatform.MACOS_AARCH64, "macos.debug.arm64");
         expectedKeys.put(TargetPlatform.ANDROID_X86_64, "android.debug.x86_64");
         expectedKeys.put(TargetPlatform.ANDROID_AARCH64, "android.debug.arm64");
-        expectedKeys.put(TargetPlatform.WEB_WASM32, "web.debug.wasm32");
+        expectedKeys.put(TargetPlatform.WEB_WASM32, "web.debug.wasm32.nothreads.web_extensions");
 
         for (var entry : expectedKeys.entrySet()) {
             assertEquals(entry.getValue(),
@@ -86,6 +86,21 @@ class GdextensionMetadataFileTest {
         }
         // The whole enum must be covered; a new platform missing from the mapping fails here.
         assertEquals(TargetPlatform.values().length, expectedKeys.size());
+    }
+
+    @Test
+    void bothWebAliasesRequireSingleThreadedExtensionSupport() {
+        var expected = """
+                web.release.wasm32.nothreads.web_extensions = "demo.wasm"
+                web.debug.wasm32.nothreads.web_extensions = "demo.wasm"
+                """;
+        var web = TargetPlatform.WEB_WASM32;
+        var rendered = GdextensionMetadataFile.render("demo.wasm", COptimizationLevel.RELEASE, web, GodotVersion.V480);
+        assertEquals(expected, rendered.split("\\[libraries]\\n")[1]);
+        var libraries = new LinkedHashMap<TargetPlatform, String>();
+        libraries.put(web, "demo.wasm");
+        assertEquals(rendered, GdextensionMetadataFile.renderMultiPlatform(
+                libraries, COptimizationLevel.RELEASE, GodotVersion.V480));
     }
 
     @Test

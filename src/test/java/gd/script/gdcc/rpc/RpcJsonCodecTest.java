@@ -787,6 +787,50 @@ class RpcJsonCodecTest {
         assertTrue(codec.bindParams(serialized, CompileOptions.class).isStripNativeSymbols());
     }
 
+    @Test
+    void optionalWebSizesRoundTripIndependentlyWithoutChangingOtherNulls() {
+        for (var extra : List.of("{}", """
+                {"webCoroStackKiB":null,"webCoroAsyncifyKiB":null}""", """
+                {"webCoroStackKiB":320}""", """
+                {"webCoroAsyncifyKiB":24}""", """
+                {"webCoroStackKiB":320,"webCoroAsyncifyKiB":24}""")) {
+            var input = codec.toJsonTree(options(null)).getAsJsonObject();
+            input.addProperty("targetPlatform", "WEB_WASM32");
+            parse(extra).getAsJsonObject().entrySet().forEach(entry -> input.add(entry.getKey(), entry.getValue()));
+            var bound = codec.bindParams(input, CompileOptions.class);
+            var output = codec.toJsonTree(bound).getAsJsonObject();
+            for (var key : List.of("webCoroStackKiB", "webCoroAsyncifyKiB")) {
+                if (!input.has(key) || input.get(key).isJsonNull()) {
+                    assertFalse(output.has(key));
+                } else {
+                    assertEquals(input.get(key), output.get(key));
+                }
+            }
+            for (var key : List.of("projectPath", "cCompilerKind", "stripNativeSymbols")) {
+                assertTrue(output.get(key).isJsonNull());
+            }
+            assertEquals(bound, codec.bindParams(output, CompileOptions.class));
+        }
+    }
+
+    @Test
+    void webSizesRequireIntegersAndOnlyValidateBudgetsForWeb() {
+        var input = codec.toJsonTree(options(null)).getAsJsonObject();
+        input.addProperty("webCoroStackKiB", 31);
+        assertNull(codec.bindParams(input, CompileOptions.class).effectiveWebCoroutineBudget());
+        input.addProperty("targetPlatform", "WEB_WASM32");
+        assertThrows(IllegalArgumentException.class, () -> codec.bindParams(input, CompileOptions.class));
+        input.remove("webCoroStackKiB");
+        for (var key : List.of("webCoroStackKiB", "webCoroAsyncifyKiB")) {
+            for (var value : List.of("\"64\"", "64.5", "4294967360")) {
+                input.add(key, JsonParser.parseString(value));
+                var error = assertThrows(JsonSyntaxException.class, () -> codec.bindParams(input, CompileOptions.class));
+                assertTrue(error.getMessage().contains(key));
+            }
+            input.remove(key);
+        }
+    }
+
     private static CompileOptions options(Path projectPath) {
         return new CompileOptions(
                 GodotVersion.V451,

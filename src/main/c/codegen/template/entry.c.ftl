@@ -63,6 +63,7 @@ static void ${helper.renderOnreadyReadyHelperName(classDef.name)}(${classDef.nam
 
 <#include "onready_lookup.ftl">
 
+<#if helper.supportsHotReload()>
 <#-- Per-extension stable anchor token (derived from the module name only; only ever -->
 <#-- compared, never dereferenced) and the module-level Callable identity catalog. Identity -->
 <#-- structs are referenced both by the construct_lambda / construct_standalone_callable -->
@@ -87,6 +88,7 @@ static const gdcc_hrx_rebind_entry gdcc_hrx_rebind_table[] = {
     { &${entry.identitySymbol}, ${entry.implSymbol}, ${entry.destroySymbol!"NULL"}, ${entry.isValidSymbol} },
     </#list>
 };
+</#if>
 </#if>
 
 GDE_EXPORT GDExtensionBool gdextension_entry(
@@ -117,6 +119,7 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
     <#-- any generated code can call them (gdcc_packed_ref.h init contract; fail-fast on engines -->
     <#-- without variant_get_ptr_internal_getter). -->
     gdcc_packed_ref_init();
+    <#if helper.supportsHotReload()>
     <#if helper.hasCoroutineFunctions()>
     gdcc_coro_set_hot_reload_active(gdcc_is_editor_hint());
     </#if>
@@ -126,6 +129,7 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
     <#-- specs and sweep the dead. Non-editor processes resolve to DIRECT and skip all of it. -->
     gdcc_hrx_initialize(class_library, GDCC_HRX_ANCHOR_TOKEN,
                         <#if hrxRebindEntries?size gt 0>gdcc_hrx_rebind_table, ${hrxRebindEntries?size}<#else>NULL, 0</#if>);
+    </#if>
     <#--  Print start loading  -->
     {
         godot_Variant msg_variant = godot_new_Variant_with_String(GD_STATIC_S(u8"Loading ${StringUtil.escapeStringLiteral(module.moduleName)}..."));
@@ -149,7 +153,9 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
         creation_info.icon_path = ${helper.renderClassIconPath(effectiveIconPaths[classDef.name])};
         </#if>
         creation_info.create_instance_func = ${classDef.name}_class_create_instance;
+        <#if helper.supportsHotReload()>
         creation_info.recreate_instance_func = ${classDef.name}_class_recreate_instance;
+        </#if>
         creation_info.free_instance_func = ${classDef.name}_class_free_instance;
         creation_info.get_virtual_call_data_func = ${classDef.name}_class_get_virtual_with_data;
         creation_info.call_virtual_with_data_func = gdcc_class_call_virtual_entry;
@@ -174,7 +180,9 @@ void initialize(void* userdata, const GDExtensionInitializationLevel p_level) {
         creation_info.is_virtual = false;
         creation_info.is_exposed = false;
         creation_info.create_instance_func = ${stateName}_class_create_instance;
+        <#if helper.supportsHotReload()>
         creation_info.recreate_instance_func = ${stateName}_class_recreate_instance;
+        </#if>
         creation_info.free_instance_func = ${stateName}_class_free_instance;
         creation_info.notification_func = ${stateName}_class_notification;
         godot_classdb_register_extension_class5(class_library,
@@ -226,7 +234,7 @@ void deinitialize(void* userdata, GDExtensionInitializationLevel p_level) {
     <#--  a still-valid extension vtable. The reload path is safe either way (the engine       -->
     <#--  clears `_extension` inside unregistration there). Destroy/release paths may still    -->
     <#--  touch interned StringName/String state, so the runtime registries stay last.         -->
-    <#if helper.hasCoroutineFunctions()>
+    <#if helper.supportsHotReload() && helper.hasCoroutineFunctions()>
     <#--  Abandon every in-flight coroutine FIRST, while the whole runtime (emitters,        -->
     <#--  ClassDB, registries, static backing) is still fully operational: each state is      -->
     <#--  disconnected from any pending one-shot signal, cancel-resumed to MCO_DEAD and its   -->
@@ -262,6 +270,7 @@ void deinitialize(void* userdata, GDExtensionInitializationLevel p_level) {
     gdcc_sn_registry_destroy_all();
     gdcc_s_registry_destroy_all();
     gdcc_standalone_callable_registry_destroy_all();
+    <#if helper.supportsHotReload()>
     <#--  Hub invalidation is the LAST teardown step: earlier steps may still drop Callable  -->
     <#--  references whose free thunks then reach the live sweeper for best memory hygiene;   -->
     <#--  afterwards only Godot-side stragglers (deferred queues etc.) can fire, and those    -->
@@ -269,6 +278,7 @@ void deinitialize(void* userdata, GDExtensionInitializationLevel p_level) {
     <#--  legacy standalone registry above was never populated (interning lives in the hub),  -->
     <#--  so there is no double-free; in DIRECT mode this call is a no-op.                    -->
     gdcc_hrx_deinitialize();
+    </#if>
 }
 
 <#-- Per-class static lifecycle entry definitions (two-phase global static initialization). -->
@@ -565,6 +575,7 @@ GDExtensionObjectPtr ${classDef.name}_class_create_instance(void* p_class_userda
     return obj;
 }
 
+<#if helper.supportsHotReload()>
 <#-- Recursive field initializer for the hot reload recreate path: replays the -->
 <#-- property initializers BASE-FIRST (parent segment first, mirroring the constructor's -->
 <#-- recursion) but deliberately skips every `_init` — the Godot object survived the reload, -->
@@ -624,6 +635,7 @@ GDExtensionClassInstancePtr ${classDef.name}_class_recreate_instance(void* p_cla
     ${classDef.name}_class_init_fields(self);
     return self;
 }
+</#if>
 
 void ${classDef.name}_class_free_instance(void* p_class_userdata, GDExtensionClassInstancePtr p_instance) {
     if (p_instance == NULL) {
@@ -790,6 +802,7 @@ GDExtensionObjectPtr ${stateName}_class_create_instance(void* p_class_userdata, 
     return obj;
 }
 
+<#if helper.supportsHotReload()>
 <#-- Hot reload recreate for coroutine state classes: a terminal reloaded shell. -->
 <#-- The in-flight coroutine is silently cancelled at reload (abandonment contract); the -->
 <#-- shell exists so the surviving Godot state object keeps a valid, idempotently freeable -->
@@ -821,6 +834,7 @@ GDExtensionClassInstancePtr ${stateName}_class_recreate_instance(void* p_class_u
         &self->${helper.renderCoroHeaderField()}, &${stateName}_class_binding_callbacks);
     return self;
 }
+</#if>
 
 void ${stateName}_class_free_instance(void* p_class_userdata, GDExtensionClassInstancePtr p_instance) {
     (void)p_class_userdata;
@@ -985,9 +999,11 @@ void ${helper.renderCoroBodyFunctionName(classDef, func)}(mco_coro *${helper.ren
         coro_state->${helper.renderCoroHeaderField()}.done = true;
         return (godot_Object*)coro_state_obj;
     }
+    <#if helper.supportsHotReload()>
     // Publish the state on the module-local active list (before the first resume, so
     // even a synchronously-completing coroutine is listed until finalize unlinks it).
     gdcc_coro_active_link(&coro_state->${helper.renderCoroHeaderField()});
+    </#if>
     mco_resume(coro_state->${helper.renderCoroHeaderField()}.co);
     if (mco_status(coro_state->${helper.renderCoroHeaderField()}.co) == MCO_DEAD) {
         gdcc_coro_finalize(&coro_state->${helper.renderCoroHeaderField()});

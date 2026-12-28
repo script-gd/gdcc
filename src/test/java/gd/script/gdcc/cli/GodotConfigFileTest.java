@@ -3,15 +3,36 @@ package gd.script.gdcc.cli;
 import gd.script.gdcc.exception.GodotConfigException;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.stream.Stream;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GodotConfigFileTest {
+    @Test
+    void hexadecimalSignsMustFitInInt64() {
+        var config = parse("""
+                [numbers]
+                plain=0x100
+                plus=+0x100
+                negative=-0x100
+                max=+0x7fffffffffffffff
+                min=-0x8000000000000000
+                """);
+        var numbers = Stream.of("plain", "plus", "negative", "max", "min")
+                .map(key -> config.findEntry("numbers", key).orElseThrow())
+                .map(e -> assertInstanceOf(GodotConfigFile.IntValue.class, e.value()).number()).toList();
+        assertEquals(List.of(256L, 256L, -256L, Long.MAX_VALUE, Long.MIN_VALUE), numbers);
+        for (var token : List.of("-0xffffffffffffff00", "-0x8000000000000001", "+0x8000000000000000", "0x8000000000000000")) {
+            var value = parse("n=" + token).findEntry("", "n").orElseThrow().value();
+            assertInstanceOf(GodotConfigFile.OpaqueValue.class, value, token);
+        }
+    }
+
     @Test
     void parsesSectionsKeysAndComments() {
         var config = parse("""

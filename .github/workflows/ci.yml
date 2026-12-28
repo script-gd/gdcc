@@ -17,7 +17,8 @@ permissions:
 
 env:
   ZIG_VERSION: 0.15.2
-  GODOT_VERSION: 4.5.1
+  GODOT_VERSION: "4.8"
+  GDCC_TEST_GODOT_TARGET: "4.8.0"
   GODOT_STATUS: stable
 
 jobs:
@@ -82,9 +83,9 @@ jobs:
             ~/.cache/zig
             ~/Library/Caches/zig
             ~/AppData/Local/zig
-          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ hashFiles('src/launcher/zig/build.zig', 'src/launcher/zig/build.zig.zon') }}
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-${{ hashFiles('src/launcher/zig/build.zig', 'src/launcher/zig/build.zig.zon') }}
           restore-keys: |
-            ci-tools-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-
+            ci-tools-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-
 
       - name: Cache native test outputs
         uses: actions/cache@v5
@@ -93,9 +94,9 @@ jobs:
             tmp/test/shared-compiler-cache
             tmp/test/shared-include
             tmp/test/**/include
-          key: ci-native-test-outputs-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ hashFiles('src/main/**', 'src/test/**') }}
+          key: ci-native-test-outputs-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-${{ hashFiles('src/main/**', 'src/test/**') }}
           restore-keys: |
-            ci-native-test-outputs-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-
+            ci-native-test-outputs-${{ runner.os }}-${{ runner.arch }}-zig-${{ env.ZIG_VERSION }}-godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-
 
       - name: Install Zig
         run: |
@@ -181,7 +182,7 @@ jobs:
               godot_bin_rel="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_win64.exe"
               ;;
             macOS-ARM64)
-              godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_macos.universal.zip"
+              godot_archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_macos.arm64.zip"
               godot_bin_rel="Godot.app/Contents/MacOS/Godot"
               ;;
             *)
@@ -359,3 +360,89 @@ jobs:
           name: gdcc-test-report-${{ matrix.id }}
           path: build/reports/tests/test
           if-no-files-found: error
+
+  web-export:
+    name: Web export (Linux x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GDCC_REQUIRE_WEB_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Locate runner Chrome
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          "$browser" --version
+          echo "GDCC_WEB_BROWSER=$browser" >> "$GITHUB_ENV"
+
+      - name: Install Zig for the Gradle TinyCC bundle
+        run: |
+          set -euo pipefail
+          name="zig-x86_64-linux-${ZIG_VERSION}"
+          curl -fsSL --retry 3 --retry-all-errors -C - --connect-timeout 20 -o "$RUNNER_TEMP/zig.tar.xz" \
+            "https://ziglang.org/download/${ZIG_VERSION}/$name.tar.xz"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/zig" version
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Install Godot
+        run: |
+          set -euo pipefail
+          archive="Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip"
+          curl -fsSL --retry 3 --connect-timeout 20 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/$archive"
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot"
+          godot_bin="$RUNNER_TEMP/godot/${archive%.zip}"
+          chmod +x "$godot_bin"
+          "$godot_bin" --version
+          echo "GODOT_BIN=$godot_bin" >> "$GITHUB_ENV"
+          echo "TEMPLATE_DIR=tmp/wasm-templates/${GODOT_VERSION}.${GODOT_STATUS}" >> "$GITHUB_ENV"
+
+      - name: Cache official Web templates
+        id: templates
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.TEMPLATE_DIR }}
+          key: godot-web-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}-v1
+
+      - name: Extract Web export templates
+        if: steps.templates.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_export_templates.tpz"
+          curl -fsSL --retry 3 --retry-all-errors -C - --connect-timeout 20 -o "$archive" \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/${archive##*/}"
+          mkdir -p "$TEMPLATE_DIR"
+          unzip -qj "$archive" templates/web_dlink_nothreads_debug.zip templates/web_dlink_nothreads_release.zip \
+            templates/web_nothreads_debug.zip templates/web_dlink_debug.zip -d "$TEMPLATE_DIR"
+
+      - name: Run Web export tests
+        run: |
+          set -euo pipefail
+          ./gradlew cleanTest test --tests GodotWebExportIntegrationTest --no-build-cache --no-daemon --info --console=plain
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse("build/test-results/test/TEST-gd.script.gdcc.backend.c.build.GodotWebExportIntegrationTest.xml").getroot()
+          counts = {key: int(suite.get(key)) for key in ("tests", "skipped", "failures", "errors")}
+          print("GodotWebExportIntegrationTest:", counts)
+          if counts != {"tests": 4, "skipped": 0, "failures": 0, "errors": 0}:
+              raise SystemExit("Expected four passing Web export tests with no skips")
+          PY
+
+      - name: Upload Web export report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcc-test-report-web-export
+          path: |
+            build/reports/tests/test
+            build/test-results/test/*.xml
+          if-no-files-found: warn

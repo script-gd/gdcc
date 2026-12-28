@@ -1,5 +1,6 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.justclang.AsyncifyRequest;
 import gd.script.justclang.CompileRequest;
 import gd.script.justclang.IrFormat;
 import gd.script.justclang.JustClang;
@@ -15,6 +16,10 @@ interface JustClangEngine {
 
     ToolResult link(LinkRequest request) throws IOException;
 
+    default ToolResult asyncify(AsyncifyRequest request) throws IOException {
+        throw new IOException("Asyncify is not available in this engine");
+    }
+
     static JustClangEngine open() throws IOException {
         var clang = JustClang.open();
         return new JustClangEngine() {
@@ -27,6 +32,11 @@ interface JustClangEngine {
             @Override
             public ToolResult link(LinkRequest request) throws IOException {
                 return clang.link(request);
+            }
+
+            @Override
+            public ToolResult asyncify(AsyncifyRequest request) throws IOException {
+                return clang.asyncify(request);
             }
         };
     }

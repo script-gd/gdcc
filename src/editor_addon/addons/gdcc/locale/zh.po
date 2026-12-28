@@ -279,6 +279,9 @@ msgstr "没有找到需要编译的脚本。gdcc 通过 .gd3 后缀名识别需�
 msgid "All .gd3 scripts are excluded. Check gdcc/sync/excluded_globs."
 msgstr "所有 .gd3 脚本均已排除，请检查 gdcc/sync/excluded_globs 设置。"
 
+msgid "The library for the current platform is missing. Select Native and build once, then switch back and build the other platform."
+msgstr "找不到当前平台的库。请先将目标平台切换为 Native 并构建一次，再切换回来构建其他平台。"
+
 msgid "Clang (Builtin)"
 msgstr "Clang（内置）"
 
@@ -290,6 +293,12 @@ msgstr "自动模式在支持的平台使用内置 Clang，其他平台使用 Zi
 
 msgid "Godot Version"
 msgstr "Godot 版本"
+
+msgid "Target Platform"
+msgstr "目标平台"
+
+msgid "Invalid target platform."
+msgstr "无效的目标平台。"
 
 msgid "AUTO (%s)"
 msgstr "自动（%s）"
@@ -417,6 +426,12 @@ msgstr "设置选项"
 msgid "compile start"
 msgstr "启动编译"
 
+msgid "Compile task identity changed. The server may have restarted. Build again."
+msgstr "编译任务信息不匹配，服务可能已重启。请重新构建。"
+
+msgid "cancel preflight"
+msgstr "取消前查询任务"
+
 msgid "compile poll"
 msgstr "查询编译状态"
 
@@ -455,6 +470,27 @@ msgstr "已跳过构建：诊断通道尚未就绪"
 
 msgid "build skipped: %s"
 msgstr "已跳过构建：%s"
+
+msgid "build skipped: unsupported feature override %s"
+msgstr "已跳过构建：不支持按特性覆盖 %s"
+
+msgid "build skipped: %s must be an integer in KiB"
+msgstr "已跳过构建：%s 必须是以 KiB 为单位的整数"
+
+msgid "build skipped: %s must be at least %d KiB"
+msgstr "已跳过构建：%s 不能小于 %d KiB"
+
+msgid "build skipped: %s exceed the combined limit of %d KiB"
+msgstr "已跳过构建：%s 的总和不能超过 %d KiB"
+
+msgid "build deployment failed: invalid library path for %s"
+msgstr "构建部署失败：%s 的库路径无效"
+
+msgid "build deployment failed: conflicting libraries for %s"
+msgstr "构建部署失败：%s 的库条目冲突"
+
+msgid "build deployment failed: library key %s can shadow %s"
+msgstr "构建部署失败：库条目 %s 可能优先于 %s 被选中"
 
 msgid "build skipped: diagnostics module id is not available yet"
 msgstr "已跳过构建：诊断模块标识尚不可用"
@@ -518,6 +554,12 @@ msgstr "构建部署失败：以哈希命名的库内容不符合预期：%s"
 
 msgid "build deployment failed: cannot publish library/metadata (error %s)"
 msgstr "构建部署失败：无法发布库或元数据（错误 %s）"
+
+msgid "build deployment failed: could not verify %s; the descriptor may need recovery"
+msgstr "构建部署失败：无法核对 %s，可能需要手动恢复描述文件"
+
+msgid "WARNING: compatibility_minimum changed from %s to %s. Rebuild these targets with Godot %s: %s."
+msgstr "警告：compatibility_minimum 已从 %s 变为 %s。请用 Godot %s 重新构建这些平台：%s。"
 
 msgid "build deployed: %s (%s)"
 msgstr "构建已部署：%s（%s）"

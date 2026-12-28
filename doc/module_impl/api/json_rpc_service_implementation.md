@@ -186,8 +186,13 @@ DTO codec 规则：
   `"LINUX_RISCV64"`、`"MACOS_X86_64"`、`"MACOS_AARCH64"`、`"ANDROID_X86_64"`、
   `"ANDROID_AARCH64"`、`"WEB_WASM32"` 之一。`cCompilerKind` 为 `"JUSTCLANG"`、`"ZIG_CC"` 或
   `"TINY_CC"`；缺失或 `null` 时，Debug 和 Release 均对 Linux、macOS、Windows 的 x86-64/ARM64
-  目标选择 JustClang，其他目标选择 Zig。宿主资源缺失时不会静默切换。
+  目标和 Web 选择 JustClang，其他目标选择 Zig。宿主资源缺失时不会静默切换。
   `RpcJsonCodecTest` 钉死该表。
+- `CompileOptions` 的 `webCoroStackKiB`、`webCoroAsyncifyKiB` 可省略或传 `null`，分别默认 256、16 KiB。
+  只接受能精确表示为 Java `int` 的 JSON 数值，不接受字符串、小数部分非零的值或溢出值。Web 目标另检查下限 32、1 KiB
+  和合计上限 4,194,302 KiB，不合法时返回 `-32602`。非 Web 构建不使用这两项预算。
+  序列化时分别省略值为 `null` 的这两个字段，不改变旧客户端收到的其他字段。显式给 Web 选择 Zig 或 TinyCC
+  是编译失败（`BUILD_FAILED`），不是参数错误。详见 [Web 编译与导出](../backend/wasm_target_implementation.md#2-构建和导出)。
 - `java.nio.file.Path` 序列化为 `Path.toString()`（主机路径文本；暴露策略见 §2.7），
   反序列化经 `Path.of(...)`。
 - `java.time.Instant` 序列化为 ISO-8601 UTC 字符串（`Instant.toString()`）。
@@ -629,8 +634,9 @@ fixture，列入 §7 后续工作。
   `application/config/name` 作为 `newModuleName`（空白项目名拒绝构建）；随后
   `options.get` 取完整快照，把 `projectPath` 改为
   `res://.godot/gdcc/<副本id>/<端点hash>` 的 globalize 结果，并应用点击时冻结的项目
-  `gdcc/build/optimization_level`（DEBUG/RELEASE）与 `gdcc/build/strict_mode` 后通过
-  `options.set` 回传，再启动异步编译；诊断模块选项不变。
+  构建设置（优化级别、严格模式、后端、Godot 版本、目标平台），仅 Web 携带两项协程内存设置。
+  `options.set` 回传后启动异步编译；诊断模块选项不变。选择非本机平台时，插件在首次等待前检查
+  本机库条目和文件，缺失则提示先构建本机，不发起构建同步、复制或编译。
   固定 id 为 `gdcc_editor_compile_<安全化项目名前32字符>_<hash>`，hash 为
   `globalize_path("res://") + "\n" + trim 后项目名` 的 SHA-256 前16字符，不含 PID。
   文件名安全化在 `validate_filename()` 基础上将 U+0000–U+001F 和 U+007F 替换为 `_`。
@@ -643,8 +649,9 @@ fixture，列入 §7 后续工作。
   名称回显不匹配时明确提示升级服务端，不继续用诊断名称构建。
   成功任务的 `CompileResult.artifacts` 中的动态库部署到项目 `bin`，库名使用
   安全化项目名称、平台、优化级别、Godot 架构标签及库内容 SHA-256 前16字符；写入
-  `res://bin/gdcc.gdextension` 后通过 EditorFileSystem 扫描让引擎维护扩展清单并首次
-  加载，已加载时显式重载。项目描述文件的 `[libraries]` 使用 `<platform>.<architecture>`，
+  `res://bin/gdcc.gdextension` 后，仅本机目标由插件发起 EditorFileSystem 扫描，让引擎维护扩展清单并首次
+  加载，已加载时显式重载；其他平台安装即完成。项目描述文件的 `[libraries]` 中 Web 使用
+  `web.wasm32.nothreads.web_extensions`，其他平台使用 `<platform>.<architecture>`，
   不带 debug/release；同一目标指向本次安装库，旧模式条目迁移且别名字段移除，
   避免 Debug 编辑器选中历史 Debug 库而忽略当前 Release 构建。DLL 文件名仍保留
   优化级别和内容哈希，其他目标条目保留。CLI/编辑器 addon 库安装器的元数据生成

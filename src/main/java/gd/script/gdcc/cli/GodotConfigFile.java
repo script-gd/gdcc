@@ -6,7 +6,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /// Parser and ordered model for Godot `ConfigFile` text (`project.godot`, `.gdextension`).
@@ -256,7 +255,7 @@ final class GodotConfigFile {
             }
             var start = cursor;
             var c = peek();
-            var value = switch (valueKind(c)) {
+            return switch (valueKind(c)) {
                 case STRING -> parseString(start);
                 case PREFIXED_LITERAL -> {
                     cursor++; // consume '&'/'^'/'@'
@@ -269,7 +268,6 @@ final class GodotConfigFile {
                 case SCALAR -> parseScalar(start);
                 case NONE -> throw fail("unexpected character '" + c + "' where a value is required");
             };
-            return value;
         }
 
         private @NotNull ValueKind valueKind(char c) {
@@ -538,11 +536,8 @@ final class GodotConfigFile {
         private @Nullable Value parseNumber(@NotNull String token) {
             try {
                 if (token.matches("[+-]?0x[0-9a-fA-F]+")) {
-                    var negative = token.startsWith("-");
-                    var digits = token.replaceFirst("^[+-]?0x", "");
-                    return new IntValue(token, negative
-                            ? -Long.parseUnsignedLong(digits, 16)
-                            : Long.parseUnsignedLong(digits, 16));
+                    // Parse the sign together with the magnitude so an overflow cannot wrap into a valid budget.
+                    return new IntValue(token, Long.parseLong(token.replace("0x", ""), 16));
                 }
                 if (token.matches("[+-]?0b[01]+")) {
                     var negative = token.startsWith("-");

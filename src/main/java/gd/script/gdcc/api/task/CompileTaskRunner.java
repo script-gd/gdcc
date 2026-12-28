@@ -294,7 +294,8 @@ public final class CompileTaskRunner implements Runnable {
                     request.compileOptions().optimizationLevel(),
                     request.compileOptions().targetPlatform(),
                     request.compileOptions().effectiveCCompilerKind(),
-                    request.compileOptions().isStripNativeSymbols()
+                    request.compileOptions().isStripNativeSymbols(),
+                    request.compileOptions().effectiveWebCoroutineBudget()
             );
             var codegen = new CCodegen();
             throwIfCancellationRequested();

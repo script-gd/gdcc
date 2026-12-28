@@ -102,6 +102,8 @@ gdcc game/project.godot [options] [explicit.gd ...]
 - `--gde <version>`：Godot GDExtension API 版本。支持 `4.5.1`（默认）、`4.8.0`（也可写作 `4.8`）。
 - `--opt` / `--optimize <level>`：C backend 编译优化等级。支持 `debug`、`release`，默认 `debug`。
 - `--target <platform>`：C backend 目标平台。默认 native host platform。
+- `--web-coro-stack-kib <KiB>`：Web 上每个协程的 C 栈大小，默认 256，最小 32。
+- `--web-coro-asyncify-kib <KiB>`：Web 上每个协程的 Asyncify 缓冲区大小，默认 16，最小 1。
 - `--backend <backend>`：支持 `justclang`、`zig`、`tcc`。省略时读取项目设置，自动选择只看目标平台。
 - `--project <project.godot>`：Godot 项目文件。文件模式下，仅当所有输入脚本的最近 `project.godot` 都是该文件时，成功编译后生成
   `.gdextension` metadata 文件。项目模式下该选项只允许指向同一个 `project.godot`，且不额外生成 sidecar metadata。
@@ -352,7 +354,8 @@ build/demo/demo_debug_x86_64.dll
   会生成 `build/demo/demo.gdextension`。
 - metadata 内的 library path 使用相对 `.gdextension` 文件所在目录的路径。当前 backend artifact 写在同一个 output
   directory 下，因此通常是 artifact 文件名。
-- `web-wasm32` 产物的 `.wasm` 文件也可以作为 metadata `[libraries]` entry 的 library path。
+- `web-wasm32` 对应 `.wasm`。文件模式的键为 `web.debug.wasm32.nothreads.web_extensions` 或
+  `web.release.wasm32.nothreads.web_extensions`。
 - macOS 产物使用 `lib*.dylib`，metadata 平台名为 `macos`；arch-qualified 键里 AArch64 写 Godot 的 `arm64`（`macos.debug.arm64`）。
 
 `GdextensionMetadataFile` 从编译结果的 `godotVersion.compatibilityMinimum` 取最低版本。以下为 Linux x86_64 上默认目标的 Debug 示例：
@@ -388,17 +391,30 @@ Godot 的 extension loading 流程启用该文件。
   直接拒绝，不创建 module。
 - 描述文件写入 `entry_symbol = "gdextension_entry"`、`reloadable = true`、`gdcc_managed = true`。
   各平台共用一个 `compatibility_minimum`，取最后一次成功发布的编译目标对应的最低版本。
+  当原值非空且版本发生变化时，若合并后的 `[libraries]` 中有字符串路径不指向本次新库，发布成功后标准错误流
+  显示新旧版本和所有这类键，成功退出码仍为 0。单标签回退键也列入，旧模式键和反序键使用迁移后的规范名。
+  仅在变更时提醒，不记录各库实际版本。建议 CLI 与插件为各平台使用同一版本，切换后全部重建。
+- 构建机可直接用 `--target web-wasm32` 发布，无须预先构建本机库。只含 Web 条目的项目
+  在桌面编辑器打开或扫描时，Godot 会报告找不到当前平台的 GDExtension 库。需要在编辑器
+  使用该项目时，请先为编辑器所在平台构建一次。
 - 库按 `[lib]<安全项目名>_<平台>_<debug|release>_<架构>-<sha256[:16]>` 命名，经同目录暂存后以
   hard link 免覆盖安装；同名文件仅在非符号链接且完整 hash 一致时被采纳。
-- `[libraries]` 使用 `platform.arch` 规范键；旧 `platform.mode.arch` 三段式键迁移（debug/release
-  双值不一致时报歧义）；会遮蔽受管目标的 feature-tag 键、非 String 库路径值、`gdcc_library_aliases`
+  Web 文件名如 `Jam_2_web_debug_wasm32-<16 位十六进制>.wasm`，无 `lib` 前缀；把 `#`、`?`、`%`
+  换成 `_`，以 `godot.` 开头时再加 `gdcc_` 前缀。项目名和模块 ID 不变。
+- `[libraries]` 中 Web 使用 `web.wasm32.nothreads.web_extensions`，迁移旧 `web.wasm32` 或
+  `wasm32.web`；其他平台使用 `platform.arch` 规范键，反序键等价。旧 `platform.mode.arch` 键仅识别
+  已知平台、架构和 `debug` / `release` 模式。当前目标的映射由新产物替换；其他目标优先保留规范键，
+  等价键冲突或无规范键且两种模式的路径不一致时拒绝发布。旧开发分支若留下两个不同的模式库，
+  请先重建原目标，再发布其他平台。相对路径以描述文件所在的 `bin/` 为基准，比较时按解析结果判断，
+  保留条目的路径文本不改写。受管映射不能越出 `bin/`。会遮蔽受管目标的特性键、非 String 库路径值、`gdcc_library_aliases`
   均按明确规则处理或拒绝；`gdcc_libraries` 只保留仍存在且逐组件无符号链接、无 `..` 逃逸的
   `bin/` 内 res:// 路径（提交时复核），不按所有权列表删除文件，无关字段原样保留。
 - 提交序列：新库落盘 → 同目录临时描述文件 → “复核 bin/与描述文件快照 + 单次原子替换”整体在
   AccessDenied 重试边界内逐轮重验；不支持原子替换即发布失败，不退化为先删后建。描述文件
   序列化保留未触碰字段的 raw value，但不保留注释与排版，重复 section/key 按 Godot
   `ConfigFile` 语义合并。
-- 不删除旧库；失败最多留下未引用的新库，原描述文件与旧安装保持可用。
+- 不删除旧库；失败最多留下未引用的新库，原描述文件与旧安装保持可用。反复用 CLI 发布，或与插件交替发布
+  且一直不在插件中成功启用本机库，历史文件会累积。
 
 锁合同：固定顺序先项目锁 `.godot/gdcc/cli/publish.lock` 后输出锁 `<workdir>/.gdcc.lock`，均经
 `FileLockGuard`（`FileChannel.tryLock`）获取且 JVM 内注册表阻止同进程重复获取；争用在 module
@@ -415,7 +431,8 @@ Godot 的 extension loading 流程启用该文件。
 文件与项目模式均由 `GdccCommand` 构造 `CompileOptions`。`--gde` 选择 `godotVersion`，
 决定分析与编译所用的 API 和绑定；`--target` 独立选择输出平台。
 
-两种模式均使用 [CLI 的目标默认值](../backend/multi_godot_target_implementation.md#1-目标与选择入口)，独立于插件的 `gdcc/build/godot_version`。
+两种模式均使用 [CLI 的目标默认值](../backend/multi_godot_target_implementation.md#1-目标与选择入口)，
+不读取插件的 `gdcc/build/godot_version` 和 `gdcc/build/target_platform`。
 
 `--opt` / `--optimize` 规则：
 
@@ -436,7 +453,8 @@ Godot 的 extension loading 流程启用该文件。
 `--backend` 规则：
 
 - 接受 `justclang`、`zig`、`tcc`，大小写不敏感，分别映射 `JUSTCLANG`、`ZIG_CC`、`TINY_CC`。
-- 自动时 Linux、Windows、macOS 的 x86-64/ARM64 目标使用内置 JustClang，其他目标使用 Zig，不区分 Debug 与 Release。显式值不回退。
+- 自动时 `web-wasm32` 和 Linux、Windows、macOS 的 x86-64/ARM64 目标使用内置 JustClang，其他目标使用 Zig，
+  不区分 Debug 与 Release。显式值不回退；Web 选 `zig` 或 `tcc` 会报告需要 JustClang。
 - unsupported `--backend` 在 API state mutation 和 compile task 创建前返回 usage error。
 
 项目模式规则：
@@ -444,6 +462,10 @@ Godot 的 extension loading 流程启用该文件。
 - `gdcc/build/optimization_level`（`DEBUG`/`RELEASE`，缺省 `DEBUG`）、`gdcc/build/strict_mode`
   （bool，缺省 false）与 `gdcc/build/c_compiler_kind`（`AUTO`/`JUSTCLANG`/`ZIG_CC`/`TINY_CC`，缺省 `AUTO`）
   提供默认 compile options；`AUTO` 传 `null` 由 API 按目标平台选后端。
+- `--target web-wasm32` 的项目构建先检查 `gdcc/build/web_coro_stack_kib` 和 `gdcc/build/web_coro_asyncify_kib`，
+  再逐项应用显式 CLI 值。两项都只接受整数 KiB，不允许 `.web` 等特性覆盖，合计最多 4,194,302 KiB。
+  项目中的非法设置不能由 CLI 覆盖绕过。文件模式即使有 `--project` 也只使用 CLI 值和默认值。
+  非 Web 构建不读取这两项项目设置，不使用 CLI 预算。参见 [Web 构建与导出](../backend/wasm_target_implementation.md#2-构建和导出)。
 - picocli `ParseResult` 区分显式 `--opt`/`--backend` 与声明默认值：显式 CLI 选项覆盖项目设置，
   未显式传入时继承项目值。
 - strictMode 仅来自项目设置，CLI 没有对应 flag。

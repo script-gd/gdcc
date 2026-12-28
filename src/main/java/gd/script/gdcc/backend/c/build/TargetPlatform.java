@@ -42,7 +42,8 @@ public enum TargetPlatform {
             case MACOS_AARCH64 -> Target.MACOS_ARM64;
             case WINDOWS_X86_64 -> Target.WINDOWS_X64;
             case WINDOWS_AARCH64 -> Target.WINDOWS_ARM64;
-            case LINUX_RISCV64, ANDROID_AARCH64, ANDROID_X86_64, WEB_WASM32 -> null;
+            case WEB_WASM32 -> Target.WASM32_EMSCRIPTEN;
+            case LINUX_RISCV64, ANDROID_AARCH64, ANDROID_X86_64 -> null;
         };
     }
 
@@ -59,7 +60,11 @@ public enum TargetPlatform {
             case WINDOWS -> outputBaseName + ".dll";
             case LINUX, ANDROID -> "lib" + outputBaseName + ".so";
             case MACOS -> "lib" + outputBaseName + ".dylib";
-            case WEB -> outputBaseName + ".wasm";
+            case WEB -> {
+                // Godot's loader reserves godot.* and requests extensions by URL.
+                var file = outputBaseName.replace('#', '_').replace('?', '_').replace('%', '_') + ".wasm";
+                yield file.startsWith("godot.") ? "gdcc_" + file : file;
+            }
         };
     }
 

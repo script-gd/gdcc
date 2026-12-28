@@ -85,6 +85,10 @@ Usage and lifecycle rules:
 
 The default desktop backend uses `CObjectCache` under `justclang-obj/` instead of Zig's PCH. Debug objects and Release ThinLTO bitcode have distinct keys. See the [compiler selection and cache contract](module_impl/backend/justclang_compiler_implementation.md).
 
+[Web extensions](module_impl/backend/wasm_target_implementation.md) use the same JustClang cache.
+The target and both coroutine budgets participate in the object keys. Link every build;
+run Asyncify after linking only for modules containing coroutines.
+
 ### Symbol Stripping
 
 `CompileOptions.stripNativeSymbols` (wire: boxed `Boolean`, absent/null = `false`) opts a build
@@ -155,8 +159,9 @@ keep one source tree compilable by both toolchains and are part of the current c
     ABI / layout / helper boundaries (ptrcall slots, wrapper instance fields, lifecycle helpers that take a live raw
     ptr, container element slots). They are not the internal storage/parameter/return shape.
 - `godot_float` is usually a typedef for `double`, but it should always be used as `godot_float` for compatibility.
-- The C backend supports only Godot `float_64` ABI: 64-bit pointers with single-precision `real_t`.
-  `REAL_T_IS_DOUBLE` and 32-bit Godot builds are outside the supported target matrix.
+- Desktop Godot uses `float_64` (64-bit pointers); Emscripten wasm32 uses `float_32` (32-bit pointers).
+  Both use single-precision `real_t`, 64-bit GDScript `int` and `float`, and 64-bit object IDs.
+  Double-precision builds and other 32-bit targets are not supported.
 - Internal object values (`gdcc_<Type>_fat_ptr`) are passed by value (the fat struct itself). Raw Godot/wrapper
   pointers are still pointer values at ABI boundaries; nested pointer-to-pointer is avoided unless the ABI requires it.
 - There are 3 types: built-in types, engine types, and GDCC types, see [gdcc_type_system.md](gdcc_type_system.md) for more details.
@@ -351,6 +356,9 @@ keep one source tree compilable by both toolchains and are part of the current c
   Project names containing quotes, backslashes or non-ASCII
   characters must not break generated C. `CCodegenTest.moduleDisplayNameIsEscapedInEntryMessages`
   covers this boundary.
+- Web uses direct Callable dispatch. Its entry omits the HRX setup, rebinding tables, instance
+  recreation callback and editor-only coroutine tracking/abandonment. Normal object, static and
+  class teardown still runs. The HRX steps below describe desktop builds only.
 - `initialize(...)` freezes the HRX Callable dispatch mode BEFORE any class registration or
   static initialization can construct a custom Callable (runtime contract:
   `gdcc_runtime_lib.md` §HRX Hot-Reload Thunk Runtime; source of truth:

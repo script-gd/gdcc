@@ -1,0 +1,13 @@
+class_name WebDuplicate
+extends Node
+
+func check(driver: Node) -> bool:
+    var leaf: Array = [42]
+    var outer: Array = leaf
+    for index in range(31):
+        outer = [outer]
+    var copy: Array = outer.duplicate(true)
+    leaf[0] = -1
+    for index in range(31):
+        copy = copy[0]
+    return int(copy[0]) == 42
