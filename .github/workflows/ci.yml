@@ -140,7 +140,8 @@ jobs:
             mkdir -p "${zig_root}" "${zig_bin}" "${GITHUB_WORKSPACE}/.tools/downloads"
             curl -fL --retry 3 --connect-timeout 20 --output "${GITHUB_WORKSPACE}/.tools/downloads/${zig_archive}" "${zig_url}"
             if [[ "${zig_ext}" == "zip" ]]; then
-              unzip -q "${GITHUB_WORKSPACE}/.tools/downloads/${zig_archive}" -d "${zig_root}"
+              # Windows runners ship 7-Zip instead of unzip. Keep Git Bash from rewriting the -o path.
+              MSYS2_ARG_CONV_EXCL=-o 7z x -y -o"${zig_root}" "${GITHUB_WORKSPACE}/.tools/downloads/${zig_archive}" >/dev/null
               inner_name="${zig_archive%.zip}"
               mv "${zig_root}/${inner_name}"/* "${zig_root}/"
               rmdir "${zig_root}/${inner_name}"
@@ -203,7 +204,11 @@ jobs:
               -H "Accept: application/octet-stream" \
               --output "${GITHUB_WORKSPACE}/.tools/downloads/${godot_archive}" \
               "${godot_url}"
-            unzip -q "${GITHUB_WORKSPACE}/.tools/downloads/${godot_archive}" -d "${godot_dir}"
+            if [[ "${RUNNER_OS}" == "Windows" ]]; then
+              MSYS2_ARG_CONV_EXCL=-o 7z x -y -o"${godot_dir}" "${GITHUB_WORKSPACE}/.tools/downloads/${godot_archive}" >/dev/null
+            else
+              unzip -q "${GITHUB_WORKSPACE}/.tools/downloads/${godot_archive}" -d "${godot_dir}"
+            fi
           fi
 
           chmod +x "${godot_bin}"
