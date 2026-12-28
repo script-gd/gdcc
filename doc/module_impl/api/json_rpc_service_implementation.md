@@ -192,7 +192,7 @@ DTO codec 规则：
   只接受能精确表示为 Java `int` 的 JSON 数值，不接受字符串、小数部分非零的值或溢出值。Web 目标另检查下限 32、1 KiB
   和合计上限 4,194,302 KiB，不合法时返回 `-32602`。非 Web 构建不使用这两项预算。
   序列化时分别省略值为 `null` 的这两个字段，不改变旧客户端收到的其他字段。显式给 Web 选择 Zig 或 TinyCC
-  是编译失败（`BUILD_FAILED`），不是参数错误。详见 [Web 编译与导出](../backend/wasm_target_implementation.md#2-构建和导出)。
+  是编译失败（`BUILD_FAILED`），不是参数错误。详见 [Web 目标与入口](../backend/wasm_target_implementation.md#21-目标与入口)和[协程内存预算](../backend/wasm_target_implementation.md#32-内存预算)。
 - `java.nio.file.Path` 序列化为 `Path.toString()`（主机路径文本；暴露策略见 §2.7），
   反序列化经 `Path.of(...)`。
 - `java.time.Instant` 序列化为 ISO-8601 UTC 字符串（`Instant.toString()`）。

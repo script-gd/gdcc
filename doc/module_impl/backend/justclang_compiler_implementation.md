@@ -54,7 +54,7 @@
 - `WEB_WASM32` 使用 `WASM32_EMSCRIPTEN`，链接出 Godot Web 的动态侧模块，不使用 zig sysroot、emcc 或外部 `wasm-opt`。
   C 栈和 Asyncify 缓冲区大小作为编译参数参与每个 TU 的缓存键；最终模块不缓存。有协程（含仅 lambda 使用 `await`）才在
   链接后执行 Asyncify，保留 `_mco_main` 的原名直到变换结束。0.2.4 默认清理临时局部变量，变换后不保留调试信息。
-  [Web 导入白名单和切栈边界](wasm_target_implementation.md)必须与模板和运行库一起验证。
+  [Web 导入白名单](wasm_target_implementation.md#24-编译与链接)和[协程挂起边界](wasm_target_implementation.md#31-挂起边界)必须与模板和运行库一起验证。
 
 ### 2.2 TU 缓存
 
@@ -87,7 +87,7 @@
 - 裁剪只移除其他宿主的动态库和索引行，保留全部交叉编译资源与许可证；上游索引格式变化时构建失败。不使用上游裁剪脚本，避免引入 Python 3.11 依赖。
 - 兼容已发布插件（v0.0.4）的硬约束：
   - 保留含全部宿主的通用 `-libs.zip`。旧插件取最后一个以 `-libs.zip` 结尾的资产，平台包因此命名为 `-libs-<platform>.zip`。
-  - 通用包和预览版 `gdcc-jar-and-libs` artifact 都须小于 128 MiB，平台包不超过 40 MB。实测值见 [Web 工具链验收](wasm_target_implementation.md#41-工具链和打包)。
+  - 通用包和预览版 `gdcc-jar-and-libs` artifact 都须小于 128 MiB，平台包不超过 40 MB。升级工具链时一并复核 [Web 目标](wasm_target_implementation.md#5-升级检查)。
   - 旧插件下载有 300 秒总时限，发布说明应建议先升级插件，或下载后从本地安装。
 - 预览版平台 artifact 的根目录只放 `gdcc-<v>.jar` 和 `gdcc-<v>-libs.zip`，内层包沿用通用名称。
 - 插件自身的本地库用 JustClang 构建。从源码构建本仓库仍需要 zig（TinyCC bundle 与启动器）。
@@ -104,7 +104,7 @@ script/run-gradle-targeted-tests.sh --tests RpcPackagedJustClangIntegrationTest
 - `JustClangCompilerIntegrationTest`、`JustClangRuntimeTest`：真实编译、交叉产物和运行库。部分格式检查需要本机的 LLVM 工具，缺失时跳过。
 - `RpcPackagedJustClangIntegrationTest`：在没有 zig 的环境中用打包产物走默认后端；固定系统路径装有 zig 时会跳过。
 - 编辑器热重载：`GodotEditorHotReloadIntegrationTest` 中的 `justClang*` 用例。
-- Web：除编译、链接和 Node 协程测试外，CI 用 [Godot 4.8 官方导出模板](wasm_target_implementation.md#51-环境与流程)运行整个浏览器测试类。需要维护 4.5.1 兼容性时在本机使用 4.5.2 编辑器和模板。
+- Web：除编译、链接和 Node 协程测试外，CI 用 [Godot 4.8 官方导出模板](wasm_target_implementation.md#61-浏览器环境)运行整个浏览器测试类。需要维护 4.5.1 兼容性时在本机使用 4.5.2 编辑器和模板。
 - CI 在 Linux x64、Linux aarch64、Windows x64、macOS aarch64 上运行测试，不覆盖 macOS x64 和 Windows AArch64，也不加载裁剪后的发布包。平台包需要时在对应宿主上手动构建并用 Godot 加载。
 
 升级 justclang 时：

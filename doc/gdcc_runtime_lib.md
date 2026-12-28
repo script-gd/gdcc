@@ -33,8 +33,8 @@ use public `godot_*` wrapper names, but the implementation is owned by GDCC.
   even though they are not emitted by the generic built-in or utility generators.
 - `godot_binding.h` / `godot_binding.c`: the public runtime aggregation pair. The header includes
   all generated Godot binding headers; the source includes the corresponding generated `.c` files.
-  It is the only `godot/**` file added to native compiler inputs; the `gdcc/**` runtime `.c`
-  files (`minicoro.c`, `gdcc_coroutine.c`) are added alongside it (see §Coroutine Runtime).
+  It is the only `godot/**` file added to compiler inputs. The `gdcc/**` runtime sources
+  depend on the target (see §Compile wiring).
 
 ### `gdcc/**`
 
@@ -289,7 +289,7 @@ already covers them.
     `saved_c_sp`. Restore the caller’s stack and check the guards and cursors **before**
     `stop_unwind`, which can trap without printing the setting name. Keep `_mco_main` named
     and instrumented, but keep the switching and error paths outside Asyncify. See the
-    [Web call boundary](module_impl/backend/wasm_target_implementation.md#35-协程).
+    [Web suspension boundary](module_impl/backend/wasm_target_implementation.md#31-挂起边界).
   - Assembly portability for TinyCC: `.type name, @function` (comma form) in the x86_64 blocks and
     `.type name, %function` in the aarch64 non-Apple blocks (the ARM32 blocks keep the upstream
     `#function` spelling), `jmp` instead of `jmpq` in the x86_64 inline asm (the Windows
@@ -333,7 +333,7 @@ already covers them.
 - Desktop reserves 1 MiB per coroutine. Web allocates the C stack and the Asyncify buffer
   together with the coroutine, defaulting to 256 KiB and 16 KiB. A C stack also holds calls
   into Godot. Asyncify saves suspended Wasm frames, not address-taken C locals. See the
-  [settings and guard limitations](module_impl/backend/wasm_target_implementation.md#36-协程内存设置).
+  [Web memory budgets](module_impl/backend/wasm_target_implementation.md#32-内存预算) and [guard limitations](module_impl/backend/wasm_target_implementation.md#7-已知限制).
 
 ### `gdcc_coroutine.h` / `gdcc_coroutine.c`
 
@@ -668,9 +668,11 @@ semantics and the direct-path split are covered by
 
 ### Compile wiring
 
-`CProjectBuilder.buildProject(...)` appends `<includeRoot>/gdcc/minicoro.c`,
+On desktop, `CProjectBuilder.buildProject(...)` appends `<includeRoot>/gdcc/minicoro.c`,
 `<includeRoot>/gdcc/gdcc_coroutine.c` and `<includeRoot>/gdcc/gdcc_hrx.c` to the native
-compiler inputs next to `<includeRoot>/godot/godot_binding.c`. The `godot_binding.c`
+compiler inputs next to `<includeRoot>/godot/godot_binding.c`.
+[Web builds](module_impl/backend/wasm_target_implementation.md#23-运行库裁剪) omit HRX and include the
+coroutine sources only for modules with coroutines. The `godot_binding.c`
 aggregation structure is unchanged. Resource extraction already covers the whole `gdcc/**`
 tree, so the new files need no extra extraction rules.
 

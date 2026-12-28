@@ -789,12 +789,11 @@ class GdccCommandProjectIntegrationTest {
                 """.formatted(className);
     }
 
-    /// The canonical `[libraries]` key for the given platform (`<platform>.<arch>`).
+    /// The native host's `[libraries]` key (`<platform>.<arch>`).
     private static String canonicalLibraryKey(TargetPlatform platform) {
         return platform.godotPlatformFeature() + "." + platform.godotArchitectureFeature();
     }
 
-    /// The host platform's shared-library file extension (`.so`, `.dll`, `.dylib`, `.wasm`).
     private static String libraryExtension(TargetPlatform platform) {
         var full = platform.sharedLibraryFileName("MARKERX");
         return full.substring(full.indexOf("MARKERX") + "MARKERX".length());

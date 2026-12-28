@@ -90,7 +90,7 @@ native input。
   - `godot_abi.h`
   - 同一版 API 的头文件在编译时区分桌面 `float_64` 和 Web `float_32`。尺寸和偏移使用同名配置，
     `float_32` 两张表缺一时拒绝生成，仅有 `float_64` 的输入仍可生成桌面绑定。Web 指针对齐和已知结构体差异见
-    [Web 绑定](wasm_target_implementation.md#33-32-位绑定)。
+    [Web 绑定布局](wasm_target_implementation.md#22-绑定布局)和[已知限制](wasm_target_implementation.md#7-已知限制)。
 - interface wrappers：
   - 输入为目标 Godot 的 `gdextension/gdextension_interface.h`
   - lookup name 来自 `@name` 注释

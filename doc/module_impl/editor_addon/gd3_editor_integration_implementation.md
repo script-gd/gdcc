@@ -894,7 +894,7 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   不转发这两项，即使诊断模块中已有值也会从副本移除。
 - **导出 Web**：先选 Native 并构建一次，再把目标切到 Web wasm32，后端选 Auto 或 Clang (Builtin)。
   构建成功后用同版本 Godot Web 模板，打开 Extensions Support、关闭 Thread Support。只发布 `.wasm`
-  不会生成 HTML。详见 [构建和导出](../backend/wasm_target_implementation.md#2-构建和导出)及[内存实测](../backend/wasm_target_implementation.md#47-在浏览器中验收)。
+  不会生成 HTML。详见 [Web 发布与导出](../backend/wasm_target_implementation.md#4-发布与导出)及[协程内存预算](../backend/wasm_target_implementation.md#32-内存预算)。
 - **目标版本**：`gdcc/build/godot_version` 可选 `AUTO`（默认）、`4.5.1` 或 `4.8.0`。
   `AUTO` 在 4.8 及以上编辑器取 4.8.0，否则取 4.5.1。低版本编辑器可选择 4.8.0 做诊断，
   但不能构建。切换时重置诊断通道，沿用同一端点的模块所有权；新模块设置目标后才就绪。

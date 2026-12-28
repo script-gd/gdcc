@@ -46,9 +46,10 @@ public final class GdextensionMetadataFile {
 
     /// Renders the single-platform metadata. `reloadable = true` is always declared (both
     /// here and in `renderMultiPlatform`): the editor only honors hot reload for `reloadable`
-    /// extensions, and the engine ignores the flag entirely for release exports, so no CLI
-    /// opt-out is needed. Every generated class must also supply `recreate_instance_func`
-    /// — Godot disables reload for the whole extension if any creatable class lacks it.
+    /// extensions, and the engine ignores the flag for release exports, so no CLI opt-out is
+    /// needed. For hot reload to work, every creatable class must supply
+    /// `recreate_instance_func`; otherwise Godot disables it for the whole extension.
+    /// Web libraries share the flag but omit the reload callbacks.
     public static @NotNull String render(
             @NotNull String libraryPath,
             @NotNull COptimizationLevel optimizationLevel,

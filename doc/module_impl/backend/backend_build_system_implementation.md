@@ -12,7 +12,7 @@
 
 ## 1. 范围与职责边界
 
-- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 JustClang、zig 与 tinycc 三种实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(targetPlatform)` 按目标平台提供默认值（六个桌面目标使用 JustClang，其余使用 Zig），与优化级别无关。
+- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 JustClang、zig 与 tinycc 三种实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(targetPlatform)` 按目标平台提供默认值（六个桌面目标和 [Web 目标](wasm_target_implementation.md#21-目标与入口)使用 JustClang，其余使用 Zig），与优化级别无关。
 - `ZigCcCompiler`：`CCompiler` 的 zig 实现——逐 TU（translation unit）编译为 object + 一次链接的两阶段构建，含 zig 缓存、PCH、并行、取消与日志合并。
 - `JustClangCompiler`：内置 Clang/LLD，见 §3.4。
 - `TinyCcCompiler`：`CCompiler` 的 tinycc 实现——libtcc 经 FFM 在 JVM 进程内逐 TU 产 object（`TCC_OUTPUT_OBJ`，按 TU 内容寻址缓存）并由新 state 一次链接；无子进程、无 PCH、无 PDB。bundle 安装、FFM 生命周期、对象缓存、取消与平台合同的事实源为 `tinycc_compiler_implementation.md`。
@@ -106,7 +106,7 @@ macOS 禁用 LTO 的原因是 Zig 0.15.2 的驱动不为 Mach-O 启用 LLD，而
 
 Web 自动选择 JustClang 的 `WASM32_EMSCRIPTEN`。每个 TU 都带两项内存预算，参与对象缓存键；链接结果不缓存。
 含协程时在链接后调用 Asyncify。`WasmSideModule` 校验导入、非共享内存和导出后才原子替换 `.wasm`。
-详见 [Web 编译、链接与发布](wasm_target_implementation.md#37-编译与链接)。以下为 TinyCC 差异。
+详见 [Web 编译与链接](wasm_target_implementation.md#24-编译与链接)。以下为 TinyCC 差异。
 
 `TinyCcCompiler` 与 zig 管线同为逐 TU object + 一次链接的两阶段构建，但编译与链接均为 JVM 进程内 libtcc FFM 调用，不派生子进程。相对本章其余合同的差异：
 

@@ -36,7 +36,7 @@
 
 热重载的目标是：编辑器进程内重新编译 GDExtension 后，Godot 卸载旧库、加载新库、迁移存活实例，不崩溃、不把旧库代码指针留给引擎。release 导出不受影响。
 
-本页的重载流程适用于桌面编辑器。[Web 目标](wasm_target_implementation.md)不编入 HRX、重绑定表或实例重建回调。
+本页的重载流程适用于桌面编辑器。[Web 目标](wasm_target_implementation.md#23-运行库裁剪)不编入 HRX、重绑定表或实例重建回调。
 插件发布 Web 库后不会请求本机扩展重载；为避免打开项目时找不到本机库，请先构建本机目标。
 
 GDCC 负责：

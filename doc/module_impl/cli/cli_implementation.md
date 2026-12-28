@@ -465,7 +465,7 @@ Godot 的 extension loading 流程启用该文件。
 - `--target web-wasm32` 的项目构建先检查 `gdcc/build/web_coro_stack_kib` 和 `gdcc/build/web_coro_asyncify_kib`，
   再逐项应用显式 CLI 值。两项都只接受整数 KiB，不允许 `.web` 等特性覆盖，合计最多 4,194,302 KiB。
   项目中的非法设置不能由 CLI 覆盖绕过。文件模式即使有 `--project` 也只使用 CLI 值和默认值。
-  非 Web 构建不读取这两项项目设置，不使用 CLI 预算。参见 [Web 构建与导出](../backend/wasm_target_implementation.md#2-构建和导出)。
+  非 Web 构建不读取这两项项目设置，不使用 CLI 预算。参见 [Web 协程内存预算](../backend/wasm_target_implementation.md#32-内存预算)。
 - picocli `ParseResult` 区分显式 `--opt`/`--backend` 与声明默认值：显式 CLI 选项覆盖项目设置，
   未显式传入时继承项目值。
 - strictMode 仅来自项目设置，CLI 没有对应 flag。

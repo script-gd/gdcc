@@ -232,7 +232,7 @@ for `char` and packed array writes.
 and the runner's Chrome. The job caches the four official Web template ZIPs, not test results.
 To reproduce it, set `GODOT_BIN` and `GDCC_WEB_BROWSER` to the editor and Chrome or
 Chromium executables. Put the four ZIPs under `tmp/wasm-templates/4.8.stable/` as described
-in [Web test setup](module_impl/backend/wasm_target_implementation.md#51-环境与流程).
+in [Web test templates](module_impl/backend/wasm_target_implementation.md#61-浏览器环境).
 For a local legacy check, use Godot 4.5.2 with its own `4.5.2.stable/` templates and
 change the target below to `4.5.1`. Run from the repository root:
 

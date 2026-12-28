@@ -345,7 +345,7 @@ Defaults:
 `cCompilerKind == null` selects JustClang for `WEB_WASM32` and for Linux, Windows and
 macOS x86-64/ARM64 targets, otherwise Zig, in both Debug and Release. Explicit Zig or
 TinyCC on Web fails at build time; there is no fallback. Unknown enum names are rejected; selection does not guarantee host availability. See the
-[Web target](../backend/wasm_target_implementation.md) and
+[Web target](../backend/wasm_target_implementation.md#21-目标与入口) and
 [compiler selection](../backend/justclang_compiler_implementation.md).
 
 `projectPath == null` is accepted while configuring a module, but compilation fails with

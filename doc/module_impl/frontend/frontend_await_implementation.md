@@ -103,7 +103,7 @@
 
 - runtime 由 vendored `minicoro.h/.c` 与 GDCC `gdcc_coroutine.h/.c` 组成；
   桌面始终编译两个 runtime `.c`，Web 仅在模块含协程时编译，包括只在 lambda 内使用 `await` 的情况。
-  Web 不改变 LIR；挂起只能退出到本次恢复入口，不能跨越引擎栈帧。详见 [Web 协程边界](../backend/wasm_target_implementation.md#35-协程)。
+  Web 不改变 LIR；挂起只能退出到本次恢复入口，不能跨越引擎栈帧。详见 [Web 协程挂起边界](../backend/wasm_target_implementation.md#31-挂起边界)。
 - 公共状态头：magic、类描述符、对象回指、`mco_coro*`、done/cancel、Variant
   `result_cache`、waiter 链；专用 binding token 与普通 class binding 隔离。
 - signal await：构造 one-shot Callable，Callable 持有自身状态对象引用；连接失败 →
@@ -252,7 +252,7 @@ statement-root 协程调用仍写 `GdccCoroState` 结果槽，随后紧跟 `INTE
 | R8 | 每次调用都创建状态对象的开销 | 接受；未来可懒物化（§13）。 |
 | R9 | 每函数状态类布局依赖 LIR | wrapper/注册代码全部由模板生成；runtime 只保留通用逻辑。 |
 | R10 | typed 非 `Variant` engine ptrcall 挂起无法携带状态 | detach + 零值 + runtime error（§7.5）；engine-facing 协程应使用 `void`/`Variant`。 |
-| R11 | minicoro 后端与栈深度 | 桌面预留 1 MiB；Web 为每个协程实际分配 C 栈和 Asyncify 缓冲区，见 [Web 内存设置](../backend/wasm_target_implementation.md#36-协程内存设置)。 |
+| R11 | minicoro 后端与栈深度 | 桌面预留 1 MiB；Web 为每个协程实际分配 C 栈和 Asyncify 缓冲区，见 [Web 内存预算](../backend/wasm_target_implementation.md#32-内存预算)。 |
 | R12 | 静态已知非 Signal 纯值 `await x` | 当前为 error 而非 Godot 的 warning + 穿透；属有意偏离，放宽列入 Post-MVP（§13）。 |
 
 ## 13. Post-MVP backlog

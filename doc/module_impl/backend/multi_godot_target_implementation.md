@@ -17,7 +17,7 @@
 4.5.1 只作历史兼容维护，需要时在本机复验。这不改变上述默认值。
 
 `--gde` 选择 API，`--target web-wasm32` 选择平台，二者互不替代。Web 导出要用配套的编辑器和模板。
-一个描述文件只有一个最低版本，切换 API 后须重建全部目标。见 [Web 验收](wasm_target_implementation.md#47-在浏览器中验收)。
+一个描述文件只有一个最低版本，切换 API 后须重建全部目标。见 [Web 发布与导出](wasm_target_implementation.md#4-发布与导出)。
 
 ## 2. API 与构建资源
 
