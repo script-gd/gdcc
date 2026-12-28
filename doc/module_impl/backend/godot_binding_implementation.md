@@ -32,12 +32,8 @@
 
 ## 当前最终状态
 
-GDCC 当前不 vendor、不解压、不编译 `gdextension-lite`。生成项目编译本模块
-`entry.c` 与静态 runtime source `<includeRoot>/godot/godot_binding.c`，外加
-runtime 的三个 `gdcc/**` translation unit（`<includeRoot>/gdcc/minicoro.c`、
-`<includeRoot>/gdcc/gdcc_coroutine.c` 与 `<includeRoot>/gdcc/gdcc_hrx.c`，见
-`doc/gdcc_runtime_lib.md` §Coroutine Runtime 与 §HRX），并包含 `godot/**` 与
-`gdcc/**` helper 树。
+GDCC 不再使用 `gdextension-lite`。所有目标都编译本轮的 `entry.c` 和 `<includeRoot>/godot/godot_binding.c`，
+并包含 `godot/**` 与 `gdcc/**` helper 树。其他运行库按[构建输入规则](#构建输入与旧残留规则)选择。
 
 `CCodegen.generate()` 稳定返回三个模块级 generated files：
 
@@ -92,6 +88,9 @@ native input。
   - `godot_builtin_types.h`
   - `godot_native_structures.h`
   - `godot_abi.h`
+  - 同一版 API 的头文件在编译时区分桌面 `float_64` 和 Web `float_32`。尺寸和偏移使用同名配置，
+    `float_32` 两张表缺一时拒绝生成，仅有 `float_64` 的输入仍可生成桌面绑定。Web 指针对齐和已知结构体差异见
+    [Web 绑定布局](wasm_target_implementation.md#22-绑定布局)和[已知限制](wasm_target_implementation.md#7-已知限制)。
 - interface wrappers：
   - 输入为目标 Godot 的 `gdextension/gdextension_interface.h`
   - lookup name 来自 `@name` 注释
@@ -402,9 +401,8 @@ constant 这类模块变化 symbol 才进入 module-local。
 
 - 本轮 `CCodegen.generate()` 返回的 `.c` files
 - `<includeRoot>/godot/godot_binding.c`
-- `<includeRoot>/gdcc/minicoro.c`
-- `<includeRoot>/gdcc/gdcc_coroutine.c`
-- `<includeRoot>/gdcc/gdcc_hrx.c`
+- 桌面或包含协程的 Web 模块：`<includeRoot>/gdcc/minicoro.c`、`<includeRoot>/gdcc/gdcc_coroutine.c`
+- 仅桌面：`<includeRoot>/gdcc/gdcc_hrx.c`
 
 不允许根据旧文件存在性把 `<includeRoot>/gdextension-lite/gdextension-lite-one.c` 加回
 `cFiles`。`ResourceExtractor` 的覆盖/新增语义不承担旧目录清理；旧工作区残留只作为构建
@@ -448,7 +446,7 @@ constant 这类模块变化 symbol 才进入 module-local。
   - 编译输入包含 `godot_binding.c`
   - stale legacy vendor runtime source 不进入 `cFiles` 或 include dirs
 - `CProjectBuilderCoroutineRuntimeInputTest`
-  - `gdcc/minicoro.c`、`gdcc/gdcc_coroutine.c` 与 `gdcc/gdcc_hrx.c` 被提取并固定顺序进入 `cFiles`
+  - `gdcc/minicoro.c`、`gdcc/gdcc_coroutine.c` 与 `gdcc/gdcc_hrx.c` 在桌面被提取并固定顺序进入 `cFiles`
 - `GdccCoroutineRuntimeSmokeTest`（zig-gated）
   - 纯 C 层锚定 minicoro 往返、finalize 不变量、cancel 级联放弃、identify 拒绝与
     dynamic 分派的非 engine 分支

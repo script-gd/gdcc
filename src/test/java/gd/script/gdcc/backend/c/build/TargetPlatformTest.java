@@ -28,6 +28,14 @@ class TargetPlatformTest {
     }
 
     @Test
+    void onlyWebAvoidsReservedUrlAndLoaderNames() {
+        assertEquals("Jam_2___.wasm", TargetPlatform.WEB_WASM32.sharedLibraryFileName("Jam#2?%%"));
+        assertEquals("gdcc_godot.demo.wasm", TargetPlatform.WEB_WASM32.sharedLibraryFileName("godot.demo"));
+        assertEquals("gdcc_godot.wasm", TargetPlatform.WEB_WASM32.sharedLibraryFileName("godot"));
+        assertEquals("libgodot.Jam#2?%.so", TargetPlatform.LINUX_X86_64.sharedLibraryFileName("godot.Jam#2?%"));
+    }
+
+    @Test
     void zigTargetsAreCanonical() {
         assertEquals("x86_64-macos-none", TargetPlatform.MACOS_X86_64.zigTarget);
         assertEquals("aarch64-macos-none", TargetPlatform.MACOS_AARCH64.zigTarget);

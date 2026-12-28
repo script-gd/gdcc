@@ -9,6 +9,7 @@ import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.CliLockException;
 import gd.script.gdcc.exception.GdccException;
@@ -127,10 +128,20 @@ public final class GdccCommand implements Callable<Integer> {
     )
     String target;
 
+    @Option(names = "--web-coro-stack-kib", paramLabel = "<KiB>",
+            description = "Web C stack per coroutine in KiB (default 256, minimum 32).")
+    String webCoroStackKiB;
+
+    @Option(names = "--web-coro-asyncify-kib", paramLabel = "<KiB>",
+            description = "Web Asyncify buffer per coroutine in KiB (default 16, minimum 1).")
+    String webCoroAsyncifyKiB;
+
     @Option(
             names = "--backend",
             paramLabel = "<backend>",
-            description = "C compiler backend. Supported: justclang, zig, tcc. Defaults to justclang for Linux, Windows and macOS on x86-64 or ARM64, otherwise zig. Same default for debug and release."
+            description = "C compiler backend. Supported: justclang, zig, tcc. Web requires justclang. " +
+                    "Defaults to justclang for web-wasm32 and Linux, Windows and macOS on x86-64 or ARM64, " +
+                    "otherwise zig. Same default for debug and release."
     )
     String backend;
 
@@ -199,7 +210,7 @@ public final class GdccCommand implements Callable<Integer> {
             var sourceInputs = sourceInputs();
             var outputTarget = outputTarget(sourceInputs);
             var gdextensionMetadataTarget = gdextensionMetadataTarget(sourceInputs, outputTarget);
-            var compileOptions = compileOptions(outputTarget);
+            var compileOptions = compileOptions(outputTarget, targetPlatform(), null);
             return runCompilation(sourceInputs, outputTarget, gdextensionMetadataTarget, compileOptions, null);
         } catch (CliInterruptedException exception) {
             return EXIT_INTERRUPTED;
@@ -218,14 +229,15 @@ public final class GdccCommand implements Callable<Integer> {
     /// so two runs on the same project with different `-o` cannot race `bin/`, and lock
     /// contention fails before any module exists.
     private int callProjectMode(@NotNull Path projectArgument) throws IOException {
-        var projectInput = GodotProjectInput.load(projectArgument);
+        var platform = targetPlatform();
+        var projectInput = GodotProjectInput.load(projectArgument, platform);
         var outputTarget = projectOutputTarget(projectInput);
         validateProjectOptionForProjectMode(projectInput);
 
         var collector = new GodotProjectSourceCollector();
         var prepared = collector.readSources(collector.collect(projectInput, nonProjectArguments()));
         var sourceInputs = projectSourceInputs(prepared);
-        var compileOptions = projectCompileOptions(projectInput, outputTarget);
+        var compileOptions = compileOptions(outputTarget, platform, projectInput.config());
         // Publishing lands in bin/gdcc.gdextension, so the file-mode sidecar metadata is not
         // generated for project mode even when --project is also given.
         try (var ignored = requireLock(
@@ -335,22 +347,36 @@ public final class GdccCommand implements Callable<Integer> {
         return outputTargetFromDir(projectInput.workDirectory(output));
     }
 
-    /// Options for project mode: `--opt`/`--backend` explicitly given on this command line win,
-    /// otherwise project settings supply optimization and backend (AUTO stays `null` for the API).
-    /// The CLI has no host editor version and uses the same API default in both modes.
-    private @NotNull CompileOptions projectCompileOptions(
-            @NotNull GodotProjectInput projectInput,
-            @NotNull OutputTarget outputTarget
+    private @NotNull CompileOptions compileOptions(
+            @NotNull OutputTarget outputTarget,
+            @NotNull TargetPlatform platform,
+            @Nullable GodotProjectConfig config
     ) {
+        var defaults = platform != TargetPlatform.WEB_WASM32 ? null
+                : config == null ? WebCoroutineBudget.DEFAULT : Objects.requireNonNull(config.webCoroutineBudget());
         return new CompileOptions(
                 godotVersion(),
                 outputTarget.projectPath(),
-                matchedOption("--opt") ? optimizationLevel() : projectInput.config().optimizationLevel(),
-                targetPlatform(),
-                projectInput.config().strictMode(),
+                config == null || matchedOption("--opt") ? optimizationLevel() : config.optimizationLevel(),
+                platform,
+                config != null && config.strictMode(),
                 CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT,
-                matchedOption("--backend") ? cCompilerKind() : projectInput.config().cCompilerKind()
+                config == null || matchedOption("--backend") ? cCompilerKind() : config.cCompilerKind(),
+                null,
+                defaults == null ? null : webSize("--web-coro-stack-kib", webCoroStackKiB, defaults.stackKiB()),
+                defaults == null ? null : webSize("--web-coro-asyncify-kib", webCoroAsyncifyKiB, defaults.asyncifyKiB())
         );
+    }
+
+    private static int webSize(String option, @Nullable String value, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(option + " must be an integer in KiB, got '" + value + "'", e);
+        }
     }
 
     private @NotNull List<SourceInput> projectSourceInputs(
@@ -434,18 +460,6 @@ public final class GdccCommand implements Callable<Integer> {
             stems.add(sourceInput.defaultOutputStem());
         }
         return String.join("_", stems);
-    }
-
-    private @NotNull CompileOptions compileOptions(@NotNull OutputTarget outputTarget) {
-        return new CompileOptions(
-                godotVersion(),
-                outputTarget.projectPath(),
-                optimizationLevel(),
-                targetPlatform(),
-                false,
-                CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT,
-                cCompilerKind()
-        );
     }
 
     private @NotNull GodotVersion godotVersion() {
@@ -716,7 +730,12 @@ public final class GdccCommand implements Callable<Integer> {
                     publishInterrupted = true;
                 } else {
                     try {
+                        var previous = publishPlan.compatibilityMinimum();
                         publishedDescriptor = publishPlan.publish(result);
+                        var warning = publishPlan.versionWarning(previous);
+                        if (warning != null) {
+                            err.println(warning);
+                        }
                     } catch (GdccPublishException exception) {
                         // An interrupted run never commits: mid-publish I/O failure or the
                         // pre-commit interruption check both surface here as cancellation.

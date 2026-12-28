@@ -1,0 +1,45 @@
+class_name WebCheck
+extends Node
+
+# ClassDB also constructs this class during import to inspect property defaults.
+@onready var token: RefCounted = RefCounted.new()
+var entered: bool = false
+var offset: int = 0
+
+
+func _ready() -> void:
+    entered = true
+
+
+func combine(key: String, values: PackedInt64Array) -> Dictionary:
+    var base: int = offset
+    var add := func(item: int) -> int:
+        return base + item
+    var output: Array = [add.call(values[0]), add.call(values[1])]
+    var first: int = values[0]
+    values[0] = values[1]
+    values[1] = first
+    return {key + "✓": output, "packed": values}
+
+
+func triangle(n: int) -> int:
+    var total := 0
+    var i := 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+
+
+func triangle_range(n: int) -> int:
+    var total := 0
+    for i in range(n):
+        total += i
+    return total
+
+
+func squares(n: int) -> int:
+    var total := 0
+    for i in range(n):
+        total += i * i
+    return total

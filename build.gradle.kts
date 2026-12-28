@@ -13,7 +13,7 @@ group = "gd.script"
 version = "0.0.4"
 
 // The runtime artifact and the compiler identity used for object reuse must move together.
-val justclangVersion = "0.2.2"
+val justclangVersion = "0.2.4"
 val generatedVersionResources = layout.buildDirectory.dir("generated/resources/gdccVersion")
 val runtimeLibDir = layout.buildDirectory.dir("libs/lib")
 val launcherProjectDir = layout.projectDirectory.dir("src/launcher/zig")
@@ -63,7 +63,7 @@ dependencies {
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
     implementation("com.github.SuperIceCN:gdparser:0.8.0")
-    implementation("com.github.script-gd:justclang:$justclangVersion")
+    implementation("gd.script:justclang:$justclangVersion")
 }
 
 tasks.test {

@@ -325,6 +325,8 @@ For directories and links, `path()` and `virtualPath()` are the same virtual pat
 - `boolean strictMode`
 - `String outputMountRoot`
 - `CCompilerKind cCompilerKind` (`JUSTCLANG`, `ZIG_CC` or `TINY_CC`)
+- `Boolean stripNativeSymbols`
+- `Integer webCoroStackKiB`, `Integer webCoroAsyncifyKiB`
 
 Defaults:
 
@@ -335,11 +337,16 @@ Defaults:
 - output mount root: `/__build__`
 - project path: `null`
 - C compiler: `null` (automatic)
+- Web budgets: `null` independently selects 256 KiB for the C stack and 16 KiB for the
+  Asyncify buffer. For `WEB_WASM32` the minimums are 32 KiB and 1 KiB, and the sum
+  must not exceed 4,194,302 KiB. `effectiveWebCoroutineBudget()` returns `null` for
+  all other targets. Neither field changes the desktop stack reservation.
 
-`cCompilerKind == null` selects JustClang for Linux, Windows and macOS x86-64/ARM64 targets,
-otherwise Zig, in both Debug and Release. An explicit kind wins. Missing and explicit `null` are
-equivalent; unknown enum names are rejected. Selection does not guarantee host availability or
-successful linking. See [compiler selection](../backend/justclang_compiler_implementation.md).
+`cCompilerKind == null` selects JustClang for `WEB_WASM32` and for Linux, Windows and
+macOS x86-64/ARM64 targets, otherwise Zig, in both Debug and Release. Explicit Zig or
+TinyCC on Web fails at build time; there is no fallback. Unknown enum names are rejected; selection does not guarantee host availability. See the
+[Web target](../backend/wasm_target_implementation.md#21-目标与入口) and
+[compiler selection](../backend/justclang_compiler_implementation.md).
 
 `projectPath == null` is accepted while configuring a module, but compilation fails with
 `CONFIGURATION_FAILED` until a project path is set.

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -598,6 +599,32 @@ class JsonRpcDispatcherTest {
             actual.add(element.getAsString());
         }
         assertEquals(expected, actual);
+    }
+
+    @Test
+    void webBudgetValidationReturnsActionableInvalidParamsWithoutReplacingOptions() {
+        api.createModule("demo", "Demo");
+        var params = optionsSetParams();
+        var options = params.getAsJsonObject("compileOptions");
+        options.addProperty("targetPlatform", "WEB_WASM32");
+        options.addProperty("webCoroStackKiB", 320);
+        options.addProperty("webCoroAsyncifyKiB", 24);
+        var applied = dispatcher.dispatch(request("options.set", params, new JsonPrimitive(1)));
+        assertFalse(applied.has("error"), applied::toString);
+        var good = api.getCompileOptions("demo");
+        assertEquals(320, good.webCoroStackKiB());
+        assertEquals(24, good.webCoroAsyncifyKiB());
+
+        for (var invalid : List.of(new JsonPrimitive(31), new JsonPrimitive(32.5),
+                new JsonPrimitive("256"), new JsonPrimitive(4194279))) {
+            options.add("webCoroStackKiB", invalid);
+            var rejected = dispatcher.dispatch(request("options.set", params, new JsonPrimitive(2)));
+            var error = rejected.getAsJsonObject("error");
+            assertEquals(-32602, error.get("code").getAsInt(), rejected::toString);
+            assertTrue(error.getAsJsonObject("data").get("message").getAsString().contains("webCoroStackKiB"),
+                    rejected::toString);
+            assertEquals(good, api.getCompileOptions("demo"));
+        }
     }
 
     @Test

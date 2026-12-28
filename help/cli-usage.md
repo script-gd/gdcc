@@ -39,5 +39,5 @@ Useful options:
 - `-o` / `--output <output>`: output target path. In file mode, if omitted, GDCC derives a name from the input files; in project mode it only selects the internal build directory (default `.godot/gdcc/cli/<project-identity>/`).
 - `--gde <version>`: select the Godot API for files or projects. The CLI defaults to `4.5.1` independently of the editor setting. Use `4.8.0` or `4.8` for the 4.8 API.
 - `--opt` / `--optimize <level>`: `debug` or `release`.
-- `--target <platform>`: target platform, such as `linux-x86-64`, `windows-x86-64`, `linux-aarch64`, or `macos-aarch64`.
+- `--target <platform>`: build for another platform, including the web. Run `gdcc --help` to see all available targets.
 - `--prefix <prefix>` and `--class-map Source=Canonical`: control generated top-level canonical class names.

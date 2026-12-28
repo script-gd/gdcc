@@ -20,6 +20,7 @@ var _last_build_label: Label
 var _last_failure_label: Label
 var _optimization: OptionButton
 var _godot_version: OptionButton
+var _target_platform: OptionButton
 var _strict_mode: CheckButton
 var _backend: OptionButton
 var _backend_kinds: Array = []
@@ -47,9 +48,11 @@ func _ready() -> void:
     notice.title = "GDCC"
     notice.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     add_child(notice)
-    _manager.no_build_scripts.connect(func(message: String) -> void:
+    var show_notice := func(message: String) -> void:
         notice.dialog_text = message
-        notice.popup_centered_clamped(Vector2i(Vector2(460, 160) * EditorInterface.get_editor_scale()), 0.8))
+        notice.popup_centered_clamped(Vector2i(Vector2(460, 160) * EditorInterface.get_editor_scale()), 0.8)
+    _manager.no_build_scripts.connect(show_notice)
+    _manager.missing_current_library.connect(show_notice)
     add_theme_constant_override("separation", 0)
     _build_button = Button.new()
     _build_button.text = "Build"
@@ -106,6 +109,8 @@ func _ready() -> void:
     _warning_icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
     _warning_row.add_child(_warning_icon)
     _warning_label = Label.new()
+    _warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _warning_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     _warning_row.add_child(_warning_label)
     content.add_child(_warning_row)
 
@@ -124,6 +129,24 @@ func _ready() -> void:
     _godot_version.item_selected.connect(_on_godot_version_selected)
     target_row.add_child(_godot_version)
     content.add_child(target_row)
+
+    var platform_row := HBoxContainer.new()
+    var platform_label := Label.new()
+    platform_label.text = "Target Platform"
+    platform_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    platform_row.add_child(platform_label)
+    _target_platform = OptionButton.new()
+    _target_platform.allow_reselect = true
+    _target_platform.fit_to_longest_item = false
+    _target_platform.add_item("")
+    _target_platform.set_item_metadata(0, "AUTO")
+    for platform in _manager.TARGET_PLATFORMS:
+        if platform != _manager.current_platform():
+            _target_platform.add_item(_manager.platform_label(platform))
+            _target_platform.set_item_metadata(_target_platform.item_count - 1, platform)
+    _target_platform.item_selected.connect(_on_target_platform_selected)
+    platform_row.add_child(_target_platform)
+    content.add_child(platform_row)
 
     var options_row := HBoxContainer.new()
     var label := Label.new()
@@ -183,6 +206,9 @@ func _apply_theme() -> void:
     _menu_button.icon = get_theme_icon("GuiOptionArrow", "EditorIcons")
     _settings_button.icon = get_theme_icon("Tools", "EditorIcons")
     _warning_icon.texture = get_theme_icon("NodeWarning", "EditorIcons")
+    var content: Control = _warning_row.get_parent()
+    _warning_label.custom_minimum_size.x = content.custom_minimum_size.x \
+            - _warning_icon.get_combined_minimum_size().x - _warning_row.get_theme_constant("separation")
     var warning_color := get_theme_color("warning_color", "Editor")
     _warning_icon.modulate = warning_color
     _warning_label.add_theme_color_override("font_color", warning_color)
@@ -235,15 +261,35 @@ func _refresh_state() -> void:
         if _godot_version.get_item_metadata(index) == target:
             _godot_version.select(index)
             break
+    _target_platform.disabled = not enabled
+    _target_platform.set_item_text(0, "Native (%s %s)" % [OS.get_name(), Engine.get_architecture_name()])
+    var platform: String = _manager.target_platform()
+    if platform == _manager.current_platform():
+        platform = "AUTO"
+    _target_platform.select(-1)
+    for index in _target_platform.item_count:
+        if _target_platform.get_item_metadata(index) == platform:
+            _target_platform.select(index)
+            break
+    # Measure the selected text with the current theme before clipping only the excess width.
+    _target_platform.clip_text = false
+    _target_platform.custom_minimum_size.x = 0
+    var platform_row: Control = _target_platform.get_parent()
+    var content: Control = platform_row.get_parent()
+    var excess := platform_row.get_minimum_size().x - content.custom_minimum_size.x
+    if excess > 0:
+        _target_platform.custom_minimum_size.x = maxf(0, _target_platform.get_minimum_size().x - excess)
+        _target_platform.clip_text = true
+    _target_platform.tooltip_text = _target_platform.text if _target_platform.clip_text else ""
     _strict_mode.disabled = not enabled
-    _version_label.text = tr("GDCC: %s") % _manager.server_version_text()
     _refresh_time()
     _optimization.select(1 if ProjectSettings.get_setting(SETTING_OPTIMIZATION_LEVEL, "DEBUG") == "RELEASE" else 0)
     _strict_mode.set_pressed_no_signal(bool(ProjectSettings.get_setting(SETTING_STRICT_MODE, false)))
+    _version_label.text = tr("GDCC: %s") % _manager.server_version_text()
     if _popup.visible:
-        var popup_size := Vector2i(_popup.get_contents_minimum_size())
-        if _popup.size != popup_size:
-            _popup.popup(Rect2i(_popup.position, popup_size))
+        # A visible popup includes shadows in its minimum window size. Passing that size
+        # back through popup() adds the decorations a second time.
+        _popup.reset_size()
 
 
 func _refresh_time() -> void:
@@ -275,6 +321,15 @@ func _on_godot_version_selected(index: int) -> void:
         _refresh_state()
         return
     ProjectSettings.set_setting(_manager.SETTING_GODOT_VERSION, _godot_version.get_item_metadata(index))
+    _save_settings()
+    _refresh_state()
+
+
+func _on_target_platform_selected(index: int) -> void:
+    if not _manager.can_start_action() or index < 0 or index >= _target_platform.item_count:
+        _refresh_state()
+        return
+    ProjectSettings.set_setting(_manager.SETTING_TARGET_PLATFORM, _target_platform.get_item_metadata(index))
     _save_settings()
     _refresh_state()
 

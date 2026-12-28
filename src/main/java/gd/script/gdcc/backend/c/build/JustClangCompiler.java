@@ -1,6 +1,8 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.util.GdccVersion;
+import gd.script.justclang.AsyncifyOptions;
+import gd.script.justclang.AsyncifyRequest;
 import gd.script.justclang.CompileRequest;
 import gd.script.justclang.LinkRequest;
 import gd.script.justclang.OutputKind;
@@ -10,9 +12,11 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +77,15 @@ public final class JustClangCompiler implements CCompiler {
     public CCompileResult compile(@NotNull Path projectDir, @NotNull List<Path> includeDirs, @NotNull List<Path> cFiles,
                                   @NotNull String outputBaseName, @NotNull COptimizationLevel optimizationLevel,
                                   @NotNull TargetPlatform targetPlatform, boolean stripNativeSymbols) {
+        return compile(projectDir, includeDirs, cFiles, outputBaseName, optimizationLevel, targetPlatform,
+                stripNativeSymbols, false, null);
+    }
+
+    @Override
+    public CCompileResult compile(@NotNull Path projectDir, @NotNull List<Path> includeDirs, @NotNull List<Path> cFiles,
+                                  @NotNull String outputBaseName, @NotNull COptimizationLevel optimizationLevel,
+                                  @NotNull TargetPlatform targetPlatform, boolean stripNativeSymbols,
+                                  boolean hasCoroutines, @Nullable WebCoroutineBudget webCoroutineBudget) {
         var target = targetPlatform.justClangTarget();
         if (target == null) {
             return failure("Unsupported Clang target " + targetPlatform + "; use --backend zig.");
@@ -83,12 +96,13 @@ public final class JustClangCompiler implements CCompiler {
         var directory = projectDir.toAbsolutePath().normalize();
         var projectLock = CProjectBuildLock.require(directory);
         try {
-            session.prepare();
+            session.prepare(!target.isWasm());
             projectLock.lockInterruptibly();
             try {
                 var includes = includeDirs.stream().map(p -> p.toAbsolutePath().normalize()).toList();
                 var round = new Round(directory, targetPlatform, target, includes,
-                        optimizationLevel == COptimizationLevel.RELEASE, stripNativeSymbols);
+                        optimizationLevel == COptimizationLevel.RELEASE, stripNativeSymbols,
+                        hasCoroutines, webCoroutineBudget);
                 return round.build(cFiles, outputBaseName);
             } finally {
                 projectLock.unlock();
@@ -106,7 +120,7 @@ public final class JustClangCompiler implements CCompiler {
     }
 
     private static @NotNull List<String> compileFlags(@NotNull List<Path> includes, @NotNull TargetPlatform platform,
-                                                      boolean thin, boolean strip) {
+                                                      boolean thin, boolean strip, @Nullable WebCoroutineBudget budget) {
         var flags = new ArrayList<>(List.of("-std=c23", thin ? "-O2" : "-O0", "-Wno-macro-redefined", "-Wno-pointer-sign"));
         if (thin) {
             flags.add(Objects.requireNonNull(CLtoMode.THIN.cliFlag()));
@@ -115,6 +129,9 @@ public final class JustClangCompiler implements CCompiler {
             flags.add("-fPIC");
         } else if (!strip) {
             flags.addAll(List.of("-g", "-gcodeview"));
+        }
+        if (platform == TargetPlatform.WEB_WASM32) {
+            flags.addAll(Objects.requireNonNullElse(budget, WebCoroutineBudget.DEFAULT).compileFlags());
         }
         for (var include : includes) {
             flags.add("-I" + include);
@@ -135,6 +152,7 @@ public final class JustClangCompiler implements CCompiler {
             // the symbol table (not DWARF) for backtraces.
             case LINUX -> strip ? List.of() : List.of("-S");
             case MACOS -> strip ? List.of("-S", "-x") : List.of();
+            case WASM -> List.of();
         });
         return flags;
     }
@@ -145,6 +163,8 @@ public final class JustClangCompiler implements CCompiler {
         private final Target target;
         private final boolean thin;
         private final boolean strip;
+        private final boolean asyncify;
+        private final List<Path> temporaryFiles = new ArrayList<>();
         private final List<Path> includes;
         private final List<String> flags;
         private final Path root;
@@ -155,14 +175,16 @@ public final class JustClangCompiler implements CCompiler {
         private int misses;
         private @Nullable String cacheProblem;
 
-        Round(Path directory, TargetPlatform platform, Target target, List<Path> includes, boolean thin, boolean strip) {
+        Round(Path directory, TargetPlatform platform, Target target, List<Path> includes, boolean thin, boolean strip,
+              boolean hasCoroutines, @Nullable WebCoroutineBudget budget) {
             this.directory = directory;
             this.platform = platform;
             this.target = target;
             this.includes = includes;
             this.thin = thin;
             this.strip = strip;
-            flags = compileFlags(includes, platform, thin, strip);
+            asyncify = target.isWasm() && hasCoroutines;
+            flags = compileFlags(includes, platform, thin, strip, budget);
             cache = CObjectCache.justClang(flags, thin);
             root = CCompilerCacheRoot.resolve(directory, environment);
         }
@@ -188,8 +210,19 @@ public final class JustClangCompiler implements CCompiler {
                 checkInterrupted();
                 var output = directory.resolve(platform.sharedLibraryFileName(base));
                 var pdb = platform.isWindows() && !strip ? directory.resolve(base + ".pdb") : null;
-                var request = new LinkRequest(target, OutputKind.SHARED_LIBRARY, output, inputs,
-                        linkFlags(target, pdb, thin, strip));
+                var flags = linkFlags(target, pdb, thin, strip);
+                var linked = output;
+                if (target.isWasm()) {
+                    linked = temporaryFile(".wasm");
+                    var allowed = Files.writeString(temporaryFile(".txt"), WasmSideModule.allowedSymbols());
+                    flags.add("--export=gdextension_entry");
+                    flags.add("--allow-undefined-file=" + allowed);
+                    // Binaryen selects _mco_main by its name and strips names after the transform.
+                    if (strip && !asyncify) {
+                        flags.add("--strip-all");
+                    }
+                }
+                var request = new LinkRequest(target, OutputKind.SHARED_LIBRARY, linked, inputs, flags);
                 var result = session.invoke(engine -> link(engine, request, base));
                 if (!result.canRunAgain()) {
                     // Corrupt hits can permanently poison LLD. Ordinary link errors must not
@@ -203,6 +236,10 @@ public final class JustClangCompiler implements CCompiler {
                     }
                 }
                 checkResult(result, "link");
+                if (target.isWasm()) {
+                    publishWasm(linked, output);
+                    return new CCompileResult(true, log(), List.of(output));
+                }
                 if (platform.isWindows()) {
                     Files.deleteIfExists(directory.resolve(base + ".lib"));
                 }
@@ -214,7 +251,55 @@ public final class JustClangCompiler implements CCompiler {
             } catch (IOException | RuntimeException | LinkageError e) {
                 checkInterrupted();
                 return failure(log() + "\nFailed to run clang: " + e.getMessage());
+            } finally {
+                for (var file : temporaryFiles) {
+                    try {
+                        Files.deleteIfExists(file);
+                    } catch (IOException e) {
+                        diagnostics.append("Cannot remove temporary file: ").append(e).append('\n');
+                    }
+                }
             }
+        }
+
+        private Path temporaryFile(String extension) throws IOException {
+            var file = Files.createTempFile(directory, ".gdcc-", extension);
+            temporaryFiles.add(file);
+            return file;
+        }
+
+        private void publishWasm(Path linked, Path output) throws IOException, InterruptedException {
+            checkOutput(linked);
+            var candidate = linked;
+            if (asyncify) {
+                candidate = temporaryFile(".wasm");
+                var options = AsyncifyOptions.builder().ignoreImports(true).ignoreIndirectCalls(true)
+                        .addFunction("_mco_main").build();
+                var request = new AsyncifyRequest(linked, candidate, options);
+                var result = session.invoke(engine -> {
+                    checkSpace();
+                    return engine.asyncify(request);
+                });
+                checkResult(result, "Asyncify");
+                if (result.diagnostics().lines().anyMatch(line ->
+                        line.contains("_mco_main") && line.contains("non-existing function name"))) {
+                    throw new IOException("Asyncify did not select _mco_main");
+                }
+                checkOutput(candidate);
+            }
+            WasmSideModule.check(Files.readAllBytes(candidate), asyncify);
+            // Surface deferred write failures before replacing the previous module.
+            try (var channel = FileChannel.open(candidate, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            for (var file : temporaryFiles) {
+                if (!file.equals(candidate)) {
+                    Files.deleteIfExists(file);
+                }
+            }
+            checkInterrupted();
+            Files.move(candidate, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            temporaryFiles.clear();
         }
 
         private Path compileUnit(Path source, int index) throws IOException, InterruptedException {
@@ -235,7 +320,8 @@ public final class JustClangCompiler implements CCompiler {
             misses++;
             // Keep a private link input even when staging, fsync or atomic publication fails.
             // This also avoids sending native output to an unwritable shared cache.
-            var scratch = Files.createDirectories(directory.resolve("obj/justclang")).resolve(index + cache.extension());
+            var scratch = target.isWasm() ? temporaryFile(cache.extension())
+                    : Files.createDirectories(directory.resolve("obj/justclang")).resolve(index + cache.extension());
             Files.deleteIfExists(scratch);
             var request = new CompileRequest(target, source, scratch, flags);
             checkResult(session.invoke(engine -> engine.emit(request, thin)), "compile " + source);
@@ -256,14 +342,18 @@ public final class JustClangCompiler implements CCompiler {
             return scratch;
         }
 
-        private ToolResult link(JustClangEngine engine, LinkRequest request, String base)
-                throws IOException, InterruptedException {
+        private void checkSpace() throws IOException, InterruptedException {
             // LLD may SIGBUS when its memory-mapped output runs out of backing storage.
             if (space.usable(directory) < MIN_LINK_SPACE) {
                 throw new IOException("Less than 64 MiB available for linking in " + directory);
             }
             // Filesystem queries may block. Honor a cancellation before deleting the last good build.
             checkInterrupted();
+        }
+
+        private ToolResult link(JustClangEngine engine, LinkRequest request, String base)
+                throws IOException, InterruptedException {
+            checkSpace();
             // LLD derives install names and PDB references from the final file name.
             Files.deleteIfExists(request.output());
             if (platform.isWindows()) {

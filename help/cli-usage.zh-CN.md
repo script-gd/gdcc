@@ -39,5 +39,5 @@ gdcc game/project.godot game/src/explicit_helper.gd
 - `-o` / `--output <output>`：输出目标路径。文件模式下省略时，GDCC 会根据输入文件名推导默认名称；项目模式下仅选择内部构建目录（默认 `.godot/gdcc/cli/<项目身份>/`）。
 - `--gde <version>`：选择 Godot API 版本。文件和项目模式均默认使用 `4.5.1`，与编辑器设置无关。`4.8.0` 可简写为 `4.8`。
 - `--opt` / `--optimize <level>`：`debug` 或 `release`。
-- `--target <platform>`：目标平台，例如 `linux-x86-64`、`windows-x86-64`、`linux-aarch64` 或 `macos-aarch64`。
+- `--target <platform>`：为其他平台（包括网页）构建。运行 `gdcc --help` 查看全部可选值。
 - `--prefix <prefix>` 和 `--class-map Source=Canonical`：控制生成的顶层 canonical 类名。

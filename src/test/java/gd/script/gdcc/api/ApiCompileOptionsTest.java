@@ -3,6 +3,7 @@ package gd.script.gdcc.api;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.enums.GodotVersion;
 import org.junit.jupiter.api.Test;
 
@@ -17,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApiCompileOptionsTest {
+    @Test
+    void legacyOptionsDefaultWebSizesOnlyForWeb() {
+        var legacy = new CompileOptions(GodotVersion.V451, null, COptimizationLevel.DEBUG,
+                TargetPlatform.WEB_WASM32, false, "/out", null, true);
+        assertNull(legacy.webCoroStackKiB());
+        assertNull(legacy.webCoroAsyncifyKiB());
+        assertEquals(new WebCoroutineBudget(256, 16), legacy.effectiveWebCoroutineBudget());
+        var partial = new CompileOptions(GodotVersion.V451, null, COptimizationLevel.DEBUG,
+                TargetPlatform.WEB_WASM32, false, "/out", null, true, null, 24);
+        assertEquals(new WebCoroutineBudget(256, 24), partial.effectiveWebCoroutineBudget());
+        assertThrows(IllegalArgumentException.class, () -> new CompileOptions(GodotVersion.V451, null,
+                COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32, false, "/out", null, true, 31, 1));
+        assertNull(new CompileOptions(GodotVersion.V451, null, COptimizationLevel.DEBUG,
+                TargetPlatform.LINUX_X86_64, false, "/out", null, true, 31, 0).effectiveWebCoroutineBudget());
+    }
+
     @Test
     void switchingTargetInvalidatesAnalysisEvenWhenSourceIsUnchanged() {
         try (var api = new API()) {
@@ -155,9 +172,9 @@ class ApiCompileOptionsTest {
         assertNull(defaults.cCompilerKind());
         for (var platform : TargetPlatform.values()) {
             var expected = switch (platform) {
-                case LINUX_X86_64, LINUX_AARCH64, WINDOWS_X86_64, WINDOWS_AARCH64, MACOS_X86_64, MACOS_AARCH64 ->
-                        CCompilerKind.JUSTCLANG;
-                case LINUX_RISCV64, ANDROID_X86_64, ANDROID_AARCH64, WEB_WASM32 -> CCompilerKind.ZIG_CC;
+                case LINUX_X86_64, LINUX_AARCH64, WINDOWS_X86_64, WINDOWS_AARCH64, MACOS_X86_64, MACOS_AARCH64,
+                     WEB_WASM32 -> CCompilerKind.JUSTCLANG;
+                case LINUX_RISCV64, ANDROID_X86_64, ANDROID_AARCH64 -> CCompilerKind.ZIG_CC;
             };
             if (platform == defaults.targetPlatform()) {
                 assertEquals(expected, defaults.effectiveCCompilerKind());

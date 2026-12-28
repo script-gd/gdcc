@@ -1,5 +1,6 @@
 package gd.script.gdcc.cli;
 
+import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.exception.GodotConfigException;
 import gd.script.gdcc.exception.GodotProjectException;
 import gd.script.gdcc.util.StringUtil;
@@ -36,6 +37,10 @@ record GodotProjectInput(
 
     /// Loads and validates the project file + GDCC settings; fails before any module exists.
     static @NotNull GodotProjectInput load(@NotNull Path projectArgument) {
+        return load(projectArgument, TargetPlatform.getNativePlatform());
+    }
+
+    static @NotNull GodotProjectInput load(@NotNull Path projectArgument, @NotNull TargetPlatform target) {
         if (projectArgument.toString().isBlank()) {
             throw new GodotProjectException("project.godot path must not be blank");
         }
@@ -67,7 +72,7 @@ record GodotProjectInput(
         } catch (IOException exception) {
             throw new GodotConfigException(origin + ": cannot read project file: " + exception.getMessage(), exception);
         }
-        var config = GodotProjectConfig.from(GodotConfigFile.parse(text, origin), origin);
+        var config = GodotProjectConfig.from(GodotConfigFile.parse(text, origin), origin, target);
 
         var lexicalRoot = normalized.getParent() != null
                 ? normalized.getParent()

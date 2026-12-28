@@ -12,12 +12,12 @@
 
 ## 1. 范围与职责边界
 
-- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 JustClang、zig 与 tinycc 三种实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(targetPlatform)` 按目标平台提供默认值（六个桌面目标使用 JustClang，其余使用 Zig），与优化级别无关。
+- `CProjectBuilder`：项目级编排——include 树提取、generated files 写入、native 输入收集、按 `CProjectInfo.getCCompilerKind()` 逐轮选择已注册的 `CCompiler` 实现并调用之、记录 `CBuildResult.Timing`。无参构造注册 JustClang、zig 与 tinycc 三种实现；单参构造为忽略 kind 的强制编译器（既有测试语义）。`CCompilerKind.defaultFor(targetPlatform)` 按目标平台提供默认值（六个桌面目标和 [Web 目标](wasm_target_implementation.md#21-目标与入口)使用 JustClang，其余使用 Zig），与优化级别无关。
 - `ZigCcCompiler`：`CCompiler` 的 zig 实现——逐 TU（translation unit）编译为 object + 一次链接的两阶段构建，含 zig 缓存、PCH、并行、取消与日志合并。
 - `JustClangCompiler`：内置 Clang/LLD，见 §3.4。
 - `TinyCcCompiler`：`CCompiler` 的 tinycc 实现——libtcc 经 FFM 在 JVM 进程内逐 TU 产 object（`TCC_OUTPUT_OBJ`，按 TU 内容寻址缓存）并由新 state 一次链接；无子进程、无 PCH、无 PDB。bundle 安装、FFM 生命周期、对象缓存、取消与平台合同的事实源为 `tinycc_compiler_implementation.md`。
 - `ZigUtil`：zig 工具链发现（`findZig`）与版本探测（`findZigVersion`）。
-- 不变边界：`CCompiler` 接口签名、`CProjectBuilder` 输入收集顺序、generated-file 集合与发布合同、runtime 源码及其宏配置（如 `MCO_USE_ASM` 锁定）、API module 级串行合同均不因构建系统内部演进而改变。
+- `CCompiler` 保留原签名，另有传入协程标志和 Web 预算的重载。构建目标决定运行库和编译宏，不改变 API module 级串行合同。
 
 ## 2. 总体架构
 
@@ -31,13 +31,16 @@
 6. 全部 TU 成功后按 `cFiles` 顺序一次链接；链接成功且输出文件存在才返回成功。
 7. TU 失败：不启动链接，按 §6 合同合并日志返回失败；链接失败：按 §6 合并（含链接段）。中断或进程无法启动走固定 `Failed to run zig: ...` 通道（见 §5.3），不合并 Command 段。
 
-native 输入顺序固定（`CProjectBuilder.buildProject()` 内联收集）：
+桌面的 native 输入顺序（`CProjectBuilder.buildProject()`）：
 
 1. 本轮生成的 `.c`（当前为 `entry.c`）；
 2. `<includeRoot>/godot/godot_binding.c`；
 3. `<includeRoot>/gdcc/minicoro.c`；
 4. `<includeRoot>/gdcc/gdcc_coroutine.c`；
 5. `<includeRoot>/gdcc/gdcc_hrx.c`。
+
+Web 只取前两项；当 `CCodegen.hasCoroutineFunctions()` 为真时再加入第 3、4 项（包括仅 lambda 含 `await` 的模块）。
+Web 不编译 HRX。源文件即使留在共享 include 目录，也不会因此进入链接。
 
 `CProjectBuilder` 在 `initProject()` 和每次 `buildProject()` 时按 `projectInfo.godotVersion()` 提取资源。`src/main/c/codegen/` 下的 `template/` 与 `include_common/gdcc/` 由所有目标共用，只有[生成绑定](godot_binding_implementation.md)按目标拆分：
 
@@ -92,13 +95,18 @@ macOS 禁用 LTO 的原因是 Zig 0.15.2 的驱动不为 Mach-O 启用 LLD，而
 
 - Windows 声明 target 统一为 `x86_64-windows-gnu` / `aarch64-windows-gnu`，不依赖 MSVC SDK。GDExtension C 边界与 Godot Windows 加载器依据见 `doc/gdcc_c_backend.md` 的 Windows ABI。
 - CI 与完整分发固定使用 Zig 0.15.2。Zig 0.16.0 存在 Windows GNU/LTO `zigc` weak-symbol 链接 bug（`frexpf`/`frexpl`/`modfl` 等 undefined；[Zig #31958](https://codeberg.org/ziglang/zig/issues/31958)），不应概括为 GNU ABI 不支持 LTO。该工具链限制不改变公共 LTO 策略。
-- android/web-wasm32 的失败是 sysroot/runtime 限制（android 需 NDK/Bionic；wasm 上 minicoro 锁定 `MCO_USE_ASM` 按设计 fail loudly），与 LTO 无关：二者的 LTO 决策保持默认（RELEASE 取 `-flto=thin`），真实构建显式跳过或仅做 `-c` 编译。web 的 Emscripten 后端是独立 post-MVP 项目，不属于 zig 后端职责。
+- Android 需要 NDK/Bionic，真实链接测试受 sysroot 限制；Release LTO 决策不变。
+- `web-wasm32` 不是 zig 目标。显式选 zig 或 TinyCC 会在查找工具链之前失败并提示改用 JustClang。
 - `macos-x86-64` / `macos-aarch64` 产出 `lib<name>.dylib`，不启用 LTO（见 §3.2）。Zig 0.15.2 自带 Darwin libc 链接桩；当前编辑器插件的 C ABI/系统库依赖可从 Linux x64 和 Windows x64 交叉链接，不需要额外 Darwin sysroot。这不保证额外 Apple framework 的链接。两种架构的无 LTO 命令和 RELEASE `-O2` 由 `ZigCcCompilerCommandTest` 覆盖，插件五平台分发使用 JustClang，不能验证 Zig 的 macOS 交叉链接；`ZigCcCompilerCrossTargetSmokeTest` 聚焦 Linux/Windows 的 LTO 链接。
 - zig cc 拒绝透传 `-Wl,--thinlto-cache-dir`/`-fthinlto-cache-dir`，因此 ThinLTO 链接后端无法跨构建缓存；不直接驱动 `zig ld.lld`（见 §9 后续方向）。
 
 ### 3.4 进程内后端差异登记
 
-`JustClangCompiler` 在项目锁内串行使用 Clang/LLD。Debug 缓存 `.o`，Release 缓存 ThinLTO `.bc`，使用 `CObjectCache` 的独立 `justclang-obj` 目录；引擎失效需重启。选择、取消、符号及缓存见 [JustClang 合同](justclang_compiler_implementation.md)。以下为 TinyCC 差异。
+`JustClangCompiler` 在项目锁内串行使用 Clang/LLD。Debug 缓存 `.o`，Release 缓存 ThinLTO `.bc`，使用 `CObjectCache` 的独立 `justclang-obj` 目录；引擎失效需重启。选择、取消、符号及缓存见 [JustClang 合同](justclang_compiler_implementation.md)。
+
+Web 自动选择 JustClang 的 `WASM32_EMSCRIPTEN`。每个 TU 都带两项内存预算，参与对象缓存键；链接结果不缓存。
+含协程时在链接后调用 Asyncify。`WasmSideModule` 校验导入、非共享内存和导出后才原子替换 `.wasm`。
+详见 [Web 编译与链接](wasm_target_implementation.md#24-编译与链接)。以下为 TinyCC 差异。
 
 `TinyCcCompiler` 与 zig 管线同为逐 TU object + 一次链接的两阶段构建，但编译与链接均为 JVM 进程内 libtcc FFM 调用，不派生子进程。相对本章其余合同的差异：
 
@@ -160,7 +168,7 @@ PCH 的完整合同（key 组成、布局、自愈协议）以 `doc/gdcc_c_backe
 - `CCompileResult.artifacts()`：第一项永远是最终共享库（CLI 经 `artifacts.getFirst()` 生成 `.gdextension`）；Windows 下 `<projectDir>/<outputBaseName>.pdb` 存在时列第二；object 与 PCH 文件绝不进入 artifacts。失败时 artifacts 为空，下游不从磁盘推断。
 - 输出基名 `<projectName>_<debug|release>_<architecture-lowercase>`，扩展名/前缀按 target 平台规则（Windows `.dll`、Linux/Android `lib*.so`、macOS `lib*.dylib`、Web `.wasm`）。
 - `CBuildResult.Timing` 字段：`includeExtraction`、`codeGeneration`、`generatedFileWrite`、`compileInputCollection`、`nativeCompile`（覆盖全部 TU 编译 + 链接全程）、`total`。
-- 链接直接经 `-o` 写正式产物，不做临时输出 + rename 的原子发布；失败时磁盘可残留旧产物或半成品。
+- zig 链接直接经 `-o` 写正式产物，失败时磁盘可残留旧产物或半成品。Web 在临时文件中链接、按需变换并验证后才原子替换。
 
 ## 8. 测试约定
 
@@ -195,4 +203,4 @@ rotating_camera 示例全管线实测（44 核 Xeon E5-2699 v4）：
 - 外部仅修改 include 树 mtime（不改内容）时 clang 可能拒绝已安装 PCH：经回退路径安全降级，直到内容变化产生新 key；根治候选（include 树 mtime 归一化、heal 期 nonce 前缀头）未实施。
 - TU 拒绝 PCH 的早销毁（发现即销毁其余 PCH TU）未实施：需要 attempt 级注册表与跨 attempt 取消闭合，当前先完成同批再整轮无 PCH 重试（probe 先行下理论不可达）。
 - `ZigUtil.findByWhichOrWhere` 在 `IOException` 时会设置 interrupt 标记（语义不精确），列为候选修正。
-- 后续方向（post-MVP，另行立项）：拆分 `godot_binding.c` 聚合 TU；直接驱动 `zig ld.lld` 以启用 `--thinlto-cache-dir`/`--time-trace`；PCH 覆盖扩展至 gdcc 树头文件；entry 级 TU 头文件瘦身（当前 `entry.h` 预处理展开约 19k 行，是 entry TU 前端耗时主因）；web 的 Emscripten 后端（ASYNCIFY coroutine + 放宽 `MCO_USE_VMEM_ALLOCATOR` + emcc/Binaryen 构建链，需同步更新 `doc/gdcc_runtime_lib.md` 的协程合同）。
+- 后续方向（post-MVP，另行立项）：拆分 `godot_binding.c` 聚合 TU；直接驱动 `zig ld.lld` 以启用 `--thinlto-cache-dir`/`--time-trace`；PCH 覆盖扩展至 gdcc 树头文件；entry 级 TU 头文件瘦身（当前 `entry.h` 预处理展开约 19k 行，是 entry TU 前端耗时主因）。

@@ -272,6 +272,7 @@ static void gdcc_coro_signal_detach(gdcc_coro_state_header *state) {
         return;
     }
     godot_Callable probe;
+#ifndef GDCC_NO_HRX
     if (reg->hrx_spec != NULL) {
         // In thunk mode the connection's Callable identity is the (thunk, spec) pair, so
         // the EQUAL lookup key must be a fresh reference to the SAME spec - never a rebuilt
@@ -279,7 +280,9 @@ static void gdcc_coro_signal_detach(gdcc_coro_state_header *state) {
         // connection's own handle still releases the wait exactly once; this probe's free
         // thunk only decrements the shared refcount.
         probe = gdcc_hrx_callable_retain((gdcc_hrx_spec *)reg->hrx_spec);
-    } else {
+    } else
+#endif
+    {
         probe = gdcc_new_lambda_callable(
                 reg->wait,
                 0,

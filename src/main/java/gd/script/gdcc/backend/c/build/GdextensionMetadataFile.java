@@ -7,11 +7,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 public final class GdextensionMetadataFile {
     public static final @NotNull String ENTRY_SYMBOL = "gdextension_entry";
+    private static final String WEB_FEATURES = ".wasm32.nothreads.web_extensions";
+    public static final String WEB_PROJECT_KEY = "web" + WEB_FEATURES;
 
     private GdextensionMetadataFile() {
     }
@@ -43,9 +46,10 @@ public final class GdextensionMetadataFile {
 
     /// Renders the single-platform metadata. `reloadable = true` is always declared (both
     /// here and in `renderMultiPlatform`): the editor only honors hot reload for `reloadable`
-    /// extensions, and the engine ignores the flag entirely for release exports, so no CLI
-    /// opt-out is needed. Every generated class must also supply `recreate_instance_func`
-    /// — Godot disables reload for the whole extension if any creatable class lacks it.
+    /// extensions, and the engine ignores the flag for release exports, so no CLI opt-out is
+    /// needed. For hot reload to work, every creatable class must supply
+    /// `recreate_instance_func`; otherwise Godot disables it for the whole extension.
+    /// Web libraries share the flag but omit the reload callbacks.
     public static @NotNull String render(
             @NotNull String libraryPath,
             @NotNull COptimizationLevel optimizationLevel,
@@ -73,7 +77,8 @@ public final class GdextensionMetadataFile {
                 + "."
                 + Objects.requireNonNull(optimizationLevel, "optimizationLevel must not be null")
                 .name()
-                .toLowerCase(Locale.ROOT);
+                .toLowerCase(Locale.ROOT)
+                + (targetPlatform == TargetPlatform.WEB_WASM32 ? WEB_FEATURES : "");
     }
 
     /// Renders metadata with one arch-qualified `[libraries]` entry per platform, used when a
@@ -130,9 +135,8 @@ public final class GdextensionMetadataFile {
             @NotNull COptimizationLevel optimizationLevel,
             @NotNull TargetPlatform targetPlatform
     ) {
-        return libraryKey(optimizationLevel, targetPlatform)
-                + "."
-                + godotArchitectureName(targetPlatform);
+        var key = libraryKey(optimizationLevel, targetPlatform);
+        return targetPlatform == TargetPlatform.WEB_WASM32 ? key : key + "." + godotArchitectureName(targetPlatform);
     }
 
     private static @NotNull String godotArchitectureName(@NotNull TargetPlatform targetPlatform) {
@@ -143,12 +147,9 @@ public final class GdextensionMetadataFile {
         return Objects.requireNonNull(targetPlatform, "targetPlatform must not be null").godotPlatformFeature();
     }
 
-    private static @NotNull java.util.List<String> compatibilityLibraryKeys(@NotNull TargetPlatform targetPlatform) {
-        var feature = platformFeature(targetPlatform);
-        return java.util.List.of(
-                feature + ".release",
-                feature + ".debug"
-        );
+    private static @NotNull List<String> compatibilityLibraryKeys(@NotNull TargetPlatform targetPlatform) {
+        return List.of(libraryKey(COptimizationLevel.RELEASE, targetPlatform),
+                libraryKey(COptimizationLevel.DEBUG, targetPlatform));
     }
 
     private static @NotNull String pathText(@NotNull Path path) {

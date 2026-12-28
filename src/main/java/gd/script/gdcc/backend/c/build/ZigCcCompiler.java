@@ -111,9 +111,8 @@ public class ZigCcCompiler implements CCompiler {
     /// fall back to full LTO (the two-phase per-TU bitcode + single link shape is unchanged, so
     /// the per-TU cache benefit is kept). Populated from the cross-target ThinLTO smoke results;
     /// empty so far because every tested LLD target passed. macOS bypasses this full-LTO
-    /// fallback because its Zig Mach-O linker supports neither LTO mode. web-wasm32/android
-    /// must never be listed here: their failures are sysroot/runtime limitations (minicoro locks
-    /// `MCO_USE_ASM`, android linking needs the NDK/Bionic), not ThinLTO problems.
+    /// fallback because its Zig Mach-O linker supports neither LTO mode. Web requires JustClang;
+    /// Android's NDK/Bionic requirement is a sysroot limitation, not a ThinLTO problem.
     private static final Set<String> THIN_LTO_UNSUPPORTED_ZIG_TARGETS = Set.of();
 
     private final CProcessLauncher processLauncher;
@@ -163,6 +162,9 @@ public class ZigCcCompiler implements CCompiler {
 
     @Override
     public CCompileResult compile(@NotNull Path projectDir, @NotNull List<Path> includeDirs, @NotNull List<Path> cFiles, @NotNull String outputBaseName, @NotNull COptimizationLevel optimizationLevel, @NotNull TargetPlatform targetPlatform, boolean stripNativeSymbols) {
+        if (targetPlatform == TargetPlatform.WEB_WASM32) {
+            return CCompileResult.unsupportedWebBackend();
+        }
         var zig = zigDiscovery.get();
         if (zig == null) {
             return new CCompileResult(false, "Zig executable not found on PATH or known locations", List.of());

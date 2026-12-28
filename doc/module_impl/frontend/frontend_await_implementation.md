@@ -66,7 +66,7 @@
 
 | # | 决策点 | 结论与理由 |
 |---|---|---|
-| 1 | 协程运行时 | vendored `edubart/minicoro`（虚拟内存有栈协程，默认 1MB 栈预留）；不手写上下文切换、不用 C++ coroutine。 |
+| 1 | 协程运行时 | vendored `edubart/minicoro`。桌面用汇编切换，预留 1 MiB；单线程 Web 用 Asyncify 和独立的 C 栈。 |
 | 2 | LIR 形态 | 一等 `AWAIT` 指令 + CFG 普通 value `AwaitItem`；有栈协程无需 continuation CFG 拆分。 |
 | 3 | 状态对象 | 每个协程函数生成一个隐藏 `RefCounted` 状态类，携带参数字段、typed return slot、done/cancel、`result_cache`、waiter 链与 `mco_coro*`，并暴露 `completed(result)`；wrapper 根字段为 `_object`；使用独立 binding token 与普通 class binding 隔离。命名公式冻结于 `gdcc_facing_class_name_contract.md` §1.3。 |
 | 4 | 放弃路径 | `PREDELETE` 中 cancel-resume：置 cancel、resume minicoro，body 在 await 恢复点跳入 `__finally__`；不 finalize、不 emit、不恢复 waiter。 |
@@ -102,7 +102,8 @@
 ## 6. 运行时结构
 
 - runtime 由 vendored `minicoro.h/.c` 与 GDCC `gdcc_coroutine.h/.c` 组成；
-  `CProjectBuilder` 必须把两个 runtime `.c` TU 纳入编译输入。
+  桌面始终编译两个 runtime `.c`，Web 仅在模块含协程时编译，包括只在 lambda 内使用 `await` 的情况。
+  Web 不改变 LIR；挂起只能退出到本次恢复入口，不能跨越引擎栈帧。详见 [Web 协程挂起边界](../backend/wasm_target_implementation.md#31-挂起边界)。
 - 公共状态头：magic、类描述符、对象回指、`mco_coro*`、done/cancel、Variant
   `result_cache`、waiter 链；专用 binding token 与普通 class binding 隔离。
 - signal await：构造 one-shot Callable，Callable 持有自身状态对象引用；连接失败 →
@@ -251,7 +252,7 @@ statement-root 协程调用仍写 `GdccCoroState` 结果槽，随后紧跟 `INTE
 | R8 | 每次调用都创建状态对象的开销 | 接受；未来可懒物化（§13）。 |
 | R9 | 每函数状态类布局依赖 LIR | wrapper/注册代码全部由模板生成；runtime 只保留通用逻辑。 |
 | R10 | typed 非 `Variant` engine ptrcall 挂起无法携带状态 | detach + 零值 + runtime error（§7.5）；engine-facing 协程应使用 `void`/`Variant`。 |
-| R11 | minicoro 后端与栈深度 | 锁定汇编/虚拟内存后端，默认 1MB 虚拟预留；以栈压测验证。 |
+| R11 | minicoro 后端与栈深度 | 桌面预留 1 MiB；Web 为每个协程实际分配 C 栈和 Asyncify 缓冲区，见 [Web 内存预算](../backend/wasm_target_implementation.md#32-内存预算)。 |
 | R12 | 静态已知非 Signal 纯值 `await x` | 当前为 error 而非 Godot 的 warning + 穿透；属有意偏离，放宽列入 Post-MVP（§13）。 |
 
 ## 13. Post-MVP backlog
@@ -260,7 +261,7 @@ statement-root 协程调用仍写 `GdccCoroState` 结果槽，随后紧跟 `INTE
    source-facing 类型合同、所有权/生命周期规则与 Variant boxing 配套，现状见 §8。
 2. 静态已知纯值 `await x` 放宽为 warning + 穿透（R12），并评估「存在 `AwaitExpression`
    即标记协程」的严格 Godot 对齐。
-3. 性能：状态对象懒物化、`mco_create`/栈复用池、可配置 `stack_size`（R8）。
+3. 性能：状态对象懒物化、`mco_create`/栈复用池、桌面可配置 `stack_size`（R8）。
 4. 主动取消：per-instance pending 帧列表（R3），同时作为 R6 共享容器引用环的兜底取消。
 5. finalize waiter 恢复的 trampoline 队列（R7）。
 6. 多线程与多个 `_Thread_local` 协程调度。

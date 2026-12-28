@@ -25,10 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// `-flto=thin` through the same per-TU compile and link pipeline on every host.
 /// macOS targets disable LTO and are outside this LTO smoke matrix.
 ///
-/// Known limitations (deliberately not smoke-tested here, unrelated to LTO): web-wasm32 fails
-/// by design — minicoro locks `MCO_USE_ASM` and zig ships no Emscripten sysroot — and android
-/// linking needs the NDK/Bionic. The Emscripten backend is a separate post-MVP project;
-/// `webAndAndroidRealBuildsRemainKnownLimitations` is the explicit skip record.
+/// Web builds require JustClang; the Zig backend rejects Web before toolchain discovery.
+/// Android linking requires the NDK and Bionic. Neither restriction is an LTO decision.
 ///
 /// CONCURRENT with one parameterized invocation per target: the per-target builds are
 /// independent probe projects, so they pack into the shared fork-join pool instead of
@@ -64,8 +62,7 @@ public class ZigCcCompilerCrossTargetSmokeTest {
 
     @Test
     public void androidAndWebTargetsKeepDefaultThinLtoDecision() {
-        // Pure command-level anchor: android/web build failures are sysroot/runtime limitations,
-        // so the LTO decision must not special-case them into the full-LTO fallback.
+        // Backend selection and sysroot availability do not change the LTO policy.
         for (var zigTarget : List.of("x86_64-linux-android", "aarch64-linux-android", "wasm32-emscripten")) {
             assertEquals(CLtoMode.THIN, ZigCcCompiler.resolveLtoMode(zigTarget, false, COptimizationLevel.RELEASE), zigTarget);
             assertEquals(CLtoMode.NONE, ZigCcCompiler.resolveLtoMode(zigTarget, false, COptimizationLevel.DEBUG), zigTarget);
@@ -73,12 +70,8 @@ public class ZigCcCompilerCrossTargetSmokeTest {
     }
 
     @Test
-    @Disabled("Known environment limitations: web-wasm32 needs the Emscripten coroutine backend "
-            + "(minicoro locks MCO_USE_ASM, zig ships no Emscripten sysroot) and android linking "
-            + "needs the NDK/Bionic — post-MVP toolchain work, not LTO issues.")
+    @Disabled("gdcc rejects Web builds with Zig; use JustClang. Android linking requires the NDK and Bionic.")
     public void webAndAndroidRealBuildsRemainKnownLimitations(@TempDir Path tempDir) throws IOException {
-        // Enabled once the Emscripten backend / android toolchain lands: the probe must then
-        // compile and link exactly like any other buildable target above.
         for (var target : List.of(TargetPlatform.WEB_WASM32, TargetPlatform.ANDROID_X86_64, TargetPlatform.ANDROID_AARCH64)) {
             var projectDir = Files.createDirectories(tempDir.resolve(target.name().toLowerCase(Locale.ROOT)));
             var result = compileProbe(projectDir, target);

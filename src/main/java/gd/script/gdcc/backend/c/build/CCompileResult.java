@@ -13,4 +13,8 @@ public record CCompileResult(boolean success,
         Objects.requireNonNull(buildLog, "buildLog must not be null");
         artifacts = List.copyOf(Objects.requireNonNull(artifacts, "artifacts must not be null"));
     }
+
+    static @NotNull CCompileResult unsupportedWebBackend() {
+        return new CCompileResult(false, "Web targets require the JustClang backend (--backend justclang)", List.of());
+    }
 }

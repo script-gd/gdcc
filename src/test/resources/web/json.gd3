@@ -1,0 +1,11 @@
+class_name WebJson
+extends Node
+
+func check(driver: Node) -> bool:
+    var input: String = "[".repeat(32) + "42" + "]".repeat(32)
+    var parsed: Variant = JSON.parse_string(input)
+    for index in range(32):
+        if not (parsed is Array):
+            return false
+        parsed = parsed[0]
+    return int(parsed) == 42

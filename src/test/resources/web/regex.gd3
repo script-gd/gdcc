@@ -1,0 +1,15 @@
+class_name WebRegex
+extends Node
+
+func check(driver: Node) -> bool:
+    var expression: RegEx = RegEx.new()
+    if expression.compile("(.)".repeat(16)) != 0:
+        return false
+    var input: String = "0123456789ABCDEF"
+    var found: RegExMatch = expression.search(input)
+    if found == null or found.get_group_count() != 16:
+        return false
+    for index in range(16):
+        if found.get_string(index + 1) != input.substr(index, 1):
+            return false
+    return true

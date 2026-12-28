@@ -1,21 +1,28 @@
 package gd.script.gdcc.cli;
 
+import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.ModuleSnapshot;
 import gd.script.gdcc.api.VfsEntrySnapshot;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.cli.CliCompileTestSupport.Terminal;
 
 import gd.script.gdcc.util.FileLockGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -168,6 +175,141 @@ class GdccCommandProjectIntegrationTest {
         assertEquals(COptimizationLevel.DEBUG, overriddenOptions.optimizationLevel());
         assertTrue(overriddenOptions.strictMode());
         assertEquals(CCompilerKind.TINY_CC, overriddenOptions.cCompilerKind());
+    }
+
+    @Test
+    void warnsOnlyAfterPublishingAcrossVersions(@TempDir Path directory) throws IOException {
+        var project = writeProject(directory.resolve("game"), "Versions", "");
+        writeFile(project.resolveSibling("a.gd3"), validSource("A"));
+        var descriptor = project.resolveSibling("bin/gdcc.gdextension");
+        var web = "web.wasm32.nothreads.web_extensions";
+        var nativeTarget = TargetPlatform.getNativePlatform();
+        var host = nativeTarget.godotPlatformFeature() + "." + nativeTarget.godotArchitectureFeature();
+        var warning = "WARNING: compatibility_minimum changed from ";
+        assertFalse(publishVersion(project, "4.5.1", true).contains(warning));
+        assertFalse(publishVersion(project, "4.8.0", true).contains(warning));
+        assertTrue(publishVersion(project, "4.5.1", false).contains(
+                warning + "4.8 to 4.5. Rebuild these targets with Godot 4.5: " + web));
+        assertFalse(publishVersion(project, "4.5.1", false).contains(warning));
+        assertTrue(publishVersion(project, "4.8.0", true).contains(
+                warning + "4.5 to 4.8. Rebuild these targets with Godot 4.8: " + host));
+
+        var before = Files.readString(descriptor);
+        var mapped = GodotConfigFile.parse(before, descriptor.toString()).findEntry("libraries", host).orElseThrow();
+        var path = assertInstanceOf(GodotConfigFile.StringValue.class, mapped.value()).text();
+        Files.writeString(project.resolveSibling(path.substring("res://".length())), "unexpected");
+        var failed = new Terminal();
+        assertEquals(1, failed.command().commandLine().execute("--gde", "4.5.1", project.toString()), failed.errText());
+        assertTrue(failed.errText().contains("Publish failed: "), failed.errText());
+        assertFalse(failed.errText().contains(warning));
+        assertEquals(before, Files.readString(descriptor));
+        Files.writeString(descriptor, before.replaceAll("(?m)^compatibility_minimum.*$", ""));
+        assertFalse(publishVersion(project, "4.5.1", true).contains(warning));
+    }
+
+    private static String publishVersion(Path project, String version, boolean web) {
+        var terminal = new Terminal();
+        var args = new ArrayList<>(List.of("--gde", version));
+        if (web) {
+            args.addAll(List.of("--target", "web-wasm32"));
+        }
+        args.add(project.toString());
+        assertEquals(0, terminal.command().commandLine().execute(args.toArray(String[]::new)), terminal.errText());
+        assertTrue(terminal.outText().contains("Published: "));
+        return terminal.errText();
+    }
+
+    @Test
+    void targetIsIndependentOfEditorPlatformSettings(@TempDir Path tempDir) throws IOException {
+        var project = writeProject(tempDir.resolve("game"), "Game", """
+                [gdcc]
+                build/target_platform="WEB_WASM32"
+                build/target_platform.web="UNKNOWN"
+                build/web_coro_stack_kib=31
+                """);
+        writeFile(project.resolveSibling("a.gd3"), validSource("A"));
+        var host = new Terminal();
+        assertEquals(0, host.command().commandLine().execute(project.toString()), host.errText());
+        assertEquals(TargetPlatform.getNativePlatform(), host.api.getCompileOptions(singleModuleId(host)).targetPlatform());
+        var explicit = new Terminal();
+        assertEquals(0, explicit.command().commandLine().execute("--target", "linux-aarch64", project.toString()), explicit.errText());
+        assertEquals(TargetPlatform.LINUX_AARCH64, explicit.api.getCompileOptions(singleModuleId(explicit)).targetPlatform());
+    }
+
+    @Test
+    void webBudgetOverridesApplyIndependentlyEvenAtDefaultValues(@TempDir Path tempDir) throws IOException {
+        var project = writeProject(tempDir.resolve("game"), "Game", """
+                [gdcc]
+                build/web_coro_stack_kib=320
+                build/web_coro_asyncify_kib=24
+                """);
+        writeFile(project.resolveSibling("a.gd3"), validSource("A"));
+        var cases = Map.of(
+                List.<String>of(), new WebCoroutineBudget(320, 24),
+                List.of("--web-coro-stack-kib", "256"), new WebCoroutineBudget(256, 24),
+                List.of("--web-coro-asyncify-kib", "16"), new WebCoroutineBudget(320, 16));
+        for (var entry : cases.entrySet()) {
+            var terminal = new Terminal();
+            var args = new ArrayList<>(entry.getKey());
+            args.addAll(List.of("--target", "web-wasm32", project.toString()));
+            var code = terminal.command().commandLine().execute(args.toArray(String[]::new));
+            assertEquals(0, code, terminal.errText());
+            assertEquals(entry.getValue(), terminal.api.getCompileOptions(singleModuleId(terminal)).effectiveWebCoroutineBudget());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zig", "tcc"})
+    void explicitUnsupportedWebBackendFailsWithoutPublishing(String backend, @TempDir Path tempDir) throws IOException {
+        var root = tempDir.resolve("game");
+        var project = writeProject(root, "Game", "");
+        writeFile(root.resolve("a.gd3"), validSource("A"));
+        var previous = "[configuration]\ngdcc_managed=true\n[libraries]\nweb.wasm32=\"res://bin/old.wasm\"\n";
+        var descriptor = writeFile(root.resolve("bin/gdcc.gdextension"), previous);
+        var library = writeFile(root.resolve("bin/old.wasm"), "previous");
+        var output = new StringWriter();
+        var errors = new StringWriter();
+        try (var api = new API()) {
+            var command = new GdccCommand(api, new PrintWriter(output), new PrintWriter(errors));
+            var exit = command.commandLine().execute("--target", "web-wasm32", "--backend", backend,
+                    "-o", tempDir.resolve("build/demo").toString(), project.toString());
+            assertEquals(GdccCommand.EXIT_COMPILE_FAILED, exit, errors::toString);
+            assertTrue(errors.toString().contains("Web targets require the JustClang backend"), errors::toString);
+            assertTrue(api.getLastCompileResult("demo").artifacts().isEmpty());
+        }
+        assertEquals(previous, Files.readString(descriptor));
+        assertEquals("previous", Files.readString(library));
+        try (var files = Files.walk(tempDir)) {
+            assertEquals(List.of(library), files.filter(path -> path.toString().endsWith(".wasm")).toList());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stack_kib=31", "asyncify_kib=0", "stack_kib=\"256\"", "asyncify_kib=1.5",
+            "stack_kib.web=256", "asyncify_kib.debug=16", "stack_kib=4294967552", "asyncify_kib=4194047",
+            "stack_kib=-0xffffffffffffff00", "asyncify_kib=-0xfffffffffffffff0", "stack_kib=+0x8000000000000000"})
+    void invalidWebProjectSettingsCannotBeMaskedByCliOrAffectDesktop(String value, @TempDir Path tempDir) throws IOException {
+        var project = writeProject(tempDir.resolve("game"), "Game", "[gdcc]\nbuild/web_coro_" + value + "\n");
+        writeFile(project.resolveSibling("a.gd3"), validSource("A"));
+        if (value.contains("0x")) {
+            var unmasked = new Terminal();
+            assertEquals(GdccCommand.EXIT_USAGE, unmasked.command().commandLine().execute(
+                    "--target", "web-wasm32", project.toString()), value);
+            unmasked.assertCompilerNotInvoked();
+        }
+        var web = new Terminal();
+        var exit = web.command().commandLine().execute("--target", "web-wasm32", "--web-coro-stack-kib", "256",
+                "--web-coro-asyncify-kib", "16", project.toString());
+        assertEquals(GdccCommand.EXIT_USAGE, exit, web.errText());
+        assertTrue(web.errText().contains("web_coro_" + value.split("[.=]")[0]), web.errText());
+        web.assertCompilerNotInvoked();
+        assertTrue(web.api.listModules().isEmpty());
+
+        var desktop = new Terminal();
+        assertEquals(0, desktop.command().commandLine().execute("--target", "linux-x86-64", project.toString()), desktop.errText());
+        var options = desktop.api.getCompileOptions(singleModuleId(desktop));
+        assertNull(options.webCoroStackKiB());
+        assertNull(options.webCoroAsyncifyKiB());
     }
 
     @Test
@@ -647,12 +789,11 @@ class GdccCommandProjectIntegrationTest {
                 """.formatted(className);
     }
 
-    /// The canonical `[libraries]` key for the given platform (`<platform>.<arch>`).
+    /// The native host's `[libraries]` key (`<platform>.<arch>`).
     private static String canonicalLibraryKey(TargetPlatform platform) {
         return platform.godotPlatformFeature() + "." + platform.godotArchitectureFeature();
     }
 
-    /// The host platform's shared-library file extension (`.so`, `.dll`, `.dylib`, `.wasm`).
     private static String libraryExtension(TargetPlatform platform) {
         var full = platform.sharedLibraryFileName("MARKERX");
         return full.substring(full.indexOf("MARKERX") + "MARKERX".length());

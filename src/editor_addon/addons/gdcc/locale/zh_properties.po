@@ -21,6 +21,15 @@ msgstr "构建"
 msgid "Godot Version"
 msgstr "Godot 版本"
 
+msgid "Target Platform"
+msgstr "目标平台"
+
+msgid "Web Coro Stack Kib"
+msgstr "Web 协程 C 栈（KiB）"
+
+msgid "Web Coro Asyncify Kib"
+msgstr "Web 协程 Asyncify 缓冲区（KiB）"
+
 msgid "Optimization Level"
 msgstr "优化级别"
 

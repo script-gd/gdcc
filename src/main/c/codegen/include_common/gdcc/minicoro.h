@@ -257,6 +257,17 @@ extern "C" {
 
 #include <stddef.h> /* for size_t */
 
+#if defined(__wasm32__) && defined(__EMSCRIPTEN__)
+#if !defined(GDCC_WEB_CORO_STACK_BYTES) || GDCC_WEB_CORO_STACK_BYTES <= 0 || \
+    GDCC_WEB_CORO_STACK_BYTES > 0xffffffffu || GDCC_WEB_CORO_STACK_BYTES % 1024 != 0
+#error "GDCC_WEB_CORO_STACK_BYTES must specify a positive whole number of KiB for wasm32"
+#endif
+#if !defined(GDCC_WEB_CORO_ASYNCIFY_BYTES) || GDCC_WEB_CORO_ASYNCIFY_BYTES <= 0 || \
+    GDCC_WEB_CORO_ASYNCIFY_BYTES > 0xffffffffu || GDCC_WEB_CORO_ASYNCIFY_BYTES % 1024 != 0
+#error "GDCC_WEB_CORO_ASYNCIFY_BYTES must specify a positive whole number of KiB for wasm32"
+#endif
+#endif
+
 /* ---------------------------------------------------------------------------------------------- */
 
 /* Coroutine states. */
@@ -1630,6 +1641,8 @@ static MCO_FORCE_INLINE void _mco_init_desc_sizes(mco_desc* desc, size_t stack_s
 
 #ifdef MCO_USE_ASYNCIFY
 
+#include <stdint.h>
+
 typedef struct _asyncify_stack_region {
   void* start;
   void* limit;
@@ -1638,7 +1651,51 @@ typedef struct _asyncify_stack_region {
 typedef struct _mco_context {
   int rewind_id;
   _asyncify_stack_region stack_region;
+  size_t saved_c_sp;
 } _mco_context;
+
+/* The caller and coroutine both use the main module's mutable __stack_pointer. */
+size_t emscripten_stack_get_current(void);
+void _emscripten_stack_restore(size_t sp);
+
+#define _MCO_GUARD_SIZE 16
+#define _MCO_GUARD_BYTE 0xa5
+#define _MCO_ALIGN16_WIDE(n) (((uint64_t)(n) + 15) & ~UINT64_C(15))
+#define _MCO_ALLOCATION_SIZE(stack, storage) (16 + _MCO_ALIGN16_WIDE(sizeof(mco_coro)) + \
+    _MCO_ALIGN16_WIDE(sizeof(_mco_context)) + _MCO_ALIGN16_WIDE(storage) + 2 * _MCO_GUARD_SIZE + \
+    (stack) + GDCC_WEB_CORO_ASYNCIFY_BYTES)
+
+/* mco_desc_init would silently enlarge a stack below minicoro's own minimum. */
+_Static_assert(GDCC_WEB_CORO_STACK_BYTES >= MCO_MIN_STACK_SIZE,
+               "GDCC_WEB_CORO_STACK_BYTES is smaller than MCO_MIN_STACK_SIZE");
+_Static_assert(_MCO_ALLOCATION_SIZE(GDCC_WEB_CORO_STACK_BYTES, MCO_DEFAULT_STORAGE_SIZE) <= UINT32_MAX,
+               "GDCC_WEB_CORO_STACK_BYTES and GDCC_WEB_CORO_ASYNCIFY_BYTES exceed the wasm32 allocation limit");
+
+static int _mco_guard_intact(size_t address) {
+  const unsigned char* guard = (const unsigned char*)address;
+  for(size_t i = 0; i < _MCO_GUARD_SIZE; ++i) {
+    if(guard[i] != _MCO_GUARD_BYTE) return 0;
+  }
+  return 1;
+}
+
+/* Only inspect a stopped coroutine, from its caller's stack. The guards detect some
+   overwrites after the fact, not arbitrary out-of-bounds writes between switches. */
+static void _mco_check_web_bounds(mco_coro* co, _mco_context* context) {
+  size_t base = (size_t)co->stack_base;
+  size_t top = base + co->stack_size;
+  if(co->magic_number != MCO_MAGIC_NUMBER || context->saved_c_sp < base || context->saved_c_sp > top ||
+     !_mco_guard_intact(base - _MCO_GUARD_SIZE)) {
+    _mco_web_exhausted("Web coroutine C stack exhausted (%u KiB); increase gdcc/build/web_coro_stack_kib and rebuild",
+                       (unsigned)(co->stack_size / 1024));
+  }
+  size_t cursor = (size_t)context->stack_region.start;
+  size_t limit = (size_t)context->stack_region.limit;
+  if(cursor < top || cursor > limit || limit != top + GDCC_WEB_CORO_ASYNCIFY_BYTES || !_mco_guard_intact(limit)) {
+    _mco_web_exhausted("Web coroutine Asyncify buffer exhausted (%u KiB); increase gdcc/build/web_coro_asyncify_kib and rebuild",
+                       GDCC_WEB_CORO_ASYNCIFY_BYTES / 1024u);
+  }
+}
 
 __attribute__((import_module("asyncify"), import_name("start_unwind"))) void _asyncify_start_unwind(void*);
 __attribute__((import_module("asyncify"), import_name("stop_unwind")))  void _asyncify_stop_unwind();
@@ -1647,11 +1704,20 @@ __attribute__((import_module("asyncify"), import_name("stop_rewind")))  void _as
 
 MCO_NO_INLINE void _mco_jumpin(mco_coro* co) {
   _mco_context* context = (_mco_context*)co->context;
+  _mco_check_web_bounds(co, context);
   _mco_prepare_jumpin(co);
+  /* This activation may itself be on another coroutine's stack. */
+  size_t caller_sp = emscripten_stack_get_current();
+  _emscripten_stack_restore(context->saved_c_sp);
   if(context->rewind_id > 0) { /* Begin rewinding until last yield point. */
     _asyncify_start_rewind(&context->stack_region);
   }
   _mco_main(co); /* Run the coroutine function. */
+  /* Rewinding does not recreate address-taken locals in linear memory. */
+  context->saved_c_sp = emscripten_stack_get_current();
+  _emscripten_stack_restore(caller_sp);
+  /* Asyncify's own check traps without a message, so report an overrun first. */
+  _mco_check_web_bounds(co, context);
   _asyncify_stop_unwind(); /* Stop saving coroutine stack. */
 }
 
@@ -1680,25 +1746,27 @@ MCO_NO_INLINE void _mco_jumpout(mco_coro* co) {
 }
 
 static mco_result _mco_create_context(mco_coro* co, mco_desc* desc) {
-  /* Determine the context address. */
+  /* The descriptor bounds the complete allocation, including initial alignment slack. */
   size_t co_addr = (size_t)co;
+  if((uint64_t)co_addr + desc->coro_size > UINT64_C(0x100000000)) return MCO_INVALID_ARGUMENTS;
   size_t context_addr = _mco_align_forward(co_addr + sizeof(mco_coro), 16);
   size_t storage_addr = _mco_align_forward(context_addr + sizeof(_mco_context), 16);
-  size_t stack_addr = _mco_align_forward(storage_addr + desc->storage_size, 16);
-  /* Initialize context. */
+  size_t low_guard = _mco_align_forward(storage_addr + desc->storage_size, 16);
+  size_t stack_base = low_guard + _MCO_GUARD_SIZE;
+  size_t stack_top = stack_base + desc->stack_size;
+  size_t high_guard = stack_top + GDCC_WEB_CORO_ASYNCIFY_BYTES;
+  /* The C stack grows down and Asyncify saves frames up from the same boundary. */
+  memset((void*)low_guard, _MCO_GUARD_BYTE, _MCO_GUARD_SIZE);
+  memset((void*)high_guard, _MCO_GUARD_BYTE, _MCO_GUARD_SIZE);
   _mco_context* context = (_mco_context*)context_addr;
   memset(context, 0, sizeof(_mco_context));
-  /* Initialize storage. */
-  unsigned char* storage = (unsigned char*)storage_addr;
-  /* Initialize stack. */
-  void *stack_base = (void*)stack_addr;
-  size_t stack_size = desc->stack_size;
-  context->stack_region.start = stack_base;
-  context->stack_region.limit = (void*)((size_t)stack_base + stack_size);
+  context->saved_c_sp = stack_top;
+  context->stack_region.start = (void*)stack_top;
+  context->stack_region.limit = (void*)high_guard;
   co->context = context;
-  co->stack_base = stack_base;
-  co->stack_size = stack_size;
-  co->storage = storage;
+  co->stack_base = (void*)stack_base;
+  co->stack_size = desc->stack_size;
+  co->storage = (unsigned char*)storage_addr;
   co->storage_size = desc->storage_size;
   return MCO_SUCCESS;
 }
@@ -1709,12 +1777,9 @@ static void _mco_destroy_context(mco_coro* co) {
 }
 
 static MCO_FORCE_INLINE void _mco_init_desc_sizes(mco_desc* desc, size_t stack_size) {
-  desc->coro_size = _mco_align_forward(sizeof(mco_coro), 16) +
-                    _mco_align_forward(sizeof(_mco_context), 16) +
-                    _mco_align_forward(desc->storage_size, 16) +
-                    _mco_align_forward(stack_size, 16) +
-                    16;
-  desc->stack_size = stack_size; /* This is just a hint, it won't be the real one. */
+  uint64_t size = _MCO_ALLOCATION_SIZE(stack_size, desc->storage_size);
+  desc->coro_size = size <= UINT32_MAX ? (size_t)size : 0;
+  desc->stack_size = stack_size;
 }
 
 #endif /* MCO_USE_ASYNCIFY */
@@ -1761,6 +1826,10 @@ static mco_result _mco_validate_desc(mco_desc* desc) {
     MCO_LOG("coroutine size is invalid");
     return MCO_INVALID_ARGUMENTS;
   }
+#ifdef MCO_USE_ASYNCIFY
+  if(desc->stack_size % 16 != 0 || _MCO_ALLOCATION_SIZE(desc->stack_size, desc->storage_size) > desc->coro_size)
+    return MCO_INVALID_ARGUMENTS;
+#endif
   return MCO_SUCCESS;
 }
 
@@ -1824,6 +1893,13 @@ mco_result mco_create(mco_coro** out_co, mco_desc* desc) {
     MCO_LOG("coroutine allocator description is not set");
     return MCO_INVALID_ARGUMENTS;
   }
+#ifdef MCO_USE_ASYNCIFY
+  /* Reject unrepresentable allocations before a truncated size can reach calloc. */
+  if(_mco_validate_desc(desc) != MCO_SUCCESS) {
+    *out_co = NULL;
+    return MCO_INVALID_ARGUMENTS;
+  }
+#endif
   /* Allocate the coroutine. */
   mco_coro* co = (mco_coro*)desc->alloc_cb(desc->coro_size, desc->allocator_data);
   if(!co) {
@@ -1879,9 +1955,7 @@ mco_result mco_yield(mco_coro* co) {
     MCO_LOG("attempt to yield an invalid coroutine");
     return MCO_INVALID_COROUTINE;
   }
-#ifdef MCO_USE_ASYNCIFY
-  /* Asyncify already checks for stack overflow. */
-#else
+#ifndef MCO_USE_ASYNCIFY
   /* This check happens when the stack overflow already happened, but better later than never. */
   volatile size_t dummy;
   size_t stack_addr = (size_t)&dummy;

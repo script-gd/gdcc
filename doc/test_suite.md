@@ -208,19 +208,46 @@ cases. The [build system](module_impl/backend/backend_build_system_implementatio
 
 ## Godot targets and engines
 
-`GODOT_BIN` selects the engine. `GDCC_TEST_GODOT_TARGET` selects the API used by
-`GdScriptUnitTestCompileRunner` (default `4.5.1`; `4.8` is an alias for `4.8.0`).
-The runner checks the engine version against the target's `compatibility_minimum`.
+**Godot 4.8.0 is the current development target.** CI runs only Godot 4.8 and sets
+`GDCC_TEST_GODOT_TARGET=4.8.0`. Run the 4.5.1 compatibility checks locally as needed.
+
+`GODOT_BIN` selects the engine. `GDCC_TEST_GODOT_TARGET` selects the API for the script
+runner and Web export tests. If unset, it still defaults to `4.5.1`; `4.8` is an alias
+for `4.8.0`. The script runner checks the engine against `compatibility_minimum`.
+This variable does not change the CLI default or tests that explicitly select an API.
 
 | API target | Engine | Minimum | What to verify |
 |---|---|---|---|
-| `4.5.1` | 4.5.x (reference: 4.5.2) | `4.5` | Baseline engine and script tests |
-| `4.5.1` | 4.8 | `4.5` | The same tests on a newer engine, including method registration and hot reload |
-| `4.8.0` | 4.8 | `4.8` | All script fixtures plus `Godot48TargetEngineTest` for new APIs, overrides, reload and language semantics |
+| `4.8.0` | 4.8 | `4.8` | Development and CI: all script fixtures plus `Godot48TargetEngineTest` for new APIs, overrides, reload and language semantics |
+| `4.5.1` | 4.5.2 | `4.5` | Local legacy compatibility: engine and script tests |
+| `4.5.1` | 4.8 | `4.5` | Local compatibility of older builds with a newer engine, including method registration and hot reload |
 
 `Godot48TargetEngineTest` explicitly builds for 4.8.0 and skips older engines.
 It checks the [shared language semantics](module_impl/backend/multi_godot_target_implementation.md#5-语言语义与验证)
 for `char` and packed array writes.
+
+## Web export acceptance
+
+`GodotWebExportIntegrationTest` runs in a separate Linux x86-64 CI job using Godot 4.8
+and the runner's Chrome. The job caches the four official Web template ZIPs, not test results.
+To reproduce it, set `GODOT_BIN` and `GDCC_WEB_BROWSER` to the editor and Chrome or
+Chromium executables. Put the four ZIPs under `tmp/wasm-templates/4.8.stable/` as described
+in [Web test templates](module_impl/backend/wasm_target_implementation.md#61-浏览器环境).
+For a local legacy check, use Godot 4.5.2 with its own `4.5.2.stable/` templates and
+change the target below to `4.5.1`. Run from the repository root:
+
+```bash
+export GRADLE_OPTS="-Dorg.gradle.caching=false"
+export GDCC_TEST_GODOT_TARGET=4.8.0
+script/run-gradle-targeted-tests.sh -g cleanTest
+GDCC_REQUIRE_WEB_TESTS=1 script/run-gradle-targeted-tests.sh --tests GodotWebExportIntegrationTest
+```
+
+Check the XML timestamp, engine version, and all four methods with zero skips.
+`GDCC_REQUIRE_WEB_TESTS=1` makes missing prerequisites fail instead of skipping.
+The suite loads original Debug and Release exports first, then measures coroutine
+memory in separate pages. The 256-local case is a separate project. Local acceptance
+used Linux x86-64 and Chromium 147; the test does not pin the browser version.
 
 ## Running the Suite
 

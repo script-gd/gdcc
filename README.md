@@ -32,7 +32,7 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
 - Faster runtime performance, approaching that of GDExtension modules written in C/C++.
 - Hot update / hot reload support: after modifying code in the Godot editor, click "Build" to recompile and hot-reload into the running Godot engine.
 - Debug and Release use embedded Clang on supported targets and cache unchanged translation units.
-- First-class cross-compilation support: build GDExtension modules for Windows, Linux, macOS, and more from a single platform.
+- First-class cross-compilation support: build GDExtension modules for Windows, Linux, macOS, Web and more from a single platform.
 - Compiled artifacts have no dependency on GDCC or any other runtime library — they run directly on the vanilla Godot engine.
 - 100% transparent, open-source, and verifiable, with over 5000 automated tests ensuring compilation correctness. Moreover, GDCC's Godot editor plugin is compiled by the GDCC compiler itself~
 
@@ -63,6 +63,12 @@ The most convenient way to use GDCC is through the GDCC editor plugin:
 You can also install the GDCC platform packages for command-line or CI/CD use; download and extract them to any directory.
 The normal platform packages are named like `gdcc-<version>-<os>-<arch>.zip`. Each normal platform package contains the `gdcc` launcher and other core files that may change between versions.
 The `*-full.zip` packages contain the same files plus all cross-compilation toolchains needed to run; see [CLI Usage](help/cli-usage.md) for details. Passing a `project.godot` to the CLI compiles the whole project (auto-discovered `.gd3` sources plus explicitly listed `.gd` files) and publishes the result into the project's `bin/` directory.
+
+## Export a web game
+
+1. Click **Build** as usual.
+2. Open the menu next to **Build**, choose Web under **Target Platform**, and click **Build** again.
+3. In Godot, open **Project > Export...** and add a Web preset. Turn on **Extensions Support**, turn off **Thread Support**, and click **Export Project...**.
 
 # Community
 

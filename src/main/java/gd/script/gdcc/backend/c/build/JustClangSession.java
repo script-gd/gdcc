@@ -30,12 +30,17 @@ final class JustClangSession {
             case LINUX -> "libjustclang.so.xz";
             case MACOS -> "libjustclang.dylib.xz";
             case WINDOWS -> "justclang.dll.xz";
+            case WASM -> null; // A cross-compilation target, never a JNI host.
         };
         // Class.getResource is scoped to the owning module on the module path.
-        return Target.class.getResource("/META-INF/justclang/native/" + target.id() + "/" + library) != null;
+        return library != null && Target.class.getResource("/META-INF/justclang/native/" + target.id() + "/" + library) != null;
     }
 
     void prepare() throws IOException, InterruptedException {
+        prepare(false);
+    }
+
+    void prepare(boolean suggestZig) throws IOException, InterruptedException {
         if (invalid) {
             throw new IOException(RESTART);
         }
@@ -50,7 +55,8 @@ final class JustClangSession {
                 engine = opener.open();
             }
         } catch (IOException | RuntimeException | LinkageError e) {
-            throw new IOException("Cannot load JustClang: " + e + ". Check the installation or use --backend zig.", e);
+            var hint = suggestZig ? "Check the installation or use --backend zig." : "Check the installation.";
+            throw new IOException("Cannot load JustClang: " + e + ". " + hint, e);
         } finally {
             lock.unlock();
         }

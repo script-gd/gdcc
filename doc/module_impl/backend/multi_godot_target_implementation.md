@@ -13,6 +13,12 @@
 
 [CLI](../cli/cli_implementation.md)、[API](../api/rpc_api_implementation.md) 和 [JSON-RPC](../api/json_rpc_service_implementation.md) 默认使用 4.5.1。[编辑器插件](../editor_addon/gd3_editor_integration_implementation.md) 默认按编辑器版本选择项目目标，诊断和构建共用该选择。
 
+当前开发目标为 4.8.0。CI 只使用 Godot 4.8，并显式设置 `GDCC_TEST_GODOT_TARGET=4.8.0`。
+4.5.1 只作历史兼容维护，需要时在本机复验。这不改变上述默认值。
+
+`--gde` 选择 API，`--target web-wasm32` 选择平台，二者互不替代。Web 导出要用配套的编辑器和模板。
+一个描述文件只有一个最低版本，切换 API 后须重建全部目标。见 [Web 发布与导出](wasm_target_implementation.md#4-发布与导出)。
+
 ## 2. API 与构建资源
 
 `ExtensionApiLoader` 按目标加载 API，`ClassRegistry` 从 API 头识别版本。[绑定生成](godot_binding_implementation.md#按目标生成绑定)使用同版 API 与接口头。[构建系统](backend_build_system_implementation.md)按目标隔离生成的绑定，复用运行库和模板。

@@ -1,0 +1,23 @@
+[
+  {"name":"alias", "entries":{"OS.ARCH":"res://bin/./a.so","web.wasm32":"res://bin/old.wasm"}, "keep":{"OS.ARCH":"res://bin/./a.so"}, "remove":["old.wasm"]},
+  {"name":"reverse", "entries":{"ARCH.OS":"res://bin/a.so","ppc64.freebsd":"res://bin/b.so"}, "keep":{"OS.ARCH":"res://bin/a.so","freebsd.ppc64":"res://bin/b.so"}, "warn":["OS.ARCH","freebsd.ppc64"]},
+  {"name":"same", "entries":{"OS.ARCH":"res://bin/a.so","ARCH.OS":"res://bin/a.so","ios.release.arm32":"res://bin/b.so","ios.debug.arm32":"res://bin/b.so"}, "keep":{"OS.ARCH":"res://bin/a.so","ios.arm32":"res://bin/b.so"}, "warn":["OS.ARCH","ios.arm32"]},
+  {"name":"canonical", "entries":{"OS.ARCH":"res://bin/b.so","OS.debug.ARCH":"res://bin/a.so"}, "keep":{"OS.ARCH":"res://bin/b.so"}},
+  {"name":"replaced", "entries":{"OS.ARCH":"res://bin/b.so","web.debug.wasm32":"res://bin/old.wasm","web.release.wasm32":"res://bin/other.wasm","wasm32.web":"res://bin/new.wasm","web.wasm32.nothreads.web_extensions":"res://bin/base.wasm"}, "keep":{"OS.ARCH":"res://bin/b.so"}, "remove":["old.wasm","other.wasm"]},
+  {"name":"referenced", "entries":{"OS.ARCH":"res://bin/a.so","web.wasm32":"res://bin/old.wasm","ios.arm32":"res://bin/./old.wasm"}, "keep":{"OS.ARCH":"res://bin/a.so","ios.arm32":"res://bin/./old.wasm"}},
+  {"name":"manual", "entries":{"OS.ARCH":"res://bin/a.so","ios.debug.touch":"res://bin/old.wasm","ios.release.touch":"res://bin/other.wasm"}, "keep":{"OS.ARCH":"res://bin/a.so","ios.debug.touch":"res://bin/old.wasm","ios.release.touch":"res://bin/other.wasm"}},
+  {"name":"reverseConflict", "entries":{"OS.ARCH":"res://bin/a.so","ARCH.OS":"res://bin/b.so"}},
+  {"name":"modes", "entries":{"OS.debug.ARCH":"res://bin/a.so","OS.release.ARCH":"res://bin/b.so"}},
+  {"name":"handwritten", "entries":{"OS.ARCH":"res://bin/a.so","web.debug.nothreads":"res://bin/old.wasm","web.release.nothreads":"res://bin/other.wasm"}},
+  {"name":"fiveTags", "entries":{"OS.ARCH":"res://bin/a.so","web.debug.wasm32.nothreads.web_extensions":"res://bin/old.wasm"}},
+  {"name":"foreignShadow", "entries":{"OS.ARCH":"res://bin/a.so","ios.arm32":"res://bin/b.so","arm32.ios.special":"res://bin/old.wasm"}},
+  {"name":"relative", "entries":{"OS.ARCH":"a.so","web.wasm32":"./old.wasm"}, "keep":{"OS.ARCH":"a.so"}, "remove":["old.wasm"]},
+  {"name":"webFallback", "entries":{"OS.ARCH":"./a.so","web.wasm32.nothreads.web_extensions":"res://bin/old.wasm","web_extensions":"old.wasm","web":"../bin/other.wasm"}, "keep":{"OS.ARCH":"./a.so","web_extensions":"old.wasm","web":"../bin/other.wasm"}, "warn":["OS.ARCH","web","web_extensions"]},
+  {"name":"androidFallback", "android":true, "entries":{"OS.ARCH":"res://bin/a.so","android":"./old.wasm","android.x86_64":"res://bin/old.wasm","android.debug.x86_64":"res://bin/other.wasm"}, "keep":{"OS.ARCH":"res://bin/a.so","android":"./old.wasm"}, "remove":["other.wasm"], "warn":["OS.ARCH","android"]},
+  {"name":"relativeOwner", "entries":{"OS.ARCH":"../bin/a.so","web.wasm32":"res://bin/old.wasm"}, "keep":{"OS.ARCH":"../bin/a.so"}, "owner":"./old.wasm", "remove":["old.wasm"]},
+  {"name":"relativePair", "entries":{"ARCH.OS":"res://bin/./a.so","OS.ARCH":"a.so","ios.debug.arm64":"../bin/b.so","ios.release.arm64":"res://bin/b.so"}, "keep":{"OS.ARCH":"a.so","ios.arm64":"../bin/b.so"}, "warn":["OS.ARCH","ios.arm64"]},
+  {"name":"parentFallback", "entries":{"OS.ARCH":"res://bin/a.so","web.wasm32":"res://bin/old.wasm","android":"../bin/old.wasm"}, "keep":{"OS.ARCH":"res://bin/a.so","android":"../bin/old.wasm"}},
+  {"name":"parentEscape", "entries":{"OS.ARCH":"res://bin/a.so","ios.arm64":"../elsewhere.so"}},
+  {"name":"absoluteEscape", "entries":{"OS.ARCH":"res://bin/a.so","web.wasm32":"res://bin/../b.so"}},
+  {"name":"sameFile", "entries":{"OS.ARCH":"res://bin/a.so","web_extensions":"@new"}, "keep":{"OS.ARCH":"res://bin/a.so","web_extensions":"@new"}, "warn":["OS.ARCH"]}
+]

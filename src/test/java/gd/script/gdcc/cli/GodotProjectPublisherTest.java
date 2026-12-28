@@ -1,5 +1,7 @@
 package gd.script.gdcc.cli;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
@@ -138,6 +140,60 @@ final class GodotProjectPublisherTest {
                 """.formatted(extraSections);
     }
 
+    @Test
+    void libraryMergeSamples() throws IOException {
+        var samples = Files.readString(Path.of("src/test/resources/editor_library_merge.json"))
+                .replace("OS", "linux").replace("ARCH", "x86_64");
+        for (var item : JsonParser.parseString(samples).getAsJsonArray()) {
+            var sample = item.getAsJsonObject();
+            var name = sample.get("name").getAsString();
+            var project = newProject(name);
+            var android = sample.has("android");
+            var opts = options(COptimizationLevel.DEBUG, android ? TargetPlatform.ANDROID_X86_64 : TargetPlatform.WEB_WASM32);
+            var artifact = writeArtifact(android ? "test.so" : "test.wasm", "new");
+            var key = android ? "android.x86_64" : "web.wasm32.nothreads.web_extensions";
+            if (name.equals("sameFile")) {
+                var path = GodotProjectPublisher.prepare(project, opts).publish(successResult(opts, List.of(artifact)));
+                var relative = libraryMapping(readDescriptor(path), key).substring("res://bin/".length());
+                sample.getAsJsonObject("entries").addProperty("web_extensions", relative);
+                sample.getAsJsonObject("keep").addProperty("web_extensions", relative);
+            }
+            var text = new StringBuilder("[libraries]\n");
+            sample.getAsJsonObject("entries").entrySet().forEach(entry ->
+                    text.append(entry.getKey()).append("=\"").append(entry.getValue().getAsString()).append("\"\n"));
+            if (sample.has("owner")) {
+                text.insert(0, "gdcc_libraries=PackedStringArray(\"" + sample.get("owner").getAsString() + "\")\n");
+                Files.writeString(Files.createDirectories(project.projectRoot().resolve("bin")).resolve("old.wasm"), "old");
+            }
+            var descriptor = writeDescriptor(project.projectRoot(), managedDescriptor(text.toString()).replace("4.5", "4.8"));
+            if (!sample.has("keep")) {
+                var before = Files.readString(descriptor);
+                assertThrows(GodotProjectException.class, () -> GodotProjectPublisher.prepare(project, opts), name);
+                assertEquals(before, Files.readString(descriptor), name);
+                continue;
+            }
+            var plan = GodotProjectPublisher.prepare(project, opts);
+            var previous = plan.compatibilityMinimum();
+            plan.publish(successResult(opts, List.of(artifact)));
+            var result = readDescriptor(descriptor);
+            var keep = sample.getAsJsonObject("keep");
+            assertEquals(keep.size() + 1, result.entries("libraries").size(), name);
+            for (var entry : keep.entrySet()) {
+                assertEquals(entry.getValue().getAsString(), libraryMapping(result, entry.getKey()), name);
+            }
+            var published = libraryMapping(result, key);
+            assertEquals("new", Files.readString(project.projectRoot().resolve(published.substring(6))), name);
+            if (sample.has("owner")) {
+                assertTrue(ownedLibraries(result).contains("res://bin/old.wasm"));
+            }
+            if (sample.has("warn")) {
+                var keys = sample.getAsJsonArray("warn").asList().stream().map(JsonElement::getAsString).sorted().toList();
+                assertEquals("WARNING: compatibility_minimum changed from 4.8 to 4.5. Rebuild these targets with Godot 4.5: "
+                        + String.join(", ", keys) + ".", plan.versionWarning(previous), name);
+            }
+        }
+    }
+
     /// Godot hex-digests lowercase (`FileAccess.get_sha256`), and so do published library names.
     private static @NotNull String hashPrefix(@NotNull String content) {
         return StringUtil.toHex(StringUtil.sha256(content.getBytes(StandardCharsets.UTF_8)), 8)
@@ -213,8 +269,89 @@ final class GodotProjectPublisherTest {
         descriptor = readDescriptor(binDir.resolve(DESCRIPTOR));
         var webLib = "Game_web_debug_wasm32-" + hashPrefix("e") + ".wasm";
         assertTrue(Files.isRegularFile(binDir.resolve(webLib)));
-        assertEquals("res://bin/" + webLib, libraryMapping(descriptor, "web.wasm32"));
+        assertEquals("res://bin/" + webLib, libraryMapping(descriptor, "web.wasm32.nothreads.web_extensions"));
         assertEquals("res://bin/" + windowsLib, libraryMapping(descriptor, "windows.arm64"));
+    }
+
+    @Test
+    void publishingWebThenDesktopThenWebReplacesBroadKeysAndKeepsReferencedLibraries() throws IOException {
+        var project = newProject("godot.Jam#2%");
+        var descriptorPath = writeDescriptor(project.projectRoot(), managedDescriptor("""
+                [libraries]
+                web.wasm32="res://bin/old.wasm"
+                web.debug.wasm32="res://bin/old-debug.wasm"
+                web.release.wasm32="res://bin/old-release.wasm"
+                ios.arm64.custom="res://custom.dylib"
+                """));
+        var webKey = "web.wasm32.nothreads.web_extensions";
+        var web = options(COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32);
+        var desktop = options(COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64);
+        var bin = descriptorPath.getParent();
+        var webName = "gdcc_godot.Jam_2__web_debug_wasm32-" + hashPrefix("first") + ".wasm";
+        GodotProjectPublisher.prepare(project, web)
+                .publish(successResult(web, List.of(writeArtifact("out.wasm", "first"))));
+        var initial = readDescriptor(descriptorPath);
+        for (var broad : List.of("web.wasm32", "web.debug.wasm32", "web.release.wasm32")) {
+            assertNull(initial.get("libraries", broad), broad);
+        }
+        assertEquals("res://bin/" + webName, libraryMapping(initial, webKey));
+        GodotProjectPublisher.prepare(project, desktop)
+                .publish(successResult(desktop, List.of(writeArtifact("out.so", "desktop"))));
+        var combined = readDescriptor(descriptorPath);
+        assertEquals("res://bin/" + webName, libraryMapping(combined, webKey));
+        assertEquals("first", Files.readString(bin.resolve(webName)));
+        assertTrue(ownedLibraries(combined).contains("res://bin/" + webName));
+        var desktopName = "libgodot.Jam#2__linux_debug_x86_64-" + hashPrefix("desktop") + ".so";
+        assertEquals("res://bin/" + desktopName, libraryMapping(combined, "linux.x86_64"));
+        GodotProjectPublisher.prepare(project, web)
+                .publish(successResult(web, List.of(writeArtifact("out.wasm", "second"))));
+        var updated = readDescriptor(descriptorPath);
+        assertEquals("res://bin/" + webName.replace(hashPrefix("first"), hashPrefix("second")), libraryMapping(updated, webKey));
+        assertEquals("res://bin/" + desktopName, libraryMapping(updated, "linux.x86_64"));
+        assertEquals("desktop", Files.readString(bin.resolve(desktopName)));
+        assertEquals("res://custom.dylib", libraryMapping(updated, "ios.arm64.custom"));
+        assertEquals("godot.Jam#2%", project.config().projectName());
+    }
+
+    @Test
+    void conflictingWebNamesDoNotOverwriteEitherTheDescriptorOrTheLibrary() throws IOException {
+        var project = newProject("Jam#2");
+        var web = options(COptimizationLevel.DEBUG, TargetPlatform.WEB_WASM32);
+        var artifact = writeArtifact("out.wasm", "existing");
+        var path = GodotProjectPublisher.prepare(project, web).publish(successResult(web, List.of(artifact)));
+        var original = Files.readString(path);
+        var library = path.getParent().resolve("Jam_2_web_debug_wasm32-" + hashPrefix("existing") + ".wasm");
+        assertEquals("existing", Files.readString(library));
+        var projectFile = project.projectRoot().resolve(GodotProjectInput.PROJECT_FILE_NAME);
+        Files.writeString(projectFile, "[application]\nconfig/name=\"Jam?2\"\n");
+        var renamed = GodotProjectInput.load(projectFile);
+        var conflicting = path.getParent().resolve("Jam_2_web_debug_wasm32-" + hashPrefix("new") + ".wasm");
+        Files.writeString(conflicting, "other");
+        var plan = GodotProjectPublisher.prepare(renamed, web);
+        var result = successResult(web, List.of(writeArtifact("out.wasm", "new")));
+        assertThrows(GdccPublishException.class, () -> plan.publish(result));
+        assertEquals(original, Files.readString(path));
+        assertEquals("existing", Files.readString(library));
+        assertEquals("other", Files.readString(conflicting));
+    }
+
+    @Test
+    void desktopMigratesBroadWebKeyButRejectsConflictingOrShadowingKeys() throws IOException {
+        var project = newProject("Desktop");
+        var desktop = options(COptimizationLevel.DEBUG, TargetPlatform.LINUX_X86_64);
+        var wide = "[libraries]\nweb.wasm32=\"res://bin/existing.wasm\"\n";
+        var path = writeDescriptor(project.projectRoot(), managedDescriptor(wide));
+        GodotProjectPublisher.prepare(project, desktop)
+                .publish(successResult(desktop, List.of(writeArtifact("out.so", "desktop"))));
+        var descriptor = readDescriptor(path);
+        assertNull(descriptor.get("libraries", "web.wasm32"));
+        assertEquals("res://bin/existing.wasm", libraryMapping(descriptor, "web.wasm32.nothreads.web_extensions"));
+        for (var key : List.of("web.wasm32.nothreads.web_extensions", "web.wasm32.nothreads.web_extensions.debug")) {
+            var contents = managedDescriptor(wide + key + "=\"res://bin/conflict.wasm\"\n");
+            Files.writeString(path, contents);
+            assertThrows(GodotProjectException.class, () -> GodotProjectPublisher.prepare(project, desktop));
+            assertEquals(contents, Files.readString(path));
+        }
     }
 
     /// Godot `validate_filename` replaces `:/\?*"|%<>` with `_` but keeps spaces — the library

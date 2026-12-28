@@ -1333,8 +1333,7 @@ public class CCodegen implements Codegen {
                     this::generateStaticDeinitializeBody,
                     templateUsageBuffer
             );
-            var hrxCatalog = CHrxIdentityCatalog.collect(module, ctx, helper);
-            var cTplCtx = Map.of(
+            var cTplCtx = new HashMap<>(Map.of(
                     "module", module,
                     "StringUtil", new DefaultObjectWrapperBuilder(Configuration.VERSION_2_3_34)
                             .build().getStaticModels().get(StringUtil.class.getName()),
@@ -1342,11 +1341,14 @@ public class CCodegen implements Codegen {
                     "bodyRender", bodyRender,
                     "staticInitClassDefs", staticInitClassDefs,
                     "inheritanceOrderedClassDefs", inheritanceOrderedClassDefs,
-                    "effectiveIconPaths", effectiveIconPaths,
-                    "hrxAnchorToken", hrxCatalog.anchorTokenHex(),
-                    "hrxIdentities", hrxCatalog.identities(),
-                    "hrxRebindEntries", hrxCatalog.rebindEntries()
-            );
+                    "effectiveIconPaths", effectiveIconPaths
+            ));
+            if (helper.supportsHotReload()) {
+                var catalog = CHrxIdentityCatalog.collect(module, ctx, helper);
+                cTplCtx.put("hrxAnchorToken", catalog.anchorTokenHex());
+                cTplCtx.put("hrxIdentities", catalog.identities());
+                cTplCtx.put("hrxRebindEntries", catalog.rebindEntries());
+            }
             var cSrc = TemplateLoader.renderFromClasspath("template/entry.c.ftl", cTplCtx);
             usageSession.commit(templateUsageBuffer);
             var usedEngineMethods = usageSession.engineMethods();
@@ -1429,6 +1431,13 @@ public class CCodegen implements Codegen {
         // Freeze the onready plan before `generate` backfills `initFunc` — only a
         // pre-synthesis snapshot separates source initializers from synthesized defaults.
         helper.onreadyPlan();
+    }
+
+    public boolean hasCoroutineFunctions() {
+        if (helper == null) {
+            throw new IllegalStateException("CCodegen not prepared. Call prepare() before hasCoroutineFunctions().");
+        }
+        return helper.hasCoroutineFunctions();
     }
 
     /// Delegates to the helper's frozen onready session plan.
