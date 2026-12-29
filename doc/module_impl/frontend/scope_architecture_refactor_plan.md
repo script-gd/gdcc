@@ -558,17 +558,14 @@ frontend binder 侧的 declaration-order 可见性修正层，详见：
 - function / constructor parameter -> `CallableScope`
 - function / constructor body 与 supported nested block 中的 ordinary local `var` -> `BlockScope`
 - `ForStatement` iterator 与 for body ordinary local -> `FOR_BODY` scope；iterator declaration identity 与 fallback baseline 已冻结
-- same-callable parameter/local shadowing 在 variable phase 直接诊断并拒绝写入
-- 参数默认值、`match`、block-local `const` 继续 deferred；已记录 lambda 的 param / local / capture inventory 已转正（见 `frontend_lambda_implementation.md`）
+- parameter/local shadowing（含跨 lambda 边界）在 variable phase 诊断，规则见 `frontend_variable_analyzer_implementation.md` §6.1
+- 参数默认值不在 variable phase 分析，处理方式见 `frontend_variable_analyzer_implementation.md` §3.3 与 `frontend_parameter_default_implementation.md` §1、§3.2；`match` 绑定与 block-local `const` 已进入 inventory；已记录 lambda 的 param / local / capture inventory 已转正（见 `frontend_lambda_implementation.md`）
 
 后续 binder phase 在接线前或接线过程中仍需要冻结：
 
-- 同一 callable 内的 parameter/local/capture shadowing 规则
-- 参数默认值的可见性顺序
 - ordinary local `var` initializer 已按 `FrontendVisibleValueResolver` 合同进入当前支持面，不再作为 binder 的前置阻塞项
 - for iteration planning 与 iterator exact slot refinement
 - `match` pattern binding 在 guard/body 中的可见性
-- capture-backed live-slot alias 是否进入 publication surface（当前仍不开放）
 
 同时不要把这部分职责回流到 `FrontendScopeAnalyzer`，否则会破坏当前 `scope_analyzer_implementation.md` 已冻结的 phase 边界。
 

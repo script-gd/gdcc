@@ -105,7 +105,7 @@
 | 引用祖先 / 跨类 const | 拒绝（earlier-only） | 允许（已可见的继承 / qualified 普通路线） | 见 §9 |
 | 引用全局数字常量 / 裸 enum / builtin 类型常量 | 允许 | 允许 | builtin 经 §4.4 decoder |
 | 引用 mutable local / 参数 / capture | n/a | 拒绝 | 即使字面量赋值也不是常量 |
-| 声明前裸名命中外层同名 | n/a | 允许（沿用 var 外层回退） | `const X = X + 1` 可读外层 X |
+| 声明前裸名命中外层同名 | n/a | 允许（沿用 var 外层回退） | `const X = X + 1` 可读同名类常量，不允许遮蔽可见的外层局部名 |
 | 引用本类更早 named enum 成员 `State.IDLE` | 允许（attr 读 `GdScriptEnumGroup` member，int，不物化 Dictionary） | n/a | enum initializer 旧 int AST 不接受 attribute |
 | 引用本类 qualified `Current.C` | 仅 bare（qualified 写法不支持） | 允许（已有 qualified 普通路线） | 与跨类访问明确区分 |
 | enum initializer 引用前序类 int const | 允许 | n/a | enum 仍 int-only 白名单 |
@@ -514,8 +514,9 @@
   `scanSlotTypeCompileBlocks` 检查可达 local const 的 `Resolved` + final
   type 一致；class 全集（含 unused）经 skeleton validation / compile gate
   覆盖；unused const 仍验证，不延迟到首读。
-- local const 名字规则：`const X = X + 1` 在声明前用 `X` 可命中外层（沿用
+- local const 名字规则：`const X = X + 1` 在声明前用 `X` 可命中同名类常量（沿用
   var 外层回退），无外层则诊断；声明后失败 const terminal invalid，不退外层。
+  这不允许 lambda 的局部常量与可见的外层参数或局部声明同名。
 - 旧 enum 模式继续 int-only AST 白名单；允许前序类 const 的 int identifier，
   但不自动开放 constructor / 属性 / float / 条件表达式给 enum；整枚原子性保留。
 

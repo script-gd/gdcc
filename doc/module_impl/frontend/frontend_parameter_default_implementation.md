@@ -7,7 +7,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（语义、pipeline、synthetic shell、backend 接线与 argc 感知 wrapper 均已落地并端到端闭环）
-- 更新时间：2026-11-24
+- 更新时间：2026-12-29
 - 适用范围：GDScript source function（instance / static）声明的参数默认值。
 - 关联文档：
   - `doc/module_impl/frontend/frontend_rules.md`
@@ -178,6 +178,8 @@
 ---
 
 ## 5. 调用侧补全与 binding 隔离
+
+缺省实参先补齐，再进入被调函数。普通函数只为需要隔离的参数初始化局部副本（见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5）；协程的 start thunk 将补齐后的实参写入帧。两者都不因参数换绑、循环回边或恢复执行而重新求值默认表达式。
 
 ### 5.1 静态路由调用点补全
 

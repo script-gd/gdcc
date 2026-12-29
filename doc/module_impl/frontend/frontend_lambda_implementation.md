@@ -15,9 +15,9 @@
   见 §3.8 末段）；Node 派生类 instance 函数体内已记录 lambda 的 `$` / `%` 经隐式
   `self` capture 已闭环（见 `frontend_node_literal_implementation.md`）；
   property initializer / parameter default / skipped subtree 中的未记录 lambda
-  以及 lambda 自己的 parameter default、body 内 block-local `const` 仍 fail-closed；
-  lambda 内 `match` 已进入 shared semantic）
-- 更新时间：2026-11-24
+  以及 lambda 自己的 parameter default、const initializer 内的 lambda 仍 fail-closed；
+  lambda 内 `match` 与 block-local `const` 已支持）
+- 更新时间：2026-12-29
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/frontend/scope/**`
@@ -53,12 +53,11 @@
   - `doc/module_impl/frontend/frontend_gdcompiler_type_implementation.md`
   - `doc/test_error/test_suite_engine_integration_known_limits.md`
 - 明确非目标：
-  - 不在此转正 `match`、parameter default、block-local `const`
+  - 不在此转正 parameter default
     （`await` 由 `frontend_await_implementation.md` 独立闭环，见 §3.8 末段）
   - 不实现 Godot `OPCODE_CREATE_SELF_LAMBDA` / `GDScriptLambdaSelfCallable` 的独立 opcode；
     `self` 走既有 `construct_lambda` capture，`capturesSelf` 时 custom Callable 的 `object_id`
     绑 enclosing instance（见 §3.5）
-  - 不把 `CAPTURE` 纳入 direct-slot alias publication（见 §3.6）
   - 不复用 `construct_callable` / `construct_standalone_callable` 承载 lambda
     （`frontend_signal_support.md` 已禁止）
   - 不把 `GdCompilerType` 写入 lambda `<captures>` 或 lambda 参数/返回 ABI
@@ -85,8 +84,8 @@
 | Type-check | `FrontendTypeCheckAnalyzer.scanNestedLambdaBodies` | 以 plan 为闸门 walk body；return slot 消费 `plan.returnType()` |
 | Loop | `FrontendLoopControlFlowAnalyzer` | callable boundary，重置 loop depth |
 | Skeleton / pre-pass | `FrontendLoweringFunctionPreparationPass` | 发现式 walk 已记录 lambda，合成 hidden `_lambda_<k>` shell + `LAMBDA_BODY` 上下文 |
-| CFG | `FrontendCfgGraphBuilder` | 外层构造点建 `LambdaConstructItem`；`CAPTURE` 仍非 alias root |
-| Body lowering | `FrontendLambdaConstructInsnLoweringProcessor` | 发射 `ConstructLambdaInsn`；body 走共享 `FrontendBodyLoweringSession` |
+| CFG | `FrontendCfgGraphBuilder` | 外层构造点建 `LambdaConstructItem`；`CAPTURE` 可绑定本层捕获槽（§3.6） |
+| Body lowering | `FrontendLambdaConstructInsnLoweringProcessor` | 按外层源码名查槽，核对壳的捕获数量和物理名序，发射 `ConstructLambdaInsn`；body 走共享 `FrontendBodyLoweringSession` |
 | Backend | `ConstructInsnGen` + `gdcc_callable.h` + 模板 | custom Callable + capture copy / free |
 | Compile gate | `FrontendCompileCheckAnalyzer` | 已记录 lambda 纳入 compile surface 并递归扫描 body；未记录 fail-closed |
 
@@ -115,7 +114,7 @@ compile gate 的 readiness 是 lowering 边界，不是 semantic body entry gate
 ### 1.3 当前不负责
 
 - 在 property initializer / parameter default / class-level 表达式中 `recordCallable`
-- 把 `CAPTURE` 当 live-slot alias
+- 把 `CAPTURE` 绑定到外层变量的 live slot
 - 为 lambda 注入第二份 `self` 参数
 - 在 lowering 侧从 scope 现场重推导 capture
 - 把 lambda 注册进 ClassDB 或 source function namespace
@@ -153,19 +152,18 @@ Parser AST 为 `dev.superice.gdparser.frontend.ast.LambdaExpression`，提供
   记为 callable owner
 - 嵌套 lambda（内层 capture 必须同时写入中间层，见 §3.4）
 - 显式参数类型、显式/缺省返回类型（缺省按既有 `resolveTypeOrVariant → Variant`）
-- 无 capture、捕获外层 `ScopeValueKind.PARAMETER` / `LOCAL`（含 ordinary `var` 与 for 迭代器）/
+- 无 capture、捕获外层 `ScopeValueKind.PARAMETER` / `LOCAL`（含 ordinary `var`、for 迭代器与 `match` 绑定）/
   外层 `CAPTURE`
 - 捕获 enclosing instance 的 `self`（作为普通 capture 名，见 §3.5）
 - lambda 值赋给 `var` / `Callable` 参数 / `Signal.connect` / `Callable.call`
+- lambda body 内的 block-local `const` 与 `match`；`await` 见 §3.8 末段
 
 继续 fail-closed：
 
 - property initializer、parameter default、class-level 表达式中的 lambda
 - statement 位置的裸 lambda 语句，以及手工 AST 的嵌套声明（两条独立路径，见 §1.4）
 - lambda 自己的 parameter default
-- lambda body 内的 block-local `const`（`match` 已进入 shared semantic，lambda 内 match 正常解析；
-  `await` 已由第九步闭环，见 §3.8 末段）
-- `CAPTURE` 作为 direct-slot alias root
+- const initializer 内的 lambda（见 [const 合同](frontend_const_implementation.md) §6.4）
 - 把 class member / global / utility / type-meta 收成 capture
 - 静态函数里使用 `self` 或 instance member（沿用既有 `ResolveRestriction`）
 
@@ -181,7 +179,7 @@ Parser AST 为 `dev.superice.gdparser.frontend.ast.LambdaExpression`，提供
 - `forCallableScopeKind(LAMBDA_EXPRESSION)` → `EXECUTABLE_BODY`
 
 `FrontendVisibleValueDomain.LAMBDA_SUBTREE` 枚举值保留，但生产路径不再映射到它。
-`PARAMETER_DEFAULT` / `BLOCK_LOCAL_CONST_SUBTREE` 不得被这次合同打开。`MATCH_SECTION_BODY` 已映射为 `EXECUTABLE_BODY`（合同见 `frontend_match_statement_implementation.md`）。
+`PARAMETER_DEFAULT` 不得被这次合同打开。`MATCH_SECTION_BODY` 已映射为 `EXECUTABLE_BODY`（合同见 `frontend_match_statement_implementation.md`）。
 
 `FrontendVariableAnalyzer.bindLocal` 经
 `FrontendExecutableInventorySupport.canPublishCallableLocalValueInventory(kind)`
@@ -242,7 +240,7 @@ lambda 的 `FrontendCallableExportBatch` 不得写进外层函数的 statement o
 **可捕获**（scope lookup 命中的是 `ScopeValueKind`，不是 `FrontendBindingKind`）：
 
 - 最近 enclosing supported callable 中的 `PARAMETER`
-- 最近 enclosing supported executable block 中的 `LOCAL`（ordinary `var` 与 for 迭代器）
+- 最近 enclosing supported executable block 中的 `LOCAL`（ordinary `var`、for 迭代器与 `match` 绑定）
 - 外层 lambda 已发布的 `CAPTURE`（嵌套传递）
 - enclosing instance callable 的 `self`（§3.5）
 
@@ -251,7 +249,8 @@ lambda 的 `FrontendCallableExportBatch` 不得写进外层函数的 statement o
 - 当前 lambda 自己的 parameter / local
 - class property / signal / method / 内层 class type-meta
 - global / singleton / utility / enum
-- 尚未转正域里的名字（match pattern、block-local const、parameter default）
+- block-local `const`（含外层声明的）：不进 `<captures>`，在读取处物化（见 [const 合同](frontend_const_implementation.md) §6.4）
+- 尚未转正域里的名字（parameter default）
 
 **算法（对齐 Godot innermost-first，但不依赖 Godot AST）**：
 
@@ -267,19 +266,14 @@ lambda 的 `FrontendCallableExportBatch` 不得写进外层函数的 statement o
    生产路径必须在 define 前做 diagnostic + skip。
 8. planner 按 **post-order** 运行：先完成嵌套 lambda 的 param/local bind 与其自身
    capture plan，再扫描外层。
-9. 中间层传递：当且仅当 source binding 位于中间层 lambda 边界之外，且中间层无同名
-   param/local 遮蔽时，中间层 `defineCapture` 同名条目（所有传递层共享同一个
-   `sourceDeclaration`，声明处类型同源）。中间层遮蔽时传递在该层终止。
+9. 中间层传递和 suite 回填捕获类型时，都从创建内层 lambda 的词法作用域（其 `CallableScope.parent`）
+   起查，以 lambda 表达式的起点判断声明是否可见。这样能看到子块局部，又能跳过稍后才声明或
+   仍在初始化的恢复绑定。来源属于中间层自己的形参或局部时，传递在该层终止；否则中间层
+   `defineCapture` 同名条目，各层共享 `sourceDeclaration`。回填时第一个可见绑定必须匹配原声明身份。
 
-反例（内层 local 遮蔽外层，不得捕获）：
-
-```gdscript
-func f():
-    var x = 1
-    var cb := func():
-        var x = 2
-        return x    # 指 lambda local，不得捕获外层 x
-```
+lambda body 内的局部声明不能与外层可见的形参或局部同名（见
+[variable analyzer](frontend_variable_analyzer_implementation.md) §6.1），因此同一名字不会既指内层局部
+又指捕获。lambda 自身的形参仍可遮蔽外层名字。
 
 **`lambdaPlans()` 首次发布**：
 
@@ -397,9 +391,10 @@ GDCC LIR 只有 `construct_lambda` + capture 列表，没有独立 self-lambda o
 ### 3.6 `CAPTURE` 与 writable / alias
 
 - `CallableScope.defineCapture` 的 `writable=true`：允许 lambda **内部**对 capture 名赋值（写副本）。
-- `FrontendCfgGraphBuilder.requireDirectSlotAliasRoot` 对 `CAPTURE` 继续 fail-fast。
+- 后续实参可证明不会重绑定时，`CAPTURE` 可作为 mutating receiver 的 alias root，只绑定当前 lambda 的捕获槽。回退 snapshot 时不发布 terminal `DIRECT_SLOT` step。
 - lambda **body** 内读 capture 名，按该函数的 local / capture 变量降低。
 - 外层函数里，被 capture 的 local 仍按普通 `LOCAL_VAR` 读写；构造 lambda 时读一次快照。
+- 外层参数如有局部副本，直接捕获和转捕获按 `sourceDeclaration` 使用该副本的物理名。每次构造仍读取当时的值；同名的物理槽分属不同函数，不共享绑定。副本的建立条件见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5。
 
 ### 3.7 合成函数身份
 
@@ -409,7 +404,7 @@ GDCC LIR 只有 `construct_lambda` + capture 列表，没有独立 self-lambda o
 - `setLambda(true)`、`setHidden(true)`、`setStatic(true)`。`setLambda(true)` 必须先于
   `addCapture`。**禁止**再写 `setStatic(false)`。
 - 参数表 = lambda 源码参数（含 inventory 已解析的声明类型）；**不含** `self` 参数。
-- `<captures>` = `FrontendLambdaCapturePlan` 冻结列表。
+- preparation 按 `FrontendLambdaCapturePlan` 的源码名序登记 `<captures>`；body lowering 可将捕获名映射为参数副本的物理名，不改变顺序、类型或 `self` 的首位约定。
 - 返回类型在 nested resolve 入口解析**一次**并随 `FrontendLambdaPlan.returnType` 首次发布；
   type-check 的 return slot 与 lowering 的 shell 返回类型都消费该已发布值，禁止两处各自重复解析。
 - 不进入 `ClassScope.defineFunction` / 不进 ClassDB bind。
@@ -458,13 +453,13 @@ $result = construct_lambda "<lambda_function_name>" $capture1 $capture2 ...
   否则 destroyable 类型会泄漏默认构造值。
 - `DomLirSerializer` 必须写出真实 `<capture name type>`；`DomLirParser` 对称回读。
 - `ConstructInsnGen.emitConstructLambda` 必须校验：目标函数存在且 `is_lambda`、
-  capture 数一致、operand 均为 `VariableOperand`、名序一致、类型 `checkAssignable`。
+  capture 数一致、operand 均为 `LirSlot`、物理名序一致、类型满足 `checkAssignable`。
   未知名 / 数量或名序不一致 / 无 self 槽却捕获 self → `InvalidInsnException`。
 - 对象 capture 的字段写入是 first-write FAT_PTR BORROWED；生命周期遵循
   `gdcc_ownership_lifecycle_spec.md`。不必复刻 Godot “已释放则变 null” 的调试打印，
   但不得 double-free。
 
-协程形态（body 内含 `await`，见 `frontend_await_implementation.md`）不复用上述
+标记为协程的 lambda（见 `frontend_await_implementation.md`）不复用上述
 `_capture` prologue 路径，ABI 改为逐调用拷贝入协程帧：
 
 - 状态类帧在参数字段之后按 capture plan 顺序追加 `_coro_capture_<name>` typed 字段
@@ -493,7 +488,7 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
 | `ExpressionStatement(LambdaExpression)` | 源码首报 `parse.lambda.bare_statement`；suite 无活跃覆盖时可由 `sema.unsupported_binding_subtree` 接管（亦是无 recovery 手工 AST 的兜底） | `FrontendSuiteResolver` 在普通 dispatch 前处理；保留一条错误，跳过两节点，不发布 scope/type/plan/identity |
 | 手工 AST 的嵌套 `FunctionDeclaration` / `ConstructorDeclaration` | `sema.unsupported_binding_subtree`（top binding / `runUnsupported`，锚定 declaration 根） | diagnostic + skip 声明子树，sibling 继续解析 |
 | 普通参数的 default 根直接是 Lambda，且该 default 有 parser ERROR | 保留相关 parser 诊断，例如非法 `break` 的 `parse.syntax.unexpected_token` | default metadata owner 回收该项，不走会重复拒绝 lambda 的 binding / chain / expr 路由 |
-| lambda 内 parameter default | 与普通函数相同的 deferred default 诊断 | 不打开 default 语义 |
+| lambda 内 parameter default | variable 阶段报 `sema.unsupported_parameter_default_value`；suite 阶段另报 `sema.unsupported_binding_subtree` 与 `sema.unsupported_chain_route` | 不打开 default 语义 |
 | capture / parameter 同名冲突 | `sema.variable_binding` 既有 duplicate/shadow 类 | diagnostic + skip define |
 | 静态上下文捕获 `self` | 既有 restriction / `sema.type_check` 或 lookup | 不新增平行语义 |
 | compile 时 lambda 缺 plan / 缺合成函数 | `sema.compile_check` 或 lowering fail-fast | 缺 published fact 不得重绑 |
@@ -501,7 +496,7 @@ userdata 结构体。这是 ABI 差异，不是语义差异；测试应对齐用
 
 普通源码错误走 `DiagnosticManager` + skip subtree，不得当异常控制流。
 缺失/冲突的 **published** fact 在 lowering 侧 fail-fast。
-一处根因一条 diagnostic；downstream 不得重复包。
+通常一处根因只报一条诊断，后续阶段不得重复包装。已登记 lambda 自身的形参默认值是现有例外：variable 和 suite 阶段的三条诊断均保留，compile gate 不重扫该默认表达式。
 
 直接 Lambda default 的提前回收只检查当前参数的 `parameter.default` ERROR 或该
 default 子树原 AST 身份下的 ERROR；同一 manager 中已有覆盖则认领，换空 manager
@@ -553,12 +548,12 @@ default 子树原 AST 身份下的 ERROR；同一 manager 中已有覆盖则认�
    外层绑定的声明处类型（含 `:=` 推断），声明之后的断言或精化不得改写。capture 类型填充
    永远不构成 body 进入条件。
 2. `construct_callable` / `construct_standalone_callable` 永不承载 lambda。
-3. `CAPTURE` 不是 alias root；capture 是构造时拷贝。
+3. capture 是构造时拷贝；receiver alias 不得重绑定外层槽。
 4. compiler-only 类型不得出现在 lambda 参数、返回、`<captures>`、`expressionTypes()`。
 5. hidden lambda 函数不进 ClassDB；`is_lambda` 与 `is_hidden` 同时为真。
 6. 缺 published `FrontendLambdaPlan` 时 lowering fail-fast，禁止现场重推导。
-7. 诊断：一处根因一条 diagnostic；downstream 不得重复包。
-8. parameter default / block-local `const` 不得借这次改动进入支持面；`await` 由
+7. 诊断去重及 lambda 自身形参默认值的现有例外见 §3.9。
+8. parameter default 不得借这次改动进入支持面；`await` 由
    `frontend_await_implementation.md` 的独立合同管理（协程形态见 §3.8 末段）。
    `match` 由独立合同管理（`frontend_match_statement_implementation.md`）。
 9. 修改本合同时必须同步 `frontend_rules.md`、compile-check 文档、
@@ -572,32 +567,33 @@ default 子树原 AST 身份下的 ERROR；同一 manager 中已有覆盖则认�
 
 - `FrontendLambdaInventoryTest` — supported inventory happy + property-initializer skip
 - `FrontendLambdaPlanSideTableTest` — 稳定 side table、compiler-only capture 拒绝
-- `FrontendLambdaCapturePlannerTest` — 纯函数推导、遮蔽、嵌套传递、`capturesSelf` 不变量
+- `FrontendVariableAnalyzerTest` — lambda 局部重名、声明顺序、同名形参和错误恢复
+- `FrontendLambdaCapturePlannerTest` — 纯函数推导、恢复绑定、嵌套传递、`capturesSelf` 不变量
 - `FrontendLambdaSuiteResolutionTest` — nested resolve 首次发布、声明处类型、self / 嵌套 / for 迭代器、diverging republish
 - `FrontendLambdaExpressionTypeTest` — 已记录 `RESOLVED(Callable)` + 未记录不污染 sibling
 - `FrontendBareLambdaStatementTest` — 源码（含括号）与两条手工 AST 防御、单诊断、不占序号、健康 sibling
 - `FrontendParameterDefaultMetadataOwnerTest` — 直接 Lambda default 的 parser ERROR 单归属与 metadata 回收；独立 default 错误和健康 executable lambda 不受影响
-- `FrontendLambdaLoweringTest` — hidden shell 合成、`LAMBDA_BODY` CFG/body、外层 `construct_lambda`、缺 plan / 名冲突 / capture 数漂移 fail-fast
+- `FrontendLambdaLoweringTest` — hidden shell 合成、`LAMBDA_BODY` CFG/body、外层 `construct_lambda`、缺 plan / 名冲突 / capture 数漂移 fail-fast；`bodyInsnRejectsWrongCaptureOrderBeforeRemapping` 校验重映射前的捕获名序
 - `ConstructLambdaInsnGenTest` — opcode 注册、capture 块、`object_id`、prepare/prologue、名序校验
 - `ConstructLambdaInsnGenEngineTest` — Zig + 可选 `GODOT_BIN`：常量 / String capture / self `object_id` / free 后 invalid
 - `FrontendCompileCheckAnalyzerTest` — 已记录放行、未记录 fail-closed、body 内 `match` 六 route 全部放行
 - `FrontendClassSkeletonTest` — `_lambda_` reserved prefix
 - `FrontendLoopControlFlowAnalyzerTest.analyzeResetsOuterLoopDepthAtLambdaBoundary` — 仍是 callable boundary
-- `FrontendCfgGraphBuilderTest.buildExecutableBodyFailsFastWhenReceiverBindingIsCaptureAliasRoot` — alias 仍不开放
+- `FrontendCfgGraphBuilderTest.buildExecutableBodyPublishesDirectSlotAliasForCaptureReceiver` / `excludesCapturedParameterFromDirectSlotSnapshotCommit` — 捕获槽可做 alias，但不发布直接快照写回
 - `LirPublicAbiValidatorTest` / `DomLirParserTest` — compiler-only capture / `<captures>` 往返
 - e2e：`src/test/test_suite/unit_test/script/member/signal_connect_lambda.gd`
 
 必须保持 fail-closed 的现有锚点：全部 `FrontendScopeAnalyzerTest` 的 lambda 图形状、
-`ScopeCaptureShapeTest`、for / const 的 fail-closed 锚点、parameter default 的 compile-surface skip。
-match 内嵌套 lambda 已转正。
+`ScopeCaptureShapeTest`、const initializer 内 lambda 的拒绝锚点、parameter default 内未记录 lambda 的拒绝锚点（该失败根不再重扫；
+已接受的 default 会扫描）。
+`match` 内嵌套 lambda 已转正。已注册的 `for` route 允许在循环体内构造 lambda 并捕获迭代器；未注册的 route 由 compile gate 拒绝。
 
 ---
 
 ## 8. 当前局限与后续
 
 - property initializer / parameter default / class-level 表达式中的 lambda 仍未 `recordCallable`。
-- lambda 自己的 parameter default、body 内 block-local `const` 仍 deferred。
-- `CAPTURE` 不进入 direct-slot alias publication。
+- lambda 自己的 parameter default 仍 deferred。
 - 不实现 `Callable.bind` / `unbind`。
 - silent 局部稳定化不把 `var cb := func(): ...` 的 slot 精化为 `Callable`；若未来要打开，
   只能走 nested resolve 完成后的非 silent 单调写回。
@@ -635,7 +631,8 @@ match 内嵌套 lambda 已转正。
 - `src/main/java/gd/script/gdcc/frontend/sema/analyzer/FrontendCompileCheckAnalyzer.java`
 - `src/main/java/gd/script/gdcc/frontend/lowering/pass/FrontendLoweringFunctionPreparationPass.java`
 - `src/main/java/gd/script/gdcc/frontend/lowering/cfg/item/LambdaConstructItem.java`
-- `src/main/java/gd/script/gdcc/lir/insn/ConstructLambdaInsn.java`
+- `src/main/java/gd/script/gdcc/frontend/lowering/pass/body/FrontendParameterStoragePlan.java`
+- `src/main/java/gd/script/gdcc/insn/ConstructLambdaInsn.java`
 - `src/main/java/gd/script/gdcc/backend/c/gen/insn/ConstructInsnGen.java`
 - `src/main/c/codegen/include_common/gdcc/gdcc_callable.h`
 - `src/main/c/codegen/template/func.ftl`

@@ -3,6 +3,7 @@ package gd.script.gdcc.frontend.lowering.pass;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringContext;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringPass;
 import gd.script.gdcc.frontend.lowering.pass.body.FrontendBodyLoweringSession;
+import gd.script.gdcc.frontend.lowering.pass.body.FrontendParameterStoragePlan;
 import org.jetbrains.annotations.NotNull;
 
 /// Frontend CFG -> LIR body materialization pass.
@@ -14,10 +15,16 @@ public final class FrontendLoweringBodyInsnPass implements FrontendLoweringPass 
     @Override
     public void run(@NotNull FrontendLoweringContext context) {
         var analysisData = context.requireAnalysisData();
-        for (var functionContext : context.requireFunctionLoweringContexts()) {
+        var functions = context.requireFunctionLoweringContexts();
+        for (var functionContext : functions) {
             if (functionContext.analysisData() != analysisData) {
                 throw new IllegalStateException("Function lowering context must reuse the published analysis snapshot");
             }
+        }
+        // An enclosing function can construct its lambda before the lambda's own body is lowered.
+        var storage = FrontendParameterStoragePlan.plan(functions);
+        storage.applyCaptureSlots();
+        for (var functionContext : functions) {
             switch (functionContext.kind()) {
                 // Lambda bodies share the executable-body session: the synthetic shell is marked
                 // static, but a self-capturing lambda still publishes a captured local `self`
@@ -26,7 +33,7 @@ public final class FrontendLoweringBodyInsnPass implements FrontendLoweringPass 
                 // lowering: an expression-rooted graph closed by a RETURN stop, and the instance
                 // flavor's leading `self` parameter is declared by the shared self-slot path.
                 case EXECUTABLE_BODY, PROPERTY_INIT, LAMBDA_BODY, PARAMETER_DEFAULT_INIT ->
-                        new FrontendBodyLoweringSession(functionContext, context.classRegistry()).run();
+                        new FrontendBodyLoweringSession(functionContext, context.classRegistry(), storage).run();
             }
         }
     }

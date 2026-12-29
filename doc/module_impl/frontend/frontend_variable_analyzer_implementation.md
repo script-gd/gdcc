@@ -24,7 +24,7 @@
   - 不在这里实现完整 frontend binder / body
   - 不在这里写入 `symbolBindings()` 或表达式类型 side-table
   - 不在这里实现成员解析、调用解析或 use-site declaration-order 可见性
-  - 不在这里接入 block-local `const` 的完整 inventory
+  - 不在这里求值 block-local `const`
   - 不在这里填充 lambda capture 的声明处类型（`Variant` 占位的替换发生在 nested suite resolution 入口）
   - 不改变 shared `Scope` lookup 协议
 
@@ -67,8 +67,7 @@
 
 `FrontendVariableAnalyzer` 明确不负责：
 
-- block-local `const` inventory（`match` pattern bind 已由本 analyzer 发布）
-- block-local `const` binding
+- block-local `const` 的求值与使用处绑定（见 [const 合同](frontend_const_implementation.md) §6）
 - 参数默认值表达式的类型/绑定分析
 - 局部变量 initializer 的类型推断
 - use-site 可见性结论
@@ -106,14 +105,11 @@
 
 ### 2.2 当前不写入的绑定
 
-以下 binding 仍明确保持 deferred：
-
-- block-local `const`
+block-local `const` 由本 analyzer 发布 `CONSTANT` inventory（见 [const 合同](frontend_const_implementation.md) §6.1）。
 
 需要明确区分：
 
-- class property / class const / 脚本枚举常量与命名枚举组不属于本 analyzer 的 callable-local inventory；脚本枚举常量已由 skeleton 常量表 + `ClassScope` 常量索引发布（见 `frontend_enum_implementation.md`），普通 class-level `const` 仍 deferred
-- block-local `const` 属于本 analyzer 已识别但当前明确 deferred 的输入
+- class property / class const / 脚本枚举常量与命名枚举组不属于本 analyzer 的 callable-local inventory；脚本枚举常量已由 skeleton 常量表 + `ClassScope` 常量索引发布（见 `frontend_enum_implementation.md`）；class-level `const` 见 [const 合同](frontend_const_implementation.md) §5
 - lambda capture 的名字与 `sourceDeclaration` 已写入 scope，但其声明处类型不在本阶段填充；scope 上的 `CAPTURE` 绑定保持 `Variant` 占位，且 `FrontendAnalysisData.lambdaPlans()` 在本 analyzer 完成后仍为空
 
 ### 2.3 与 `FrontendAnalysisData` 的关系
@@ -205,9 +201,9 @@
 
 1. bind 当前 lambda 的 parameters
 2. 走 `walkSupportedExecutableBlock` bind body ordinary locals
-3. boundary reporter 扫描 body：补发 block-local `const` 边界 error，并递归 bind 嵌套 lambda（post-order，嵌套 lambda 的 capture plan 先于外层完成）；match 已由主 walker 绑定，reporter 不再封口
+3. boundary reporter 扫描 body：跳过 block-local `const` initializer，并递归 bind 嵌套 lambda（post-order，嵌套 lambda 的 capture plan 先于外层完成）；match 已由主 walker 绑定，reporter 不再封口
 4. 用 `LambdaCaptureSourceScanner` 按源码顺序收集 body 内的 capture 相关事件：bare `IdentifierExpression` 使用点（绑定到 use-site scope）、直接嵌套 lambda、显式 `SelfExpression`；跳过嵌套 lambda / block-local `const` subtree，match 内名字正常进入 capture 规划
-5. 经 `FrontendLambdaCapturePlanner` 纯函数推导 own-use capture，再按事件顺序合并嵌套 lambda 的 transferred capture（同名首次出现者胜；中间层有同名 param/local 遮蔽时传递终止）
+5. 经 `FrontendLambdaCapturePlanner` 推导 own-use capture，再按事件顺序合并嵌套 lambda 的 transferred capture（同名首次出现者胜）。从创建子 lambda 的实际作用域起查，按子 lambda 表达式起点判断声明顺序；若来源是中间层自己的参数或局部（包括子块局部），传递在该层终止
 6. `self` 处理：显式 `SelfExpression`、隐式 instance member（bare identifier 命中 enclosing class 的 PROPERTY / SIGNAL / method overload）、或任一嵌套 lambda 已捕获 `self` 时，生成名为 `self` 的 leading capture；static enclosing callable 不合成 `self` capture
 7. 通过守卫式 `defineCapture` 写入 scope：同名 CAPTURE 且同 sourceDeclaration 幂等跳过；与既有 param / capture 冲突发 `sema.variable_binding` 并跳过，绝不把用户源码打到 `IllegalArgumentException`
 
@@ -245,9 +241,6 @@
 
 - `sema.unsupported_parameter_default_value`
   - 仅 lambda 参数默认值维持该 fail-closed 边界；source function 参数默认值已由 `FrontendParameterDefaultMetadataOwner` 接线
-- `sema.unsupported_variable_inventory_subtree`
-  - block-local `const` 当前不支持
-  - `match` 已移出该边界
 
 这些 error 的目标是防止“代码库已识别但当前未实现”的变量来源静默穿过后续 lowering。
 
@@ -257,14 +250,14 @@
 
 - duplicate parameter
 - duplicate local in the same block
-- same-callable local shadowing parameter / outer local / future capture
+- 局部声明遮蔽可见形参或外层局部名，包括跨 lambda 边界的冲突
 - lambda capture 与既有 callable slot（parameter / capture）冲突
 - supported declaration 的 target scope kind mismatch
 
 恢复规则固定为：
 
 - 诊断当前 declaration
-- 跳过当前 declaration 的写入
+- 同一层重名时跳过新 declaration 的写入；跨层冲突的恢复绑定见下文
 - 保留先前已发布的合法 binding
 - 继续处理同一 module 中其他 subtree
 - 对 duplicate / shadowing local，diagnostic message 还必须显式携带：
@@ -274,6 +267,10 @@
 - source path
 
 For iterator 与 parameter、外层 local 或 body local 冲突时仍发布 `sema.variable_binding`，但会保留以 owning `ForStatement` 为 declaration identity 的 iterator recovery binding。普通源码重名不能制造缺失 iterator index/baseline 的结构洞；后续 body resolver 因此仍可继续，并由原始合法 binding 保持冲突可见性。
+
+lambda 内局部声明命中外层同名绑定时，错误阻止代码生成，但本块仍登记该声明供恢复。
+否则后续读可能误捕获外层值，或因缺失槽再次报错。`match` 绑定也保留在本 section，
+与同函数内的冲突恢复一致。普通函数内已有的 `var` / `const` 遮蔽仍跳过新声明。
 
 ### 5.4 缺 scope 记录的语义
 
@@ -289,16 +286,16 @@ For iterator 与 parameter、外层 local 或 body local 冲突时仍发布 `sem
 
 ## 6. 当前冻结的语义约束
 
-### 6.1 同一 callable 内禁止变量遮蔽
+### 6.1 局部重名与 lambda 边界
 
-当前 frontend 额外冻结一条非 Godot 同步语义：
+`var`、`const`、`for` 迭代名和 `match` 模式绑定不可遮蔽可见的形参或外层局部名。
+普通函数和构造器沿用同一 callable 内的检查。lambda 还沿词法祖先查到外围函数或构造器，
+跨越任意层 lambda，不进入类或全局作用域。lambda 形参只在本 callable 中检查重名，可与外层同名，
+此时不捕获该外层名字。这些规则与 Godot 4.5.2、4.8 一致。
 
-- 同一 `FunctionDeclaration` / `ConstructorDeclaration` 内，不允许新的局部变量遮蔽同一 callable 中更早可见的 parameter / outer local / future capture
-
-这里的检查边界是：
-
-- 只检查同一 callable 边界内的 parameter / local / future capture
-- 不把 class/global binding 纳入 same-callable no-shadowing 检查
+登记 lambda 时外围块已经遍历完毕。`firstVisibleBodyBinding` 和捕获查找共用声明顺序过滤：
+`var` / `const` 必须在内层声明开始前结束。因此初始化目标本身、后续局部声明不冲突；
+兄弟块和兄弟 lambda 不在祖先链上。`for` 和 `match` 绑定只在各自发布的块内可见。
 
 ### 6.2 这不是 use-site visibility
 
@@ -336,7 +333,6 @@ For iterator 与 parameter、外层 local 或 body local 冲突时仍发布 `sem
 
 后续最直接的增量工作包括：
 
-- block-local `const` inventory
 - lambda 参数默认值的真实语义接线（source function 参数默认值已转正）
 
 ---
@@ -349,7 +345,7 @@ For iterator 与 parameter、外层 local 或 body local 冲突时仍发布 `sem
   - parameter/local 正向写入
   - for iterator、body local、nested for 与冲突恢复 binding
   - lambda parameter / local / capture 正向写入、嵌套 lambda capture 传递、`self` capture（显式 / 隐式 / static 抑制）
-  - lambda local / 中间层遮蔽负向路径、lambda 内 match 正向 inventory / block-local `const` 边界、property-initializer lambda 不绑定、capture 与 `self` 参数冲突恢复
+  - lambda 局部跨层冲突及恢复、同名形参截断转捕获、lambda 内 match 正向 inventory、property-initializer lambda 不绑定、capture 与 `self` 参数冲突恢复
   - unsupported feature-boundary error
 - duplicate / shadowing / kind mismatch 负向路径
 - duplicate / shadowing local 详细 diagnostic message 锚点

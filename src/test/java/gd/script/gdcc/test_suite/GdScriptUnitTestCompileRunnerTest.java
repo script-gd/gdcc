@@ -197,6 +197,9 @@ public class GdScriptUnitTestCompileRunnerTest {
             "member/static_var_destroyable.gd",
             "member/static_var_inheritance.gd",
             "member/static_var_instance_access.gd",
+            "parameter_assignment/entry_points.gd",
+            "parameter_assignment/shared.gd",
+            "parameter_assignment/values.gd",
             "runtime/array_constructor_size.gd",
             "runtime/array_void_return_helper_size.gd",
             "runtime/array_void_return_push_back_size.gd",
@@ -308,6 +311,7 @@ public class GdScriptUnitTestCompileRunnerTest {
     private static final List<String> INITIALIZER_SCRIPT_PATHS = scriptPathsWithPrefix("initializer/");
     private static final List<String> LAMBDA_SCRIPT_PATHS = scriptPathsWithPrefix("lambda/");
     private static final List<String> MEMBER_SCRIPT_PATHS = scriptPathsWithPrefix("member/");
+    private static final List<String> PARAMETER_ASSIGNMENT_SCRIPT_PATHS = scriptPathsWithPrefix("parameter_assignment/");
     private static final List<String> RUNTIME_SCRIPT_PATHS = scriptPathsWithPrefix("runtime/");
     private static final List<String> SCENE_SCRIPT_PATHS = scriptPathsWithPrefix("scene/");
     private static final List<String> SMOKE_SCRIPT_PATHS = scriptPathsWithPrefix("smoke/");
@@ -441,6 +445,14 @@ public class GdScriptUnitTestCompileRunnerTest {
         return compileAndValidateBundledUnitScripts(
                 MEMBER_SCRIPT_PATHS,
                 "Zig not found; skipping member GDScript compile-run tests"
+        );
+    }
+
+    @TestFactory
+    Stream<DynamicTest> compilesAndValidatesParameterAssignmentScripts() throws Exception {
+        return compileAndValidateBundledUnitScripts(
+                PARAMETER_ASSIGNMENT_SCRIPT_PATHS,
+                "Zig not found; skipping parameter assignment GDScript compile-run tests"
         );
     }
 

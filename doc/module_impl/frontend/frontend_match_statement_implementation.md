@@ -233,7 +233,7 @@ match route 不携带 operation descriptor，因此**不**引入 `ForLoweringCon
   以该节点为 declaration identity 在 section scope 上
   `defineLocal(name, Variant, patternBindingExpression)`，`ScopeValue.kind() == LOCAL`。
   inventory 阶段 baseline 恒 `Variant`。
-- duplicate / shadowing 复用 callable-local 规则，owner = `sema.variable_binding`。
+- duplicate / shadowing 复用局部重名规则，owner = `sema.variable_binding`。lambda 内也检查外层可见的参数、局部变量和常量、迭代名与模式绑定。遮蔽报错后仍登记本 section 的绑定，避免 guard 或 body 误读外层。
 - `LambdaCaptureSourceScanner` 穿透 match；match 内名字正常进入 capture 规划。
 - declaration index：`FrontendBodyLocalDeclaration.Kind.PATTERN_BIND`。
   每个 section body：`PATTERN_BIND` 按 pattern 源序排在头部（`sourceOrder 0..k-1`），

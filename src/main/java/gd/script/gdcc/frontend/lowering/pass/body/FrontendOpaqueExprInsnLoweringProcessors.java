@@ -100,7 +100,7 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 case SUPER ->
                         block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, "self"));
                 case LOCAL_VAR, PARAMETER, CAPTURE ->
-                        block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, binding.symbolName()));
+                        block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, session.sourceSlotId(binding.symbolName())));
                 case PROPERTY -> {
                     if (session.isStaticPropertyBinding(binding)) {
                         block.appendNonTerminatorInstruction(LoadStaticInsn.lir(

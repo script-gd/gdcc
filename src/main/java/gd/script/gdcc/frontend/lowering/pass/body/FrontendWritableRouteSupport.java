@@ -75,7 +75,7 @@ final class FrontendWritableRouteSupport {
 
     /// Maps a materialized commit step to the route provenance the family predicate consults.
     /// `DynamicPropertyCommitStep` answers GENERIC because the owner is runtime-open; assignment
-    /// routes never consult this mapping (they keep the legacy family answer via GENERIC).
+    /// routes never consult this mapping (they always answer via GENERIC).
     private static FrontendWritableTypeWritebackSupport.@NotNull WritebackRouteProvenance provenanceOfCommitStep(
             @NotNull FrontendWritableCommitStep step
     ) {
@@ -265,8 +265,8 @@ final class FrontendWritableRouteSupport {
     /// - only `Variant` carriers ask the caller to emit a runtime bool condition
     ///
     /// `routeOrigin` scopes the provenance split: mutating-call routes answer per-step provenance
-    /// (so an engine-owned property layer skips the packed writeback), while assignment routes keep
-    /// the legacy family answer (the interpreter persists `obj.prop[i] = v` through
+    /// (so an engine-owned property layer skips the packed writeback), while assignment routes use
+    /// the GENERIC answer (the interpreter persists `obj.prop[i] = v` through
     /// read-modify-write even on engine properties, so that writeback must stay).
     ///
     /// The returned block is the continuation block that outer lowering should keep appending to.
@@ -1268,7 +1268,7 @@ final class FrontendWritableRouteSupport {
             SubscriptCommitStep {
     }
 
-    /// Writes the mutated carrier back into the route root's own local/parameter slot. This is the
+    /// Writes the mutated carrier back into the slot that stores the route root. This is the
     /// terminal step for mutating calls whose bare direct-slot receiver stayed on the ordinary
     /// temp snapshot surface: the call mutated one `cfg_tmp_*` copy, so the mutated value must be
     /// assigned back into the source slot once the call returns. Alias-published receivers never
@@ -1298,7 +1298,7 @@ final class FrontendWritableRouteSupport {
             propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
         }
 
-        /// Script-owned default for test fixtures and routes that predate ownership tracking.
+        /// Convenience form for a script-owned property.
         InstancePropertyCommitStep(@NotNull String receiverSlotId, @NotNull String propertyName) {
             this(receiverSlotId, propertyName, false);
         }

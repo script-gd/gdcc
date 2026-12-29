@@ -232,7 +232,7 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 其中 body/binding phase 新增 category 的语义固定为：
 
 - `sema.variable_binding`
-  - variable analyzer 对 duplicate parameter、duplicate local、same-callable local shadowing、capture 与既有 callable slot 冲突（如 lambda 参数名为 `self` 时又需捕获 `self`）、scope kind mismatch 发出的恢复性 source error
+  - variable analyzer 对 duplicate parameter、duplicate local、局部声明遮蔽可见参数或外层局部名（含跨 lambda 边界）、capture 与既有 callable slot 冲突（如 lambda 参数名为 `self` 时又需捕获 `self`）、scope kind mismatch 发出的恢复性 source error
   - duplicate / shadowing local 的消息现在必须包含：当前声明位置、冲突声明位置、callable / block 归属、source path
 - `sema.unsupported_parameter_default_value`
   - variable analyzer 对 lambda 参数默认值发出的 feature-boundary error；source function 参数默认值已由 `FrontendParameterDefaultMetadataOwner` 接线，不再走该 category

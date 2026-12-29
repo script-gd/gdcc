@@ -71,6 +71,18 @@ hint_string, explicit-variant and unexported controls) through the same property
 conventions as the `annotation/` group. Rich Dictionary-shape assertions belong in the
 validation script, which runs as ordinary Godot GDScript.
 
+Parameter assignment pairs live under `parameter_assignment/`: `values.gd` checks rebinding
+and value-type writes, `shared.gd` checks caller identity and shared mutations, and
+`entry_points.gd` covers closures, defaults and suspension. Run them with
+`--tests GdScriptUnitTestCompileRunnerTest.compilesAndValidatesParameterAssignmentScripts`.
+
+Use fresh caller variables for each path: a direct call with an exactly typed target and
+arguments, `target.call(...)`, and a direct call inside the compiled script. Check both
+the result and the caller's value after the call. With `v: Vector2`, `target.change_x(v)`
+uses `ptrcall`; `Variant` and untyped parameters use `call` even with direct syntax.
+Packed array mutations do not reach the caller through `ptrcall`, a known limitation.
+The dynamic and internal calls must preserve sharing.
+
 ## How Discovery Works
 
 `ResourceExtractor.listResourceFilesRecursively(...)` is used to enumerate all files under `unit_test/script`.

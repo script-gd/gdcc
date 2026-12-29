@@ -17,6 +17,7 @@ import gd.script.gdcc.insn.LirSlot;
 import gd.script.gdcc.insn.Operand;
 import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirInstructionOps;
+import gd.script.gdcc.insn.AssignInsn;
 import gd.script.gdcc.insn.CallGlobalInsn;
 import gd.script.gdcc.insn.CallMethodInsn;
 import gd.script.gdcc.insn.CallStaticMethodInsn;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Body-lowering contract for the synthetic GDScript language functions and `preload`:
@@ -370,10 +372,23 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
                 () -> "chained load must not emit the singleton load_static in " + allInstructions(lowered)
         );
         assertEquals(0, count(lowered, CallGlobalInsn.class));
+
+        var entry = lowered.getBasicBlock(lowered.getEntryBlockId());
+        assertNotNull(entry);
+        var initializers = entry.getNonTerminatorInstructions();
+        assertEquals(1, initializers.size());
+        var init = assertInstanceOf(AssignInsn.class, initializers.getFirst());
+        assertEquals("obj", LirSlot.useId(init.source()));
+        var copyId = assertInstanceOf(LirSlot.class, init.result()).id();
+        assertNotEquals("obj", copyId);
+        var copy = lowered.getVariableById(copyId);
+        assertNotNull(copy);
+        assertFalse(copy.ref());
+
         var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertEquals("load", call.methodName()),
-                () -> assertEquals("obj", LirSlot.useId(call.object()))
+                () -> assertEquals(copyId, LirSlot.useId(call.object()))
         );
     }
 
