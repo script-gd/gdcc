@@ -303,8 +303,8 @@ class ObjectValueRepresentationCharacterizationTest {
             var entryHeader = generateRegisteredWrapperHeader();
 
             // Object args: raw pointer slot -> fat via from_raw (not fat struct at p_args).
-            assertTrue(entryHeader.contains("gdcc_Node_fat_ptr arg0 = gdcc_Node_fat_ptr_from_raw(*((const GDExtensionObjectPtr *)p_args[0]));"), entryHeader);
-            assertTrue(entryHeader.contains("gdcc_GdccWorker_fat_ptr arg0 = gdcc_GdccWorker_fat_ptr_from_raw(*((const GDExtensionObjectPtr *)p_args[0]));"), entryHeader);
+            assertTrue(entryHeader.contains("gdcc_Node_fat_ptr arg0 = gdcc_Node_fat_ptr_from_raw(p_args[0] == NULL ? NULL : *(const GDExtensionObjectPtr *)p_args[0]);"), entryHeader);
+            assertTrue(entryHeader.contains("gdcc_GdccWorker_fat_ptr arg0 = gdcc_GdccWorker_fat_ptr_from_raw(p_args[0] == NULL ? NULL : *(const GDExtensionObjectPtr *)p_args[0]);"), entryHeader);
             assertFalse(entryHeader.contains("(*((gdcc_Node_fat_ptr*)p_args[0]))"), entryHeader);
             assertFalse(entryHeader.contains("(*((gdcc_GdccWorker_fat_ptr*)p_args[0]))"), entryHeader);
             // Object returns: validated raw transfer, not fat write into r_return.

@@ -1145,12 +1145,15 @@ public final class CGenHelper {
     }
 
     /// Ptrcall object arg: raw Godot pointer slot -> borrowed fat pointer.
+    /// Godot's validated call passes a NULL slot for NIL and a slot containing NULL for OBJECT(null).
     public @NotNull String renderPtrcallObjectArgDecl(@NotNull GdType paramType, int index) {
         if (!(paramType instanceof GdObjectType objectType)) {
             throw new IllegalArgumentException("ptrcall object arg requires object type");
         }
         var fatType = renderObjectFatPtrStorageType(objectType);
-        return fatType + " arg" + index + " = " + fatType + "_from_raw(*((const GDExtensionObjectPtr *)p_args[" + index + "]));";
+        var slot = "p_args[" + index + "]";
+        var raw = slot + " == NULL ? NULL : *(const GDExtensionObjectPtr *)" + slot;
+        return fatType + " arg" + index + " = " + fatType + "_from_raw(" + raw + ");";
     }
 
     /// Non-object ptrcall argument expression (storage pointer / value slot as before).

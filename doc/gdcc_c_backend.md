@@ -283,13 +283,21 @@ keep one source tree compilable by both toolchains and are part of the current c
 - Documented exception (engine ABI limit, accepted): the **ptrcall ABI boundary** does not preserve identity.
   Packed ptrcall parameters arrive as raw struct slots, so the callee materializes struct->Variant (a Vector-level
   copy) and mutations stay isolated from the caller; packed ptrcall returns are copied Variant->struct on the way
-  out. Ordinary GDScript<->GDExtension calls go through `call_func` (Variant ABI) and DO preserve identity; only
-  ptrcall extension-to-extension paths are affected. Locked by runtime tests, see
+  out. This limitation applies to typed GDScript calls that use `ptrcall` (see "GDScript Calls into Compiled
+  Methods"); `call_func` calls DO preserve identity. Locked by runtime tests, see
   `PackedRefStorageModelSmokeTest.ptrcallBoundaryShouldIsolateCallerIdentityInBothDirections` and the detailed
    rationale in `module_impl/backend/packed_array_implementation.md`, which links back here.
 - Documented behavior change: mutating calls on builtin engine properties (e.g. `poly.polygon.push_back(x)`)
   are no longer written back, matching the interpreter (the getter returns a copy). Assignment routes on the same
   property (`poly.polygon = p`, `poly.polygon[0] = v`) still write back (read-modify-write persists).
+
+### GDScript Calls into Compiled Methods
+
+- When the static argument types match exactly and all arguments are supplied, GDScript emits a validated call,
+  which Godot turns into `ptrcall` for an extension method. Ordinary typed GDScript therefore reaches the
+  `ptrcall` wrappers.
+- Dynamic calls, literal `null` arguments, `Variant` parameters, signals and ordinary property assignment use
+  `call_func`.
 
 ### Object Value Representation (Mandatory)
 

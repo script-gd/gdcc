@@ -555,6 +555,12 @@ instance wrapper：
 ### 9.3 `ptrcall`
 
 - object argument slot 按 raw object pointer 读取，再构造 borrowed fat pointer。
+- 空对象实参有两种形态：NIL 传来 NULL 槽地址，持有 null 的 OBJECT 传来内容为 NULL 的有效槽。
+  wrapper 把两者都归一为 canonical null fat pointer，仍按 borrowed 处理。
+- 限制：经 ptrcall 传入的已释放对象只带过期 raw pointer，不带 instance ID，这里无法检查存活；
+  `call_func` 的实参按 ID 解析（§6.4），可以检查。
+- GDScript 何时走 ptrcall 见
+  [GDScript 调用路径](../../gdcc_c_backend.md#gdscript-calls-into-compiled-methods)。
 - object return 先接收 internal owned fat pointer，再把 validated raw pointer 写入 `r_return`。
 - successful raw return 是 ownership transfer，不额外 release。
 - dead/non-live return 安全写 `NULL`。
