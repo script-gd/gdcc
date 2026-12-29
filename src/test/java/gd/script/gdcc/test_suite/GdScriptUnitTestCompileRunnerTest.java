@@ -41,6 +41,7 @@ public class GdScriptUnitTestCompileRunnerTest {
     private static final String TIMING_ENV = "GDCC_TEST_TIMING";
     private static final List<String> EXPECTED_SCRIPT_PATHS = List.of(
             "abi/array/plain_surface_roundtrip.gd",
+            "abi/object/nullable_arguments.gd",
             "abi/typed_array/array_leaf_return_roundtrip.gd",
             "abi/typed_array/builtin_method_wrong_typed_guard.gd",
             "abi/typed_array/gdcc_inner_object_roundtrip.gd",

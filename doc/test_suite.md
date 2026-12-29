@@ -79,7 +79,8 @@ and value-type writes, `shared.gd` checks caller identity and shared mutations, 
 Use fresh caller variables for each path: a direct call with an exactly typed target and
 arguments, `target.call(...)`, and a direct call inside the compiled script. Check both
 the result and the caller's value after the call. With `v: Vector2`, `target.change_x(v)`
-uses `ptrcall`; `Variant` and untyped parameters use `call` even with direct syntax.
+uses `ptrcall`; `Variant` and untyped parameters use `call` even with direct syntax (see
+[GDScript call paths](gdcc_c_backend.md#gdscript-calls-into-compiled-methods)).
 Packed array mutations do not reach the caller through `ptrcall`, a known limitation.
 The dynamic and internal calls must preserve sharing.
 

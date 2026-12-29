@@ -185,12 +185,12 @@ by-value struct）：
   （`Vector<T>` 值槽）传入，callee 做 struct→Variant 物化（`Vector` 层拷贝），此后
   mutation 与调用方隔离；packed 返回值经 ptrcall 写出时同样发生 struct 拷贝。出向
   调用（gdcc→engine）的 packed 实参反向物化：Variant→临时 struct→ptrcall→调用后
-  销毁。该例外只影响使用 ptrcall 的扩展间调用路径；GDScript 与 GDExtension 之间的
-  常规调用走 `call_func`（Variant ABI），**不受此例外影响**。Godot 对 GDExtension
-  脚本方法的调用恒走 call_func，故 ptrcall wrapper 无真机触发路径，其序列正确性由
-  文本锚定测试与 fake-引擎运行测试双重锁定。
+  销毁。类型明确的普通 GDScript 调用也走 ptrcall（见
+  [GDScript 调用路径](../../gdcc_c_backend.md#gdscript-calls-into-compiled-methods)），因此
+  callee 对 packed 实参的修改不会传回这类调用方，这是现存限制。wrapper 序列由文本锚定
+  测试与 fake-引擎运行测试锁定。
 - **call_func 边界（身份保持）**：wrapper 入参从 `const godot_Variant*` 拷贝构造本地
-  Variant，callee mutation 对 GDScript 调用方可见；packed 参数/返回只经
+  Variant，callee mutation 对经 `call_func` 的调用方可见；packed 参数/返回只经
   `godot_new_Variant_with_Variant`，禁止 struct 中转。
 - **内建属性 getter 返回副本**：引擎语义（`poly.polygon.push_back(x)` 在解释器中同样
   不持久），不是 gdcc 分歧。
@@ -285,7 +285,5 @@ by-value struct）：
 ## 9. 非目标
 
 - 不改变 `String`/`Array`/`Dictionary`/`Object` 的既有语义合同。
-- GDScript↔GDExtension 常规调用的 ptrcall 化：常规调用恒走 call_func，ptrcall 例外
-  仅服务扩展间路径，无推广计划。
 - 脚本属性/容器元素 route 冗余写回的清理（保留以降低迁移风险，列为可选后续项）。
 - 迭代器 size 求值融合的 perf 优化（见 §8-2，记录为可选方向）。

@@ -2,8 +2,8 @@ class_name PackedCallFuncIdentity
 extends Node
 
 ## Packed*Array reference-semantics call_func boundary anchor: the GDScript interpreter hands
-## a packed array to the compiled class through an ordinary method call (call_func Variant
-## ABI), and callee mutations must share identity with the caller; the reverse direction
+## a packed array to the compiled class through a dynamic `call()` (call_func Variant ABI),
+## and callee mutations must share identity with the caller; the reverse direction
 ## (the compiled class retains the array, the interpreter observes it later) shares identity
 ## as well. The ptrcall ABI exception does not apply to this path (see the runtime anchoring
 ## in PackedRefStorageModelSmokeTest).
