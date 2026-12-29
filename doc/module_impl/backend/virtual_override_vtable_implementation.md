@@ -80,6 +80,27 @@
 
 字段访问链沿 **wrapper 链**求值（镜像 `_set_object_ptr` 递归）。每个类的 create_instance 写入**按本类解析**的表值——实例化哪个类就由哪个类的 create_instance 执行，父类 create_instance 不参与。`<C>_class_recreate_instance` 必须用同一 `renderVtableFieldInitExpr` 写入本代静态表；pass-through 同样禁止写 `NULL`。
 
+### 4.1 限制：父类 `_init` 中不能读写子类字段
+
+有效的虚表不代表子类字段可用。父类 `_init` 里调用被子类覆写的方法时，执行的是子类实现，但该方法（及它调用的代码）**不得读写子类的实例字段**。编译器不检查这一点。
+
+原因（`entry.c.ftl`）：`<C>_class_constructor` 先递归执行父类构造器（包括父类 `_init`），返回后才首次写入本类字段；`godot_mem_alloc` 不清零内存。
+
+```gdscript
+class Base:
+    func _init() -> void:
+        setup()
+
+    func setup() -> void:
+        pass
+
+class Child extends Base:
+    var text: String = "ready"
+
+    func setup() -> void:
+        print(text)  # 错误：Child.new() 执行到这里时 text 尚未写入
+```
+
 ## 5. 引擎虚回调
 
 引擎从实例的最派生扩展类取得回调。查找和调用分开进行，不经过 ClassDB 的 `$dispatch`：

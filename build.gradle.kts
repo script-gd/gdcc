@@ -62,7 +62,7 @@ dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
-    implementation("com.github.SuperIceCN:gdparser:0.8.0")
+    implementation("com.github.SuperIceCN:gdparser:0.8.1")
     implementation("gd.script:justclang:$justclangVersion")
 }
 
