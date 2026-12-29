@@ -4,7 +4,7 @@
 
 ## 文档状态
 
-- 状态：六步全部完成并通过独立审阅，未提交。收尾回归 863 项及其余 170 项引擎脚本均通过。设计依据 `b0716f36`，步骤 1 从 `0f45d0b3` 开始实施。
+- 状态：六步全部完成并通过独立审阅。收尾回归 863 项及其余 170 项引擎脚本均通过。设计依据 `b0716f36`，步骤 1 从 `0f45d0b3` 开始实施。
 - 同时解决两类问题：`n = 1`、`n += 1` 等重新绑定编译失败；值类型参数的字段写入（含嵌套写回）误改调用者。
 - 不处理 Packed 数组经强类型入口丢失共享、有参 `_init`、`float` 与整数混合运算。不新增下标、属性访问器、调用或类型转换语法。
 - 依据：`doc/module_impl/common_rules.md`、本目录 `frontend_rules.md`、`frontend_complex_writable_target_implementation.md`、`frontend_lowering_cfg_pass_implementation.md`、`frontend_lambda_implementation.md`、`frontend_await_implementation.md`、`frontend_parameter_default_implementation.md`；`doc/module_impl/backend/assign_insn_implementation.md`、`doc/gdcc_ownership_lifecycle_spec.md`、`doc/gdcc_low_ir.md`、`doc/gdcc_c_backend.md`、`doc/test_suite.md`。
