@@ -62,6 +62,7 @@ import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.insn.AssertObjectLiveInsn;
 import gd.script.gdcc.insn.AssignInsn;
+import gd.script.gdcc.insn.AwaitInsn;
 import gd.script.gdcc.insn.BinaryOpInsn;
 import gd.script.gdcc.insn.BuiltinCastInsn;
 import gd.script.gdcc.insn.CallGlobalInsn;
@@ -154,6 +155,7 @@ import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.ast.WhileStatement;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -165,6 +167,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -175,6 +178,256 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FrontendLoweringBodyInsnPassTest {
     private static final @NotNull Range SYNTHETIC_RANGE = new Range(0, 0, new Point(0, 0), new Point(0, 0));
+
+    @Test
+    void copiesWritableParametersOnce() throws Exception {
+        var prepared = prepareContext("parameter_loop.gd", """
+                class_name ParameterLoop
+                extends RefCounted
+
+                func count_down(n: int, total: int = 3) -> int:
+                    while n > 0:
+                        total += n
+                        if total > 20:
+                            return total
+                        n = n - 1
+                        continue
+                    return total
+                """, Map.of("ParameterLoop", "RuntimeParameterLoop"), true);
+        var context = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterLoop", "count_down");
+        var function = context.targetFunction();
+        var parameters = List.copyOf(function.getParameters());
+        var defaultFunc = function.getParameter("total").defaultValueFunc();
+        assertNotNull(defaultFunc);
+
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        assertEquals(parameters, function.getParameters());
+        assertEquals(defaultFunc, function.getParameter("total").defaultValueFunc());
+        var copies = requireParameterCopies(context, "n", "total");
+        var instructions = allInstructions(function);
+        var header = context.requireFrontendCfgGraph().entryNodeId();
+        assertEquals(2, instructions.stream().filter(insn -> insn instanceof GotoInsn(var target)
+                && header.equals(LirEdge.labelOf(target))).count(), "Both the prelude and continue enter the loop header");
+        assertTrue(assignSourcesByTarget(requireBlock(function, header).getInstructions()).containsValue(copies.get("n")));
+        assertEquals(2, countInstructions(instructions, ReturnInsn.class));
+        var reads = assignSourcesByTarget(instructions);
+        for (var insn : instructions) {
+            if (insn instanceof ReturnInsn(var result)) {
+                assertEquals(copies.get("total"), reads.get(LirSlot.useId(result)));
+            }
+        }
+        for (var slot : copies.values()) {
+            var writes = instructions.stream().filter(insn -> slot.equals(LirInstructionOps.resultId(insn))).toList();
+            assertEquals(2, writes.size(), () -> "Expected initialization and one loop write to " + slot);
+            assertTrue(writes.stream().anyMatch(insn -> insn instanceof AssignInsn(_, var source)
+                    && instructions.stream().anyMatch(op -> op instanceof BinaryOpInsn<Lir>
+                    && LirSlot.useId(source).equals(LirInstructionOps.resultId(op)))));
+        }
+    }
+
+    @Test
+    void routesNestedParameterWritesWithoutRepeatingKeyOrValue() throws Exception {
+        var prepared = prepareContext("parameter_fields.gd", """
+                class_name ParameterFields
+                extends RefCounted
+
+                func next_key() -> int:
+                    return 0
+
+                func next_value() -> Variant:
+                    return 9
+
+                func change(t: Transform2D, indexed: Variant) -> void:
+                    t.origin.x += 1.0
+                    indexed[next_key()] = next_value()
+                """, Map.of("ParameterFields", "RuntimeParameterFields"), true);
+        var context = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterFields", "change");
+
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        var copies = requireParameterCopies(context, "t", "indexed");
+        var function = context.targetFunction();
+        var instructions = allInstructions(function);
+        var stores = instructions.stream().filter(StorePropertyInsn.class::isInstance)
+                .map(insn -> (StorePropertyInsn<Lir>) insn).toList();
+        assertEquals(List.of("x", "origin"), stores.stream().map(StorePropertyInsn::propertyName).toList());
+        assertEquals(LirSlot.useId(stores.getFirst().object()), LirSlot.useId(stores.getLast().value()));
+        assertEquals(copies.get("t"), LirSlot.useId(stores.getLast().object()));
+        var key = requireCallNamed(function, "next_key");
+        var value = requireCallNamed(function, "next_value");
+        var set = requireOnlyInstruction(function, VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+        assertEquals(copies.get("indexed"), LirSlot.useId(set.variant()));
+        assertEquals(LirInstructionOps.resultId(key), LirSlot.useId(set.index()));
+        assertEquals(LirInstructionOps.resultId(value), LirSlot.useId(set.value()));
+        assertTrue(instructionIndex(instructions, key) < instructionIndex(instructions, value));
+        assertTrue(instructionIndex(instructions, value) < instructionIndex(instructions, set));
+    }
+
+    @Test
+    void keepsReadOnlyParametersBorrowed() throws Exception {
+        var prepared = prepareContext("parameter_borrow.gd", """
+                class_name ParameterBorrow
+                extends RefCounted
+
+                func read(n: int) -> int:
+                    return n
+
+                func shared(a: Array[int], r: Resource, p: PackedInt32Array) -> int:
+                    a.push_back(7)
+                    r.resource_name = "changed"
+                    p.append(9)
+                    return a.size()
+                """, Map.of("ParameterBorrow", "RuntimeParameterBorrow"), true);
+        var contexts = prepared.context().requireFunctionLoweringContexts();
+        var read = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterBorrow", "read");
+        var shared = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterBorrow", "shared");
+        var readSlots = new LinkedHashSet<>(read.targetFunction().getVariables().keySet());
+
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        for (var context : List.of(read, shared)) {
+            var function = context.targetFunction();
+            assertEquals(context.requireFrontendCfgGraph().entryNodeId(), function.getEntryBlockId());
+            assertFalse(function.getVariables().keySet().stream().anyMatch(id -> id.startsWith("cfg_param_")));
+        }
+        var result = LirSlot.useId(requireOnlyReturnInsn(read.targetFunction()).returnValue());
+        assertTrue(readSlots.add(result));
+        assertEquals(readSlots, read.targetFunction().getVariables().keySet());
+        assertTrue(read.targetFunction().getVariableById("n").ref());
+        assertEquals("n", assignSourcesByTarget(allInstructions(read.targetFunction())).get(result));
+        assertEquals("a", LirSlot.useId(requireCallNamed(shared.targetFunction(), "push_back").object()));
+        assertEquals("p", LirSlot.useId(requireCallNamed(shared.targetFunction(), "append").object()));
+        var store = requireOnlyInstruction(shared.targetFunction(), StorePropertyInsn.class, insn -> (StorePropertyInsn<Lir>) insn);
+        assertEquals("r", LirSlot.useId(store.object()));
+    }
+
+    @Test
+    void routesParameterReceiverThroughLocal() throws Exception {
+        var prepared = prepareContext("parameter_receiver.gd", """
+                class_name ParameterReceiver
+                extends Node
+
+                signal tick
+
+                func next_item(seed: int) -> int:
+                    return seed
+
+                func direct(p: Variant, seed: int) -> void:
+                    p.append(seed)
+
+                func snapshot(p: Variant, seed: int) -> void:
+                    p.append(next_item(seed))
+
+                func suspended(p: Variant, seed: int) -> void:
+                    var resumed = await tick
+                    p.append(next_item(seed))
+
+                func await_argument(p: Variant) -> void:
+                    p.append(await tick)
+                """, Map.of("ParameterReceiver", "RuntimeParameterReceiver"), true);
+        var contexts = prepared.context().requireFunctionLoweringContexts();
+        var direct = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterReceiver", "direct");
+        var snapshot = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterReceiver", "snapshot");
+        var suspended = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterReceiver", "suspended");
+        var awaitArgument = requireContext(contexts, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeParameterReceiver", "await_argument");
+
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        var aliasSlot = requireParameterCopies(direct, "p").get("p");
+        assertEquals(aliasSlot, LirSlot.useId(requireCallNamed(direct.targetFunction(), "append").object()));
+        var aliasInstructions = allInstructions(direct.targetFunction());
+        assertEquals(0, countInstructions(aliasInstructions, GoIfInsn.class));
+        assertEquals(1, aliasInstructions.stream().filter(insn -> aliasSlot.equals(LirInstructionOps.resultId(insn))).count());
+        assertFalse(assignSourcesByTarget(aliasInstructions).containsValue(aliasSlot));
+
+        assertParameterSnapshotGate(snapshot.targetFunction(), requireParameterCopies(snapshot, "p").get("p"),
+                requireCallNamed(snapshot.targetFunction(), "next_item"));
+        var frame = suspended.targetFunction();
+        assertTrue(frame.isCoroutine());
+        assertTrue(frame.getVariableById("p").ref());
+        assertEquals(suspended.requireFrontendCfgGraph().entryNodeId(), frame.getEntryBlockId());
+        assertParameterSnapshotGate(frame, "p", requireCallNamed(frame, "next_item"));
+
+        var awaiting = awaitArgument.targetFunction();
+        assertTrue(awaiting.isCoroutine());
+        assertTrue(awaiting.getVariableById("p").ref());
+        assertEquals(awaitArgument.requireFrontendCfgGraph().entryNodeId(), awaiting.getEntryBlockId());
+        var await = requireOnlyInstruction(awaiting, AwaitInsn.class, AwaitInsn.class::cast);
+        assertEquals(LirInstructionOps.resultId(await), onlyVariableOperandId(requireCallNamed(awaiting, "append").args()));
+        assertParameterSnapshotGate(awaiting, "p", await);
+    }
+
+    private static void assertParameterSnapshotGate(
+            @NotNull LirFunctionDef function, @NotNull String slot, @NotNull LirInstruction<Lir> argument
+    ) {
+        var instructions = allInstructions(function);
+        var call = requireCallNamed(function, "append");
+        var snapshot = LirSlot.useId(call.object());
+        assertNotEquals(slot, snapshot);
+        var reads = instructions.stream().filter(insn -> snapshot.equals(LirInstructionOps.resultId(insn))).toList();
+        assertEquals(List.of(AssignInsn.lir(snapshot, slot)), reads);
+        assertTrue(instructionIndex(instructions, reads.getFirst()) < instructionIndex(instructions, argument));
+        assertTrue(instructionIndex(instructions, argument) < instructionIndex(instructions, call));
+        var gate = requireOnlyInstruction(function, CallGlobalInsn.class, insn -> (CallGlobalInsn<Lir>) insn);
+        assertEquals("gdcc_variant_requires_writeback", gate.functionName());
+        assertEquals(snapshot, onlyVariableOperandId(gate.args()));
+        assertTrue(instructionIndex(instructions, call) < instructionIndex(instructions, gate));
+        var branch = requireOnlyInstruction(function, GoIfInsn.class, insn -> (GoIfInsn<Lir>) insn);
+        assertEquals(LirInstructionOps.resultId(gate), LirSlot.useId(branch.condition()));
+        var apply = requireBlock(function, LirEdge.labelOf(branch.yes()));
+        var skip = requireBlock(function, LirEdge.labelOf(branch.no()));
+        var commit = AssignInsn.lir(slot, snapshot);
+        assertEquals(List.of(commit), apply.getNonTerminatorInstructions());
+        assertEquals(1, instructions.stream().filter(commit::equals).count());
+        assertTrue(skip.getNonTerminatorInstructions().isEmpty());
+        assertEquals(gotoTarget(apply), gotoTarget(skip));
+    }
+
+    private static @NotNull Map<String, String> requireParameterCopies(
+            @NotNull FunctionLoweringContext context, String... names
+    ) {
+        var function = context.targetFunction();
+        var entry = requireBlock(function, function.getEntryBlockId());
+        var graphEntry = context.requireFrontendCfgGraph().entryNodeId();
+        assertNotEquals(graphEntry, entry.id());
+        assertEquals(graphEntry, gotoTarget(entry));
+        var initializers = entry.getNonTerminatorInstructions();
+        assertEquals(names.length, initializers.size());
+        var copies = new LinkedHashMap<String, String>();
+        for (var i = 0; i < names.length; i++) {
+            var name = names[i];
+            var init = assertInstanceOf(AssignInsn.class, initializers.get(i));
+            assertEquals(name, LirSlot.useId(init.source()));
+            var target = requireResultId(init);
+            assertTrue(function.getVariableById(name).ref());
+            assertFalse(function.getVariableById(target).ref());
+            assertEquals(function.getParameter(name).type(), requireVariableType(function, target));
+            assertFalse(copies.containsValue(target));
+            copies.put(name, target);
+        }
+        for (var block : function) {
+            if (block == entry) {
+                continue;
+            }
+            for (var insn : block.getInstructions()) {
+                assertFalse(copies.containsKey(LirInstructionOps.resultId(insn)), insn::toString);
+                for (var operand : LirInstructionOps.operands(insn)) {
+                    if (operand instanceof LirSlot(var id)) {
+                        assertFalse(copies.containsKey(id), insn::toString);
+                    }
+                    assertNotEquals(new LirEdge(entry.id()), operand, "No CFG edge may repeat parameter initialization");
+                }
+            }
+        }
+        return Map.copyOf(copies);
+    }
 
     @Test
     void runLowersCompoundAssignmentOnLocalIntoBinaryOpAndFinalAssign() throws Exception {
@@ -603,7 +856,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, staticLoads.size()),
                 () -> assertInstanceOf(
                         GdDictionaryType.class,
-                        readContext.targetFunction().getVariableById(LirInstructionOps.resultId(staticLoads.getFirst())).type(),
+                        readContext.targetFunction().getVariableById(requireResultId(staticLoads.getFirst())).type(),
                         "named static container scratch must carry the declared container type"
                 ),
                 () -> assertTrue(instructions.stream()
@@ -1741,7 +1994,7 @@ class FrontendLoweringBodyInsnPassTest {
                                 .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
                                 .filter(instruction -> instruction.staticName().equals("vectors"))
                                 .allMatch(instruction -> writeContext.targetFunction()
-                                        .getVariableById(LirInstructionOps.resultId(instruction))
+                                        .getVariableById(requireResultId(instruction))
                                         .type() instanceof GdArrayType),
                         nestedDump),
                 () -> assertEquals(1, instructions.stream()
@@ -4808,13 +5061,16 @@ class FrontendLoweringBodyInsnPassTest {
         var callInsn = requireOnlyInstruction(pingContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         var unpackInsn = requireOnlyInstruction(pingContext.targetFunction(), UnpackVariantInsn.class, typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction);
 
+        var copy = requireParameterCopies(pingContext, "values").get("values");
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals("size", callInsn.methodName()),
-                () -> assertEquals("values", LirSlot.useId(callInsn.object())),
+                () -> assertEquals(copy, LirSlot.useId(callInsn.object())),
                 () -> assertFalse(LirSlot.useId(callInsn.object()).startsWith("cfg_tmp_"), LirSlot.useId(callInsn.object())),
                 () -> assertFalse(pingContext.targetFunction().getVariables().containsKey("cfg_tmp_v0")),
-                () -> assertTrue(assignSourcesByTarget(instructions).values().stream().noneMatch("values"::equals)),
+                () -> assertEquals(1, instructions.stream().filter(insn -> copy.equals(LirInstructionOps.resultId(insn))).count()),
+                () -> assertFalse(instructions.stream().anyMatch(insn -> insn instanceof AssignInsn(_, var source)
+                        && copy.equals(LirSlot.useId(source)))),
                 () -> assertEquals(LirInstructionOps.resultId(callInsn), LirSlot.useId(unpackInsn.variant())),
                 () -> assertEquals(0, countInstructions(instructions, CallGlobalInsn.class)),
                 () -> assertEquals(0, countInstructions(instructions, GoIfInsn.class)),
@@ -5693,7 +5949,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals("Input", pressedReceiver.staticName()),
                 () -> assertEquals("is_action_pressed", pressedCall.methodName()),
                 () -> assertEquals(LirInstructionOps.resultId(pressedReceiver), LirSlot.useId(pressedCall.object())),
-                () -> assertEquals(List.of(LirInstructionOps.resultId(pressedName), LirInstructionOps.resultId(pressedExactMatch)), pressedArgIds),
+                () -> assertEquals(List.of(requireResultId(pressedName), requireResultId(pressedExactMatch)), pressedArgIds),
                 () -> assertEquals("@GlobalScope", scaleReceiver.className()),
                 () -> assertEquals("Engine", scaleReceiver.staticName()),
                 () -> assertEquals("set_time_scale", scaleCall.methodName()),
@@ -5768,13 +6024,13 @@ class FrontendLoweringBodyInsnPassTest {
         var instructions = allInstructions(pingContext.targetFunction());
         var callInsn = requireOnlyInstruction(pingContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         var returnInsn = requireOnlyReturnInsn(pingContext.targetFunction());
-        var callResultId = java.util.Objects.requireNonNull(LirInstructionOps.resultId(callInsn));
+        var callResultId = requireResultId(callInsn);
         var resultVariable = pingContext.targetFunction().getVariableById(callResultId);
 
         assertNotNull(resultVariable, () -> "Missing lowered variable for " + callResultId);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals("worker", LirSlot.useId(callInsn.object())),
+                () -> assertEquals(requireParameterCopies(pingContext, "worker").get("worker"), LirSlot.useId(callInsn.object())),
                 () -> assertEquals("ping", callInsn.methodName()),
                 () -> assertEquals(GdVariantType.VARIANT, resultVariable.type()),
                 () -> assertEquals(callResultId, LirSlot.useId(returnInsn.returnValue())),
@@ -5823,14 +6079,14 @@ class FrontendLoweringBodyInsnPassTest {
                 .filter(instruction -> instruction.methodName().equals("take_i"))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Missing exact take_i() call"));
-        var dynamicResultId = java.util.Objects.requireNonNull(LirInstructionOps.resultId(dynamicSizeCall));
+        var dynamicResultId = requireResultId(dynamicSizeCall);
         var dynamicResultVariable = pingContext.targetFunction().getVariableById(dynamicResultId);
         var unpackInsn = requireOnlyInstruction(pingContext.targetFunction(), UnpackVariantInsn.class, typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction);
 
         assertNotNull(dynamicResultVariable, () -> "Missing lowered variable for " + dynamicResultId);
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals("worker", LirSlot.useId(dynamicSizeCall.object())),
+                () -> assertEquals(requireParameterCopies(pingContext, "worker").get("worker"), LirSlot.useId(dynamicSizeCall.object())),
                 () -> assertEquals(GdVariantType.VARIANT, dynamicResultVariable.type()),
                 () -> assertEquals(dynamicResultId, LirSlot.useId(unpackInsn.variant())),
                 () -> assertEquals(LirInstructionOps.resultId(unpackInsn), onlyVariableOperandId(exactTakeCall.args())),
@@ -6700,7 +6956,7 @@ class FrontendLoweringBodyInsnPassTest {
         var callAnchor = requireSingleCallAnchor(buildVectorContext.requireFrontendCfgGraph());
         var originalResolvedCall = prepared.context().requireAnalysisData().resolvedCalls().get(callAnchor);
         assertNotNull(originalResolvedCall);
-        var originalReturnType = java.util.Objects.requireNonNull(originalResolvedCall.returnType());
+        var originalReturnType = Objects.requireNonNull(originalResolvedCall.returnType());
 
         prepared.context().requireAnalysisData().resolvedCalls().put(
                 callAnchor,
@@ -6754,8 +7010,8 @@ class FrontendLoweringBodyInsnPassTest {
         var callAnchor = requireSingleCallAnchor(attachContext.requireFrontendCfgGraph());
         var publishedCall = prepared.context().requireAnalysisData().resolvedCalls().get(callAnchor);
         assertNotNull(publishedCall);
-        var publishedReturnType = java.util.Objects.requireNonNull(publishedCall.returnType());
-        var exactBoundary = java.util.Objects.requireNonNull(publishedCall.exactCallableBoundary());
+        var publishedReturnType = Objects.requireNonNull(publishedCall.returnType());
+        var exactBoundary = Objects.requireNonNull(publishedCall.exactCallableBoundary());
 
         prepared.context().requireAnalysisData().resolvedCalls().put(
                 callAnchor,
@@ -6810,7 +7066,7 @@ class FrontendLoweringBodyInsnPassTest {
         var publishedCall = prepared.context().requireAnalysisData().resolvedCalls().get(callAnchor);
         assertNotNull(publishedCall);
         assertNotNull(publishedCall.exactCallableBoundary());
-        var publishedReturnType = java.util.Objects.requireNonNull(publishedCall.returnType());
+        var publishedReturnType = Objects.requireNonNull(publishedCall.returnType());
 
         prepared.context().requireAnalysisData().resolvedCalls().put(
                 callAnchor,
@@ -6888,15 +7144,15 @@ class FrontendLoweringBodyInsnPassTest {
         var enumAnchor = requireSingleCallAnchor(enumContext.requireFrontendCfgGraph());
         var bitfieldAnchor = requireSingleCallAnchor(bitfieldContext.requireFrontendCfgGraph());
         var typedarrayAnchor = requireSingleCallAnchor(typedarrayContext.requireFrontendCfgGraph());
-        var enumCall = java.util.Objects.requireNonNull(
+        var enumCall = Objects.requireNonNull(
                 prepared.context().requireAnalysisData().resolvedCalls().get(enumAnchor),
                 "Missing resolved call for enum metadata anchor"
         );
-        var bitfieldCall = java.util.Objects.requireNonNull(
+        var bitfieldCall = Objects.requireNonNull(
                 prepared.context().requireAnalysisData().resolvedCalls().get(bitfieldAnchor),
                 "Missing resolved call for bitfield metadata anchor"
         );
-        var typedarrayCall = java.util.Objects.requireNonNull(
+        var typedarrayCall = Objects.requireNonNull(
                 prepared.context().requireAnalysisData().resolvedCalls().get(typedarrayAnchor),
                 "Missing resolved call for typedarray metadata anchor"
         );
@@ -6911,10 +7167,10 @@ class FrontendLoweringBodyInsnPassTest {
                         enumCall.receiverKind(),
                         enumCall.ownerKind(),
                         enumCall.receiverType(),
-                        java.util.Objects.requireNonNull(enumCall.returnType()),
+                        Objects.requireNonNull(enumCall.returnType()),
                         enumCall.argumentTypes(),
                         new Object(),
-                        java.util.Objects.requireNonNull(enumCall.exactCallableBoundary())
+                        Objects.requireNonNull(enumCall.exactCallableBoundary())
                 )
         );
         prepared.context().requireAnalysisData().resolvedCalls().put(
@@ -6925,10 +7181,10 @@ class FrontendLoweringBodyInsnPassTest {
                         bitfieldCall.receiverKind(),
                         bitfieldCall.ownerKind(),
                         bitfieldCall.receiverType(),
-                        java.util.Objects.requireNonNull(bitfieldCall.returnType()),
+                        Objects.requireNonNull(bitfieldCall.returnType()),
                         bitfieldCall.argumentTypes(),
                         new Object(),
-                        java.util.Objects.requireNonNull(bitfieldCall.exactCallableBoundary())
+                        Objects.requireNonNull(bitfieldCall.exactCallableBoundary())
                 )
         );
         prepared.context().requireAnalysisData().resolvedCalls().put(
@@ -6939,10 +7195,10 @@ class FrontendLoweringBodyInsnPassTest {
                         typedarrayCall.receiverKind(),
                         typedarrayCall.ownerKind(),
                         typedarrayCall.receiverType(),
-                        java.util.Objects.requireNonNull(typedarrayCall.returnType()),
+                        Objects.requireNonNull(typedarrayCall.returnType()),
                         typedarrayCall.argumentTypes(),
                         new Object(),
-                        java.util.Objects.requireNonNull(typedarrayCall.exactCallableBoundary())
+                        Objects.requireNonNull(typedarrayCall.exactCallableBoundary())
                 )
         );
 
@@ -8005,10 +8261,10 @@ class FrontendLoweringBodyInsnPassTest {
         var packParamPack = requireOnlyInstruction(packParamContext.targetFunction(), PackVariantInsn.class, typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         var packParamCall = requireOnlyInstruction(packParamContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         var packArrayConstruct = requireOnlyInstruction(packArrayContext.targetFunction(), ConstructSignalInsn.class, typedInstruction -> (ConstructSignalInsn<Lir>) typedInstruction);
-        var packArrayPack = requirePackOf(packArrayContext.targetFunction(), LirInstructionOps.resultId(packArrayConstruct));
+        var packArrayPack = requirePackOf(packArrayContext.targetFunction(), requireResultId(packArrayConstruct));
         var packArrayLiteral = requireOnlyInstruction(packArrayContext.targetFunction(), ConstructContainerLiteralInsn.class, typedInstruction -> (ConstructContainerLiteralInsn<Lir>) typedInstruction);
         var packDictConstruct = requireOnlyInstruction(packDictContext.targetFunction(), ConstructSignalInsn.class, typedInstruction -> (ConstructSignalInsn<Lir>) typedInstruction);
-        var packDictPack = requirePackOf(packDictContext.targetFunction(), LirInstructionOps.resultId(packDictConstruct));
+        var packDictPack = requirePackOf(packDictContext.targetFunction(), requireResultId(packDictConstruct));
         var packDictLiteral = requireOnlyInstruction(packDictContext.targetFunction(), ConstructContainerLiteralInsn.class, typedInstruction -> (ConstructContainerLiteralInsn<Lir>) typedInstruction);
         var packNamedConstruct = requireOnlyInstruction(packNamedContext.targetFunction(), ConstructSignalInsn.class, typedInstruction -> (ConstructSignalInsn<Lir>) typedInstruction);
         var packNamedPack = requireOnlyInstruction(packNamedContext.targetFunction(), PackVariantInsn.class, typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
@@ -8293,7 +8549,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals("marker", nameLiteral.value()),
                 () -> assertEquals(LirInstructionOps.resultId(nameLiteral), LirSlot.useId(setNamedInsn.name())),
-                () -> assertEquals("host", LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(requireParameterCopies(markerContext, "host").get("host"), LirSlot.useId(setNamedInsn.namedVariant())),
                 () -> assertEquals(
                         FrontendBodyLoweringSupport.cfgTempSlotId(assignmentItem.rhsValueId()),
                         LirSlot.useId(setNamedInsn.value())
@@ -8509,7 +8765,8 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals("count", stringNames.get(LirSlot.useId(getNamedInsn.name()))),
                 () -> assertEquals("count", stringNames.get(LirSlot.useId(setNamedInsn.name()))),
                 () -> assertEquals(frozenReceiverSlot, LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals("host", LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(requireParameterCopies(bumpContext, "host").get("host"), LirSlot.useId(setNamedInsn.namedVariant())),
+                () -> assertEquals(LirSlot.useId(setNamedInsn.namedVariant()), assignSourcesByTarget(instructions).get(frozenReceiverSlot)),
                 () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(compoundInsn.left())),
                 () -> assertEquals(LirInstructionOps.resultId(compoundInsn), LirSlot.useId(setNamedInsn.value())),
                 () -> assertEquals(0, countInstructions(instructions, PackVariantInsn.class)),
@@ -9741,7 +9998,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(LirInstructionOps.resultId(construct), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertInstanceOf(
                         GdDictionaryType.class,
-                        pickContext.targetFunction().getVariableById(LirInstructionOps.resultId(construct)).type()
+                        pickContext.targetFunction().getVariableById(requireResultId(construct)).type()
                 )
         );
     }
@@ -9894,7 +10151,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(LirInstructionOps.resultId(construct), LirSlot.useId(returnInsn.returnValue())),
                 () -> assertInstanceOf(
                         GdDictionaryType.class,
-                        pickContext.targetFunction().getVariableById(LirInstructionOps.resultId(construct)).type()
+                        pickContext.targetFunction().getVariableById(requireResultId(construct)).type()
                 )
         );
     }
@@ -10912,7 +11169,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
         var untypedFunction = untypedContext.targetFunction();
         var untypedCall = requireCallNamed(untypedFunction, "get_node");
-        var untypedPack = requirePackOf(untypedFunction, LirInstructionOps.resultId(untypedCall));
+        var untypedPack = requirePackOf(untypedFunction, requireResultId(untypedCall));
         var untypedInsns = allInstructions(untypedFunction);
         assertAll(
                 () -> assertTrue(untypedFunction.isHidden()),
@@ -11097,8 +11354,8 @@ class FrontendLoweringBodyInsnPassTest {
         var constructInsn = requireOnlyInstruction(pairFunction, ConstructContainerLiteralInsn.class, typedInstruction -> (ConstructContainerLiteralInsn<Lir>) typedInstruction);
         // Untyped `Array` elements cross the Variant boundary: each get_node result is
         // packed once and the packs feed the constructor in source order.
-        var firstPack = requirePackOf(pairFunction, LirInstructionOps.resultId(getNodeCalls.get(0)));
-        var secondPack = requirePackOf(pairFunction, LirInstructionOps.resultId(getNodeCalls.get(1)));
+        var firstPack = requirePackOf(pairFunction, requireResultId(getNodeCalls.getFirst()));
+        var secondPack = requirePackOf(pairFunction, requireResultId(getNodeCalls.get(1)));
 
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors(), prepared.diagnostics().snapshot()::toString),
@@ -11119,8 +11376,8 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(pairInsns.indexOf(secondPack) < pairInsns.indexOf(constructInsn)),
                 () -> assertEquals(
                         List.of(
-                                new LirSlot(LirInstructionOps.resultId(firstPack)),
-                                new LirSlot(LirInstructionOps.resultId(secondPack))
+                                new LirSlot(requireResultId(firstPack)),
+                                new LirSlot(requireResultId(secondPack))
                         ),
                         constructInsn.elements()
                 ),
@@ -11295,7 +11552,8 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     private static @NotNull String gotoTarget(@NotNull LirBasicBlock block) {
-        return LirEdge.labelOf(assertLirType(GotoInsn.class, block.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target());
+        var jump = assertLirType(GotoInsn.class, block.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
+        return Objects.requireNonNull(LirEdge.labelOf(jump.target()), () -> "Missing goto target in " + block.id());
     }
 
     private static @NotNull List<String> literalNodePathValues(@NotNull LirBasicBlock block) {
@@ -13291,9 +13549,10 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(instructions.stream()
                         .filter(UnpackVariantInsn.class::isInstance)
                         .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
-                        .anyMatch(insn -> LirInstructionOps.resultId(insn) != null
-                                && function.getVariableById(LirInstructionOps.resultId(insn)) != null
-                                && function.getVariableById(LirInstructionOps.resultId(insn)).type().getTypeName().equals("Array"))),
+                        .map(LirInstructionOps::resultId)
+                        .filter(Objects::nonNull)
+                        .map(function::getVariableById)
+                        .anyMatch(variable -> variable != null && variable.type().getTypeName().equals("Array"))),
                 // Length gate: size() == 2.
                 () -> assertTrue(instructions.stream()
                         .filter(CallMethodInsn.class::isInstance)
@@ -14181,10 +14440,10 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     /// Follows LIR edges, including the zero-edge path when both instructions share a block.
-    private static boolean canReachBlock(@NotNull LirFunctionDef function, @NotNull String startId, @NotNull String targetId) {
+    private static boolean canReachBlock(@NotNull LirFunctionDef function, @Nullable String startId, @NotNull String targetId) {
         var pending = new ArrayList<String>();
         var visited = new LinkedHashSet<String>();
-        pending.add(startId);
+        pending.add(Objects.requireNonNull(startId, "Missing start block for reachability check"));
         while (!pending.isEmpty()) {
             var blockId = pending.removeLast();
             if (blockId.equals(targetId)) {
@@ -14309,9 +14568,9 @@ class FrontendLoweringBodyInsnPassTest {
 
     private static @NotNull LirBasicBlock requireBlock(
             @NotNull LirFunctionDef function,
-            @NotNull String blockId
+            @Nullable String blockId
     ) {
-        var block = function.getBasicBlock(blockId);
+        var block = function.getBasicBlock(Objects.requireNonNull(blockId, "Missing block ID"));
         assertNotNull(block, () -> "Missing basic block " + blockId);
         return block;
     }
@@ -14565,7 +14824,7 @@ class FrontendLoweringBodyInsnPassTest {
                 ),
                 () -> assertEquals(members.size() * 2, construct.elements().size()),
                 () -> assertTrue(
-                        ((GdDictionaryType) function.getVariableById(LirInstructionOps.resultId(construct)).type())
+                        ((GdDictionaryType) function.getVariableById(requireResultId(construct)).type())
                                 .isGenericDictionary(),
                         "enum group result slot must be the generic Dictionary"
                 )
@@ -14582,11 +14841,11 @@ class FrontendLoweringBodyInsnPassTest {
                     () -> assertEquals(LirInstructionOps.resultId(valueLiteral), ((LirSlot) valueOperand).id()),
                     () -> assertInstanceOf(
                             GdStringType.class,
-                            function.getVariableById(LirInstructionOps.resultId(keyLiteral)).type()
+                            function.getVariableById(requireResultId(keyLiteral)).type()
                     ),
                     () -> assertInstanceOf(
                             GdIntType.class,
-                            function.getVariableById(LirInstructionOps.resultId(valueLiteral)).type()
+                            function.getVariableById(requireResultId(valueLiteral)).type()
                     )
             );
         }
@@ -14622,8 +14881,12 @@ class FrontendLoweringBodyInsnPassTest {
         return assertInstanceOf(LirSlot.class, operands.getFirst()).id();
     }
 
-    private static @NotNull GdType requireVariableType(@NotNull LirFunctionDef function, @NotNull String variableId) {
-        var variable = function.getVariableById(variableId);
+    private static @NotNull String requireResultId(@NotNull LirInstruction<Lir> instruction) {
+        return Objects.requireNonNull(LirInstructionOps.resultId(instruction), () -> "Expected result ID for " + instruction);
+    }
+
+    private static @NotNull GdType requireVariableType(@NotNull LirFunctionDef function, @Nullable String variableId) {
+        var variable = function.getVariableById(Objects.requireNonNull(variableId, "Missing variable ID"));
         assertNotNull(variable, () -> "Expected lowered variable to exist: " + variableId);
         return variable.type();
     }

@@ -87,7 +87,7 @@ class FrontendLambdaCapturePlannerTest {
     }
 
     @Test
-    void planDoesNotCaptureWhenNestedBlockShadowsOuterName() throws Exception {
+    void planDoesNotCaptureThroughNestedRecoveryBinding() throws Exception {
         var graph = outerFunctionGraph();
         var outerX = new Object();
         graph.functionBody.defineLocal("x", GdIntType.INT, outerX);
@@ -163,19 +163,19 @@ class FrontendLambdaCapturePlannerTest {
     }
 
     @Test
-    void nestedTransferStopsWhenParentShadowsTheName() throws Exception {
+    void nestedTransferStopsAtParentParameterWithTheSameName() throws Exception {
         var graph = nestedLambdaGraph();
         var outerX = new Object();
         graph.functionBody.defineLocal("x", GdIntType.INT, outerX);
         var midX = new Object();
-        graph.midLambdaBody.defineLocal("x", GdStringType.STRING, midX);
+        graph.midLambdaScope.defineParameter("x", GdStringType.STRING, midX);
 
         var innerPlan = FrontendLambdaCapturePlanner.planCaptures(
                 graph.innerLambdaScope,
                 List.of(use("x", graph.innerLambdaBody))
         );
         assertEquals(1, innerPlan.captures().size());
-        assertEquals(ScopeValueKind.LOCAL, innerPlan.captures().getFirst().sourceKind());
+        assertEquals(ScopeValueKind.PARAMETER, innerPlan.captures().getFirst().sourceKind());
         assertSame(midX, innerPlan.captures().getFirst().sourceDeclaration());
 
         assertNull(FrontendLambdaCapturePlanner.transferredCapture(

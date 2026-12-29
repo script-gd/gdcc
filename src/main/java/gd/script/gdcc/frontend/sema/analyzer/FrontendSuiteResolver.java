@@ -22,6 +22,7 @@ import gd.script.gdcc.frontend.sema.FrontendBodyStructuralCompleteness;
 import gd.script.gdcc.frontend.sema.FrontendDeclaredTypeSupport;
 import gd.script.gdcc.frontend.sema.FrontendInterfaceSurface;
 import gd.script.gdcc.frontend.sema.FrontendLambdaCapturePlan;
+import gd.script.gdcc.frontend.sema.FrontendLambdaCapturePlanner;
 import gd.script.gdcc.frontend.sema.FrontendLambdaPlan;
 import gd.script.gdcc.frontend.sema.FrontendSemanticStage;
 import gd.script.gdcc.frontend.sema.FrontendTypedLexicalEnvironment;
@@ -353,7 +354,7 @@ public class FrontendSuiteResolver {
                     capture.declaration(),
                     "capture '" + capture.name() + "' has no source declaration"
             );
-            var entry = fillCaptureType(lambdaScope, capture, declaration, owningClass.getName(), outerEnvironment);
+            var entry = fillCaptureType(lambda, lambdaScope, capture, declaration, owningClass.getName(), outerEnvironment);
             lambdaScope.resetCaptureType(entry.name(), declaration, entry.type());
             captures.add(entry);
         }
@@ -395,6 +396,7 @@ public class FrontendSuiteResolver {
     }
 
     private @NotNull LambdaCaptureEntry fillCaptureType(
+            @NotNull LambdaExpression lambda,
             @NotNull CallableScope lambdaScope,
             @NotNull ScopeValue capture,
             @NotNull Object declaration,
@@ -409,7 +411,7 @@ public class FrontendSuiteResolver {
                     declaration
             );
         }
-        var source = requireCaptureSourceBinding(lambdaScope, capture, declaration);
+        var source = requireCaptureSourceBinding(lambda, lambdaScope, capture, declaration);
         var sourceType = switch (source.value().kind()) {
             case PARAMETER, CAPTURE -> source.value().type();
             case LOCAL -> declarationSiteLocalType(source, capture, outerEnvironment);
@@ -443,9 +445,10 @@ public class FrontendSuiteResolver {
     }
 
     /// Re-locates the binding a capture was planned from, walking innermost-first from the lambda
-    /// boundary. The hit must carry the same declaration identity the inventory phase recorded;
-    /// anything else means the scope graph drifted between phases and the compiler must fail fast.
+    /// boundary. A later local or the target of the current initializer can already have a
+    /// recovery binding, but only the first visible hit must match the planned declaration.
     private static @NotNull CaptureSourceBinding requireCaptureSourceBinding(
+            @NotNull LambdaExpression lambda,
             @NotNull CallableScope lambdaScope,
             @NotNull ScopeValue capture,
             @NotNull Object declaration
@@ -453,7 +456,7 @@ public class FrontendSuiteResolver {
         var current = lambdaScope.getParentScope();
         while (current != null) {
             var hit = current.resolveValueHere(capture.name());
-            if (hit != null) {
+            if (hit != null && !FrontendLambdaCapturePlanner.isInvisibleBodyLocal(hit, lambda)) {
                 if (hit.declaration() != declaration) {
                     throw new IllegalStateException(
                             "capture '" + capture.name() + "' source binding declaration drifted"

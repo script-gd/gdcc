@@ -224,19 +224,16 @@ runtime-gated reverse commit 可能插入 `apply / skip / continue` block，因�
 
 ### 3.5 direct-slot snapshot receiver 的写回合同
 
-direct-slot mutating receiver（裸 `LOCAL_VAR` / `PARAMETER`）存在两条执行路线：
+direct-slot mutating receiver 有两条执行路线：
 
 - **alias 路线**：alias publication 成功，receiver value 直接绑定源 slot（`&$local` 原位修改），`reverseCommitSteps` 保持为空，禁止再补任何写回（自赋值会制造 destroy-then-copy 风险）。
-- **snapshot 路线**：alias publication 被 §4.3 的 no-rebinding 分类拒绝后，receiver 保持 ordinary temp snapshot，call 实际作用在 `cfg_tmp_*` 副本上。对 struct 值语义 carrier（`String`、`Vector*` 等），副本上的 mutation 会经 copy-on-write detach 与源 slot 隔离，因此 payload 必须追加一个 terminal `DIRECT_SLOT` commit step，在 call 之后把已变更的 temp 写回 root slot。`Packed*Array` 的 snapshot 是 Variant 持有者拷贝，与源 slot 共享数组身份，mutation 天然可见，**不再追加** commit step（`FrontendWritableTypeWritebackSupport.requiresDirectSlotSnapshotCommit(...)` 是这条 packed-only 豁免的发布门）。
+- **snapshot**：无法证明后续实参满足 §4.3 时，调用修改的是 `cfg_tmp_*`。`appendCallReceiverCommitSteps(...)` 仅在调用可能修改接收者、root 与 leaf 均为 `DIRECT_SLOT` 且满足以下条件时追加 terminal `DIRECT_SLOT` step：
+  - `LOCAL_VAR` 有写回资格；`PARAMETER` 还要求**声明类型**满足 `requiresReverseCommitForCarrierType(type, DIRECT_SLOT)`，即需要隔离的值类型或 `Variant`。`CAPTURE` 没有此资格。
+  - 接收者类型已知时还须满足 `requiresDirectSlotSnapshotCommit(...)`。`Packed*Array` 的快照与源槽共享数组身份，无需写回。
 
-当前冻结为：
+body lowering 按已发布的 step 执行：静态共享类型跳过，`Variant` 由 `gdcc_variant_requires_writeback(...)` 决定，需写回时发射 `AssignInsn(rootSlot, tempCarrier)`。参数的目标是普通函数的局部副本或协程帧字段，不是借用的输入槽。直接给参数换绑与修改共享内容不同：即使是 `Array`、`Dictionary`、对象或 Packed 参数，换绑也只改变本次调用的绑定。
 
-- 该 step 由 CFG builder 在 `appendCallReceiverCommitSteps(...)` 中按“alias 未发布 + may-mutate + root/leaf 均为 `DIRECT_SLOT` + receiver 绑定为 `LOCAL_VAR` + `requiresDirectSlotSnapshotCommit(carrier)`”条件追加；body lowering 不重新推导。
-- **`DIRECT_SLOT` step 仅服务 `LOCAL_VAR` root**；`PARAMETER` / `CAPTURE` root 不发布 step。`PARAMETER` root 保持旧 snapshot 行为（LIR parameter 恒为 `ref=true` 借用指针，parameter rebinding 整体尚未支持）；其中 packed 形参的后端存储为 `godot_Variant*`，与调用方共享数组身份，mutation 经共享身份天然可见，无需任何 step。`CAPTURE` root 的 alias 绑定 lambda 自身捕获槽，capture 名不发生 rebinding，故无需 step；packed 捕获与外部变量经 Variant 持有者拷贝共享身份，mutation 双向可见。
-- 写回指令是普通 `AssignInsn(rootSlot, tempCarrier)`，共享 detach 后的底层 buffer，只有引用计数开销，无深拷贝。
-- 该 step 的发布由 `requiresDirectSlotSnapshotCommit(carrier)` 门控：仅 packed 豁免（snapshot 为 Variant 持有者拷贝，与源 slot 共享身份）；其余 family 历史上无条件发布该 step——对 `Array`/`Dictionary` 等共享 carrier 是同身份冗余自赋值，冗余无害。
-- dynamic/`Variant` receiver 复用同一 step，经 `gdcc_variant_requires_writeback(...)` runtime gate 决定是否写回。
-- **成立前提**：当前合法 GdScript 的实参求值面无法重绑定 caller 的 local slot（实参位置的 `AssignmentExpression` 已被 sema 拒绝，capture 只写副本），因此写回可以无条件执行。未来若开放任何可在实参求值期重绑定该 slot 的语法形式，必须先改为条件写回或 slot 写追踪，不得直接沿用本合同。
+**边界**：实参求值不能重绑定当前接收者槽。赋值不是合法实参表达式，闭包按值捕获，重入和挂起也不会暴露该槽。Packed 的共享只针对已进入函数的持有者；强类型 `ptrcall` 从原生参数重建包装函数局部的 `Variant`，元素修改不会传回调用者。`call` 和 GDCC 内部调用保留共享。
 
 ## 4. Direct-slot alias publication 合同
 
@@ -288,7 +285,7 @@ direct-slot mutating receiver（裸 `LOCAL_VAR` / `PARAMETER`）存在两条执�
 
 ### 4.3 identifier-backed alias 的 no-rebinding 约束
 
-`LOCAL_VAR` / `PARAMETER` root 只有在“后续 arguments 全部停留在 proven no-rebinding 子集”时才允许 alias publication。
+`LOCAL_VAR` / `PARAMETER` / `CAPTURE` root 只有在后续实参全部属于 proven no-rebinding 子集时才允许 alias publication。
 
 当前分类原则是：
 
@@ -308,7 +305,7 @@ direct-slot mutating receiver（裸 `LOCAL_VAR` / `PARAMETER`）存在两条执�
 - 只有已经被 builder 明确证明不会重绑定同一 direct-slot root 的参数子树，才允许 live-slot alias 穿过参数求值阶段
 - 一旦未来新增 rebinding form，若它没有进入 safe 分类，就必须默认回退 snapshot，而不是静默穿透 alias
 
-回退 snapshot 不是语义终点：被回退的 `LOCAL_VAR` receiver 必须按 §3.5 的发布门（`requiresDirectSlotSnapshotCommit`）决定是否追加 terminal `DIRECT_SLOT` commit step，否则 struct 值语义 carrier 的 mutation 会随 copy-on-write detach 静默丢失；packed snapshot 与源 slot 共享身份，无需 step。`PARAMETER` receiver 不发布 step（§3.5）；packed 形参经共享身份对调用方可见。
+回退 snapshot 后，是否发布 terminal `DIRECT_SLOT` step 由 §3.5 决定。
 
 ### 4.4 CAPTURE 的当前结论
 
@@ -336,9 +333,9 @@ direct-slot mutating receiver（裸 `LOCAL_VAR` / `PARAMETER`）存在两条执�
   - struct value-semantic builtin family（`String`、`Vector*`、`Color` 等）
   - `Variant`
 - `Packed*Array`（按 provenance）
-  - `false`：`DIRECT_SLOT`（local-var snapshot 共享身份）、`STATIC_PROPERTY`（静态 leaf 自持共享身份，不追加 promotion step）、`ENGINE_PROPERTY_CALL`（内建引擎属性 mutating-call，如 `poly.polygon.push_back(...)`——引擎 getter 返回副本，解释器同样不持久，见 §7.1）
+  - `false`：`DIRECT_SLOT`（局部或参数的 snapshot 与源槽共享身份）、`STATIC_PROPERTY`（静态 leaf 自持共享身份，不追加 promotion step）、`ENGINE_PROPERTY_CALL`（内建引擎属性 mutating-call，如 `poly.polygon.push_back(...)`——引擎 getter 返回副本，解释器同样不持久，见 §7.1）
   - `true`：`SCRIPT_PROPERTY`、`CONTAINER_ELEMENT`（保留：同身份冗余存回，无害）、`GENERIC`（赋值 route，如 `poly.polygon[0] = v` 的 read-modify-write 合同，语义必需）
-- direct-slot snapshot commit 另有 per-route 谓词 `requiresDirectSlotSnapshotCommit(...)`：仅 packed 豁免，其余 family 保持历史发布行为（历史上 `DIRECT_SLOT` step 发布不经过 family 谓词，对 `Array`/`Dictionary` 等共享 carrier 也会冗余自赋值；本次只切除 packed，避免计划外行为变更）。
+- `requiresDirectSlotSnapshotCommit(...)` 只排除 Packed；参数根还须通过 §3.5 的声明类型判定。
 
 `Variant` 在静态 helper 中返回 `true` 的含义不是“必定写回”，而是“静态阶段还不能证明该 carrier 属于 shared/reference family，需要交给 runtime helper 继续细分”。
 
@@ -516,7 +513,7 @@ dynamic / `Variant` route 的 runtime gate 会增加分支和 block 数量。当
   - static gate 只看 current carrier type + route provenance
   - dynamic receiver runtime gate + continuation block threading
   - direct-slot alias publication 的 happy / negative path（含 `CAPTURE` root 放行）
-  - direct-slot snapshot receiver 的 `DIRECT_SLOT` commit step：struct 值语义 exact 静态写回、packed 豁免（无 step）、共享 carrier 冗余 step 保留、dynamic `Variant` runtime gate 分支，以及 descriptor shape / step 位置负例
+  - direct-slot snapshot receiver 的 `DIRECT_SLOT` commit step：struct 值语义 exact 静态写回、packed 豁免（无 step）、共享类型局部可发布冗余 step、共享类型参数和捕获不发布、dynamic `Variant` runtime gate 分支，以及 descriptor shape / step 位置负例
   - packed route-provenance 分流：内建引擎属性 mutating-call 无写回（7a）、赋值 route 写回保留（7c）、脚本属性 / 容器元素 route 写回保留
   - `IdentifierExpression + SELF` fail-fast
   - assignment / call 不得重复 getter / subscript get / pack / unpack

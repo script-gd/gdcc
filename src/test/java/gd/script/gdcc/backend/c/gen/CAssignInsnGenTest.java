@@ -12,6 +12,7 @@ import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
+import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -234,6 +235,23 @@ public class CAssignInsnGenTest {
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
         assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Cannot assign to reference variable"), ex.getMessage());
+    }
+
+    @Test
+    void assignShouldFailWhenTargetIsBorrowedParameter() {
+        var workerClass = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
+        var func = new LirFunctionDef("assign_parameter");
+        func.setStatic(true);
+        func.setReturnType(GdVoidType.VOID);
+        func.addParameter(new LirParameterDef("input", GdIntType.INT, null, func));
+        func.createAndAddVariable("replacement", GdIntType.INT);
+        addEntryAssignAndReturn(func, AssignInsn.lir("input", "replacement"));
+        workerClass.addFunction(func);
+
+        var module = new LirModule("test_module", List.of(workerClass));
+        var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
+        var error = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
+        assertTrue(error.getMessage().contains("Cannot assign to reference variable"), error::getMessage);
     }
 
     @Test

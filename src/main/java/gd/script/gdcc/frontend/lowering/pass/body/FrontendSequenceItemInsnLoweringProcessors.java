@@ -1470,9 +1470,9 @@ final class FrontendSequenceItemInsnLoweringProcessors {
     /// The item carries only the synthetic name plus ordered enclosing-frame capture slot reads;
     /// the processor re-validates the synthesized shell on the owning class (existence, capture
     /// count, and name order) so a drifted plan/shell pair fails fast here instead of silently
-    /// emitting a mismatched instruction. Capture operand slot ids equal the capture entry names
-    /// by construction (the SELF_SLOT descriptor resolves to `SELF_CAPTURE_NAME`), which is what
-    /// makes the name-order cross-check meaningful.
+    /// emitting a mismatched instruction. Resolve source names in the enclosing frame before
+    /// checking the shell: a parameter copy and its transitive captures share a physical id,
+    /// but each construction still snapshots the value held at that point.
     private static final class FrontendLambdaConstructInsnLoweringProcessor
             implements FrontendInsnLoweringProcessor<LambdaConstructItem, Void> {
         @Override
@@ -1507,26 +1507,22 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 + node.lambdaName() + "' declares " + shellCaptures.size() + " capture(s)"
                 );
             }
+            var captures = new ArrayList<Operand<Lir>>(shellCaptures.size());
             for (var index = 0; index < shellCaptures.size(); index++) {
-                if (!shellCaptures.get(index).getName().equals(node.captureOperands().get(index).slotId())) {
+                var slotId = session.sourceSlotId(node.captureOperands().get(index).slotId());
+                if (!shellCaptures.get(index).getName().equals(slotId)) {
                     throw session.unsupportedSequenceItem(
                             node,
                             "lambda construct capture order mismatch at index " + index + ": item operand '"
-                                    + node.captureOperands().get(index).slotId() + "' but shell '"
+                                    + slotId + "' but shell '"
                                     + node.lambdaName() + "' declares capture '"
                                     + shellCaptures.get(index).getName() + "'"
                     );
                 }
+                captures.add(new LirSlot(slotId));
             }
             var resultSlotId = FrontendBodyLoweringSupport.cfgTempSlotId(node.resultValueId());
-            block.appendNonTerminatorInstruction(ConstructLambdaInsn.lir(
-                    resultSlotId,
-                    node.lambdaName(),
-                    node.captureOperands().stream()
-                            .<Operand<Lir>>map(operand ->
-                                    new LirSlot(operand.slotId()))
-                            .toList()
-            ));
+            block.appendNonTerminatorInstruction(ConstructLambdaInsn.lir(resultSlotId, node.lambdaName(), captures));
             return block;
         }
     }

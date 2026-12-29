@@ -888,6 +888,147 @@ final class FrontendLambdaLoweringTest {
         assertTrue(exception.getMessage().contains("without a published lambda plan"), exception::getMessage);
     }
 
+    @Test
+    void snapshotsTheCurrentParameterSlotBeforeAndAfterAWrite() throws Exception {
+        var prepared = prepareFullPipelineContexts("lambda_parameter_capture.gd", """
+                class_name LambdaParameterCapture
+                extends RefCounted
+
+                func make(seed: int) -> Array:
+                    var before: Callable = func() -> int:
+                        return seed
+                    seed += 1
+                    var after: Callable = func(n: int) -> Callable:
+                        n += 1
+                        return func() -> int:
+                            seed += n
+                            return seed
+                    return [before, after]
+                """);
+        var outer = requireExecutableContext(prepared.context(), "make").targetFunction();
+        var slot = requireSingleParameterCopy(outer, "seed");
+        var instructions = allInstructions(outer);
+        var constructs = instructions.stream().filter(ConstructLambdaInsn.class::isInstance)
+                .map(ConstructLambdaInsn.class::cast).toList();
+        assertEquals(2, constructs.size());
+        var write = instructions.stream().filter(insn -> slot.equals(LirInstructionOps.resultId(insn))
+                && !AssignInsn.lir(slot, "seed").equals(insn)).toList();
+        assertEquals(1, write.size());
+        assertTrue(instructions.indexOf(constructs.getFirst()) < instructions.indexOf(write.getFirst()));
+        assertTrue(instructions.indexOf(write.getFirst()) < instructions.indexOf(constructs.getLast()));
+
+        var lambdas = requireLambdaContexts(prepared.context(), 3);
+        var before = lambdas.getFirst().targetFunction();
+        var after = lambdas.get(1).targetFunction();
+        var inner = lambdas.getLast().targetFunction();
+        assertCaptureSlots(constructs.getFirst(), before, slot);
+        assertCaptureSlots(constructs.getLast(), after, slot);
+        var read = requireOnlyInstruction(before, AssignInsn.class, AssignInsn.class::cast);
+        assertEquals(slot, LirSlot.useId(read.source()));
+
+        var n = requireSingleParameterCopy(after, "n");
+        assertNotEquals(slot, n);
+        assertEquals(2, allInstructions(after).stream().filter(insn -> n.equals(LirInstructionOps.resultId(insn))).count());
+        assertCaptureSlots(requireSingleConstructLambdaInsn(after), inner, slot, n);
+        var body = allInstructions(inner);
+        assertTrue(body.stream().anyMatch(insn -> insn instanceof AssignInsn(_, var source) && n.equals(LirSlot.useId(source))));
+        assertTrue(body.stream().anyMatch(insn -> insn instanceof AssignInsn(_, var source) && slot.equals(LirSlot.useId(source))));
+        assertEquals(1, body.stream().filter(insn -> slot.equals(LirInstructionOps.resultId(insn))).count());
+        assertNull(inner.getVariableById("seed"));
+        assertNull(inner.getVariableById("n"));
+    }
+
+    @Test
+    void mapsCapturedCopiesButUsesFrameParametersAcrossAwait() throws Exception {
+        var prepared = prepareFullPipelineContexts("lambda_parameter_await.gd", """
+                class_name LambdaParameterAwait
+                extends Node
+
+                signal tick
+
+                func ordinary(seed: int) -> Callable:
+                    seed += 1
+                    return func(n: int) -> int:
+                        n += 1
+                        var resumed = await tick
+                        return seed + n
+
+                func suspended(seed: int) -> Callable:
+                    seed += 1
+                    var resumed = await tick
+                    return func() -> int:
+                        return seed
+                """);
+        var outer = requireExecutableContext(prepared.context(), "ordinary").targetFunction();
+        var slot = requireSingleParameterCopy(outer, "seed");
+        var lambdas = requireLambdaContexts(prepared.context(), 2);
+        var suspendedLambda = lambdas.getFirst();
+        var lambda = suspendedLambda.targetFunction();
+        assertTrue(lambda.isCoroutine());
+        assertEquals(suspendedLambda.requireFrontendCfgGraph().entryNodeId(), lambda.getEntryBlockId());
+        assertCaptureSlots(requireSingleConstructLambdaInsn(outer), lambda, "self", slot);
+        assertTrue(allInstructions(lambda).stream().anyMatch(insn -> "n".equals(LirInstructionOps.resultId(insn))));
+        assertTrue(allInstructions(lambda).stream().anyMatch(insn -> insn instanceof AssignInsn(_, var source)
+                && slot.equals(LirSlot.useId(source))));
+
+        var suspended = requireExecutableContext(prepared.context(), "suspended");
+        var frame = suspended.targetFunction();
+        assertTrue(frame.isCoroutine());
+        assertEquals(suspended.requireFrontendCfgGraph().entryNodeId(), frame.getEntryBlockId());
+        assertTrue(allInstructions(frame).stream().anyMatch(insn -> "seed".equals(LirInstructionOps.resultId(insn))));
+        var ordinaryLambda = lambdas.getLast().targetFunction();
+        assertCaptureSlots(requireSingleConstructLambdaInsn(frame), ordinaryLambda, "seed");
+        var read = requireOnlyInstruction(ordinaryLambda, AssignInsn.class, AssignInsn.class::cast);
+        assertEquals("seed", LirSlot.useId(read.source()));
+    }
+
+    private static @NotNull String requireSingleParameterCopy(@NotNull LirFunctionDef function, @NotNull String name) {
+        var entry = function.getBasicBlock(function.getEntryBlockId());
+        assertNotNull(entry);
+        var initializers = entry.getNonTerminatorInstructions();
+        assertEquals(1, initializers.size());
+        var init = assertInstanceOf(AssignInsn.class, initializers.getFirst());
+        assertEquals(name, LirSlot.useId(init.source()));
+        var id = LirInstructionOps.resultId(init);
+        assertNotNull(id);
+        assertTrue(function.getVariableById(name).ref());
+        assertFalse(function.getVariableById(id).ref());
+        assertEquals(function.getParameter(name).type(), requireVariableType(function, id));
+        return id;
+    }
+
+    private static void assertCaptureSlots(
+            @NotNull ConstructLambdaInsn construct, @NotNull LirFunctionDef target, String... expected
+    ) {
+        assertEquals(target.getName(), construct.lambdaName());
+        assertEquals(List.of(expected), captureOperandIds(construct));
+        assertEquals(List.of(expected), target.getCaptureList().stream().map(CaptureDef::getName).toList());
+    }
+
+    @Test
+    void bodyInsnRejectsWrongCaptureOrderBeforeRemapping() throws Exception {
+        var prepared = analyzeAndSkeleton("lambda_capture_order_mismatch.gd", """
+                class_name LambdaCaptureOrderMismatch
+                extends RefCounted
+
+                func make(seed: int, offset: int) -> Callable:
+                    seed += 1
+                    return func() -> int:
+                        return seed + offset
+                """);
+        new FrontendLoweringFunctionPreparationPass().run(prepared.context());
+        new FrontendLoweringBuildCfgPass().run(prepared.context());
+        var shell = requireLambdaContexts(prepared.context(), 1).getFirst().targetFunction();
+        var reversed = List.copyOf(shell.getCaptures().values()).reversed();
+        assertEquals(List.of("offset", "seed"), reversed.stream().map(CaptureDef::getName).toList());
+        shell.clearCaptures();
+        reversed.forEach(shell::addCapture);
+
+        assertThrows(IllegalStateException.class, () -> new FrontendLoweringBodyInsnPass().run(prepared.context()));
+        assertEquals(reversed, shell.getCaptureList());
+        assertEquals(0, requireExecutableContext(prepared.context(), "make").targetFunction().getBasicBlockCount());
+    }
+
     /// If the plan→item and plan→shell capture lists drift (simulated here by appending a
     /// phantom capture to the shell), body lowering must fail fast on the count mismatch
     /// instead of silently emitting a mismatched `construct_lambda`.

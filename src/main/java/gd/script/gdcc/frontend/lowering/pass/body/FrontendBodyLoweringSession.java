@@ -41,6 +41,7 @@ import gd.script.gdcc.insn.BuiltinCastInsn;
 import gd.script.gdcc.insn.CallIntrinsicInsn;
 import gd.script.gdcc.insn.ConstructBuiltinInsn;
 import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.LiteralBoolInsn;
 import gd.script.gdcc.insn.LiteralFloatInsn;
 import gd.script.gdcc.insn.LiteralIntInsn;
@@ -88,6 +89,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedMap;
 import java.util.Set;
@@ -109,6 +111,8 @@ public final class FrontendBodyLoweringSession {
     private final @NotNull FrontendAnalysisData analysisData;
     private final @NotNull FrontendCfgGraph graph;
     private final @NotNull LirFunctionDef function;
+    private final @NotNull Map<String, String> parameterSlots;
+    private final @NotNull Map<String, String> captureSlots;
     private final @NotNull ClassRegistry classRegistry;
     private final @NotNull SequencedMap<String, FrontendBodyLoweringSupport.CfgValueMaterialization> valueMaterializations;
     /// Value ids consumed as await operands. A coroutine call whose result is in this set is
@@ -129,14 +133,26 @@ public final class FrontendBodyLoweringSession {
     private int enumGroupLiteralTempCounter;
     private int constLiteralTempCounter;
 
+    /// Use only for an isolated function whose rewritten parameters are not captured by lambdas;
+    /// across functions, pass the batch plan after [FrontendParameterStoragePlan#applyCaptureSlots()].
     public FrontendBodyLoweringSession(
             @NotNull FunctionLoweringContext functionContext,
             @NotNull ClassRegistry classRegistry
+    ) {
+        this(functionContext, classRegistry, FrontendParameterStoragePlan.plan(List.of(functionContext)));
+    }
+
+    public FrontendBodyLoweringSession(
+            @NotNull FunctionLoweringContext functionContext,
+            @NotNull ClassRegistry classRegistry,
+            @NotNull FrontendParameterStoragePlan storage
     ) {
         this.functionContext = Objects.requireNonNull(functionContext, "functionContext must not be null");
         this.analysisData = functionContext.analysisData();
         this.graph = functionContext.requireFrontendCfgGraph();
         this.function = functionContext.targetFunction();
+        this.parameterSlots = storage.parameterSlots(functionContext);
+        this.captureSlots = storage.captureSlots(functionContext);
         this.classRegistry = Objects.requireNonNull(classRegistry, "classRegistry must not be null");
         this.valueMaterializations = FrontendBodyLoweringSupport.collectCfgValueMaterializations(
                 graph,
@@ -157,7 +173,9 @@ public final class FrontendBodyLoweringSession {
         declareCfgValueSlots();
         declareForLoopSlots();
         declareMatchBindSlots();
+        declareParameterCopies();
         createBlocks();
+        initializeParameterCopies();
         lowerBlocks();
     }
 
@@ -623,6 +641,12 @@ public final class FrontendBodyLoweringSession {
         };
     }
 
+    /// A lambda parameter hides the outer name instead of capturing it. Locals cannot
+    /// shadow a visible parameter, including one forwarded through enclosing lambdas.
+    @NotNull String sourceSlotId(@NotNull String name) {
+        return parameterSlots.getOrDefault(name, captureSlots.getOrDefault(name, name));
+    }
+
     private @NotNull String resolveDirectWritableRootSlot(@NotNull Node rootAnchor) {
         return switch (Objects.requireNonNull(rootAnchor, "rootAnchor must not be null")) {
             case SelfExpression _ -> {
@@ -632,7 +656,7 @@ public final class FrontendBodyLoweringSession {
             case IdentifierExpression identifierExpression -> {
                 var binding = requireBinding(identifierExpression);
                 yield switch (binding.kind()) {
-                    case LOCAL_VAR, PARAMETER, CAPTURE -> binding.symbolName();
+                    case LOCAL_VAR, PARAMETER, CAPTURE -> sourceSlotId(binding.symbolName());
                     case SELF -> throw identifierSelfBindingContractViolation(
                             identifierExpression,
                             "DIRECT_SLOT writable root"
@@ -920,7 +944,7 @@ public final class FrontendBodyLoweringSession {
 
     private @NotNull GdType requireWritableBindingStorageType(@NotNull FrontendBinding binding) {
         return switch (Objects.requireNonNull(binding, "binding must not be null").kind()) {
-            case LOCAL_VAR, PARAMETER, CAPTURE -> requireFunctionVariableType(binding.symbolName());
+            case LOCAL_VAR, PARAMETER, CAPTURE -> requireFunctionVariableType(sourceSlotId(binding.symbolName()));
             case SELF -> throw new IllegalStateException(
                     "Writable binding storage lookup must use explicit SelfExpression instead of binding kind SELF"
             );
@@ -2029,6 +2053,33 @@ public final class FrontendBodyLoweringSession {
         for (var bindSlot : functionContext.matchBindSlots().values()) {
             ensureVariable(bindSlot.bindSlotId(), bindSlot.exposedType());
         }
+    }
+
+    private void declareParameterCopies() {
+        parameterSlots.forEach((name, slotId) -> {
+            var parameter = Objects.requireNonNull(function.getParameter(name));
+            if (function.createAndAddVariable(slotId, parameter.type()) == null) {
+                throw new IllegalStateException(describeContext() + " already declares parameter copy slot " + slotId);
+            }
+        });
+    }
+
+    /// A loop can jump back to the original entry. Only invocation, never a back-edge, may
+    /// initialize the owned local from the borrowed parameter.
+    private void initializeParameterCopies() {
+        if (parameterSlots.isEmpty()) {
+            return;
+        }
+        var id = "cfg_arg_entry";
+        for (var suffix = 0; function.hasBasicBlock(id); suffix++) {
+            id = "cfg_arg_entry_" + suffix;
+        }
+        var entry = new LirBasicBlock(id);
+        parameterSlots.forEach((name, slotId) ->
+                entry.appendNonTerminatorInstruction(AssignInsn.lir(slotId, name)));
+        entry.setTerminator(GotoInsn.lir(graph.entryNodeId()));
+        function.addBasicBlock(entry);
+        function.setEntryBlockId(id);
     }
 
     private void createBlocks() {

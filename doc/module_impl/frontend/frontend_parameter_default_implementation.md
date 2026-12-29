@@ -179,6 +179,8 @@
 
 ## 5. 调用侧补全与 binding 隔离
 
+缺省实参先补齐，再进入被调函数。普通函数只为需要隔离的参数初始化局部副本；协程的 start thunk 将补齐后的实参写入帧。两者都不因参数换绑、循环回边或恢复执行而重新求值默认表达式。
+
 ### 5.1 静态路由调用点补全
 
 `CallMethodInsnGen.validateFixedArgsAndCompleteDefaults()` / `CGenHelper` 按 `default_value_func` 元数据在调用点补全省略实参（bare source call 降低为 `CallMethodInsn` / `CallStaticMethodInsn` 后共享同一补全程式）：

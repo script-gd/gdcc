@@ -378,12 +378,12 @@ public class FrontendVariableAnalyzer {
             processedLambdas.add(lambdaExpression);
             if (!(scopesByAst.get(lambdaExpression) instanceof CallableScope lambdaScope)
                     || lambdaScope.kind() != CallableScopeKind.LAMBDA_EXPRESSION
-                    || !(scopesByAst.get(lambdaExpression.body()) instanceof BlockScope lambdaBodyScope)) {
+                    || !(scopesByAst.get(lambdaExpression.body()) instanceof BlockScope)) {
                 reportBindingError(lambdaExpression, "Lambda expression has no published lambda scope inventory");
                 return;
             }
             bindCallableParameters(lambdaExpression, lambdaExpression.parameters(), lambdaExpression.body());
-            var capturePlan = planLambdaCaptures(lambdaExpression, lambdaScope, lambdaBodyScope);
+            var capturePlan = planLambdaCaptures(lambdaExpression, lambdaScope);
             lambdaCapturePlans.put(lambdaExpression, capturePlan);
             for (var capture : capturePlan.captures()) {
                 defineCaptureGuarded(lambdaScope, capture, lambdaExpression);
@@ -391,13 +391,11 @@ public class FrontendVariableAnalyzer {
         }
 
         /// Derives this lambda's ordered capture list from its own identifier uses plus captures
-        /// transferred from directly nested lambdas, keeping first-appearance source order (plan
-        /// §3.4 rule 6). A leading `self` entry is prepended when the body needs the enclosing
-        /// instance (§3.5).
+        /// transferred from directly nested lambdas, keeping first-appearance source order.
+        /// A leading `self` entry is prepended when the body needs the enclosing instance.
         private @NotNull FrontendLambdaCapturePlan planLambdaCaptures(
                 @NotNull LambdaExpression lambdaExpression,
-                @NotNull CallableScope lambdaScope,
-                @NotNull BlockScope lambdaBodyScope
+                @NotNull CallableScope lambdaScope
         ) {
             var scanner = new LambdaCaptureSourceScanner(scopesByAst, analysisData.skippedSubtreeRoots());
             scanner.scan(lambdaExpression.body());
@@ -415,12 +413,14 @@ public class FrontendVariableAnalyzer {
                             capturesByName.put(ownCapture.name(), ownCapture);
                         }
                     }
-                    case LambdaCaptureSourceScanner.NestedLambdaEvent nestedLambdaEvent -> {
-                        var childPlan = lambdaCapturePlans.get(nestedLambdaEvent.lambda());
+                    case LambdaCaptureSourceScanner.NestedLambdaEvent(var child) -> {
+                        var childPlan = lambdaCapturePlans.get(child);
                         if (childPlan == null) {
                             // The nested lambda failed to bind; its own diagnostics already exist.
                             continue;
                         }
+                        var childScope = Objects.requireNonNull(scopesByAst.get(child));
+                        var creationScope = Objects.requireNonNull(childScope.getParentScope());
                         if (childPlan.capturesSelf()) {
                             needsSelf = true;
                         }
@@ -432,15 +432,11 @@ public class FrontendVariableAnalyzer {
                             if (capturesByName.containsKey(childCapture.name())) {
                                 continue;
                             }
-                            // Transfer only when the source lives outside this lambda and this
-                            // lambda does not shadow the name (planner returns null otherwise).
-                            // The nested lambda node anchors declaration order: a parent-local
-                            // declared after it can never feed this capture.
                             var transferred = FrontendLambdaCapturePlanner.transferredCapture(
                                     lambdaScope,
-                                    lambdaBodyScope,
+                                    creationScope,
                                     childCapture,
-                                    nestedLambdaEvent.lambda()
+                                    child
                             );
                             if (transferred != null) {
                                 capturesByName.put(transferred.name(), transferred);
@@ -678,15 +674,7 @@ public class FrontendVariableAnalyzer {
                 return;
             }
 
-            var existingLocal = blockScope.resolveValueHere(variableName);
-            if (existingLocal != null) {
-                reportLocalConflict(variableDeclaration, blockScope, existingLocal, false);
-                return;
-            }
-
-            var sameCallableConflict = findSameCallableConflict(blockScope, variableName);
-            if (sameCallableConflict != null) {
-                reportLocalConflict(variableDeclaration, blockScope, sameCallableConflict, true);
+            if (shouldSkipLocal(variableDeclaration, blockScope, variableName)) {
                 return;
             }
 
@@ -709,8 +697,8 @@ public class FrontendVariableAnalyzer {
 
         /// Binds a block-local `const` declaration as a surviving `CONSTANT` inventory row.
         ///
-        /// Name-claim rules are identical to `var` (same-block and same-callable duplicate checks,
-        /// first binding wins). The slot starts at `Variant` — or at the explicitly declared type —
+        /// Name-claim and recovery rules are identical to `var`.
+        /// The slot starts at `Variant` — or at the explicitly declared type —
         /// because the frozen payload's exact type is only known after the body const-resolution
         /// owner evaluates the initializer; `BlockScope.resetConstantType` backfills it at export.
         ///
@@ -739,14 +727,7 @@ public class FrontendVariableAnalyzer {
                 );
                 return;
             }
-            var existingLocal = blockScope.resolveValueHere(variableName);
-            if (existingLocal != null) {
-                reportLocalConflict(variableDeclaration, blockScope, existingLocal, false);
-                return;
-            }
-            var sameCallableConflict = findSameCallableConflict(blockScope, variableName);
-            if (sameCallableConflict != null) {
-                reportLocalConflict(variableDeclaration, blockScope, sameCallableConflict, true);
+            if (shouldSkipLocal(variableDeclaration, blockScope, variableName)) {
                 return;
             }
             var baselineType = switch (FrontendConstDeclaredTypeSupport.checkDeclaredType(
@@ -796,12 +777,12 @@ public class FrontendVariableAnalyzer {
                 reportBindingError(forStatement, "Duplicate loop iterator '" + iteratorName + "' in the same `for` body");
                 return;
             }
-            var sameCallableConflict = findSameCallableConflict(blockScope, iteratorName);
-            if (sameCallableConflict != null) {
+            var conflict = findLocalConflict(blockScope, iteratorName, forStatement);
+            if (conflict != null) {
                 reportBindingError(
                         forStatement,
                         "Loop iterator '" + iteratorName + "' in " + describeLocalContext(blockScope)
-                                + " shadows " + describeShadowingTarget(sameCallableConflict)
+                                + " shadows " + describeShadowingTarget(conflict)
                 );
             }
 
@@ -850,12 +831,12 @@ public class FrontendVariableAnalyzer {
                 );
                 return;
             }
-            var sameCallableConflict = findSameCallableConflict(blockScope, bindName);
-            if (sameCallableConflict != null) {
+            var conflict = findLocalConflict(blockScope, bindName, patternBinding);
+            if (conflict != null) {
                 reportBindingError(
                         patternBinding,
                         "Pattern binding '" + bindName + "' in " + describeLocalContext(blockScope)
-                                + " shadows " + describeShadowingTarget(sameCallableConflict)
+                                + " shadows " + describeShadowingTarget(conflict)
                 );
             }
             try {
@@ -866,6 +847,26 @@ public class FrontendVariableAnalyzer {
                         "Duplicate pattern binding '" + bindName + "' in the same `match` section"
                 );
             }
+        }
+
+        private boolean shouldSkipLocal(
+                @NotNull VariableDeclaration declaration,
+                @NotNull BlockScope blockScope,
+                @NotNull String name
+        ) {
+            var existing = blockScope.resolveValueHere(name);
+            if (existing != null) {
+                reportLocalConflict(declaration, blockScope, existing, false);
+                return true;
+            }
+            var conflict = findLocalConflict(blockScope, name, declaration);
+            if (conflict == null) {
+                return false;
+            }
+            reportLocalConflict(declaration, blockScope, conflict, true);
+            // Keep a recovery binding in the lambda's own block, never in the enclosing scope.
+            // Otherwise reads can invent an outer capture and slot publication reports a second error.
+            return !(currentCallableOwner instanceof LambdaExpression);
         }
 
         /// Duplicate and shadowing locals are user-facing source errors rather than phase
@@ -885,8 +886,9 @@ public class FrontendVariableAnalyzer {
                     ? FrontendRange.fromAstRange(conflictingNode.range())
                     : null;
             var message = shadowing
-                    ? "Local variable '%s' in %s shadows %s; shadowing declaration is at %s and the earlier declaration is at %s in %s"
+                    ? "Local %s '%s' in %s shadows %s; shadowing declaration is at %s and the earlier declaration is at %s in %s"
                       .formatted(
+                              variableDeclaration.kind() == DeclarationKind.CONST ? "constant" : "variable",
                               variableName,
                               describeLocalContext(blockScope),
                               describeShadowingTarget(conflictingBinding),
@@ -933,7 +935,11 @@ public class FrontendVariableAnalyzer {
             var targetKind = switch (conflictingBinding.kind()) {
                 case PARAMETER -> "parameter";
                 case CAPTURE -> "capture";
-                case LOCAL -> "outer local";
+                case LOCAL -> switch (conflictingBinding.declaration()) {
+                    case ForStatement _ -> "outer loop iterator";
+                    case PatternBindingExpression _ -> "outer pattern binding";
+                    case null, default -> "outer local";
+                };
                 case CONSTANT -> "outer constant";
                 default -> "callable-local binding";
             };
@@ -952,13 +958,16 @@ public class FrontendVariableAnalyzer {
             );
         }
 
-        /// Local shadowing is forbidden only inside the current callable boundary.
-        /// Class/global bindings are intentionally not part of this check because they remain legal
-        /// outer names for callable-local declarations.
-        private @Nullable ScopeValue findSameCallableConflict(
+        private @Nullable ScopeValue findLocalConflict(
                 @NotNull BlockScope blockScope,
-                @NotNull String variableName
+                @NotNull String variableName,
+                @NotNull Node declaration
         ) {
+            // Enclosing bodies are fully inventoried before their lambdas. A later declaration
+            // (including the variable initialized by this lambda) is not visible at this site.
+            if (currentCallableOwner instanceof LambdaExpression) {
+                return FrontendLambdaCapturePlanner.firstVisibleBodyBinding(blockScope, variableName, declaration);
+            }
             return FrontendBodyOwnerProcedures.findCallableLocalBindingUpScopes(
                     blockScope.getParentScope(), variableName);
         }

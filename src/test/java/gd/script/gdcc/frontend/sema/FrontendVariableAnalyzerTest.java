@@ -37,6 +37,10 @@ import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.ast.WhileStatement;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
@@ -45,6 +49,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -668,8 +673,239 @@ class FrontendVariableAnalyzerTest {
         assertSame(pingFunction.parameters().getFirst(), outerCapture.declaration());
     }
 
+    private static Stream<Arguments> lambdaNameConflicts() {
+        var enclosing = Map.of(
+                "parameter", "func probe(seed: int):\n%s",
+                "outer local", "func probe():\n    var seed := 1\n%s",
+                "outer constant", "func probe():\n    const seed = 1\n%s",
+                "outer loop iterator", "func probe():\n    for seed in [1]:\n%s",
+                "outer pattern binding", "func probe():\n    match 1:\n        var seed:\n%s"
+        );
+        var inner = Map.of(
+                "Local variable", "var seed := 2\nprint(seed)",
+                "Local constant", "const seed = 2\nprint(seed)",
+                "Loop iterator", "for seed in [2]:\n    print(seed)",
+                "Pattern binding", "match 2:\n    var seed:\n        print(seed)"
+        );
+        var cases = Stream.<Arguments>builder();
+        enclosing.forEach((outerKind, function) -> {
+            var depth = switch (outerKind) {
+                case "outer loop iterator" -> 8;
+                case "outer pattern binding" -> 12;
+                default -> 4;
+            };
+            inner.forEach((innerKind, declaration) -> {
+                for (var body : List.of(declaration, "if true:\n" + declaration.indent(4))) {
+                    var lambda = "var cb := func():\n" + body.indent(4);
+                    cases.add(Arguments.of(outerKind, innerKind, function.formatted(lambda.indent(depth))));
+                }
+            });
+        });
+        return cases.build();
+    }
+
+    @ParameterizedTest
+    @MethodSource("lambdaNameConflicts")
+    void rejectsLambdaLocalWithVisibleOuterName(String outerKind, String innerKind, String source) throws Exception {
+        var error = requireLambdaNameConflict(analyzeLambdaNames(source));
+        assertTrue(error.message().contains(innerKind + " 'seed'"), error::message);
+        assertTrue(error.message().contains("shadows " + outerKind + " 'seed'"), error::message);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "func probe(seed: int):\n    var outer := func():\n        var mid := func():\n            var inner := func(): var seed = 2",
+            "func probe():\n    var seed = 1\n    var outer := func():\n        var inner := func(): var seed = 2",
+            "func probe():\n    var outer := func(seed: int):\n        var inner := func(): var seed = 2",
+            "func probe():\n    var outer := func():\n        var seed = 1\n        var inner := func(): var seed = 2",
+            "func probe(seed: int):\n    var cb := func(seed: int): var seed = 2",
+            "func probe(seed: int):\n    var cb := func():\n        var seed: String = \"ok\"\n        print(seed.length())",
+            "func probe(seed: int):\n    var cb := func():\n        match [1]:\n            [var seed]:\n                print(seed)",
+            "func probe(seed: int):\n    seed += 1\n    var cb := func():\n        if true:\n            var seed = 2\n        return seed"
+    })
+    void rejectsNestedLambdaConflictsWithoutFollowUpErrors(String source) throws Exception {
+        requireLambdaNameConflict(analyzeLambdaNames(source));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "func probe(seed: int):\n    return func():\n        var cb := func(): return seed\n        var seed := 1\n        return cb",
+            "func probe(seed: int):\n    return func():\n        var cb := func(): return seed\n        const seed = 1\n        return cb",
+            "func probe():\n    var seed := 2\n    return func():\n        var cb := func(): return seed\n        var seed := 1",
+            "func probe():\n    return func(seed: int):\n        var cb := func(): return seed\n        var seed := 1",
+            "func probe(seed: int):\n    return func():\n        var seed := func(): return seed\n        return seed",
+            "func probe(seed: int):\n    return func():\n        if true:\n            var cb := func(): return seed\n            var seed := 1",
+            "func probe(seed: int):\n    return func():\n        var cb := func():\n            return func(): return seed\n        var seed := 1",
+            "func probe():\n    return func(seed: int):\n        var cb := func():\n            return func(): return seed\n        var seed := 1",
+            "func probe(seed: int):\n    return func(seed: int):\n        var cb := func(): return seed\n        var seed := 1",
+            "func probe():\n    for seed in [2]:\n        var mid := func():\n            var cb := func(): return seed\n            var seed := 1",
+            "func probe():\n    match 2:\n        var seed:\n            var mid := func():\n                var cb := func(): return seed\n                var seed := 1"
+    })
+    void rejectsLaterLambdaDeclarationWithoutLosingEarlierCapture(String source) throws Exception {
+        requireLambdaNameConflict(analyzeLambdaNames(source));
+    }
+
     @Test
-    void analyzeDoesNotCaptureWhenLambdaLocalShadowsOuterLocal() throws Exception {
+    void capturesEitherSideOfRejectedDeclarationKeepDistinctSources() throws Exception {
+        var analysis = analyzeLambdaNames("""
+                func probe(seed: int):
+                    var outer := func():
+                        var before := func(): return seed
+                        var seed: String = "ok"
+                        var after := func(): return seed.length()
+                        return [before, after]
+                """);
+        requireLambdaNameConflict(analysis);
+        var function = assertInstanceOf(FunctionDeclaration.class, analysis.sourceUnits().getFirst().ast().statements().getLast());
+        var outer = requireLambdaInitializer(function.body().statements().getFirst());
+        var statements = outer.body().statements();
+        var before = requireLambdaInitializer(statements.getFirst());
+        var seed = assertInstanceOf(VariableDeclaration.class, statements.get(1));
+        var after = requireLambdaInitializer(statements.get(2));
+        var parameter = function.parameters().getFirst();
+        assertSame(parameter, requireCaptures(analysis, outer).getFirst().sourceDeclaration());
+        var early = requireCaptures(analysis, before).getFirst();
+        assertEquals(ScopeValueKind.CAPTURE, early.sourceKind());
+        assertSame(parameter, early.sourceDeclaration());
+        var late = requireCaptures(analysis, after).getFirst();
+        assertEquals(ScopeValueKind.LOCAL, late.sourceKind());
+        assertSame(seed, late.sourceDeclaration());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void childBlockCaptureDoesNotForceOuterLambdaToCaptureParameter(boolean readsParameter) throws Exception {
+        var analysis = analyzeLambdaNames("""
+                func probe(seed: int):
+                    var outer := func():
+                        if true:
+                            var seed: String = "ok"
+                            var inner := func(): return seed
+                """ + (readsParameter ? "        return seed" : ""));
+        requireLambdaNameConflict(analysis);
+        var function = assertInstanceOf(FunctionDeclaration.class, analysis.sourceUnits().getFirst().ast().statements().getLast());
+        var outer = requireLambdaInitializer(function.body().statements().getFirst());
+        var branch = assertInstanceOf(IfStatement.class, outer.body().statements().getFirst());
+        var local = assertInstanceOf(VariableDeclaration.class, branch.body().statements().getFirst());
+        var inner = requireLambdaInitializer(branch.body().statements().getLast());
+        var outerCaptures = requireCaptures(analysis, outer);
+        assertEquals(readsParameter ? 1 : 0, outerCaptures.size());
+        if (readsParameter) {
+            assertSame(function.parameters().getFirst(), outerCaptures.getFirst().sourceDeclaration());
+        }
+        var innerCaptures = requireCaptures(analysis, inner);
+        assertEquals(1, innerCaptures.size());
+        assertEquals(ScopeValueKind.LOCAL, innerCaptures.getFirst().sourceKind());
+        assertSame(local, innerCaptures.getFirst().sourceDeclaration());
+    }
+
+    private static @NotNull LambdaExpression requireLambdaInitializer(@NotNull Statement statement) {
+        var declaration = assertInstanceOf(VariableDeclaration.class, statement);
+        return assertInstanceOf(LambdaExpression.class, declaration.value());
+    }
+
+    private static @NotNull List<LambdaCaptureEntry> requireCaptures(
+            @NotNull FrontendAnalysisData analysis,
+            @NotNull LambdaExpression lambda
+    ) {
+        var plan = analysis.lambdaPlans().get(lambda);
+        assertNotNull(plan);
+        return plan.captures();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "func probe(seed: int):\n    var cb := func(seed: int): return seed",
+            "func probe():\n    var seed = 1\n    var cb := func(seed: int): return seed",
+            "func probe():\n    const seed = 1\n    var cb := func(seed: int): return seed",
+            "func probe():\n    for seed in [1]:\n        var cb := func(seed: int): return seed",
+            "func probe():\n    match 1:\n        var seed:\n            var cb := func(seed: int): return seed",
+            "func probe():\n    var seed := func(): var seed = 1",
+            "func probe():\n    var cb := func(): var seed = 1\n    var seed = 2",
+            "func probe():\n    var cb := func(): var seed = 1\n    const seed = 2",
+            "func probe():\n    if true:\n        var seed = 1\n    var cb := func(): var seed = 2",
+            "func probe():\n    var first := func(): var seed = 1\n    var second := func(): var seed = 2",
+            "func probe():\n    var outer := func():\n        var inner := func(): var seed = 1\n        var seed = 2",
+            "func probe():\n    for seed in [func(): var seed = 1]:\n        print(seed)",
+            "var seed: int = 1\nfunc probe():\n    var cb := func(): var seed = 2",
+            "const seed = 1\nfunc probe():\n    var cb := func(): var seed = 2",
+            "signal seed\nfunc probe():\n    var cb := func(): var seed = 2",
+            "func seed(): pass\nfunc probe():\n    var cb := func(): var seed = 2",
+            "func probe():\n    var cb := func(): var abs = 2",
+            "func probe():\n    var cb := func(): var PI = 2"
+    })
+    void acceptsNamesOutsideLambdaLocalConflictDomain(String source) throws Exception {
+        var diagnostics = analyzeLambdaNames(source).diagnostics();
+        assertTrue(diagnostics.isEmpty(), diagnostics::toString);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "func probe(seed: int, cb: Callable = func(): var seed = 1): pass",
+            "func probe(cb: Callable = func(): var seed = 1, seed: int = 2): pass",
+            "var seed: int = 2\nvar cb: Callable = func(): var seed = 1"
+    })
+    void keepsUnsupportedLambdaInitializersOutsideLocalBinding(String source) throws Exception {
+        var diagnostics = analyzeLambdaNames(source).diagnostics();
+        assertTrue(diagnostics.asList().stream().anyMatch(d -> d.category().equals("sema.unsupported_binding_subtree")),
+                diagnostics::toString);
+        assertFalse(diagnostics.asList().stream().anyMatch(d -> d.category().equals("sema.variable_binding")),
+                diagnostics::toString);
+    }
+
+    @Test
+    void keepsRejectedMatchBindingLocalToItsLambdaSection() throws Exception {
+        var input = publishedPhaseInput("lambda_match_recovery.gd", """
+                class_name LambdaMatchRecovery
+                extends RefCounted
+
+                func probe(seed: int):
+                    var cb := func():
+                        match 1:
+                            var seed when seed > 0:
+                                print(seed)
+                """);
+        var function = assertInstanceOf(FunctionDeclaration.class, input.unit().ast().statements().getLast());
+        var local = assertInstanceOf(VariableDeclaration.class, function.body().statements().getFirst());
+        var lambda = assertInstanceOf(LambdaExpression.class, local.value());
+        var match = assertInstanceOf(MatchStatement.class, lambda.body().statements().getFirst());
+        var section = match.sections().getFirst();
+        var scopes = input.analysisData().scopesByAst();
+
+        new FrontendVariableAnalyzer().analyze(input.analysisData(), input.diagnostics());
+
+        var diagnostics = input.diagnostics().snapshot();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        assertEquals("sema.variable_binding", diagnostics.getFirst().category());
+        var sectionScope = assertInstanceOf(BlockScope.class, scopes.get(section));
+        assertNotNull(sectionScope);
+        var bind = sectionScope.resolveValueHere("seed");
+        assertNotNull(bind);
+        assertSame(section.patterns().getFirst(), bind.declaration());
+        var lambdaScope = assertInstanceOf(CallableScope.class, scopes.get(lambda));
+        assertNotNull(lambdaScope);
+        assertNull(lambdaScope.resolveValueHere("seed"));
+    }
+
+    private static @NotNull FrontendDiagnostic requireLambdaNameConflict(@NotNull FrontendAnalysisData analysis) {
+        var diagnostics = analysis.diagnostics();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        var error = diagnostics.getFirst();
+        assertEquals(FrontendDiagnosticSeverity.ERROR, error.severity());
+        assertEquals("sema.variable_binding", error.category(), error::message);
+        assertTrue(error.message().contains("'seed'"), error::message);
+        assertNotNull(error.range());
+        return error;
+    }
+
+    private static @NotNull FrontendAnalysisData analyzeLambdaNames(@NotNull String source) throws Exception {
+        var unit = parseHealthySourceUnit("lambda_names.gd", "class_name LambdaNames\nextends RefCounted\n" + source + "\n");
+        return new FrontendSemanticAnalyzer().analyzeForCompile(
+                FrontendModule.singleUnit("test", unit), newRegistry(), new DiagnosticManager());
+    }
+
+    @Test
+    void rejectsLambdaLocalShadowingOuterLocalAndKeepsRecoveryBinding() throws Exception {
         var phaseInput = publishedPhaseInput("phase4_lambda_local_shadow.gd", """
                 class_name LambdaLocalShadow
                 extends Node
@@ -709,10 +945,12 @@ class FrontendVariableAnalyzerTest {
 
         new FrontendVariableAnalyzer().analyze(phaseInput.analysisData(), phaseInput.diagnostics());
 
-        // The shadowing local lives behind the lambda callable boundary, so it is legal and the
-        // outer `x` must NOT be captured (self-shadowing rule).
         var diagnosticsAfter = phaseInput.diagnostics().snapshot();
-        assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
+        var errors = newDiagnostics(diagnosticsBefore, diagnosticsAfter);
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals("sema.variable_binding", errors.getFirst().category());
+        assertEquals(FrontendRange.fromAstRange(innerXDeclaration.range()), errors.getFirst().range());
+        assertTrue(errors.getFirst().message().contains(formatRange(outerXDeclaration)));
         assertNull(lambdaScope.resolveValueHere("x"));
         var innerXBinding = lambdaBodyScope.resolveValueHere("x");
         assertNotNull(innerXBinding);
@@ -724,14 +962,13 @@ class FrontendVariableAnalyzerTest {
     }
 
     @Test
-    void analyzeStopsCaptureTransferAtShadowingIntermediateLambda() throws Exception {
+    void stopsCaptureTransferAtIntermediateLambdaParameter() throws Exception {
         var phaseInput = publishedPhaseInput("phase4_lambda_transfer_shadow.gd", """
                 class_name LambdaTransferShadow
                 extends Node
                 
                 func ping(seed: int):
-                    var outer := func():
-                        var seed = 10
+                    var outer := func(seed: int):
                         var mid := func():
                             return seed
                         return mid
@@ -748,11 +985,7 @@ class FrontendVariableAnalyzerTest {
                 variableDeclaration -> variableDeclaration.name().equals("outer")
         );
         var outerLambda = assertInstanceOf(LambdaExpression.class, outerDeclaration.value());
-        var middleSeedDeclaration = findStatement(
-                outerLambda.body().statements(),
-                VariableDeclaration.class,
-                variableDeclaration -> variableDeclaration.name().equals("seed")
-        );
+        var middleSeedDeclaration = outerLambda.parameters().getFirst();
         var midDeclaration = findStatement(
                 outerLambda.body().statements(),
                 VariableDeclaration.class,
@@ -768,15 +1001,16 @@ class FrontendVariableAnalyzerTest {
         var diagnosticsAfter = phaseInput.diagnostics().snapshot();
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
 
-        // The inner lambda captures the INTERMEDIATE lambda's local, not the outer parameter.
         var midCapture = midLambdaScope.resolveValueHere("seed");
         assertNotNull(midCapture);
         assertEquals(ScopeValueKind.CAPTURE, midCapture.kind());
         assertSame(middleSeedDeclaration, midCapture.declaration());
 
-        // The intermediate lambda shadows the name with its own local, so the transfer chain
-        // terminates here: no capture may be inserted for the outer parameter.
-        assertNull(outerLambdaScope.resolveValueHere("seed"));
+        assertNotNull(outerLambdaScope);
+        var ownSeed = outerLambdaScope.resolveValueHere("seed");
+        assertNotNull(ownSeed);
+        assertEquals(ScopeValueKind.PARAMETER, ownSeed.kind());
+        assertSame(middleSeedDeclaration, ownSeed.declaration());
     }
 
     @Test

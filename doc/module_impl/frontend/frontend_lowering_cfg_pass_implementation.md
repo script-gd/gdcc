@@ -234,8 +234,8 @@ item 携带的 operation descriptor 直接来自 `FrontendForLoweringContract`�
 `LambdaConstructItem` 表示外层 body 中一处已 record lambda 的构造：
 
 - 持有 `lambdaAnchor`（`LambdaExpression`，materialization 结果类型取其 `RESOLVED(GdCallableType)`）、合成函数名、有序 `CaptureOperand` 列表与 `resultValueId`
-- capture operand 是外层 frame 的直接 slot 读，不经 value-id 数据流，故 `operandValueIds()` 恒为空：`VariableSlotOperand(slotId)` 按名读外层 `LOCAL_VAR` / `PARAMETER` / 外层 `CAPTURE` slot（slot id == capture 条目名）；leading `self` capture 用 `SelfSlotOperand.SELF_SLOT` 专用 descriptor，禁止伪造 `IdentifierExpression + SELF`
-- body lowering 发射 `ConstructLambdaInsn` 前在 owning class 上找回合成 shell 并端到端校验：shell 存在且 `is_lambda`、capture 数量一致、名序一致（operand slotId 按构造即 capture 名）；任一漂移 fail-fast
+- `VariableSlotOperand(slotId)` 保存源码名，不经 value-id 数据流，`operandValueIds()` 恒为空。首位 `self` 使用 `SelfSlotOperand.SELF_SLOT`，不伪造 `IdentifierExpression + SELF`。
+- body lowering 按各 `CaptureOperand` 的源码名在构造者的会话中查物理槽。捕获数量与物理名序必须和目标 lambda shell 一致；`ConstructLambdaInsn` 使用同一组槽在构造点取快照。
 - lambda body 本身的 CFG/insn 仍由 `LAMBDA_BODY` context 承担，本 item 只承载外层构造点
 
 这里的核心合同是：
@@ -303,7 +303,7 @@ dynamic instance-call receiver 现也冻结为同一套 payload consumer：
 - `receiverValueIdOrNull == null` 时 fallback 到 `self` 的 implicit self receiver 不属于 payload-backed receiver publication，也不属于 direct-slot alias root
 - explicit `SelfExpression` 的 alias 安全性来自 `self` slot 不可被用户代码重绑定，因此不需要额外 argument no-rebinding 分类
 - `IdentifierExpression + LOCAL_VAR/PARAMETER/CAPTURE` 只有在后续 arguments 全部落在 proven no-rebinding 子集时才允许 alias publication
-- `DIRECT_SLOT` snapshot commit step 仅服务 `LOCAL_VAR` root 且受 `requiresDirectSlotSnapshotCommit(carrier)` 门控（packed 豁免：snapshot 为 Variant 持有者拷贝，与源 slot 共享身份）；`PARAMETER` / `CAPTURE` root 不发布 step
+- 未发布 alias 的 may-mutate 调用仅在 root / leaf 均为 `DIRECT_SLOT` 时考虑 terminal snapshot commit。`LOCAL_VAR` 有资格，`PARAMETER` 还须按声明类型判定需要隔离；`CAPTURE` 不发布。接收者为 Packed 时跳过，`Variant` 写回受运行时判定约束（见 `frontend_complex_writable_target_implementation.md` §3.5）。
 - `STATIC_CONTEXT` bare 静态属性 route 上，packed receiver 不再追加 promotion step（静态 leaf 保持终态，Variant-backed 存储使 mutation 经共享身份天然可见）；`validateStaticWritableRouteTerminalContract` 合同原样保留
 - 当前 CFG builder 已明确把 nested `CallExpression`、`AttributeCallStep` 和其它尚未证明 no-rebinding 的 effect-open expression kind 视为 snapshot fallback trigger：遇到这些参数时继续保留 ordinary `OpaqueExprValueItem(identifier)`，不再发布 live-slot alias
 
@@ -411,7 +411,7 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 
 当前 body lowering 只允许消费 published facts，不能再透视 scope 私有状态或临时重建语义。
 
-### 6.1 三类局部槽位
+### 6.1 局部槽位
 
 当前固定的命名与类型来源为：
 
@@ -425,6 +425,10 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
 - source-level local variable
   - 命名：沿用源码名
   - 类型来源：`analysisData.slotTypes()`
+- 可写参数副本
+  - 命名：`cfg_param_<n>`，按声明顺序分配，避开所有上下文已有的变量、局部声明和循环、匹配槽名。
+  - 类型来源：原参数声明类型。副本是 `ref=false` 的普通局部；原参数仍为 `ref=true`。
+  - `sourceSlotId(name)` 按源码名查本函数的参数副本映射和捕获映射，未命中时保留原名。变量分析已拒绝局部声明与可见参数同名，转捕获的参数也不例外。普通读取、直接写入和 `SOURCE_SLOT_ALIAS` 使用同一映射。
 
 此外，instance executable function 当前会在必要时补出 `self` local slot，供以下路径统一复用：
 
@@ -541,7 +545,8 @@ shared 数据还可以保留 `MissingAttributeStep` / `UnknownAttributeStep` 的
 
 当前内部组织也已经冻结为以下形状：
 
-- `FrontendLoweringBodyInsnPass` 本体只保留 compile-ready function context 调度；当前默认 pipeline 覆盖 executable-body、property-init、lambda-body 与 parameter-default（均并入共享 session 分支；lambda/静态合成 shell 的 `setStatic(true)` 保证 `declareSelfSlotIfNeeded` 不产生 stray `self`，parameter-default instance shell 的 leading `self` 参数经同一路径声明槽位）
+- `FrontendLoweringBodyInsnPass` 先用 `FrontendParameterStoragePlan` 统一规划所有 context 的参数副本，校验并重映射相关 lambda shell 的捕获槽；当前默认 pipeline 覆盖 executable-body、property-init、lambda-body 与 parameter-default（均并入共享 session 分支；lambda/静态合成 shell 的 `setStatic(true)` 保证 `declareSelfSlotIfNeeded` 不产生 stray `self`，parameter-default instance shell 的 leading `self` 参数经同一路径声明槽位）
+- 仅有副本时，session 才在原图入口前另建 `cfg_arg_entry`（重名时加序号），按声明顺序用 `AssignInsn` 从各借用参数初始化副本，再 `GotoInsn` 到图入口。body lowering 将 `entryBlockId` 指向该前置块，原图回边不经过它，每次调用只复制一次。
 - 真实的 per-function lowering state 收口到 `frontend.lowering.pass.body.FrontendBodyLoweringSession`
 - CFG node、`SequenceItem`、opaque expression root、assignment target / attribute step 都通过 `FrontendInsnLoweringProcessor` 注册表按“当前节点实际类型”动态分派
 - `FrontendInsnLoweringProcessor` 现在还显式返回 lowering 结束后的当前 continuation block；`SequenceNode` 会把这个 block 一路传给后续 item，因此 writable-route runtime gate 生成的 synthetic `apply/skip/continue` blocks 不会把后续 lowering 误挂回原始 node entry block
@@ -802,7 +807,7 @@ body-lowering 合同：
   - `AttributeSubscriptStep` published fact 的 compile blocker 行为
   - `ConditionalExpression` 已放行（支持面三元零 compile_check；FAILED/UNSUPPORTED 三元经 upstream owner + exact-range 去重阻断）
   - parameterized gdcc constructor route 的 compile-only 兜底
-- `FrontendVarTypePostAnalyzerTest`
+- `FrontendBodyOwnerProceduresVarTypePostTest`
   - parameter / typed local / `:=` local 的 slot type publication
   - duplicate / shadowing local 的 fail-closed 行为
 - engine / integration tests

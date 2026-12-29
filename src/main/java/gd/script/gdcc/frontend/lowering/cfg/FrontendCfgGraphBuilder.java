@@ -2131,10 +2131,9 @@ public final class FrontendCfgGraphBuilder {
     /// The lambda body itself is lowered separately through its own `LAMBDA_BODY`
     /// context; here only the enclosing-frame capture operands are collected in plan order.
     ///
-    /// Operand sources follow the frozen plan entries: named slots for `LOCAL_VAR` / `PARAMETER` /
-    /// outer `CAPTURE` sources (slot id == capture entry name, the same names-always-match rule the
-    /// body session uses), and the dedicated `SELF_SLOT` descriptor for a leading `self` capture -
-    /// never a fabricated `IdentifierExpression` with a SELF binding.
+    /// Keep source names for `LOCAL_VAR`, `PARAMETER` and outer `CAPTURE` operands. Only the
+    /// body pass knows which parameters need local copies across the complete set of graphs.
+    /// A leading `self` uses `SELF_SLOT`, never a fabricated identifier with a SELF binding.
     private @NotNull ValueBuild buildLambdaConstructValue(
             @NotNull BuildCursor cursor,
             @NotNull LambdaExpression lambdaExpression,
@@ -3603,10 +3602,8 @@ public final class FrontendCfgGraphBuilder {
                         // therefore need the promoted leaf to appear in reverseCommitSteps. Without this,
                         // property/subscript receivers would carry provenance but no actual post-call
                         // writeback plan. Static property receivers stay terminal (see
-                        // appendCallReceiverCommitSteps). A bare direct-slot receiver that stayed on the
-                        // ordinary temp snapshot surface (alias publication rejected) additionally needs
-                        // a direct-slot commit step so the mutated temp is written back to its source
-                        // local/parameter slot after the call.
+                        // appendCallReceiverCommitSteps). A direct-slot snapshot may also need a
+                        // terminal step to commit the mutated temp to writable storage.
                         new FrontendWritableRoutePayload(
                                 attributeCallStep,
                                 receiverRoute.root(),
@@ -3844,9 +3841,8 @@ public final class FrontendCfgGraphBuilder {
     ///   no-rebinding subset; otherwise builder deliberately keeps the ordinary temp snapshot
     ///
     /// The returned flag tells the caller whether the live-slot alias was actually published. A
-    /// `false` result means the receiver stayed on the ordinary temp snapshot surface, so a
-    /// mutating call must plan an explicit post-call writeback into the source slot (see
-    /// `appendCallReceiverCommitSteps`).
+    /// `false` result leaves an ordinary temp snapshot. `appendCallReceiverCommitSteps`
+    /// decides whether that snapshot needs an explicit writeback.
     private @NotNull DirectSlotReceiverPublication maybePublishDirectSlotReceiverAlias(
             @NotNull ValueBuild receiverBuild,
             @NotNull FrontendResolvedCall publishedCall,
@@ -4152,15 +4148,13 @@ public final class FrontendCfgGraphBuilder {
     /// temp is a Variant holder copy sharing the source slot's array identity, so the mutation is
     /// already visible and the write-back would be a redundant self-assign. Alias-published
     /// receivers already mutate the source slot in place and must keep the step list unchanged (a
-    /// self-assign writeback would be a destroy-then-copy hazard). This writeback stays
-    /// unconditional at lowering time for the remaining families because no currently legal
-    /// argument-evaluation surface can rebind a caller local slot; any future rebinding-capable
-    /// argument form must revisit this contract before opting out of the snapshot fallback.
+    /// self-assign writeback would be a destroy-then-copy hazard). For `Variant` snapshots the
+    /// runtime gate decides whether the actual receiver needs this writeback.
     ///
-    /// The step is currently limited to `LOCAL_VAR` roots. `PARAMETER` and `CAPTURE` roots never
-    /// publish it: packed parameters/captures already share the array identity with their source
-    /// through Variant-backed storage, while rebinding a parameter or a capture name stays
-    /// unsupported/copy-on-capture as a whole, so there is no writeback contract to express here.
+    /// Legal arguments cannot rebind the caller's receiver slot: assignment is not an argument
+    /// expression, closures capture by value, and neither reentry nor suspension exposes this
+    /// invocation's slot. Revisit snapshot commits before allowing argument evaluation to
+    /// rebind that slot, or a stale snapshot could overwrite the new binding.
     private @NotNull List<FrontendWritableRoutePayload.StepDescriptor> appendCallReceiverCommitSteps(
             @NotNull FrontendWritableRoutePayload routePayload,
             @NotNull FrontendResolvedCall publishedCall,
@@ -4171,7 +4165,7 @@ public final class FrontendCfgGraphBuilder {
                 && FrontendCallMutabilitySupport.mayMutateReceiver(publishedCall)
                 && routePayload.root().kind() == FrontendWritableRoutePayload.RootKind.DIRECT_SLOT
                 && routePayload.leaf().kind() == FrontendWritableRoutePayload.LeafKind.DIRECT_SLOT
-                && isLocalVarDirectSlotRoute(routePayload)
+                && supportsDirectSlotSnapshotCommit(routePayload)
                 && (receiverType == null
                 || FrontendWritableTypeWritebackSupport.requiresDirectSlotSnapshotCommit(receiverType))) {
             var steps = new ArrayList<>(routePayload.reverseCommitSteps());
@@ -4200,15 +4194,21 @@ public final class FrontendCfgGraphBuilder {
         return appendPromotedLeaf(routePayload);
     }
 
-    /// Only `LOCAL_VAR` bindings qualify for the direct-slot snapshot writeback. `PARAMETER` and
-    /// `CAPTURE` roots are deliberately excluded from snapshot writeback (their mutating receivers
-    /// use alias publication instead), and any other root must fail closed to the legacy snapshot
-    /// behavior instead of promising a writeback the route cannot express.
-    private boolean isLocalVarDirectSlotRoute(@NotNull FrontendWritableRoutePayload routePayload) {
-        if (!(routePayload.leaf().anchor() instanceof IdentifierExpression identifierExpression)) {
+    /// Only parameter carriers requiring isolation have a writable destination guaranteed by
+    /// this call: an owned local or a coroutine frame field. Check the declared storage type,
+    /// not a potentially narrowed receiver type. Captures keep their own snapshot contract.
+    private boolean supportsDirectSlotSnapshotCommit(@NotNull FrontendWritableRoutePayload routePayload) {
+        if (!(routePayload.root().anchor() instanceof IdentifierExpression identifierExpression)) {
             return false;
         }
-        return requirePublishedBinding(identifierExpression).kind() == FrontendBindingKind.LOCAL_VAR;
+        var binding = requirePublishedBinding(identifierExpression);
+        return switch (binding.kind()) {
+            case LOCAL_VAR -> true;
+            case PARAMETER -> FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
+                    Objects.requireNonNull(binding.resolvedValue()).type(),
+                    FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.DIRECT_SLOT);
+            default -> false;
+        };
     }
 
     private @Nullable FrontendWritableRoutePayload.StepDescriptor promoteLeafToCommitStep(

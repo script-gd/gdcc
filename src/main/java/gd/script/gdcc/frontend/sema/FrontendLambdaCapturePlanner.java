@@ -27,11 +27,11 @@ import java.util.Objects;
 /// 1. Look up each use from **that identifier's own scope**, not from the lambda `CallableScope.parent`.
 /// 2. Capture only when the first hit is outside this lambda's callable boundary and the kind is
 ///    `PARAMETER` / `LOCAL` / `CAPTURE`.
-/// 3. Self-shadowing (this lambda's own parameter / local) is not a capture.
+/// 3. This lambda's own parameters and locals, including recovery bindings, are not captures.
 /// 4. Class / global / utility / type-meta hits stay ordinary lexical lookups.
 /// 5. First source appearance freezes order.
-/// 6. Nested transfer: when the source binding lives outside a parent lambda, that parent also
-///    records the same name / `sourceDeclaration` unless it already shadows the name.
+/// 6. Nested transfer stops at the lambda owning the source, including a parameter that
+///    shadows an outer name. Intermediate lambdas forward the same `sourceDeclaration`.
 public final class FrontendLambdaCapturePlanner {
     private FrontendLambdaCapturePlanner() {
     }
@@ -79,29 +79,26 @@ public final class FrontendLambdaCapturePlanner {
         return FrontendLambdaCapturePlan.of(List.copyOf(capturesByName.values()));
     }
 
-    /// Copies an inner capture onto a parent lambda when the source lives outside the parent and
-    /// the parent does not already shadow the name with its own parameter / local / capture.
+    /// Copies an inner capture onto a parent lambda only when the source lives outside the parent.
     ///
-    /// `parentBodyScope` must be a scope inside the parent lambda (typically `LAMBDA_BODY`) so
-    /// parent locals are visible. Looking up from the parent `CallableScope` alone would walk
-    /// *outward* and miss those locals. `innerUseSite` anchors declaration-order filtering at
-    /// the inner lambda expression: a parent-local declared before it precedes every inner use,
-    /// while anything later can never reach the capture.
+    /// `creationScope` is the scope enclosing the inner lambda expression, not necessarily the
+    /// parent lambda's top-level block. Starting higher would miss locals in nested blocks.
+    /// `innerUseSite` anchors declaration order at the expression that creates the closure.
     public static @Nullable LambdaCaptureEntry transferredCapture(
             @NotNull CallableScope parentLambdaScope,
-            @NotNull Scope parentBodyScope,
+            @NotNull Scope creationScope,
             @NotNull LambdaCaptureEntry innerCapture,
             @NotNull Node innerUseSite
     ) {
         Objects.requireNonNull(parentLambdaScope, "parentLambdaScope must not be null");
-        Objects.requireNonNull(parentBodyScope, "parentBodyScope must not be null");
+        Objects.requireNonNull(creationScope, "creationScope must not be null");
         Objects.requireNonNull(innerCapture, "innerCapture must not be null");
         Objects.requireNonNull(innerUseSite, "innerUseSite must not be null");
-        var source = firstVisibleValueHit(parentBodyScope, innerCapture.name(), innerUseSite);
+        var source = firstVisibleValueHit(creationScope, innerCapture.name(), innerUseSite);
         if (source == null || !isCapturableKind(source.kind())) {
             return null;
         }
-        if (isOwnedByCallable(parentLambdaScope, parentBodyScope, source)) {
+        if (isOwnedByCallable(parentLambdaScope, creationScope, source)) {
             return null;
         }
         return new LambdaCaptureEntry(innerCapture.name(), source.type(), source.kind(), source.declaration());
@@ -129,8 +126,8 @@ public final class FrontendLambdaCapturePlanner {
         return List.copyOf(transferred);
     }
 
-    /// Parent lambda view used for nested capture transfer: callable boundary plus a body scope
-    /// that can see that lambda's own locals.
+    /// Parent lambda view used for nested capture transfer: callable boundary plus the block
+    /// where the child lambda is created.
     public record ParentLambda(@NotNull CallableScope callableScope, @NotNull Scope bodyScope) {
         public ParentLambda {
             Objects.requireNonNull(callableScope, "callableScope must not be null");
@@ -226,6 +223,25 @@ public final class FrontendLambdaCapturePlanner {
             @NotNull String name,
             @NotNull Node useSite
     ) {
+        return firstVisibleValueHit(start, name, useSite, true);
+    }
+
+    /// Declaration conflicts follow capture visibility but stop before members and globals.
+    /// A class constant, for example, can legally share a name with a lambda local.
+    public static @Nullable ScopeValue firstVisibleBodyBinding(
+            @NotNull Scope start,
+            @NotNull String name,
+            @NotNull Node declaration
+    ) {
+        return firstVisibleValueHit(start, name, declaration, false);
+    }
+
+    private static @Nullable ScopeValue firstVisibleValueHit(
+            @NotNull Scope start,
+            @NotNull String name,
+            @NotNull Node useSite,
+            boolean includeMembers
+    ) {
         Objects.requireNonNull(name, "name must not be null");
         Objects.requireNonNull(useSite, "useSite must not be null");
         var current = Objects.requireNonNull(start, "start must not be null");
@@ -236,14 +252,12 @@ public final class FrontendLambdaCapturePlanner {
             }
             current = current.getParentScope();
         }
-        return current == null ? null : firstValueHit(current, name);
+        return includeMembers && current != null ? firstValueHit(current, name) : null;
     }
 
     /// A body-local binding is invisible at this use site when its declaration ends after the
-    /// use begins — matching the byte-order rule the suite resolver applies. Parameters and
-    /// callable-owned slots (`for` iterator, match binds, captures) carry non-
-    /// `VariableDeclaration` declarations and are always visible inside their own subtree.
-    private static boolean isInvisibleBodyLocal(@NotNull ScopeValue value, @NotNull Node useSite) {
+    /// use begins. Captures remain visible even when they retain an outer variable's declaration.
+    public static boolean isInvisibleBodyLocal(@NotNull ScopeValue value, @NotNull Node useSite) {
         return (value.kind() == ScopeValueKind.LOCAL || value.kind() == ScopeValueKind.CONSTANT)
                 && value.declaration() instanceof VariableDeclaration declaration
                 && declaration.range().endByte() > useSite.range().startByte();
