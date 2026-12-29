@@ -1136,7 +1136,7 @@ final class FrontendLambdaLoweringTest {
     }
 
     /// Runs the compile-ready CFG fixture through analysis/skeleton/preparation, then re-publishes
-    /// only the lambda contexts so the outer body (still phase-F territory) never reaches the CFG
+    /// only the lambda contexts so the outer body never reaches the CFG
     /// pass.
     private static @NotNull PreparedLambdaModule prepareLambdaOnlyContexts() throws Exception {
         var prepared = analyzeAndSkeleton("lambda_cfg_capture.gd", """
@@ -1226,8 +1226,7 @@ final class FrontendLambdaLoweringTest {
         return instructions;
     }
 
-    /// Lambdas never survive `analyzeForCompile` before phase I, so the lowering pipeline is fed
-    /// from the shared semantic analysis directly, mirroring the production pass order afterwards.
+    /// Runs shared semantic analysis without the compile gate, then the class skeleton pass.
     private static @NotNull PreparedLambdaModule analyzeAndSkeleton(
             @NotNull String fileName,
             @NotNull String source

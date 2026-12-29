@@ -4194,9 +4194,9 @@ public final class FrontendCfgGraphBuilder {
         return appendPromotedLeaf(routePayload);
     }
 
-    /// Only parameter carriers requiring isolation have a writable destination guaranteed by
-    /// this call: an owned local or a coroutine frame field. Check the declared storage type,
-    /// not a potentially narrowed receiver type. Captures keep their own snapshot contract.
+    /// Locals qualify directly. A parameter qualifies only if its carrier requires isolation, which
+    /// guarantees a writable destination: an owned local or a coroutine frame field. Check the
+    /// declared storage type, not a potentially narrowed receiver type. Captures never qualify.
     private boolean supportsDirectSlotSnapshotCommit(@NotNull FrontendWritableRoutePayload routePayload) {
         if (!(routePayload.root().anchor() instanceof IdentifierExpression identifierExpression)) {
             return false;

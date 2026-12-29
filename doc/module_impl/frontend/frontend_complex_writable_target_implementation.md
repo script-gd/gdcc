@@ -13,7 +13,7 @@
   - `src/main/java/gd/script/gdcc/frontend/sema/**`
   - `src/main/java/gd/script/gdcc/backend/c/gen/**`
   - `src/main/c/codegen/include_common/gdcc/gdcc_helper.h`
-- 更新时间：2026-04-26
+- 更新时间：2026-12-29
 - 关联事实源：
   - `doc/module_impl/frontend/frontend_rules.md`
   - `doc/module_impl/frontend/frontend_dynamic_call_lowering_implementation.md`
@@ -231,7 +231,7 @@ direct-slot mutating receiver 有两条执行路线：
   - `LOCAL_VAR` 有写回资格；`PARAMETER` 还要求**声明类型**满足 `requiresReverseCommitForCarrierType(type, DIRECT_SLOT)`，即需要隔离的值类型或 `Variant`。`CAPTURE` 没有此资格。
   - 接收者类型已知时还须满足 `requiresDirectSlotSnapshotCommit(...)`。`Packed*Array` 的快照与源槽共享数组身份，无需写回。
 
-body lowering 按已发布的 step 执行：静态共享类型跳过，`Variant` 由 `gdcc_variant_requires_writeback(...)` 决定，需写回时发射 `AssignInsn(rootSlot, tempCarrier)`。参数的目标是普通函数的局部副本或协程帧字段，不是借用的输入槽。直接给参数换绑与修改共享内容不同：即使是 `Array`、`Dictionary`、对象或 Packed 参数，换绑也只改变本次调用的绑定。
+body lowering 按已发布的 step 执行：静态共享类型跳过，`Variant` 由 `gdcc_variant_requires_writeback(...)` 决定，需写回时发射 `AssignInsn(rootSlot, tempCarrier)`。参数的目标是普通函数的局部副本或协程帧字段，不是借用的输入槽；副本的建立条件见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5。直接给参数换绑与修改共享内容不同：即使是 `Array`、`Dictionary`、对象或 Packed 参数，换绑也只改变本次调用的绑定。
 
 **边界**：实参求值不能重绑定当前接收者槽。赋值不是合法实参表达式，闭包按值捕获，重入和挂起也不会暴露该槽。Packed 的共享只针对已进入函数的持有者；强类型 `ptrcall` 从原生参数重建包装函数局部的 `Variant`，元素修改不会传回调用者。`call` 和 GDCC 内部调用保留共享。
 
@@ -513,7 +513,7 @@ dynamic / `Variant` route 的 runtime gate 会增加分支和 block 数量。当
   - static gate 只看 current carrier type + route provenance
   - dynamic receiver runtime gate + continuation block threading
   - direct-slot alias publication 的 happy / negative path（含 `CAPTURE` root 放行）
-  - direct-slot snapshot receiver 的 `DIRECT_SLOT` commit step：struct 值语义 exact 静态写回、packed 豁免（无 step）、共享类型局部可发布冗余 step、共享类型参数和捕获不发布、dynamic `Variant` runtime gate 分支，以及 descriptor shape / step 位置负例
+  - direct-slot snapshot receiver 的 `DIRECT_SLOT` commit step：struct 值语义 exact 静态写回、packed 豁免（无 step）、共享类型局部可发布冗余 step、值类型与 `Variant` 参数发布 step、共享类型参数和捕获不发布、dynamic `Variant` runtime gate 分支，以及 descriptor shape / step 位置负例
   - packed route-provenance 分流：内建引擎属性 mutating-call 无写回（7a）、赋值 route 写回保留（7c）、脚本属性 / 容器元素 route 写回保留
   - `IdentifierExpression + SELF` fail-fast
   - assignment / call 不得重复 getter / subscript get / pack / unpack
@@ -539,6 +539,7 @@ dynamic / `Variant` route 的 runtime gate 会增加分支和 block 数量。当
 - `FrontendLoweringToCProjectBuilderIntegrationTest`
 - `CBodyBuilderPhaseCTest`
 - `CAssignInsnGenTest`
+- `CParameterAssignmentCodegenTest`
 - `CLoadPropertyInsnGenTest`
 - `CStorePropertyInsnGenTest`
 - `CGenHelperTest`

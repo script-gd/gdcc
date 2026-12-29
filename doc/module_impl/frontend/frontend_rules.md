@@ -108,11 +108,8 @@
 - backend/LIR 的 control-flow 仍保持 bool-only 边界；truthiness / condition normalization 由 lowering 侧显式完成，不得反向把 frontend 收紧成 undocumented strict-bool dialect。
 - lowering 侧的 condition normalization 合同已经冻结：`bool` 直接消费，`Variant` 只做 `unpack_variant -> bool temp`，其余 stable type 必须先 `pack_variant` 再 `unpack_variant`，不得绕过这条路径。唯一实现点是共享 helper `FrontendBodyLoweringSupport.materializeTruthinessToBool`（branch processor 消费后自行 `GoIfInsn`，assert processor 消费后发射 `AssertInsn`；helper 自身不设置 terminator）。
 - body lowering 的 slot/materialization 命名必须固定：temp-backed CFG value 继续用 `cfg_tmp_<valueId>`，merge-backed value 继续用 `cfg_merge_<valueId>`，source-level local 直接沿用源码名；direct-slot alias value 与 statement-position resolved-void `CallItem` 则故意不声明独立 `cfg_tmp_*` 变量。
-- 非协程函数和 lambda 的显式参数仍是借用输入。`FrontendParameterStoragePlan` 按已发布的 CFG 写入路径和参数声明身份选择同类型局部副本 `cfg_param_<n>`，在函数入口初始化一次：
-  - 对参数名本身赋值或复合赋值总是换绑，即使只在某个分支写入。字段、下标写入或可能修改接收者的实例调用则看根参数的声明类型：`String`、`Vector2` 等值语义 builtin 和 `Variant` 需要副本；原始标量及仅修改内容的 `Array`、`Dictionary`、对象和 Packed 不需要。
-  - 只读、仅转发、仅被捕获或只调用已知 `const` 方法不触发复制。`Variant`（含无类型参数）上的动态方法调用无法证明为 `const`，即使是 `size()` 也保守地建副本。
-  - 协程直接读写帧字段。普通函数的读取、写根、alias 和构造闭包的捕获实参按本函数内的源码名查参数副本和捕获映射。
-- lambda 内的 `var`、`const`、`for` 迭代变量和 `match` 绑定不能与外层此时可见的形参或局部声明同名，跨多层 lambda 也一样。`sema.variable_binding` 在声明处报错。lambda 自己的形参可与外层同名，此时不会捕获该外层名字。类成员、全局名、尚未完成的声明和兄弟作用域不在此禁令内。
+- 非协程函数和 lambda 的显式参数是借用输入，backend 对借用变量的拒写检查不放宽。可能被写的参数由 body lowering 换成局部副本 `cfg_param_<n>`，判定、槽映射与时序见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5。
+- lambda 内的局部声明不能与外层可见的形参或局部同名（`sema.variable_binding`），完整规则见 [variable analyzer](frontend_variable_analyzer_implementation.md) §6.1。
 - boundary materialization temp（pack / unpack / null-object / intrinsic cast / builtin constructor / fixed call argument 的 object upcast）统一命名为 `cfg_boundary_<use>_<op>_<n>`（`<n>` 为 session 级单调递增序号）；它们是 lowering 物化产物，不是 CFG value id，不适用 `cfg_tmp_<valueId>` 规则。
 - merge 写入（`merge_write`）继续复用 `materializeFrontendBoundaryValue(...)` 唯一入口：`FrontendMergeValueInsnLoweringProcessor` 将每臂 `sourceValueId` 的类型物化到 `mergeAnchor` 的 published 合并类型后 `AssignInsn(cfg_merge_<id>, materialized)`；`bool->bool` 为 `ALLOW_DIRECT`，故 value 语境 `and/or` 的 LIR 仍仅 `LiteralBoolInsn` + `AssignInsn(cfg_merge_*, cfg_tmp_*)`。
 - `OpaqueExprValueItem` 当前只允许承载 ordinary leaf / eager unary / 非短路 eager binary / `PreloadExpression`（后者由专用 opaque processor 改写为 ResourceLoader singleton 调用对）；`and` / `or`、assignment-as-opaque、以及绕过 dedicated item 的 attribute / call / subscript 必须视为协议违例。direct-slot mutating receiver 的 alias publication 现已通过独立 `DirectSlotAliasValueItem`。
@@ -122,7 +119,7 @@
   - `IdentifierExpression + SELF` 不是合法 alias/input surface；当前 analyzer 只会对 explicit `SelfExpression` 发布 `SELF`，所以 builder 与 body lowering 都必须 fail-fast，不能把它静默恢复成 `"self"`
   - `receiverValueIdOrNull == null` 的 implicit self fallback 仍是另一条 call execution 路径，不能和 explicit `SelfExpression` 或非法 `IdentifierExpression + SELF` 混为一谈
   - nested `CallExpression`、`AttributeCallStep`、以及其它 effect-open / 未分类 argument surface 必须回退 ordinary temp snapshot，避免 future rebinding form 静默穿透 alias
-  - alias 已发布时禁止再写回。回退 snapshot 时，裸接收者的 terminal `DIRECT_SLOT` step 仅适用于 `LOCAL_VAR` 或按声明类型需要隔离的 `PARAMETER`，不含 `CAPTURE`；Packed 接收者豁免。
+  - alias 已发布时禁止再写回。回退 snapshot 时的 terminal 写回资格见 [writable target](frontend_complex_writable_target_implementation.md) §3.5。
 - `frontend.lowering.cfg` 中用于 opaque value 的 route helper 必须返回非空 carrier；carrier 内的 nullable
   payload 才表达“这个 ordinary value 没有 writable route”。`FrontendBinding` 可作为 builder 内部 provenance
   保留，但 binding kind 不等于完整读写语义，不能直接扩散到 `FrontendWritableRoutePayload` 或 CFG public item。

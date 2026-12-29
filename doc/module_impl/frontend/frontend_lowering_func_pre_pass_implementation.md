@@ -117,7 +117,7 @@ pre-pass 不新增新的 public lowering 入口，也不接受 `FrontendAnalysis
 - 当 `LirPropertyDef.initFunc` 已预先指向 synthetic shell 时，只在 shell 仍满足 property-signature 与 shell-only 合同时复用
 - `_field_init_` / `_field_getter_` / `_field_setter_` / `_lambda_` / `_default_` namespace 属于 compiler-owned synthetic surface；source member 若以这些前缀开头，必须早于本 pass 在 skeleton/scope 恢复边界被诊断并跳过
 - 发现式 walk 每个 executable body（含 lambda body 递归）中的 `LambdaExpression`，按已发布 `FrontendLambdaPlan` 合成 hidden `_lambda_<k>` shell 并发布 `LAMBDA_BODY` context；发现的 lambda 缺 plan、plan 的 owning class 与发现处不一致、或合成名与既有函数冲突时 fail-fast
-- `addCapture` 按 `plan.captures()` 的源码名、顺序和声明类型登记。此时尚无参数副本；body lowering 在写入任何函数体前统一校验受影响的空壳，按原声明重映射捕获名，保留顺序和类型。
+- `addCapture` 按 `plan.captures()` 的源码名、顺序和声明类型登记。此时尚无参数副本；body lowering 在写入任何函数体前统一校验受影响的空壳，按原声明重映射捕获名，保留顺序和类型（见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §7.2）。
 - 为每个带 `defaultValueFunc` 元数据的 source function 参数合成 hidden parameter-default shell（shell 名恒等于元数据名，本 pass 不重新推导）并发布 `PARAMETER_DEFAULT_INIT` context；sweep 已拒绝（元数据为 null）的参数跳过，元数据存在但 AST 无默认表达式、或 shell 名与既有函数冲突时 fail-fast
 
 `FrontendLoweringFunctionPreparationPass` 明确不负责：

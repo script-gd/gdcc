@@ -5,7 +5,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（executable-body CFG build / body lowering、property-initializer CFG/body lowering、parameter-default CFG/body lowering（`buildPropertyInitializer()` 同构 expression-rooted 构图 + 共享 body session）、constructor materialization、compound assignment、explicit self assignment-target prefix consumption、dynamic receiver runtime-gated writeback、`StopNode.kind` 空-return 图修复、`for-in` CFG build（`FrontendForRegion` / 四个 `ForLoop*Item` / source-slot / hidden-state registry / build-artifact 跨表验证）与 `for-in` range route body lowering（hidden-state / source-slot 预声明 + 四个 `ForLoop*Item` processor 生成 `gdcc.for_range_iter.*` intrinsic 与 temp-then-commit assign）均已落地）
-- 更新时间：2026-11-24
+- 更新时间：2026-12-29
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/lowering/**`
   - `src/main/java/gd/script/gdcc/frontend/lowering/cfg/**`
@@ -303,7 +303,7 @@ dynamic instance-call receiver 现也冻结为同一套 payload consumer：
 - `receiverValueIdOrNull == null` 时 fallback 到 `self` 的 implicit self receiver 不属于 payload-backed receiver publication，也不属于 direct-slot alias root
 - explicit `SelfExpression` 的 alias 安全性来自 `self` slot 不可被用户代码重绑定，因此不需要额外 argument no-rebinding 分类
 - `IdentifierExpression + LOCAL_VAR/PARAMETER/CAPTURE` 只有在后续 arguments 全部落在 proven no-rebinding 子集时才允许 alias publication
-- 未发布 alias 的 may-mutate 调用仅在 root / leaf 均为 `DIRECT_SLOT` 时考虑 terminal snapshot commit。`LOCAL_VAR` 有资格，`PARAMETER` 还须按声明类型判定需要隔离；`CAPTURE` 不发布。接收者为 Packed 时跳过，`Variant` 写回受运行时判定约束（见 `frontend_complex_writable_target_implementation.md` §3.5）。
+- 未发布 alias 的 may-mutate 调用是否追加 terminal snapshot commit，见 `frontend_complex_writable_target_implementation.md` §3.5。
 - `STATIC_CONTEXT` bare 静态属性 route 上，packed receiver 不再追加 promotion step（静态 leaf 保持终态，Variant-backed 存储使 mutation 经共享身份天然可见）；`validateStaticWritableRouteTerminalContract` 合同原样保留
 - 当前 CFG builder 已明确把 nested `CallExpression`、`AttributeCallStep` 和其它尚未证明 no-rebinding 的 effect-open expression kind 视为 snapshot fallback trigger：遇到这些参数时继续保留 ordinary `OpaqueExprValueItem(identifier)`，不再发布 live-slot alias
 
@@ -426,9 +426,7 @@ frontend CFG -> LIR body lowering 当前统一复用以下 normalization 规则�
   - 命名：沿用源码名
   - 类型来源：`analysisData.slotTypes()`
 - 可写参数副本
-  - 命名：`cfg_param_<n>`，按声明顺序分配，避开所有上下文已有的变量、局部声明和循环、匹配槽名。
-  - 类型来源：原参数声明类型。副本是 `ref=false` 的普通局部；原参数仍为 `ref=true`。
-  - `sourceSlotId(name)` 按源码名查本函数的参数副本映射和捕获映射，未命中时保留原名。变量分析已拒绝局部声明与可见参数同名，转捕获的参数也不例外。普通读取、直接写入和 `SOURCE_SLOT_ALIAS` 使用同一映射。
+  - 命名 `cfg_param_<n>`，类型取原参数声明类型。判定与槽映射见 §6.5。
 
 此外，instance executable function 当前会在必要时补出 `self` local slot，供以下路径统一复用：
 
@@ -503,6 +501,26 @@ shared 数据还可以保留 `MissingAttributeStep` / `UnknownAttributeStep` 的
 
 这条异常是绕过 compile gate 时的保底定位信息，不是正常 compile 路径的主要 owner。
 
+### 6.5 可写参数副本
+
+非协程函数和 lambda 的显式参数是借用输入：LIR 参数变量为 `ref=true`，backend 拒绝写入借用变量。需要写参数时，body lowering 改写一个同类型、`ref=false` 的局部副本 `cfg_param_<n>`。借用槽、调用 ABI 和 backend 的拒写检查保持不变。
+
+`FrontendParameterStoragePlan` 只从已发布的 CFG graph 判定哪些参数需要副本，不重扫 AST、不重做类型或调用解析，也不做路径可达性分析：
+
+- 只看 `AssignmentItem` / `CallItem` 的 writable-route payload，且 root 是 `DIRECT_SLOT`、绑定为 `PARAMETER` 的标识符。参数身份取自 binding 的声明节点，类型取自本函数的 LIR 参数表。
+- 对参数名本身赋值或复合赋值总是需要副本，与类型无关。
+- 字段或下标写入、可能修改接收者的实例调用（`FrontendCallMutabilitySupport.mayMutateReceiver`）按参数声明类型判定（`requiresReverseCommitForCarrierType(type, DIRECT_SLOT)`）：`String`、`Vector2` 等值语义 builtin 和 `Variant` 需要；原始标量、`Array`、`Dictionary`、对象和 Packed 数组不需要。`Variant` 上的动态调用无法证明只读，即使是 `size()` 也建副本。
+- 命中任意一处后，该参数在整个函数内的读写都使用副本。
+- 只读、仅转发、仅被捕获的参数，以及只调用已知 `const` 方法的参数，不建副本。
+- 副本按普通局部变量的生命周期处理，不另加 retain/release（见 [ownership contract](../backend/backend_ownership_lifecycle_contract.md)）。
+- 协程不建副本，见 [await 合同](frontend_await_implementation.md) §5。
+
+`cfg_param_<n>` 在一次 lowering 批次内单调分配，避开所有函数上下文的变量、局部声明和循环、匹配槽名。捕获槽与来源同名，所以内层 lambda 占用的名字也要避开。
+
+CFG item 保留源码名。读取、写根、存储类型查询、alias 和闭包构造实参统一经 `sourceSlotId(name)` 查本函数的参数映射和捕获映射，未命中时保留原名。按名查找成立的前提是局部声明不能与可见参数同名（见 [variable analyzer](frontend_variable_analyzer_implementation.md) §6.1）。
+
+副本的规划与初始化时序见 §7.2。
+
 ---
 
 ## 7. Pass 职责边界
@@ -545,7 +563,7 @@ shared 数据还可以保留 `MissingAttributeStep` / `UnknownAttributeStep` 的
 
 当前内部组织也已经冻结为以下形状：
 
-- `FrontendLoweringBodyInsnPass` 先用 `FrontendParameterStoragePlan` 统一规划所有 context 的参数副本，校验并重映射相关 lambda shell 的捕获槽；当前默认 pipeline 覆盖 executable-body、property-init、lambda-body 与 parameter-default（均并入共享 session 分支；lambda/静态合成 shell 的 `setStatic(true)` 保证 `declareSelfSlotIfNeeded` 不产生 stray `self`，parameter-default instance shell 的 leading `self` 参数经同一路径声明槽位）
+- `FrontendLoweringBodyInsnPass` 先用 `FrontendParameterStoragePlan` 统一规划所有 context 的参数副本，校验并重映射相关 lambda shell 的捕获槽。这一步覆盖全部 context，且先于任何函数体生成，因为外围函数可能在 lambda 自身之前发射 `construct_lambda`。当前默认 pipeline 覆盖 executable-body、property-init、lambda-body 与 parameter-default（均并入共享 session 分支；lambda/静态合成 shell 的 `setStatic(true)` 保证 `declareSelfSlotIfNeeded` 不产生 stray `self`，parameter-default instance shell 的 leading `self` 参数经同一路径声明槽位）
 - 仅有副本时，session 才在原图入口前另建 `cfg_arg_entry`（重名时加序号），按声明顺序用 `AssignInsn` 从各借用参数初始化副本，再 `GotoInsn` 到图入口。body lowering 将 `entryBlockId` 指向该前置块，原图回边不经过它，每次调用只复制一次。
 - 真实的 per-function lowering state 收口到 `frontend.lowering.pass.body.FrontendBodyLoweringSession`
 - CFG node、`SequenceItem`、opaque expression root、assignment target / attribute step 都通过 `FrontendInsnLoweringProcessor` 注册表按“当前节点实际类型”动态分派
@@ -802,6 +820,8 @@ body-lowering 合同：
   - 默认 pipeline 顺序
   - executable body materialization
   - property initializer CFG publication + executable LIR body boundary
+- `FrontendParameterStoragePlanTest` / `CParameterAssignmentCodegenTest`
+  - 参数副本判定、槽名避让、捕获重映射，以及生成阶段的写入目标与清理
 - `FrontendCompileCheckAnalyzerTest`
   - step-level / expression-level compile anchor
   - `AttributeSubscriptStep` published fact 的 compile blocker 行为

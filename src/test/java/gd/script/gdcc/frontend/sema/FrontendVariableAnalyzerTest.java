@@ -1146,7 +1146,7 @@ class FrontendVariableAnalyzerTest {
         var diagnosticsAfter = phaseInput.diagnostics().snapshot();
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
 
-        // §3.5: an explicit `self` use captures the enclosing instance under the name `self`,
+        // An explicit `self` use captures the enclosing instance under the name `self`,
         // sourced at the enclosing callable. The scope binding keeps the inventory Variant
         // placeholder like every capture; the enclosing class object type is filled with all
         // declaration-site capture types during nested suite resolution.
@@ -1191,7 +1191,7 @@ class FrontendVariableAnalyzerTest {
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
 
         // A bare instance-property read needs the instance receiver: `hp` itself is not
-        // capturable (class member), so the lambda captures `self` instead (§3.5).
+        // capturable (class member), so the lambda captures `self` instead.
         assertNull(lambdaScope.resolveValueHere("hp"));
         var selfCapture = lambdaScope.resolveValueHere("self");
         assertNotNull(selfCapture);
@@ -1228,7 +1228,7 @@ class FrontendVariableAnalyzerTest {
 
         new FrontendVariableAnalyzer().analyze(phaseInput.analysisData(), phaseInput.diagnostics());
 
-        // §3.5: a static enclosing callable never synthesizes a `self` capture; the restriction
+        // A static enclosing callable never synthesizes a `self` capture; the restriction
         // diagnostic for the illegal `self` use stays with the body-typing phases.
         var diagnosticsAfter = phaseInput.diagnostics().snapshot();
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
@@ -1266,7 +1266,7 @@ class FrontendVariableAnalyzerTest {
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());
 
         // Get-node desugars to `self.get_node(path)`, so it captures the enclosing instance
-        // under the name `self` exactly like an explicit `self` expression (§3.5).
+        // under the name `self` exactly like an explicit `self` expression.
         var selfCapture = lambdaScope.resolveValueHere("self");
         assertNotNull(selfCapture);
         assertEquals(ScopeValueKind.CAPTURE, selfCapture.kind());
@@ -1376,7 +1376,7 @@ class FrontendVariableAnalyzerTest {
 
         new FrontendVariableAnalyzer().analyze(phaseInput.analysisData(), phaseInput.diagnostics());
 
-        // Static property reads and static method calls need no instance receiver (§3.5), so no
+        // Static property reads and static method calls need no instance receiver, so no
         // `self` capture may appear even though the names belong to the enclosing class.
         var diagnosticsAfter = phaseInput.diagnostics().snapshot();
         assertEquals(0, newDiagnostics(diagnosticsBefore, diagnosticsAfter).size());

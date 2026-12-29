@@ -524,7 +524,7 @@ public class FrontendVariableAnalyzer {
                 return null;
             }
             // `self` behaves like the enclosing callable's implicit parameter; all transfer layers
-            // share this same declaration identity and the enclosing class object type (§3.5).
+            // share this same declaration identity and the enclosing class object type.
             return new LambdaCaptureEntry(
                     FrontendLambdaCapturePlan.SELF_CAPTURE_NAME,
                     new GdObjectType(owningClass.getName()),

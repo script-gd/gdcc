@@ -1,6 +1,6 @@
 # Frontend Await / Coroutine Implementation
 
-> Updated: 2026-08-26
+> Updated: 2026-12-29
 >
 > 本文档是 `await` / 协程实现的事实源：冻结 Godot 语义基线、架构决策、ABI 合同、
 > 所有权与生命周期规则、失败边界、风险登记与回归锚点。
@@ -91,6 +91,9 @@
   start thunk 存活；minicoro 栈没有析构钩子；帧成为单一所有权表。
   命名函数和 lambda 均直接读写可写帧字段，挂起与恢复不重新初始化参数，body lowering
   不另建局部副本。只有穿透式 `await` 而未标记为协程的函数仍按普通函数处理（§8.1）。
+  是否协程以 `analysisData.coroutineFunctions()` 为准，协程 lambda 同样适用。lambda 捕获协程自有参数时
+  捕获槽保留源码名；捕获非协程函数的参数副本时沿用副本名（见
+  [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5）。
 - 协程 lambda 的 `_coro_capture_<name>` 使用 LIR 捕获槽的物理名，可能与源码名不同。
   start thunk 从借用的 `_capture` block 逐字段拷贝到本次调用的帧，`free_instance`
   恰好销毁一次；capture block 本身仍归 Callable userdata 所有。

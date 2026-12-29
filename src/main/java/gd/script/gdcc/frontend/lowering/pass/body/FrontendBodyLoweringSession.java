@@ -239,7 +239,7 @@ public final class FrontendBodyLoweringSession {
     }
 
     /// Sequence-item processors occasionally need the enclosing lowering context, e.g. resolving
-    /// a synthesized lambda shell on the owning class for the phase-F consistency check.
+    /// a synthesized lambda shell on the owning class to validate its captures.
     @NotNull FunctionLoweringContext functionContext() {
         return functionContext;
     }
@@ -523,8 +523,6 @@ public final class FrontendBodyLoweringSession {
     ) {
         return switch (Objects.requireNonNull(step, "step must not be null").kind()) {
             case DIRECT_SLOT -> {
-                // Direct-slot writeback targets the route root's own local/parameter slot; any
-                // other root kind means publication leaked a malformed direct step.
                 if (root.kind() != FrontendWritableRoutePayload.RootKind.DIRECT_SLOT) {
                     throw new IllegalStateException(
                             "DIRECT_SLOT reverse-commit step requires DIRECT_SLOT root, but got " + root.kind()
@@ -641,8 +639,9 @@ public final class FrontendBodyLoweringSession {
         };
     }
 
-    /// A lambda parameter hides the outer name instead of capturing it. Locals cannot
-    /// shadow a visible parameter, including one forwarded through enclosing lambdas.
+    /// Maps a source name to its slot in this function: a written parameter's local copy, a
+    /// remapped capture, or the name itself. Looking up by name is safe because locals cannot
+    /// shadow a visible parameter, and a lambda parameter with an outer name is not a capture.
     @NotNull String sourceSlotId(@NotNull String name) {
         return parameterSlots.getOrDefault(name, captureSlots.getOrDefault(name, name));
     }
