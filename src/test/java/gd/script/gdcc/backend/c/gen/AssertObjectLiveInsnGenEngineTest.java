@@ -22,6 +22,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -39,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AssertObjectLiveInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final int SENTINEL = 73;
     private static final String GUARDED_SLOT = "guard_probe_target";
 
@@ -58,9 +61,9 @@ class AssertObjectLiveInsnGenEngineTest {
         Files.writeString(runtimeDir.resolve("root.gd"), "extends Node3D\n");
 
         var owner = newProbeClass();
-        var projectInfo = new CProjectInfo("assert_object_live_engine", GodotVersion.V451, projectDir,
+        var projectInfo = new CProjectInfo("assert_object_live_engine", TARGET, projectDir,
                 COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)),
                 new LirModule("assert_object_live_engine_module", List.of(owner)));
@@ -86,7 +89,7 @@ class AssertObjectLiveInsnGenEngineTest {
                                     printerr("null guard returned int ", absent)
                                 get_tree().quit()
                             """)
-            ));
+            ), TARGET);
             run = runner.run(true);
         }
         assertFalse(run.stopSignalSeen() || run.timedOut(), run::combinedOutput);

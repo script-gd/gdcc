@@ -25,11 +25,13 @@ import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdCallableType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdStringType;
+import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.Assumptions;
@@ -47,6 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Generated lambda Callables must call, copy captures, and bind `object_id`.
 final class ConstructLambdaInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     @DisplayName("construct_lambda should compile and run captureless / capture / self-object_id cases")
     void constructLambdaShouldRunInRealGodot() throws IOException, InterruptedException {
@@ -60,7 +64,7 @@ final class ConstructLambdaInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_lambda_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -70,7 +74,7 @@ final class ConstructLambdaInsnGenEngineTest {
 
         var clazz = newLambdaEngineClass();
         var module = new LirModule("construct_lambda_engine_module", List.of(clazz));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -98,7 +102,7 @@ final class ConstructLambdaInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -129,7 +133,7 @@ final class ConstructLambdaInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_coroutine_lambda_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -139,7 +143,7 @@ final class ConstructLambdaInsnGenEngineTest {
 
         var clazz = newCoroLambdaEngineClass();
         var module = new LirModule("construct_coroutine_lambda_engine_module", List.of(clazz));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -165,7 +169,7 @@ final class ConstructLambdaInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(coroutineTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -280,7 +284,7 @@ final class ConstructLambdaInsnGenEngineTest {
         return clazz;
     }
 
-    private static LirFunctionDef newLambda(String name, gd.script.gdcc.type.GdType returnType) {
+    private static LirFunctionDef newLambda(String name, GdType returnType) {
         var lambda = new LirFunctionDef(name, "entry");
         lambda.setLambda(true);
         lambda.setLambdaMeta(new LirLambdaMeta("GDLambdaEngineNode::_ready#0", null));
@@ -329,7 +333,7 @@ final class ConstructLambdaInsnGenEngineTest {
         return func;
     }
 
-    private static LirFunctionDef newMethod(String name, gd.script.gdcc.type.GdType returnType, GdObjectType selfType) {
+    private static LirFunctionDef newMethod(String name, GdType returnType, GdObjectType selfType) {
         var func = new LirFunctionDef(name);
         func.setReturnType(returnType);
         func.addParameter(new LirParameterDef("self", selfType, null, func));

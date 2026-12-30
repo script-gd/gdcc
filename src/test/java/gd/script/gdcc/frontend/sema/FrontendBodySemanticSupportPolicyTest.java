@@ -19,6 +19,7 @@ class FrontendBodySemanticSupportPolicyTest {
                 BlockScopeKind.BLOCK_STATEMENT,
                 BlockScopeKind.FUNCTION_BODY,
                 BlockScopeKind.CONSTRUCTOR_BODY,
+                BlockScopeKind.PROPERTY_ACCESSOR_BODY,
                 BlockScopeKind.IF_BODY,
                 BlockScopeKind.ELIF_BODY,
                 BlockScopeKind.ELSE_BODY,
@@ -68,6 +69,7 @@ class FrontendBodySemanticSupportPolicyTest {
                 BlockScopeKind.BLOCK_STATEMENT,
                 BlockScopeKind.FUNCTION_BODY,
                 BlockScopeKind.CONSTRUCTOR_BODY,
+                BlockScopeKind.PROPERTY_ACCESSOR_BODY,
                 BlockScopeKind.IF_BODY,
                 BlockScopeKind.ELIF_BODY,
                 BlockScopeKind.ELSE_BODY,
@@ -88,6 +90,7 @@ class FrontendBodySemanticSupportPolicyTest {
         var supportedCallableKinds = EnumSet.of(
                 CallableScopeKind.FUNCTION_DECLARATION,
                 CallableScopeKind.CONSTRUCTOR_DECLARATION,
+                CallableScopeKind.PROPERTY_ACCESSOR,
                 CallableScopeKind.LAMBDA_EXPRESSION
         );
 

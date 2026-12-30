@@ -55,6 +55,7 @@ import gd.script.gdcc.insn.ObjectIsNullInsn;
 import gd.script.gdcc.insn.Operand;
 import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.insn.StorePropertyInsn;
@@ -300,14 +301,15 @@ public record ParsedLirInstruction(
                     yield AwaitInsn.lir(resultId, ((LirSlot) operands.getFirst()).id());
                 }
 
-                case LOAD_PROPERTY ->
-                        LoadPropertyInsn.lir(resultId, ((StringValue<Lir>) operands.getFirst()).value(), ((LirSlot) operands.get(1)).id());
-                case STORE_PROPERTY ->
-                        StorePropertyInsn.lir(((StringValue<Lir>) operands.getFirst()).value(), ((LirSlot) operands.get(1)).id(), ((LirSlot) operands.get(2)).id());
-                case LOAD_STATIC ->
-                        LoadStaticInsn.lir(resultId, ((StringValue<Lir>) operands.getFirst()).value(), ((StringValue<Lir>) operands.get(1)).value());
-                case STORE_STATIC ->
-                        StoreStaticInsn.lir(((StringValue<Lir>) operands.getFirst()).value(), ((StringValue<Lir>) operands.get(1)).value(), ((LirSlot) operands.get(2)).id());
+                case LOAD_PROPERTY -> LoadPropertyInsn.lir(resultId, ((StringValue<Lir>) operands.getFirst()).value(),
+                        ((LirSlot) operands.get(1)).id(), resolvePropertyAccessMode());
+                case STORE_PROPERTY -> StorePropertyInsn.lir(((StringValue<Lir>) operands.getFirst()).value(),
+                        ((LirSlot) operands.get(1)).id(), ((LirSlot) operands.get(2)).id(), resolvePropertyAccessMode());
+                case LOAD_STATIC -> LoadStaticInsn.lir(resultId, ((StringValue<Lir>) operands.getFirst()).value(),
+                        ((StringValue<Lir>) operands.get(1)).value(), resolvePropertyAccessMode());
+                case STORE_STATIC -> StoreStaticInsn.lir(((StringValue<Lir>) operands.getFirst()).value(),
+                        ((StringValue<Lir>) operands.get(1)).value(), ((LirSlot) operands.get(2)).id(),
+                        resolvePropertyAccessMode());
                 case ASSIGN ->
                         AssignInsn.lir(Objects.requireNonNull(resultId), ((LirSlot) operands.getFirst()).id());
 
@@ -329,6 +331,18 @@ public record ParsedLirInstruction(
         } catch (IndexOutOfBoundsException | ClassCastException e) {
             throw new LirInsnParsingException(lineNumber, columnNumber, lirLine, "Error converting parsed instruction to concrete type: " + e.getMessage());
         }
+    }
+
+    private @NotNull PropertyAccessMode resolvePropertyAccessMode() {
+        // A static member may itself be named "raw"; only an extra operand selects the mode.
+        if (operands.size() == opcode.minOperands()) {
+            return PropertyAccessMode.DEFAULT;
+        }
+        if (operands.size() == opcode.maxOperands() && operands.getLast() instanceof StringValue<Lir>(var token)
+                && PropertyAccessMode.RAW_TOKEN.equals(token)) {
+            return PropertyAccessMode.RAW;
+        }
+        throw new LirInsnParsingException(lineNumber, columnNumber, lirLine, "Expected property access mode \"raw\"");
     }
 
     private @NotNull LifecycleProvenance resolveLifecycleProvenance() {

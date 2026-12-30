@@ -23,8 +23,12 @@ import gd.script.gdcc.insn.LiteralBoolInsn;
 import gd.script.gdcc.insn.LiteralFloatInsn;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.LiteralStringInsn;
+import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StandaloneCallableKind;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.insn.VariantGetInsn;
 import gd.script.gdcc.insn.VariantSetInsn;
@@ -60,7 +64,10 @@ import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -118,7 +125,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -156,7 +163,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -193,7 +200,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -216,13 +223,13 @@ public class CCodegenTest {
         var classRegistry = new ClassRegistry(api);
 
         // tiny ProjectInfo implementation for test
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
         var codegen = new CCodegen();
         codegen.prepare(ctx, module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         assertEquals(4, files.size(), "Should produce four files");
         assertEquals(List.of("entry.c", "engine_method_binds.h", "object_fat_ptr_types.h", "entry.h"), files.stream().map(GeneratedFile::filePath).toList());
@@ -246,11 +253,11 @@ public class CCodegenTest {
         var module = new LirModule("Compile Demo", List.of(workerClass));
 
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var bindHeaderCode = generatedFileText(files, "engine_method_binds.h");
         var fatPtrHeaderCode = generatedFileText(files, "object_fat_ptr_types.h");
@@ -286,7 +293,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -317,7 +324,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -354,7 +361,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -394,7 +401,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -432,7 +439,7 @@ public class CCodegenTest {
                 List.of(),
                 List.of()
         ));
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -452,7 +459,7 @@ public class CCodegenTest {
         var module = new LirModule("entry_contract_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -574,7 +581,7 @@ public class CCodegenTest {
         var module = new LirModule("engine_helper_generation_module", List.of(workerClass, peerClass));
         var api = engineHelperApi();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -639,7 +646,7 @@ public class CCodegenTest {
 
         var module = new LirModule("engine_constructor_usage_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -694,7 +701,7 @@ public class CCodegenTest {
 
         var module = new LirModule("virtual_dispatch_module", List.of(validClass, invalidClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -746,7 +753,7 @@ public class CCodegenTest {
 
         var module = new LirModule("frame_loop_gate_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -796,7 +803,7 @@ public class CCodegenTest {
 
         var module = new LirModule("frame_loop_gate_default_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -833,7 +840,7 @@ public class CCodegenTest {
 
         var module = new LirModule("tool_frame_loop_module", List.of(toolClass, toolInnerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -861,7 +868,7 @@ public class CCodegenTest {
 
         var module = new LirModule("virtual_forward_module", List.of(parentClass, childClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -904,7 +911,7 @@ public class CCodegenTest {
 
         var module = new LirModule("virtual_empty_forward_module", List.of(parentClass, childClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -934,7 +941,7 @@ public class CCodegenTest {
 
         var module = new LirModule("virtual_chain_forward_module", List.of(rootClass, midClass, leafClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -972,7 +979,7 @@ public class CCodegenTest {
         var module = new LirModule("engine_usage_render_dispatch_module", List.of(workerClass));
         var api = engineHelperApi();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1012,7 +1019,7 @@ public class CCodegenTest {
 
         var module = new LirModule("module_local_wrapper_generation_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen() {
@@ -1058,7 +1065,7 @@ public class CCodegenTest {
 
         var module = new LirModule("module_local_wrapper_failed_render_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen() {
@@ -1117,7 +1124,7 @@ public class CCodegenTest {
         var module = new LirModule("engine_usage_failed_render_module", List.of(workerClass));
         var api = engineHelperApi();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -1176,7 +1183,7 @@ public class CCodegenTest {
         var module = new LirModule("variant_method_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1225,7 +1232,7 @@ public class CCodegenTest {
         var module = new LirModule("object_method_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1446,7 +1453,7 @@ public class CCodegenTest {
 
         var module = new LirModule("export_variant_property_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -1496,7 +1503,7 @@ public class CCodegenTest {
 
         var module = new LirModule("object_export_property_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -1533,7 +1540,7 @@ public class CCodegenTest {
         var module = new LirModule("variant_property_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1626,7 +1633,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_dictionary_method_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1708,7 +1715,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_dictionary_property_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1794,7 +1801,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_array_method_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1874,7 +1881,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_array_property_bind_metadata_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1935,7 +1942,7 @@ public class CCodegenTest {
         var module = new LirModule("packed_wrapper_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -1992,7 +1999,7 @@ public class CCodegenTest {
             var text = new String(file.contentWriter());
             for (var banned : bannedPatterns) {
                 assertFalse(
-                        java.util.regex.Pattern.compile(banned).matcher(text).find(),
+                        Pattern.compile(banned).matcher(text).find(),
                         () -> "Banned packed struct<->Variant symbol `" + banned + "` in generated " + file.filePath()
                 );
             }
@@ -2025,7 +2032,7 @@ public class CCodegenTest {
 
         var module = new LirModule("engine_packed_boundary_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -2134,7 +2141,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_array_call_guard_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2259,7 +2266,7 @@ public class CCodegenTest {
         var module = new LirModule("typed_dictionary_call_guard_module", List.of(workerClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2452,7 +2459,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2501,7 +2508,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2530,7 +2537,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2564,7 +2571,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2621,7 +2628,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2654,7 +2661,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2689,7 +2696,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2730,7 +2737,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2751,7 +2758,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2798,7 +2805,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2876,7 +2883,7 @@ public class CCodegenTest {
 
         var module = new LirModule("operator_eval_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(evaluatorIntApi());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2932,7 +2939,7 @@ public class CCodegenTest {
 
         var module = new LirModule("string_format_eval_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(stringFormatApi());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2970,7 +2977,7 @@ public class CCodegenTest {
 
         var module = new LirModule("operator_eval_swap_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(evaluatorSwapFallbackApi());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -2996,13 +3003,13 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
         var codegen = new CCodegen();
         codegen.prepare(ctx, module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         var hCode = generatedFileText(files, "entry.h");
@@ -3067,13 +3074,13 @@ public class CCodegenTest {
         var module = new LirModule("destruction_guard_module", List.of(parentClass, childClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
         var codegen = new CCodegen();
         codegen.prepare(ctx, module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         var hCode = generatedFileText(files, "entry.h");
@@ -3167,13 +3174,13 @@ public class CCodegenTest {
         var module = new LirModule("recreate_instance_module", List.of(parentClass, childClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
         var codegen = new CCodegen();
         codegen.prepare(ctx, module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
 
@@ -3247,13 +3254,13 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
         var codegen = new CCodegen();
         codegen.prepare(ctx, module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         var initializeBody = resolveFunctionBodyByPrefix(cCode, "void initialize(void* userdata");
@@ -3318,11 +3325,11 @@ public class CCodegenTest {
         var module = new LirModule("hrx_catalog_module", List.of(clazz));
 
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         var initializeBody = resolveFunctionBodyByPrefix(cCode, "void initialize(void* userdata");
@@ -3401,11 +3408,11 @@ public class CCodegenTest {
 
         var module = new LirModule("hrx_canonical_module", List.of(parentClass, childClass));
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         assertEquals(1, countOccurrences(cCode, ".impl_key = u8\"standalone:static_gdcc:Worker:build\""),
@@ -3425,11 +3432,11 @@ public class CCodegenTest {
         var module = new LirModule("hrx_empty_module", List.of(clazz));
 
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         var initializeBody = resolveFunctionBodyByPrefix(cCode, "void initialize(void* userdata");
@@ -3447,7 +3454,7 @@ public class CCodegenTest {
     /// descriptors (reload fails closed) while identical layouts share byte-identical
     /// descriptors (reload rebinds). This is the safety property behind "never mis-destroy".
     @Test
-    public void lambdaSchemaDescriptorShouldTrackCaptureAndSignatureLayout() throws java.io.IOException {
+    public void lambdaSchemaDescriptorShouldTrackCaptureAndSignatureLayout() throws IOException {
         var intCapture = buildSchemaProbeLambda(GdIntType.INT, GdIntType.INT);
         var stringCapture = buildSchemaProbeLambda(GdStringType.STRING, GdIntType.INT);
         var intCaptureAgain = buildSchemaProbeLambda(GdIntType.INT, GdIntType.INT);
@@ -3475,7 +3482,7 @@ public class CCodegenTest {
     /// distinguish them (and Variant itself) via the semantic type name, or a hot reload would
     /// rebind a stale holder into a different family's internal-pointer getter (engine-level UB).
     @Test
-    public void lambdaSchemaDescriptorDistinguishesPackedFamiliesAndVariant() throws java.io.IOException {
+    public void lambdaSchemaDescriptorDistinguishesPackedFamiliesAndVariant() throws IOException {
         var int32Capture = buildSchemaProbeLambda(GdPackedNumericArrayType.PACKED_INT32_ARRAY, GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         var stringCapture = buildSchemaProbeLambda(GdPackedStringArrayType.PACKED_STRING_ARRAY, GdPackedNumericArrayType.PACKED_INT32_ARRAY);
         var variantCapture = buildSchemaProbeLambda(GdVariantType.VARIANT, GdPackedNumericArrayType.PACKED_INT32_ARRAY);
@@ -3515,9 +3522,9 @@ public class CCodegenTest {
         String header;
         try (var in = CCodegenTest.class.getClassLoader().getResourceAsStream(resource)) {
             assertNotNull(in, resource + " must be on the classpath");
-            header = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            header = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        var abiMatcher = java.util.regex.Pattern
+        var abiMatcher = Pattern
                 .compile("#define GDCC_HRX_ABI_VERSION (\\d+)u")
                 .matcher(header);
         assertTrue(abiMatcher.find(), "GDCC_HRX_ABI_VERSION macro not found in gdcc_hrx.h");
@@ -3526,7 +3533,7 @@ public class CCodegenTest {
                 Integer.parseInt(abiMatcher.group(1)),
                 "Java HRX_ABI_VERSION must equal the C GDCC_HRX_ABI_VERSION"
         );
-        var hubMatcher = java.util.regex.Pattern
+        var hubMatcher = Pattern
                 .compile("#define GDCC_HRX_HUB_VERSION (\\d+)u")
                 .matcher(header);
         assertTrue(hubMatcher.find(), "GDCC_HRX_HUB_VERSION macro not found in gdcc_hrx.h");
@@ -3538,8 +3545,8 @@ public class CCodegenTest {
         var desc = new String(
                 descBytes.stream().map(b -> (char) b.intValue()).collect(
                         StringBuilder::new, StringBuilder::append, StringBuilder::append
-                ).toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
-                java.nio.charset.StandardCharsets.ISO_8859_1
+                ).toString().getBytes(StandardCharsets.ISO_8859_1),
+                StandardCharsets.ISO_8859_1
         );
         assertTrue(desc.startsWith("gdcc-hrx:" + CHrxIdentityCatalog.HRX_ABI_VERSION + ";"), desc);
     }
@@ -3566,11 +3573,11 @@ public class CCodegenTest {
         var module = new LirModule("hrx_ctx_module", List.of(clazz));
 
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
-        List<GeneratedFile> files = codegen.generate();
+        var files = codegen.generate();
 
         var cCode = generatedFileText(files, "entry.c");
         assertContainsAll(
@@ -3587,7 +3594,7 @@ public class CCodegenTest {
         assertTrue(noCtxIdentityInit.contains(".callsite_context = NULL"), noCtxIdentityInit);
     }
 
-    private static CHrxIdentityCatalog buildSchemaProbeLambda(GdType captureType, GdType returnType) throws java.io.IOException {
+    private static CHrxIdentityCatalog buildSchemaProbeLambda(GdType captureType, GdType returnType) throws IOException {
         var clazz = new LirClassDef("HrxSchema", "Node");
         var lambda = newFunction("_lambda_0", returnType);
         lambda.setLambda(true);
@@ -3598,7 +3605,7 @@ public class CCodegenTest {
         clazz.addFunction(lambda);
         var module = new LirModule("hrx_schema_module", List.of(clazz));
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
         // Catalog-level check (no template rendering): capture/signature drive the descriptor.
@@ -3609,7 +3616,7 @@ public class CCodegenTest {
     /// emitted identity, while standalone identities stay NULL — the runtime's NULL-safe gate
     /// must never confuse the two.
     @Test
-    public void hrxCatalogCarriesCallsiteContextForLambdasAndNullForStandalones() throws java.io.IOException {
+    public void hrxCatalogCarriesCallsiteContextForLambdasAndNullForStandalones() throws IOException {
         var clazz = new LirClassDef("HrxCtx", "Node");
         var lambda = newFunction("_lambda_0", GdVoidType.VOID);
         lambda.setLambda(true);
@@ -3626,7 +3633,7 @@ public class CCodegenTest {
         var module = new LirModule("hrx_ctx_module", List.of(clazz));
 
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
         var catalog = CHrxIdentityCatalog.collect(module, ctx, new CGenHelper(ctx, module.getClassDefs()));
@@ -3646,7 +3653,7 @@ public class CCodegenTest {
     /// A lambda without a frontend-published source identity key must fail the build
     /// loudly instead of silently producing an unrebindable Callable.
     @Test
-    public void keylessLambdaShouldFailCodegenFast() throws java.io.IOException {
+    public void keylessLambdaShouldFailCodegenFast() throws IOException {
         var clazz = new LirClassDef("HrxKeyless", "Node");
         var lambda = newFunction("_lambda_0", GdIntType.INT);
         lambda.setLambda(true);
@@ -3656,7 +3663,7 @@ public class CCodegenTest {
         var module = new LirModule("hrx_keyless_module", List.of(clazz));
 
         var api = ExtensionApiLoader.loadDefault();
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
@@ -3674,7 +3681,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -3707,7 +3714,7 @@ public class CCodegenTest {
 
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -3757,7 +3764,7 @@ public class CCodegenTest {
         var module = new LirModule("constructor_init_codegen_module", List.of(workerClass, zeroArgClass));
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
 
@@ -3969,6 +3976,107 @@ public class CCodegenTest {
     }
 
     @Test
+    void registersOnlyMismatchedEndsThroughAdaptersWithoutRetargetingTheProperty() {
+        var owner = new LirClassDef("Counter", "RefCounted");
+        var number = new LirPropertyDef("rounded", GdIntType.INT, false, null, "read_value", null, Map.of());
+        owner.addProperty(number);
+        owner.addProperty(new LirPropertyDef("precise", GdFloatType.FLOAT, false, null, "read_value", null, Map.of()));
+        var getter = new LirFunctionDef("read_value", "entry");
+        getter.addParameter(new LirParameterDef("self", new GdObjectType("Counter"), null, getter));
+        getter.setReturnType(GdFloatType.FLOAT);
+        var result = getter.createAndAddTmpVariable(GdFloatType.FLOAT);
+        var block = new LirBasicBlock("entry");
+        block.appendInstruction(LiteralFloatInsn.lir(result.id(), -2.7));
+        block.appendInstruction(ReturnInsn.lir(result.id()));
+        getter.addBasicBlock(block);
+        owner.addFunction(getter);
+        var module = new LirModule("converted", List.of(owner));
+        for (var i = 0; i < 2; i++) {
+            var codegen = new CCodegen();
+            codegen.prepare(newStaticTestContext(), module);
+            var source = generatedFileText(codegen.generate(), "entry.c");
+            assertEquals("read_value", number.getGetterFunc());
+            assertTrue(resolvePropertyBindCall(source, "precise").contains("\"read_value\""));
+            var rounded = resolvePropertyBindCall(source, "rounded");
+            assertFalse(rounded.contains("\"read_value\""), rounded);
+            assertTrue(rounded.contains("\"_field_setter_rounded\""), rounded);
+            var adapter = owner.getFunctions().stream().filter(f -> f.getName().startsWith("_gdcc_")
+                    && rounded.contains("\"" + f.getName() + "\"")).toList();
+            assertEquals(1, adapter.size(), rounded);
+            assertEquals(GdIntType.INT, adapter.getFirst().getReturnType());
+            var body = resolveFunctionBodyByPrefix(source, "Counter_" + adapter.getFirst().getName() + "(");
+            assertTrue(body.contains("Counter_read_value("), body);
+            assertFalse(body.contains("->rounded"), body);
+        }
+    }
+
+    @Test
+    void rejectsAmbiguousAccessorNamesInsteadOfPickingTheFirstOverload() {
+        var worker = new LirClassDef("Worker", "RefCounted");
+        var property = new LirPropertyDef("speed", GdIntType.INT, false, null, "read_speed", null, Map.of());
+        worker.addProperty(property);
+        worker.addFunction(newFunction("read_speed", GdIntType.INT));
+        var overload = newFunction("read_speed", GdIntType.INT);
+        overload.addParameter(new LirParameterDef("factor", GdIntType.INT, null, overload));
+        worker.addFunction(overload);
+
+        var helper = new CGenHelper(newStaticTestContext(), List.of(worker));
+        var error = assertThrows(InvalidInsnException.class, () -> helper.propertyGetter(worker, property));
+        assertTrue(error.getMessage().contains("Ambiguous accessor 'read_speed'"), error.getMessage());
+    }
+
+    @Test
+    void rejectsAnOccupiedDefaultAccessorNameDuringSynthesis() {
+        var worker = new LirClassDef("Worker", "RefCounted");
+        worker.addProperty(new LirPropertyDef("speed", GdIntType.INT));
+        worker.addFunction(newFunction("_field_setter_speed", GdVoidType.VOID));
+        var codegen = new CCodegen();
+        codegen.prepare(newStaticTestContext(), new LirModule("occupied", List.of(worker)));
+
+        var error = assertThrows(IllegalStateException.class, codegen::generate);
+        assertTrue(error.getMessage().contains("Conflicting property helper Worker._field_setter_speed"),
+                error.getMessage());
+    }
+
+    @Test
+    void generatedAccessorsUseRawStorageWithoutCallingThemselves() {
+        var worker = new LirClassDef("Worker", "RefCounted");
+        var property = new LirPropertyDef("speed", GdIntType.INT);
+        worker.addProperty(property);
+        var codegen = new CCodegen();
+        codegen.prepare(newStaticTestContext(), new LirModule("accessors", List.of(worker)));
+        var source = generatedFileText(codegen.generate(), "entry.c");
+
+        var getter = worker.getFunctions().stream().filter(f -> f.getName().equals(property.getGetterFunc()))
+                .findFirst().orElseThrow();
+        var setter = worker.getFunctions().stream().filter(f -> f.getName().equals(property.getSetterFunc()))
+                .findFirst().orElseThrow();
+        var reads = new ArrayList<PropertyAccessMode>();
+        var writes = new ArrayList<PropertyAccessMode>();
+        for (var block : getter) {
+            for (var insn : block.getInstructions()) {
+                if (insn instanceof LoadPropertyInsn<Lir> load) {
+                    reads.add(load.mode());
+                }
+            }
+        }
+        for (var block : setter) {
+            for (var insn : block.getInstructions()) {
+                if (insn instanceof StorePropertyInsn<Lir> store) {
+                    writes.add(store.mode());
+                }
+            }
+        }
+        assertEquals(List.of(PropertyAccessMode.RAW), reads);
+        assertEquals(List.of(PropertyAccessMode.RAW), writes);
+        for (var accessor : List.of(getter, setter)) {
+            var symbol = "Worker_" + accessor.getName() + "(";
+            var body = resolveFunctionBodyByPrefix(source, symbol);
+            assertFalse(body.contains(symbol), body);
+        }
+    }
+
+    @Test
     void generateSkipsInstanceSynthesisForStaticProperties() {
         var workerClass = new LirClassDef("Worker", "RefCounted");
         workerClass.addProperty(staticProperty("count", GdIntType.INT));
@@ -4000,6 +4108,32 @@ public class CCodegenTest {
         assertNull(countProperty.getInitFunc());
         assertNull(countProperty.getGetterFunc());
         assertNull(countProperty.getSetterFunc());
+    }
+
+    @Test
+    void staticAccessorIsNeitherAnInitializerTargetNorAnEngineProperty() {
+        var worker = new LirClassDef("Worker", "RefCounted");
+        worker.addProperty(new LirPropertyDef("count", GdIntType.INT, true, "_field_init_count", null,
+                "write_count", Map.of()));
+        worker.addFunction(staticInitFunction("_field_init_count", GdIntType.INT));
+        var setter = new LirFunctionDef("write_count");
+        setter.setStatic(true);
+        setter.addParameter(new LirParameterDef("v", GdFloatType.FLOAT, null, setter));
+        setter.setReturnType(GdFloatType.FLOAT);
+        var entry = new LirBasicBlock("entry");
+        entry.setTerminator(ReturnInsn.lir("v"));
+        setter.addBasicBlock(entry);
+        setter.setEntryBlockId("entry");
+        worker.addFunction(setter);
+        var codegen = new CCodegen();
+        codegen.prepare(newStaticTestContext(), new LirModule("static_accessors", List.of(worker)));
+
+        var cCode = generatedFileText(codegen.generate(), "entry.c");
+        var init = extractSection(cCode, "static void gdcc_static_initializers_Worker(void)");
+        assertTrue(init.contains("gdcc_static_Worker_count = Worker__field_init_count();"), init);
+        assertFalse(init.contains("Worker_write_count("), init);
+        assertFalse(cCode.contains("gdcc_bind_property_full("), cCode);
+        assertFalse(cCode.contains("_gdcc_prop_set_count"), cCode);
     }
 
     @Test
@@ -4382,7 +4516,7 @@ public class CCodegenTest {
     private static String generateHeader(LirModule module) throws Exception {
         var api = ExtensionApiLoader.loadDefault();
         var classRegistry = new ClassRegistry(api);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -4544,7 +4678,7 @@ public class CCodegenTest {
 
         var module = new LirModule("default_bind_isolation_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4650,7 +4784,7 @@ public class CCodegenTest {
 
         var module = new LirModule("default_wrapper_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4779,7 +4913,7 @@ public class CCodegenTest {
 
         var module = new LirModule("virtual_default_dispatch_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4842,7 +4976,7 @@ public class CCodegenTest {
 
         var module = new LirModule("default_userdata_collision_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4882,7 +5016,7 @@ public class CCodegenTest {
 
         var module = new LirModule("object_default_fill_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4927,7 +5061,7 @@ public class CCodegenTest {
 
         var module = new LirModule("object_return_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);
@@ -4968,7 +5102,7 @@ public class CCodegenTest {
 
         var module = new LirModule("lambda_return_module", List.of(workerClass));
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);

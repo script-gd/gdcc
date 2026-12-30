@@ -38,6 +38,7 @@ import static gd.script.gdcc.hir.codec.HirInsnFields.HINT_OR_DASH;
 import static gd.script.gdcc.hir.codec.HirInsnFields.KIND;
 import static gd.script.gdcc.hir.codec.HirInsnFields.OBJECT_TARGET;
 import static gd.script.gdcc.hir.codec.HirInsnFields.OPTIONAL_HINT;
+import static gd.script.gdcc.hir.codec.HirInsnFields.PROPERTY_MODE;
 import static gd.script.gdcc.hir.codec.HirInsnFields.STATIC_OWNER;
 import static gd.script.gdcc.hir.codec.HirInsnFields.SYMBOL;
 import static gd.script.gdcc.hir.codec.HirInsnFields.USE;
@@ -167,7 +168,7 @@ final class HirInsnMemberForms {
         b.add(GdInstruction.LOAD_PROPERTY, REQUIRED,
                 instruction -> instruction instanceof LoadPropertyInsn<Hir> insn ? insn : null,
                 fields(field(SYMBOL, LoadPropertyInsn::propertyName), field(USE, LoadPropertyInsn::object),
-                        LoadPropertyInsn<Hir>::new));
+                        field(PROPERTY_MODE, LoadPropertyInsn::mode), LoadPropertyInsn<Hir>::new));
         b.add(HirOpcode.WITH_PROPERTY, REQUIRED,
                 instruction -> instruction instanceof WithPropertyInsn insn ? insn : null,
                 fieldsWithResults(field(SYMBOL, WithPropertyInsn::propertyName), field(USE, WithPropertyInsn::receiver),
@@ -176,16 +177,16 @@ final class HirInsnMemberForms {
         b.add(GdInstruction.STORE_PROPERTY, NONE,
                 instruction -> instruction instanceof StorePropertyInsn<Hir> insn ? insn : null,
                 fields(field(SYMBOL, StorePropertyInsn::propertyName), field(USE, StorePropertyInsn::object),
-                        field(USE, StorePropertyInsn::value),
-                        (_, propertyName, object, value) -> new StorePropertyInsn<>(propertyName, object, value)));
+                        field(USE, StorePropertyInsn::value), field(PROPERTY_MODE, StorePropertyInsn::mode),
+                        (_, propertyName, object, value, mode) -> new StorePropertyInsn<>(propertyName, object, value, mode)));
         b.add(GdInstruction.LOAD_STATIC, REQUIRED,
                 instruction -> instruction instanceof LoadStaticInsn<Hir> insn ? insn : null,
                 fields(field(STATIC_OWNER, LoadStaticInsn::className), field(SYMBOL, LoadStaticInsn::staticName),
-                        LoadStaticInsn<Hir>::new));
+                        field(PROPERTY_MODE, LoadStaticInsn::mode), LoadStaticInsn<Hir>::new));
         b.add(GdInstruction.STORE_STATIC, NONE,
                 instruction -> instruction instanceof StoreStaticInsn<Hir> insn ? insn : null,
                 fields(field(STATIC_OWNER, StoreStaticInsn::className), field(SYMBOL, StoreStaticInsn::staticName),
-                        field(USE, StoreStaticInsn::value),
-                        (_, className, staticName, value) -> new StoreStaticInsn<>(className, staticName, value)));
+                        field(USE, StoreStaticInsn::value), field(PROPERTY_MODE, StoreStaticInsn::mode),
+                        (_, className, staticName, value, mode) -> new StoreStaticInsn<>(className, staticName, value, mode)));
     }
 }

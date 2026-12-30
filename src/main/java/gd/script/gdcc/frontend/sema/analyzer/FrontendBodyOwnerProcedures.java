@@ -29,6 +29,7 @@ import dev.superice.gdparser.frontend.ast.MissingAttributeStep;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
 import dev.superice.gdparser.frontend.ast.PreloadExpression;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
 import dev.superice.gdparser.frontend.ast.SubscriptExpression;
@@ -78,6 +79,7 @@ import gd.script.gdcc.frontend.sema.analyzer.support.EvaluationPolicy;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendConstantEvaluator;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendConstDeclaredTypeSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendExpressionSemanticSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendLocalConstLookupContext;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendPropertyInitializerSupport;
 import gd.script.gdcc.frontend.sema.patch.FrontendConstTypeUpdate;
@@ -115,6 +117,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -150,7 +153,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
     private static final @NotNull String UNSUPPORTED_CHAIN_ROUTE_CATEGORY = "sema.unsupported_chain_route";
     private static final @NotNull String UNSUPPORTED_EXPRESSION_ROUTE_CATEGORY = "sema.unsupported_expression_route";
     /// Warning owner for `await` on a call whose callee is a statically known non-coroutine
-    /// (`frontend_await_implementation.md` §8; aligns Godot `REDUNDANT_AWAIT`).
+    /// (matches Godot `REDUNDANT_AWAIT`).
     public static final @NotNull String REDUNDANT_AWAIT_CATEGORY = "sema.redundant_await";
 
     private FrontendAnalysisData cachedAnalysisData;
@@ -560,8 +563,8 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
                 ? new Evaluation.Resolved(converted)
                 : new Evaluation.Rejected(
                 "constant value of type '" + value.type().getTypeName()
-                        + "' cannot be assigned to declared type '"
-                        + declaredType.getTypeName() + "'",
+                + "' cannot be assigned to declared type '"
+                + declaredType.getTypeName() + "'",
                 variableDeclaration
         );
     }
@@ -997,7 +1000,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
             @NotNull Node callableOwner
     ) {
         return switch (blockScope.kind()) {
-            case FUNCTION_BODY, CONSTRUCTOR_BODY -> describeCallableContext(callableOwner);
+            case FUNCTION_BODY, CONSTRUCTOR_BODY, PROPERTY_ACCESSOR_BODY -> describeCallableContext(callableOwner);
             case BLOCK_STATEMENT -> "block statement of " + describeCallableContext(callableOwner);
             case IF_BODY -> "if-body of " + describeCallableContext(callableOwner);
             case ELIF_BODY -> "elif-body of " + describeCallableContext(callableOwner);
@@ -1013,6 +1016,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
         return switch (callableOwner) {
             case FunctionDeclaration functionDeclaration -> "function '" + functionDeclaration.name().trim() + "'";
             case ConstructorDeclaration _ -> "constructor '_init'";
+            case PropertyBlockAccessor block -> FrontendInlineAccessorSupport.description(block);
             default -> callableOwner.getClass().getSimpleName();
         };
     }
@@ -1056,12 +1060,11 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
             // roots, so the subtree publishes no facts while sibling statements keep resolving;
             // `skippedSubtreeRoots()` stays untouched because that side table is a skeleton→scope
             // protocol with no consumer at body phase.
-            case EnumDeclaration enumDeclaration ->
-                    reportUnsupportedBindingMessage(
-                            context,
-                            enumDeclaration,
-                            "Enum declaration is only supported at class body level"
-                    );
+            case EnumDeclaration enumDeclaration -> reportUnsupportedBindingMessage(
+                    context,
+                    enumDeclaration,
+                    "Enum declaration is only supported at class body level"
+            );
             default -> {
             }
         }
@@ -1190,7 +1193,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
         return value.kind() == ScopeValueKind.CONSTANT
                 && value.declaration() instanceof VariableDeclaration declaration
                 && context.typedEnvironment().constantFact(declaration)
-                        instanceof Evaluation.Rejected;
+                instanceof Evaluation.Rejected;
     }
 
     /// `super` publishes only the keyword binding; availability rules (property-initializer
@@ -1709,7 +1712,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
                     && upstreamErrorInside(context, upstreamDiagnostics, entry.getKey());
             if (!suppress
                     && (!resolver.isAssignmentTargetPrefixExpression(entry.getKey())
-                            || resolver.isPrimaryFailureAnchor(entry.getKey()))
+                    || resolver.isPrimaryFailureAnchor(entry.getKey()))
                     && resolver.rootOwnsExpressionDiagnostic(entry.getKey())) {
                 reportExpressionDiagnostic(context, resolver, entry.getKey(), entry.getValue());
             }
@@ -1759,7 +1762,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
     /// coroutine pass once the fixed point proves the callee stays unmarked.
     public static void reportRedundantAwait(
             @NotNull DiagnosticManager diagnosticManager,
-            @NotNull java.nio.file.Path sourcePath,
+            @NotNull Path sourcePath,
             @NotNull AwaitExpression awaitExpression,
             @NotNull String callableName
     ) {
@@ -2117,7 +2120,13 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
     }
 
     private static void forEachExpression(@NotNull Node root, @NotNull Consumer<Expression> consumer) {
-        walkRootBounded(root, node -> {
+        // Keep the declaration as the typing and recovery anchor, but bind only its initializer.
+        // Its other children include accessor bodies and named targets with a different lookup context.
+        var expressionRoot = root instanceof VariableDeclaration declaration ? declaration.value() : root;
+        if (expressionRoot == null) {
+            return;
+        }
+        walkRootBounded(expressionRoot, node -> {
             if (node instanceof Expression expression) {
                 consumer.accept(expression);
             }
@@ -2278,7 +2287,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
                 new IdentityHashMap<>();
         /// Expected type used when the expression was finalized (null expected stored as absent value
         /// via a sentinel-free Optional map). Conflicts fail-fast instead of silently rewriting.
-        private final @NotNull IdentityHashMap<Expression, java.util.Optional<GdType>> finalExpectedTypes =
+        private final @NotNull IdentityHashMap<Expression, Optional<GdType>> finalExpectedTypes =
                 new IdentityHashMap<>();
         /// Explicit false means the non-success status was propagated from a dependency; the root
         /// must not re-emit the same diagnostic. Missing keys default to root-owned (true).
@@ -2362,7 +2371,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
             // Non-null expected + !finalizeWindow: recompute without identity cache (overload preview).
             var computed = computeExpressionType(expression, finalizeWindow, expectedType);
             if (finalizeWindow) {
-                finalExpectedTypes.put(expression, java.util.Optional.ofNullable(expectedType));
+                finalExpectedTypes.put(expression, Optional.ofNullable(expectedType));
                 finalizedExpressionTypes.put(expression, computed);
                 expressionTypes.put(expression, computed);
             } else if (expectedType == null) {
@@ -2865,8 +2874,7 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
                 }
                 // Reuse the function-body message families instead of a lambda-specific wording:
                 // the failure reason is the enclosing self-source, not the lambda itself.
-                if (plan.enclosingCallable() instanceof FunctionDeclaration enclosingFunction
-                        && enclosingFunction.isStatic()) {
+                if (context.staticContext()) {
                     return FrontendExpressionType.failed(
                             "Get-node expression cannot be used in a static function"
                     );
@@ -2946,9 +2954,8 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
         }
 
         /// Maps the enclosing callable AST owner to its skeleton `LirFunctionDef` by the same
-        /// name/static/arity triple the skeleton builder used when creating it. Only named
-        /// function/constructor owners have a skeleton at sema time; lambda owners never reach
-        /// here — `requireAwaitCoroutineOwner()` handles them by AST identity first.
+        /// name/static/arity triple the skeleton builder used when creating it. Inline accessors
+        /// have detached shells and must not be looked up through the source method namespace.
         private @NotNull LirFunctionDef requireEnclosingCallableFunction() {
             var callableOwner = context.callableOwner();
             var owningClass = context.currentScope().owningClassOrNull();
@@ -2956,6 +2963,9 @@ public final class FrontendBodyOwnerProcedures implements FrontendStatementResol
             final boolean staticFunction;
             final int parameterCount;
             switch (callableOwner) {
+                case PropertyBlockAccessor block -> {
+                    return FrontendInlineAccessorSupport.requireBinding(context.analysisData(), block).function();
+                }
                 case FunctionDeclaration functionDeclaration -> {
                     functionName = functionDeclaration.name().trim();
                     staticFunction = functionDeclaration.isStatic();

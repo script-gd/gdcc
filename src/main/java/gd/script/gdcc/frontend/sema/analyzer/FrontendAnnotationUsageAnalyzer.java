@@ -15,6 +15,7 @@ import dev.superice.gdparser.frontend.ast.AnnotationStatement;
 import dev.superice.gdparser.frontend.ast.ClassDeclaration;
 import dev.superice.gdparser.frontend.ast.DeclarationKind;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
@@ -157,6 +158,16 @@ public class FrontendAnnotationUsageAnalyzer {
             validateExportUsage(node);
             validateToolUsage(node);
             validateIconUsage(node);
+            if (node instanceof VariableDeclaration variable) {
+                // Projected annotations were handled above. Accessor suites do not belong to the initializer.
+                walkNode(variable.value());
+                for (var accessor : variable.accessors()) {
+                    if (accessor instanceof PropertyBlockAccessor block && scopesByAst.containsKey(block)) {
+                        walkNode(block.body());
+                    }
+                }
+                return;
+            }
             if (node instanceof ClassDeclaration classDeclaration) {
                 if (!scopesByAst.containsKey(classDeclaration)) {
                     return;
@@ -383,26 +394,26 @@ public class FrontendAnnotationUsageAnalyzer {
             }
             switch (name) {
                 case "export" -> validateBareExportType(annotation, propertyName, propertyScope, type);
-                case "export_enum" -> requireExportType(
+                case "export_enum" -> checkExportType(
                         annotation, propertyName, type,
                         type instanceof GdIntType || type instanceof GdStringType
                 );
                 case "export_range", "export_flags", "export_flags_2d_render", "export_flags_2d_physics",
                      "export_flags_2d_navigation", "export_flags_3d_render", "export_flags_3d_physics",
-                     "export_flags_3d_navigation", "export_flags_avoidance", "export_exp_easing" -> requireExportType(
+                     "export_flags_3d_navigation", "export_flags_avoidance", "export_exp_easing" -> checkExportType(
                         annotation, propertyName, type,
                         type instanceof GdIntType || type instanceof GdFloatType
                 );
                 case "export_file", "export_file_path", "export_dir", "export_global_file",
-                     "export_global_dir", "export_multiline", "export_placeholder" -> requireExportType(
+                     "export_global_dir", "export_multiline", "export_placeholder" -> checkExportType(
                         annotation, propertyName, type,
                         type instanceof GdStringType
                 );
-                case "export_color_no_alpha" -> requireExportType(
+                case "export_color_no_alpha" -> checkExportType(
                         annotation, propertyName, type,
                         type instanceof GdColorType
                 );
-                case "export_node_path" -> requireExportType(
+                case "export_node_path" -> checkExportType(
                         annotation, propertyName, type,
                         type instanceof GdNodePathType
                 );
@@ -442,7 +453,7 @@ public class FrontendAnnotationUsageAnalyzer {
             }
         }
 
-        private void requireExportType(
+        private void checkExportType(
                 @NotNull FrontendGdAnnotation annotation,
                 @NotNull String propertyName,
                 @NotNull GdType type,

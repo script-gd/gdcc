@@ -59,7 +59,6 @@ import gd.script.gdcc.insn.VariantSetIndexedInsn;
 import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.insn.VariantSetKeyedInsn;
 import gd.script.gdcc.insn.VariantSetNamedInsn;
-import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
@@ -67,6 +66,7 @@ import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.GdScriptClassConstant;
 import gd.script.gdcc.scope.ResolveRestriction;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -106,6 +106,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Godot-facing checks only read values through `target.call`/`ClassDB.class_call_static`;
 /// nothing reaches for an AOT "constant field", which does not exist by design.
 public class GdccConstRuntimeSmokeTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final String PASS_MARKER = "GDCC_CONST_SMOKE_PASS";
     private static final String FAIL_MARKER = "GDCC_CONST_SMOKE_FAIL";
 
@@ -185,7 +187,7 @@ public class GdccConstRuntimeSmokeTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
@@ -203,7 +205,7 @@ public class GdccConstRuntimeSmokeTest {
 
         var projectInfo = new CProjectInfo(
                 "const_runtime_smoke",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -225,7 +227,7 @@ public class GdccConstRuntimeSmokeTest {
                                     "ConstChildNode", "RuntimeConstSmokeChild", ".", Map.of())
                     ),
                     new GodotGdextensionTestRunner.TestScriptSpec(constValidationScript())
-            ));
+            ), TARGET);
             runResult = runner.run(true);
         }
         var combinedOutput = runResult.combinedOutput();
@@ -881,7 +883,7 @@ public class GdccConstRuntimeSmokeTest {
 
     private static @NotNull List<LirInstruction<Phase.Lir>> allInstructions(@NotNull LirFunctionDef function) {
         var instructions = new ArrayList<LirInstruction<Phase.Lir>>();
-        for (LirBasicBlock block : function) {
+        for (var block : function) {
             instructions.addAll(block.getNonTerminatorInstructions());
             if (block.getTerminator() != null) {
                 instructions.add(block.getTerminator());

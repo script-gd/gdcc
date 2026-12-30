@@ -19,6 +19,7 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.cli.GdccCommand;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -86,6 +87,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// the developer's real editor settings.
 @Tag("editor_addon")
 class EditorAddonScriptLanguageEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path ADDON_PROJECT_DIR = Path.of("src/editor_addon");
     private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_script_language");
     private static final String RESULT_MARKER = "GD3_TEST_RESULT: ";
@@ -183,7 +186,7 @@ class EditorAddonScriptLanguageEngineTest {
                     "config", "service_ready", "fixture_written", "broken_fixture_removed",
                     "fixture_synced", "fixed_compile_identity", "unowned_copy_preserved",
                     "foreign_owner_preserved",
-                    "copy_created", "diag_alive_during_compile",
+                    "build_target", "copy_created", "diag_alive_during_compile",
                     "compile_succeeded", "project_module_name", "library_deployed",
                     "extension_enabled", "extension_list_persisted", "invalid_deployment_preserves_build",
                     "invalid_metadata_preserves_build", "version_warning", "optimization_selection_replaces_current_target",
@@ -3594,6 +3597,11 @@ class EditorAddonScriptLanguageEngineTest {
                     if service == null or dock == null:
                         _step("service_ready", false, "GdccEditorService or dock missing")
                         return
+                    var auto_target := "V480" if Engine.get_version_info().hex >= 0x040800 else "V451"
+                    var selection := "AUTO" if _config["version"] == auto_target else str(_config["build_version"])
+                    if selection != "AUTO":
+                        ProjectSettings.set_setting("gdcc/build/godot_version", selection)
+                        manager.refresh_godot_target()
                     TranslationServer.get_or_add_domain(&"gdcc.editor").set_locale_override("en")
                     toolbar._refresh_state()
                     dock._refresh_status()
@@ -3717,6 +3725,9 @@ class EditorAddonScriptLanguageEngineTest {
                     if compile_button == null:
                         _step("copy_created", false, "Build button not found in the title bar")
                         return
+                    var selected := str(ProjectSettings.get_setting("gdcc/build/godot_version", "AUTO"))
+                    _step("build_target", selected == selection and service.godot_target() == _config["version"], \\
+                            selected + " -> " + service.godot_target())
                     compile_button.pressed.emit()
                     # module.get would block server-side behind the copy's compile (the
                     # module gate is held for the whole native build); module.list is the
@@ -3791,8 +3802,7 @@ class EditorAddonScriptLanguageEngineTest {
                     succeeded = succeeded and DirAccess.dir_exists_absolute(build_dir) \
                             and (DirAccess.get_directories_at(build_dir).size() \
                             + DirAccess.get_files_at(build_dir).size()) > 0
-                    var target48: bool = Engine.get_version_info().hex >= 0x040800
-                    succeeded = succeeded and last_result["compileOptions"]["godotVersion"] == ("V480" if target48 else "V451") \\
+                    succeeded = succeeded and last_result["compileOptions"]["godotVersion"] == _config["version"] \\
                             and last_result["compileOptions"]["optimizationLevel"] == "DEBUG" \\
                             and last_result["compileOptions"]["strictMode"] == false \\
                             and last_result["compileOptions"]["cCompilerKind"] == null \\
@@ -3819,7 +3829,7 @@ class EditorAddonScriptLanguageEngineTest {
                         var feature_key := OS.get_name().to_lower() + "." + Engine.get_architecture_name()
                         library_path = str(metadata.get_value("libraries", feature_key, ""))
                         metadata_ok = metadata.get_value("configuration", "entry_symbol", "") == "gdextension_entry" \\
-                                and metadata.get_value("configuration", "compatibility_minimum", "") == ("4.8" if target48 else "4.5") \\
+                                and metadata.get_value("configuration", "compatibility_minimum", "") == _config["minimum"] \\
                                 and metadata.get_value("configuration", "reloadable", false) == true \\
                                 and metadata.get_section_keys("libraries") == PackedStringArray([feature_key]) \\
                                 and not metadata.has_section_key("configuration", "gdcc_library_aliases")
@@ -6505,6 +6515,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void dockCompileCopiesDiagnosticsModule() throws Exception {
         var config = new JsonObject();
+        config.addProperty("build_version", TARGET.version);
         config.addProperty("lsp_port", findFreePort());
         // Two real native builds run inside the editor; the default frame budget would cut the
         // editor off mid-compile (the wall-clock process timeout remains the backstop).
@@ -6679,11 +6690,8 @@ class EditorAddonScriptLanguageEngineTest {
     @EnabledOnOs(value = OS.LINUX, disabledReason = "Injects short writes with Linux prlimit and SIGXFSZ")
     void rejectsShortWritesDuringPublication(String part) throws Exception {
         Assumptions.assumeTrue(Files.isExecutable(Path.of("/usr/bin/prlimit")), "Requires util-linux prlimit");
-        var modern = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8);
         var config = new JsonObject();
         config.addProperty("part", part);
-        config.addProperty("version", modern ? "V480" : "V451");
-        config.addProperty("minimum", modern ? "4.8" : "4.5");
         runCase("publish_short_write", config);
     }
 
@@ -6726,7 +6734,7 @@ class EditorAddonScriptLanguageEngineTest {
         config.addProperty("quit_after", 120000);
         var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         Assumptions.assumeTrue(godot != null);
-        var version = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8) ? "4.8.0" : "4.5.1";
+        var version = TARGET.version;
         var project = CASE_ROOT.resolve("platform_build/project/project.godot").toAbsolutePath().toString();
         var registry = new JsonRpcMethodRegistry(Map.of(
                 "test.publishWeb", (_, _, _) -> GdccCommand.execute(new String[]{"--target", "web-wasm32", "--gde", version, project}),
@@ -7222,7 +7230,7 @@ class EditorAddonScriptLanguageEngineTest {
         EditorAddonProjectInstaller.installExtension(
                 projectDir, EditorAddonProjectInstaller.EXTENSION_SUB_DIR, compileResult.artifacts(),
                 EditorAddonProjectInstaller.EXTENSION_FILE_NAME,
-                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), true);
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), true, TARGET);
         if (caseName.equals("class_name_erasure")) {
             installPhase7Fixture(projectDir, caseDir);
         }
@@ -7243,6 +7251,10 @@ class EditorAddonScriptLanguageEngineTest {
         Files.writeString(driverDir.resolve("plugin.cfg"), DRIVER_MANIFEST);
         Files.writeString(driverDir.resolve("driver_plugin.gd"), DRIVER_PLUGIN);
         config.addProperty("mode", caseName);
+        if (caseName.equals("dock_compile") || caseName.equals("publish_short_write")) {
+            config.addProperty("version", TARGET.name());
+            config.addProperty("minimum", TARGET.compatibilityMinimum);
+        }
         config.addProperty("host", TargetPlatform.getNativePlatform().name());
         var platforms = new JsonArray();
         for (var platform : TargetPlatform.values()) {
@@ -7254,7 +7266,7 @@ class EditorAddonScriptLanguageEngineTest {
         // (runtime-enable cases); the driver remains enabled so it can flip it on later.
         var enableGdccAtBoot = !config.has("gdcc_enabled_at_boot")
                 || config.get("gdcc_enabled_at_boot").getAsBoolean();
-        patchEnabledPlugins(projectDir, enableGdccAtBoot);
+        prepareProjectSettings(projectDir, enableGdccAtBoot, platformCase);
 
         var lspPort = config.has("lsp_port") ? config.get("lsp_port").getAsInt() : -1;
         // Cases driving real native builds inside the editor (the dock compile case) need a
@@ -7270,7 +7282,7 @@ class EditorAddonScriptLanguageEngineTest {
     private static synchronized CompileResult compileAddonOnce() throws IOException {
         if (compiledAddon == null) {
             compiledAddon = EditorAddonProjectInstaller.compileClientLibrary(
-                    CASE_ROOT.resolve("addon-build"), TargetPlatform.getNativePlatform());
+                    CASE_ROOT.resolve("addon-build"), TargetPlatform.getNativePlatform(), TARGET);
         }
         return compiledAddon;
     }
@@ -7316,7 +7328,7 @@ class EditorAddonScriptLanguageEngineTest {
             base = name;
         }
         var result = EditorAddonProjectInstaller.compileFixtureLibrary(
-                caseDir.resolve("fixture-build"), TargetPlatform.getNativePlatform(),
+                caseDir.resolve("fixture-build"), TargetPlatform.getNativePlatform(), TARGET,
                 "gd3_phase7_fixture", "Gd3 Phase7 Fixture",
                 sources);
         assertEquals(CompileResult.Outcome.SUCCESS, result.outcome(),
@@ -7343,7 +7355,7 @@ class EditorAddonScriptLanguageEngineTest {
                 extensionDir.resolve("gdcc_phase7_fixture.gdextension"),
                 GdextensionMetadataFile.render(
                         "res://addons/gdcc_phase7_fixture/bin/" + fixtureLibrary.getFileName(),
-                        COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotVersion.V451),
+                        COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), TARGET),
                 StandardCharsets.UTF_8);
         // The addon install already wrote `.godot/extension_list.cfg` with only its own entry;
         // rewrite it to load BOTH extensions.
@@ -7354,10 +7366,9 @@ class EditorAddonScriptLanguageEngineTest {
                 """, StandardCharsets.UTF_8);
     }
 
-    /// Adds the driver plugin to the enabled list (gdcc stays first so load order matches real
-    /// usage); fails fast when the anchor drifts. `enableGdcc=false` drops gdcc from the list
-    /// entirely (runtime-enable cases) while keeping the driver.
-    private static void patchEnabledPlugins(Path projectDir, boolean enableGdcc) throws IOException {
+    /// Only platform cases pin a target at startup. The dock exercises AUTO before any override.
+    /// Keep gdcc first so load order matches real usage; `enableGdcc=false` keeps only the driver.
+    private static void prepareProjectSettings(Path projectDir, boolean enableGdcc, boolean selectBuildTarget) throws IOException {
         var projectFile = projectDir.resolve("project.godot");
         var content = Files.readString(projectFile);
         var anchor = "enabled=PackedStringArray(\"res://addons/gdcc/plugin.cfg\")";
@@ -7368,7 +7379,10 @@ class EditorAddonScriptLanguageEngineTest {
         // relative jar command before the driver installs those settings.
         content = content.replaceAll("(?m)^compilation_server/launch_command=.*$", "compilation_server/launch_command=\"\"");
         // Build cases start from defaults, independent of choices saved in the source project.
-        content = content.replaceAll("(?m)^build/(optimization_level|strict_mode|c_compiler_kind|target_platform|web_coro_stack_kib|web_coro_asyncify_kib)=.*\\R?", "");
+        content = content.replaceAll("(?m)^build/(optimization_level|strict_mode|c_compiler_kind|target_platform|godot_version|web_coro_stack_kib|web_coro_asyncify_kib)=.*\\R?", "");
+        if (selectBuildTarget) {
+            content = content.replace("[gdcc]", "[gdcc]\nbuild/godot_version=\"" + TARGET.version + "\"");
+        }
         Files.writeString(projectFile, content.replace(anchor,
                 enableGdcc
                         ? "enabled=PackedStringArray(\"res://addons/gdcc/plugin.cfg\", "

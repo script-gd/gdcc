@@ -24,6 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static gd.script.gdcc.api.analysis.QueryTestSupport.file;
@@ -39,8 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Tests for `FrontendSnapshotCompletionService`
-/// (`frontend_lsp_foundation_implementation.md` §2.5): member access enumerates the instance
+/// `FrontendSnapshotCompletionService` member access enumerates the instance
 /// surface for typed receivers and the static surface for class-name receivers, identifier
 /// prefixes enumerate visible
 /// values with declaration-after-use filtering plus the global namespace, type positions
@@ -308,7 +308,7 @@ class CompletionServiceTest {
         assertEquals(endOf(NODE_SOURCE, "self.", 1), result.replaceableRange().startByte());
         assertEquals(cursor, result.replaceableRange().endByte());
         assertHas(result, "name", CompletionCandidateKind.PROPERTY);
-        // A cursor INSIDE the prefix classifies identically (acceptance 1's `obj.pa|r` form).
+        // A cursor inside the prefix (`obj.pa|r`) classifies identically.
         var interior = FrontendSnapshotCompletionService.completionCandidatesAt(
                 snapshot, NODE_PATH, result.replaceableRange().startByte() + 1);
         assertEquals(result.contextKind(), interior.contextKind());
@@ -512,8 +512,9 @@ class CompletionServiceTest {
             assertEquals(cursor - 2, result.replaceableRange().startByte(), name);
             assertEquals(cursor, result.replaceableRange().endByte(), name);
 
-            var expression = assertInstanceOf(AttributeExpression.class, unitIndex.parentOf(unitIndex.nodeAt(cursor - 1)));
-            var declaration = assertInstanceOf(VariableDeclaration.class, unitIndex.parentOf(expression));
+            var node = Objects.requireNonNull(unitIndex.nodeAt(cursor - 1));
+            var expression = assertInstanceOf(AttributeExpression.class, unitIndex.parentOf(node));
+            var declaration = assertInstanceOf(VariableDeclaration.class, unitIndex.parentOf(Objects.requireNonNull(expression)));
             assertEquals(name, declaration.name());
             var receiver = assertInstanceOf(IdentifierExpression.class, expression.base());
             assertEquals("v", receiver.name());
@@ -641,6 +642,26 @@ class CompletionServiceTest {
     // ------------------------------------------------------------------
     // Acceptance 3: bare identifier prefix candidates
     // ------------------------------------------------------------------
+
+    @Test
+    void inlineAccessorsAreNotSourceMethodCandidates() {
+        var result = analyzeFixture("""
+                class_name AccessorCompletion
+                extends RefCounted
+                var x: int:
+                    get:
+                        return x
+                    set(v):
+                        x = v
+                func inspect() -> int:
+                    return x|
+                """).complete();
+        assertEquals(CompletionContextKind.IDENTIFIER, result.contextKind());
+        assertHas(result, "x", CompletionCandidateKind.PROPERTY);
+        assertHas(result, "inspect", CompletionCandidateKind.METHOD);
+        assertLacks(result, "_field_getter_x");
+        assertLacks(result, "_field_setter_x");
+    }
 
     @Test
     void identifierPrefixListsVisibleValuesAndGlobalNamespace() {
@@ -804,6 +825,50 @@ class CompletionServiceTest {
     })
     void unknownContextsDoNotOfferCandidates(String markedSource) {
         assertEmptyGap(analyzeFixture(markedSource), CompletionContextKind.UNKNOWN);
+    }
+
+    @Test
+    void setterLocalCompletionIncludesParameterAndOnlyEarlierLocals() {
+        var body = analyzeFixture("""
+                var x: int = 0:
+                    get:
+                        var other = 1
+                        return other
+                    set(incoming):
+                        var saved: int = incoming
+                        x = sa|ved
+                        var later = 1
+                """).complete();
+        assertEquals(CompletionContextKind.IDENTIFIER, body.contextKind());
+        assertEquals("int", assertHas(body, "incoming", CompletionCandidateKind.VALUE).typeText());
+        assertEquals("int", assertHas(body, "saved", CompletionCandidateKind.VALUE).typeText());
+        assertHas(body, "x", CompletionCandidateKind.PROPERTY);
+        assertLacks(body, "later");
+        assertLacks(body, "other");
+    }
+
+    @Test
+    void getterCompletionHasItsOwnLocalsAndMembersButNoSetterParameter() {
+        var getter = analyzeFixture("""
+                var x: int:
+                    set(incoming):
+                        x = incoming
+                    get:
+                        var value: int = 1
+                        return va|lue
+                """).complete();
+        assertEquals(CompletionContextKind.IDENTIFIER, getter.contextKind());
+        assertEquals("int", assertHas(getter, "value", CompletionCandidateKind.VALUE).typeText());
+        assertLacks(getter, "incoming");
+        assertHas(getter, "x", CompletionCandidateKind.PROPERTY);
+        var member = analyzeFixture("""
+                var x: Vector2:
+                    set(incoming):
+                        var result = incoming.no|rmalized()
+                        x = result
+                """).complete();
+        assertEquals(CompletionContextKind.MEMBER_ACCESS, member.contextKind());
+        assertHas(member, "normalized", CompletionCandidateKind.METHOD);
     }
 
     // ------------------------------------------------------------------

@@ -3,12 +3,14 @@ package gd.script.gdcc.api.analysis;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.MissingAttributeStep;
 import gd.script.gdcc.api.API;
+import gd.script.gdcc.api.AnalysisResult;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -23,10 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Integration tests for `FrontendSnapshotQueryService` nodeAt / definitionAt / usagesAt /
-/// typeAt (`frontend_lsp_foundation_implementation.md` §2.4). All queries
+/// typeAt. All queries
 /// run against one shared playground module; every positive case is paired with negative
 /// shapes (absent sets, half-open edges, stale snapshots).
 class FrontendSnapshotQueryServiceTest {
@@ -125,7 +128,7 @@ class FrontendSnapshotQueryServiceTest {
     }
 
     // ------------------------------------------------------------------
-    // nodeAt (acceptance 4/5)
+    // nodeAt
     // ------------------------------------------------------------------
 
     @Test
@@ -172,7 +175,7 @@ class FrontendSnapshotQueryServiceTest {
         assertNotNull(byOffset);
         var point = byOffset.range().startPoint();
         var byRowColumn = FrontendSnapshotQueryService.nodeAt(snapshot, DERIVED_PATH, point.row(), point.column());
-        assertTrue(byOffset == byRowColumn, "row/column and byte-offset inputs must resolve the same node");
+        assertSame(byOffset, byRowColumn, "row/column and byte-offset inputs must resolve the same node");
     }
 
     @Test
@@ -212,12 +215,46 @@ class FrontendSnapshotQueryServiceTest {
         assertInstanceOf(IdentifierExpression.class, byOffset);
         var point = byOffset.range().startPoint();
         var byRowColumn = FrontendSnapshotQueryService.nodeAt(localSnapshot, path, point.row(), point.column());
-        assertTrue(byOffset == byRowColumn, () -> "row/column must round-trip through " + path);
+        assertSame(byOffset, byRowColumn, () -> "row/column must round-trip through " + path);
     }
 
     // ------------------------------------------------------------------
-    // definitionAt (acceptance 1)
+    // definitionAt
     // ------------------------------------------------------------------
+
+    @Test
+    void accessorParametersAndLocalsResolveHoverAndDefinitionFromTheirOwnSuite() {
+        var path = "/src/accessor_queries.gd";
+        var source = """
+                class_name AccessorQueries
+                extends RefCounted
+                var x: int = 1:
+                    get:
+                        var saved: String = "x"
+                        return saved.length()
+                    set(incoming):
+                        var saved: int = incoming
+                        x = saved
+                """;
+        try (var accessorApi = new API()) {
+            var analyzed = QueryTestSupport.analyze(accessorApi, "accessor_queries", files(file(path, source)));
+            for (var name : List.of("incoming", "saved")) {
+                var param = name.equals("incoming");
+                var cursor = offsetInside(source, name, param ? 1 : 3);
+                assertEquals("int", FrontendSnapshotQueryService.typeAt(analyzed, path, cursor).orElseThrow());
+                var doc = FrontendSnapshotQueryService.documentationAt(analyzed, path, cursor).orElseThrow();
+                assertEquals(param ? DocSymbolKind.PARAMETER : DocSymbolKind.LOCAL_VARIABLE, doc.symbolKind());
+                var definition = FrontendSnapshotQueryService.definitionAt(analyzed, path, cursor);
+                assertEquals(DeclarationLookupResult.Kind.SINGLE_SOURCE, definition.kind());
+                assertLocatedBetween(definition, path, offset(source, name, param ? 0 : 2));
+                assertEquals(doc.sourceLocations(), List.of(Objects.requireNonNull(definition.candidates().getFirst().location())));
+            }
+            var reference = offsetInside(source, "saved", 1);
+            assertEquals("String", FrontendSnapshotQueryService.typeAt(analyzed, path, reference).orElseThrow());
+            assertLocatedBetween(FrontendSnapshotQueryService.definitionAt(analyzed, path, reference),
+                    path, offset(source, "saved", 0));
+        }
+    }
 
     @Test
     void definitionAtResolvesLocalVariableParameterPropertyAndMethod() {
@@ -280,7 +317,7 @@ class FrontendSnapshotQueryServiceTest {
     }
 
     // ------------------------------------------------------------------
-    // usagesAt (acceptance 2)
+    // usagesAt
     // ------------------------------------------------------------------
 
     @Test
@@ -288,8 +325,8 @@ class FrontendSnapshotQueryServiceTest {
         var usages = FrontendSnapshotQueryService.usagesAt(
                 snapshot, DERIVED_PATH, offsetInside(DERIVED_SOURCE, "local_x", 1));
         assertEquals(2, usages.size());
-        assertEquals(offset(DERIVED_SOURCE, "local_x", 1), usages.get(0).startByte());
-        assertEquals(offset(DERIVED_SOURCE, "local_x", 2), usages.get(1).startByte());
+        assertEquals(offset(DERIVED_SOURCE, "local_x", 1), usages.getFirst().startByte());
+        assertEquals(offset(DERIVED_SOURCE, "local_x", 2), usages.getLast().startByte());
         // The declaration itself is not a use site.
         assertTrue(usages.stream().noneMatch(site -> site.startByte() == offset(DERIVED_SOURCE, "local_x", 0)));
     }
@@ -356,7 +393,7 @@ class FrontendSnapshotQueryServiceTest {
     }
 
     // ------------------------------------------------------------------
-    // typeAt (acceptance 3)
+    // typeAt
     // ------------------------------------------------------------------
 
     @Test
@@ -381,7 +418,7 @@ class FrontendSnapshotQueryServiceTest {
     }
 
     // ------------------------------------------------------------------
-    // stale snapshot self-consistency + concurrent usages build (acceptance 6)
+    // stale snapshot self-consistency + concurrent usages build
     // ------------------------------------------------------------------
 
     @Test
@@ -397,7 +434,7 @@ class FrontendSnapshotQueryServiceTest {
             var sourceV2 = sourceV1 + "    var c = a\n";
             localApi.putFile("stale_module", path, sourceV2);
             var resultV2 = localApi.analyze("stale_module");
-            assertEquals(gd.script.gdcc.api.AnalysisResult.Outcome.COMPLETED, resultV2.outcome());
+            assertEquals(AnalysisResult.Outcome.COMPLETED, resultV2.outcome());
             var fresh = localApi.getLatestAnalysisSnapshot("stale_module");
             assertNotNull(fresh);
 

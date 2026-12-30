@@ -33,10 +33,10 @@
 - 明确非目标：
   - 不在这里新增 `FrontendAnalysisData` side table
   - 不在这里重做表达式求值、binding、member/call 解析或 scope 构建
-  - 不在这里补 suite merge、missing-return、all-path return exhaustiveness 分析
+  - 不做 suite merge 或完整 CFG 分析，缺少返回路径只按源码结构检查（§3.5）
   - 不在这里转正 parameter default、block-local `const`、class `const` 的正式 body 语义；脚本枚举成员（含跨类 `Other.State.IDLE` / `Other.IDLE`）由上游发布为 `RESOLVED(CONSTANT, int)` fact，本 analyzer 只消费其 int 事实、不新增诊断
   - `match` 形状校验已落地（bind 与多 pattern 互斥、字典 key 常量性）；EXPRESSION pattern 不设形状白名单；始终 walk 全部 section body，route-not-ready 不在这里发错
-  - `lambda` body 遍历已落地：已 record lambda 经 `scanNestedLambdaBodies` 显式 re-entry 由 `handleLambdaExpression` walk body（以 `lambdaPlans()` 存在性为闸门，继承 enclosing callable 的 restriction/static context）；return slot 为 `FrontendLambdaPlan.returnType()`（nested resolve 入口一次解析的声明返回类型），return 不匹配或声明非 void/Variant 下的 bare `return` 走普通 `sema.type_check` 诊断；未记录 lambda（property initializer / parameter default）保持 fail-closed，不进入 body。match section 内的 lambda 现已记录，会进入 body 遍历
+  - `lambda` body 遍历已落地：已 record lambda 经 `scanCallableExpression` 显式 re-entry 由 `handleLambdaExpression` walk body（以 `lambdaPlans()` 存在性为闸门，继承 enclosing callable 的 restriction/static context）；return slot 为 `FrontendLambdaPlan.returnType()`（nested resolve 入口一次解析的声明返回类型），return 不匹配或声明非 void/Variant 下的 bare `return` 走普通 `sema.type_check` 诊断；未记录 lambda（property initializer / parameter default）保持 fail-closed，不进入 body。match section 内的 lambda 现已记录，会进入 body 遍历
   - 不在这里实现或发布 `FrontendForIterationPlan`（它由 for-iteration resolution owner 发布）；type-check 只消费已发布 plan 做 route-aware header 校验（range arity / argument int slot / 显式 iterator element conversion）并遍历 for body，不重新推导 iterable route
   - 不在这里实现 property-side inference/backfill，也不在 type-check analyzer 内维护平行 implicit conversion 规则；`int -> float`、同维度 `Vector*i -> Vector*` 与 `StringName` / `String` 互转只通过 `frontend_implicit_conversion_matrix.md` 与 shared boundary helper 生效
   - 不在这里实现 frontend -> LIR 的 truthiness lowering 或 `@onready` 的 runtime / ready-time 语义
@@ -237,6 +237,26 @@ return contract 当前冻结为：
 - strict numeric / object / bool slot 不会因为 bare `return` 被误判为可接受
 - `return null` 仍继续走 ordinary value compatibility，因此 object return slot 允许 `return null`，但不允许 bare `return`
 
+返回槽既非 `void` 也非 `Variant` 的函数、内联 getter 和已记录 lambda 必须按以下结构规则返回。
+同一规则也适用于显式 `-> Variant` 的具名访问器及覆盖方法、属性标注 `: Variant` 的内联 getter；
+未标注的访问器、其他返回 `Variant` 的函数和 lambda 仍可走到末尾。合法的裸 `return` 只覆盖所在路径。
+缺少返回路径时在 callable 上报 `sema.type_check`：`Not all code paths return a value.`。引擎虚方法覆盖和协程没有例外。
+
+- 块内任一语句算返回，整个块就算返回。`return` 算返回，`if` 需要有 `else` 且所有分支都返回。
+- `match` 的所有源码 section 都必须返回，并至少有一个无 `when` 的 section 含顶层 `_` 或 `var` 绑定。
+  逗号列表中任一位置的 `_` 都算，容器内的通配和绑定不算。兜底之后的 section 仍检查。
+- 循环（含 `while true`）、`assert(false)` 与 `await` 本身不算返回。不跨入嵌套 lambda 统计返回。
+- 当前 callable 已有裸 `return` 错误或语句根受损时不再补报；其他 callable 仍独立检查。
+- 解析器因缺少缩进体在所属声明或分支登记 `suite.body` 错误并保留空 `Block` 时，抑制当前 callable 的缺返诊断，不跳过作用域和其他语句。`if` 与 `else` 共用 `IfStatement` 作为恢复 owner。正常的 `pass` 不算缺体。
+
+#### 属性访问器
+
+内联访问器与属性初始化器分别进入。getter 返回槽取属性类型，setter 为 `void`。具名方法与覆盖方法仍用自己的签名。
+`accessorsFor` 按当前实现确定属性和方向，嵌套 lambda 不继承这个身份。协程传播结束后按实现拒绝挂起，见 [await](frontend_await_implementation.md#82-协程标记)。
+
+实例访问器中，显式 `self.x` 的首步解析到该属性时，getter 中作为值读取、setter 中作为直接赋值目标（含复合赋值）才报同方向错误，范围只包括 `self.x`。静态上下文已禁止 `self`，不再叠加同方向错误。
+`self.x.y` 或 `self.x[i]` 作赋值目标时不检查其 `self.x` 前缀；下标表达式、赋值右值和作为调用接收者的 `self.x` 仍是值读取。
+
 ### 3.6 condition contract
 
 condition 当前采用 Godot-compatible source contract：
@@ -422,7 +442,6 @@ frontend 侧职责边界保持 diagnostics-only：
 
 当前仍明确未完成的工程包括：
 
-- missing-return / all-path return completeness
 - property-side inference / metadata backfill
 - frontend -> LIR 的 truthiness / condition normalization
 - parameter default、block-local `const`、class `const` 的正式 body semantics

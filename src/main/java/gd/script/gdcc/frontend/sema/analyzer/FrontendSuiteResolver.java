@@ -7,6 +7,7 @@ import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
@@ -28,6 +29,7 @@ import gd.script.gdcc.frontend.sema.FrontendSemanticStage;
 import gd.script.gdcc.frontend.sema.FrontendTypedLexicalEnvironment;
 import gd.script.gdcc.frontend.sema.LambdaCaptureEntry;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendCallableReturnTypeSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendPropertyInitializerSupport;
 import gd.script.gdcc.frontend.sema.patch.FrontendCallableExportBatch;
 import gd.script.gdcc.frontend.sema.resolver.FrontendVisibleValueDomain;
@@ -79,7 +81,7 @@ public class FrontendSuiteResolver {
     /// Construction rules (see `scopeToAstIndex`):
     /// - one-shot build on first lambda resolution, keyed by scope identity (`IdentityHashMap`);
     /// - only callable declaration nodes (`FunctionDeclaration` / `ConstructorDeclaration` /
-    ///   `LambdaExpression`) may occupy a `CallableScope` slot, because parameters and body nodes
+    ///   `PropertyBlockAccessor` / `LambdaExpression`) may occupy a `CallableScope` slot, because parameters and body nodes
     ///   alias the same scope in the forward table;
     /// - first-wins (`putIfAbsent`) among the surviving candidates.
     ///
@@ -234,7 +236,7 @@ public class FrontendSuiteResolver {
         if (!(bodyScope instanceof BlockScope blockScope)) {
             throw new IllegalStateException("Suite entry callable body has no published BlockScope");
         }
-        // Entry guard: a recorded `FunctionDeclaration` / `ConstructorDeclaration` must be a class
+        // Entry guard: a recorded function, constructor or inline accessor must be a class
         // member — its callable scope hangs directly off a `ClassScope`; in the production
         // pipeline that membership is exactly what a published skeleton overload is built from.
         // Statement-position declarations (bare lambda statements, including nested `_init`) are
@@ -242,7 +244,8 @@ public class FrontendSuiteResolver {
         // surface; reject with a diagnostic at entry time instead of crashing deep inside
         // return-slot or baseline resolution. Recorded lambdas are legitimate nested owners
         // (their skeleton is the published lambda plan) and are not subject to this.
-        if (callableOwner instanceof FunctionDeclaration || callableOwner instanceof ConstructorDeclaration) {
+        if (callableOwner instanceof FunctionDeclaration || callableOwner instanceof ConstructorDeclaration
+                || callableOwner instanceof PropertyBlockAccessor) {
             var ownerScope = analysisData.scopesByAst().get(callableOwner);
             if (!(ownerScope instanceof CallableScope callableScope)
                     || !(callableScope.getParentScope() instanceof ClassScope)) {
@@ -273,16 +276,20 @@ public class FrontendSuiteResolver {
         var exportBatch = new FrontendCallableExportBatch();
         var currentCallableReturnType = FrontendCallableReturnTypeSupport.resolveReturnTypeOrNull(
                 callableOwner,
-                blockScope.owningClassOrNull()
+                blockScope.owningClassOrNull(),
+                analysisData
         );
+        var staticContext = restrictionOwner instanceof FunctionDeclaration function && function.isStatic()
+                || restrictionOwner instanceof PropertyBlockAccessor block
+                && FrontendInlineAccessorSupport.requireBinding(analysisData, block).property().isStatic();
         var context = new FrontendSuiteContext(
                 sourcePathFor(interfaceSurface, callableOwner, analysisData),
                 callableOwner,
                 body,
                 blockScope,
                 blockScope,
-                restrictionForCallable(restrictionOwner),
-                isStaticCallable(restrictionOwner),
+                staticContext ? ResolveRestriction.staticContext() : ResolveRestriction.instanceContext(),
+                staticContext,
                 null,
                 interfaceSurface,
                 environment,
@@ -390,7 +397,9 @@ public class FrontendSuiteResolver {
                 enclosingCallable,
                 owningClass.getName(),
                 identity.ordinal(),
-                identity.callSiteContext()
+                identity.callSiteContext(),
+                enclosingCallable instanceof PropertyBlockAccessor block
+                        ? FrontendInlineAccessorSupport.requireBinding(analysisData, block).function().getName() : null
         );
         context.typedEnvironment().putLambdaPlan(FrontendSemanticStage.LAMBDA_RESOLUTION, lambda, plan);
     }
@@ -519,6 +528,7 @@ public class FrontendSuiteResolver {
             for (var entry : analysisData.scopesByAst().entrySet()) {
                 if (entry.getKey() instanceof FunctionDeclaration
                         || entry.getKey() instanceof ConstructorDeclaration
+                        || entry.getKey() instanceof PropertyBlockAccessor
                         || entry.getKey() instanceof LambdaExpression) {
                     index.putIfAbsent(entry.getValue(), entry.getKey());
                 }
@@ -673,6 +683,7 @@ public class FrontendSuiteResolver {
         return switch (callableOwner) {
             case FunctionDeclaration functionDeclaration -> functionDeclaration.body();
             case ConstructorDeclaration constructorDeclaration -> constructorDeclaration.body();
+            case PropertyBlockAccessor block -> block.body();
             case LambdaExpression lambdaExpression -> lambdaExpression.body();
             default -> null;
         };
@@ -682,20 +693,10 @@ public class FrontendSuiteResolver {
         return switch (callableOwner) {
             case FunctionDeclaration functionDeclaration -> functionDeclaration.parameters();
             case ConstructorDeclaration constructorDeclaration -> constructorDeclaration.parameters();
+            case PropertyBlockAccessor block -> FrontendInlineAccessorSupport.parameters(block);
             case LambdaExpression lambdaExpression -> lambdaExpression.parameters();
             default -> List.of();
         };
-    }
-
-    private static @NotNull ResolveRestriction restrictionForCallable(@NotNull Node callableOwner) {
-        if (callableOwner instanceof FunctionDeclaration functionDeclaration && functionDeclaration.isStatic()) {
-            return ResolveRestriction.staticContext();
-        }
-        return ResolveRestriction.instanceContext();
-    }
-
-    private static boolean isStaticCallable(@NotNull Node callableOwner) {
-        return callableOwner instanceof FunctionDeclaration functionDeclaration && functionDeclaration.isStatic();
     }
 
     /// Shared with `FrontendParameterDefaultMetadataOwner`, whose island contexts need the same

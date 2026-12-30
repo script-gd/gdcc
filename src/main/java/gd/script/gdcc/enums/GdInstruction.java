@@ -84,10 +84,10 @@ public enum GdInstruction implements Opcode {
     AWAIT("await", ReturnKind.REQUIRED, List.of(OperandKind.VARIABLE), 1, 1),
 
     // Load/Store
-    LOAD_PROPERTY("load_property", ReturnKind.REQUIRED, List.of(OperandKind.STRING, OperandKind.VARIABLE), 2, 2),
-    STORE_PROPERTY("store_property", ReturnKind.NONE, List.of(OperandKind.STRING, OperandKind.VARIABLE, OperandKind.VARIABLE), 3, 3),
-    LOAD_STATIC("load_static", ReturnKind.REQUIRED, List.of(OperandKind.STRING, OperandKind.STRING), 2, 2),
-    STORE_STATIC("store_static", ReturnKind.NONE, List.of(OperandKind.STRING, OperandKind.STRING, OperandKind.VARIABLE), 3, 3),
+    LOAD_PROPERTY("load_property", ReturnKind.REQUIRED, List.of(OperandKind.STRING, OperandKind.VARIABLE, OperandKind.STRING), 2, 3),
+    STORE_PROPERTY("store_property", ReturnKind.NONE, List.of(OperandKind.STRING, OperandKind.VARIABLE, OperandKind.VARIABLE, OperandKind.STRING), 3, 4),
+    LOAD_STATIC("load_static", ReturnKind.REQUIRED, List.of(OperandKind.STRING, OperandKind.STRING, OperandKind.STRING), 2, 3),
+    STORE_STATIC("store_static", ReturnKind.NONE, List.of(OperandKind.STRING, OperandKind.STRING, OperandKind.VARIABLE, OperandKind.STRING), 3, 4),
     ASSIGN("assign", ReturnKind.REQUIRED, List.of(OperandKind.VARIABLE), 1, 1),
 
     // Misc

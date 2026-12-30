@@ -60,6 +60,7 @@
 - 当前允许发布 callable-local value inventory 的 `BlockScopeKind` 只有：
   - `FUNCTION_BODY`
   - `CONSTRUCTOR_BODY`
+  - `PROPERTY_ACCESSOR_BODY`
   - `BLOCK_STATEMENT`
   - `IF_BODY`
   - `ELIF_BODY`

@@ -81,7 +81,7 @@
 | Interface | `FrontendInterfacePhase` | `supportedBodyDepth > 0` 时 `recordCallable`；body 进 suite entry |
 | Suite | `FrontendSuiteResolver.resolveNestedLambdaOwner` | 独立 `FrontendCallableExportBatch`；填声明处 capture 类型并首次发布 `FrontendLambdaPlan` |
 | Expr typing | `FrontendExpressionSemanticSupport` | 已记录节点发布 `RESOLVED(GdCallableType)` |
-| Type-check | `FrontendTypeCheckAnalyzer.scanNestedLambdaBodies` | 以 plan 为闸门 walk body；return slot 消费 `plan.returnType()` |
+| Type-check | `FrontendTypeCheckAnalyzer.scanCallableExpression` | 以 plan 为闸门 walk body；return slot 消费 `plan.returnType()` |
 | Loop | `FrontendLoopControlFlowAnalyzer` | callable boundary，重置 loop depth |
 | Skeleton / pre-pass | `FrontendLoweringFunctionPreparationPass` | 发现式 walk 已记录 lambda，合成 hidden `_lambda_<k>` shell + `LAMBDA_BODY` 上下文 |
 | CFG | `FrontendCfgGraphBuilder` | 外层构造点建 `LambdaConstructItem`；`CAPTURE` 可绑定本层捕获槽（§3.6） |
@@ -210,7 +210,7 @@ Parser AST 为 `dev.superice.gdparser.frontend.ast.LambdaExpression`，提供
      nested resolve；保持 deferred / unsupported。
    - 用 AST-identity side table 标记已解析，避免顶层循环二次解析。
 4. lambda 的 static/instance restriction **继承 enclosing callable**：
-   - enclosing `FunctionDeclaration.isStatic()` → `ResolveRestriction.staticContext()`
+   - enclosing `FunctionDeclaration.isStatic()` 或内联访问器所属属性为静态 → `ResolveRestriction.staticContext()`
    - 否则 `instanceContext()`
    - 嵌套 lambda 继续继承最外层 enclosing 非 lambda callable。
 
@@ -397,6 +397,8 @@ GDCC LIR 只有 `construct_lambda` + capture 列表，没有独立 self-lambda o
 - 外层参数如有局部副本，直接捕获和转捕获按 `sourceDeclaration` 使用该副本的物理名。每次构造仍读取当时的值；同名的物理槽分属不同函数，不共享绑定。副本的建立条件见 [CFG lowering](frontend_lowering_cfg_pass_implementation.md) §6.5。
 
 ### 3.7 合成函数身份
+
+内联 getter / setter 各自是独立的外围 callable，`FrontendLambdaPlan.enclosingCallable()` 保留原 `PropertyBlockAccessor`。`sourceIdentityKey()` 的 `enclosingFunc` 取绑定的函数壳名，每个访问器的 ordinal 单独从 0 计，不包含属性初始化器。
 
 每个通过 compile surface 的 `LambdaExpression` 对应恰好一个 hidden `LirFunctionDef`：
 

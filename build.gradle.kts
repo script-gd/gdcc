@@ -62,11 +62,18 @@ dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
     implementation("info.picocli:picocli:4.7.7")
     annotationProcessor("info.picocli:picocli-codegen:4.7.7")
-    implementation("com.github.SuperIceCN:gdparser:0.8.0")
+    implementation("com.github.SuperIceCN:gdparser:0.8.2")
     implementation("gd.script:justclang:$justclangVersion")
 }
 
+// Nested per-case projects cannot find the shared directories via the compiler's sibling lookup.
+fun sharedTestDefaults() = mapOf(
+    "GDCC_SHARED_C_COMPILER_CACHE" to rootDir.resolve("tmp/test/shared-compiler-cache").absolutePath,
+    "GDCC_SHARED_INCLUDE" to rootDir.resolve("tmp/test/shared-include").absolutePath,
+).filterKeys { providers.environmentVariable(it).orNull.isNullOrBlank() }
+
 tasks.test {
+    environment(sharedTestDefaults())
     dependsOn(tasks.jar)
     doFirst {
         systemProperty("gdcc.test.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
@@ -100,6 +107,7 @@ val benchmark by tasks.registering(JavaExec::class) {
     group = "verification"
     description = "Runs Godot-backed GDScript benchmarks and writes the merged JSON report."
 
+    environment(sharedTestDefaults())
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("gd.script.gdcc.test_suite.benchmark.GdScriptBenchmarkMain")

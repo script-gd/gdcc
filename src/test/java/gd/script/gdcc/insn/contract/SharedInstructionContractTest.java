@@ -19,6 +19,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -46,7 +47,7 @@ class SharedInstructionContractTest {
     void constructsProjectsAndRoundTripsCanonicalText(InstructionCase row) throws IOException {
         var original = row.instruction();
         assertProjection(row, original);
-        Opcode opcode = original.opcode();
+        var opcode = original.opcode();
         assertEquals(row.opcode().opcode(), opcode.opcodeName());
 
         var text = serialize(original);
@@ -82,6 +83,33 @@ class SharedInstructionContractTest {
 
         args.clear();
         assertEquals(List.of(), projection);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rawPropertyCases")
+    void roundTripsExplicitPropertyStorageAccess(String prefix, LirInstruction<Lir> raw) throws IOException {
+        var ordinary = parseOne(prefix + ";");
+        var line = prefix + " \"raw\";\n";
+        assertEquals(raw, parseOne(line));
+        assertEquals(line, serialize(raw));
+        assertEquals(prefix + ";\n", serialize(ordinary));
+        assertFalse(LirInstructionOps.checkEquals(ordinary, raw));
+        for (var invalid : List.of("raw", "\"RAW\"", "\"default\"", "\"\"", "\"raw \"", "\"raw\" \"raw\"")) {
+            assertThrows(LirInsnParsingException.class, () -> parseOne(prefix + " " + invalid + ";"), invalid);
+        }
+    }
+
+    private static Stream<Arguments> rawPropertyCases() {
+        return Stream.of(
+                Arguments.of("$n = load_property \"x\" $obj",
+                        LoadPropertyInsn.lir("n", "x", "obj", PropertyAccessMode.RAW)),
+                Arguments.of("store_property \"x\" $obj $n",
+                        StorePropertyInsn.lir("x", "obj", "n", PropertyAccessMode.RAW)),
+                Arguments.of("$n = load_static \"Counter\" \"raw\"",
+                        LoadStaticInsn.lir("n", "Counter", "raw", PropertyAccessMode.RAW)),
+                Arguments.of("store_static \"Counter\" \"total\" $n",
+                        StoreStaticInsn.lir("Counter", "total", "n", PropertyAccessMode.RAW))
+        );
     }
 
     @Test
@@ -519,11 +547,11 @@ class SharedInstructionContractTest {
         return writer.toString();
     }
 
-    /// @param opcode expected concrete opcode
+    /// @param opcode      expected concrete opcode
     /// @param instruction the real LIR leaf built directly with its typed inputs
-    /// @param text independently specified canonical instruction line
-    /// @param resultId expected result slot, or null when absent
-    /// @param operands expected typed projection in text order
+    /// @param text        independently specified canonical instruction line
+    /// @param resultId    expected result slot, or null when absent
+    /// @param operands    expected typed projection in text order
     private record InstructionCase(
             GdInstruction opcode,
             LirInstruction<Lir> instruction,
@@ -538,8 +566,8 @@ class SharedInstructionContractTest {
     }
 
     /// @param instruction the call consuming the live argument list
-    /// @param args the call's argument accessor result
-    /// @param prefix the expected projection before the argument tail
+    /// @param args        the call's argument accessor result
+    /// @param prefix      the expected projection before the argument tail
     private record CallAlias(LirInstruction<Lir> instruction, List<Operand<Lir>> args, List<Operand<Lir>> prefix) {
     }
 }

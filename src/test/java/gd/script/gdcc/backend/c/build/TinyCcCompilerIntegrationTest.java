@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -41,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// class. The compiler dispatch map is injected explicitly so the round selects the bundle found
 /// by [TinyCcCliTestSupport#findTinyCcBundleRoot] instead of relying on environment or cache.
 class TinyCcCompilerIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     private static final String PASS_MARKER = "TCCSMOKE_PASS";
     private static final String FAIL_MARKER = "TCCSMOKE_FAIL";
@@ -146,7 +149,7 @@ class TinyCcCompilerIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(validationScript())
-        ));
+        ), TARGET);
         return new PreparedProject(buildResult, godotProjectDir);
     }
 
@@ -162,7 +165,7 @@ class TinyCcCompilerIntegrationTest {
 
         var module = new FrontendModule("tcc_integration_probe", List.of(unit), Map.of());
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         if (lowered == null || diagnostics.hasErrors()) {
             fail("lowering failed: " + diagnostics.snapshot());
@@ -173,7 +176,7 @@ class TinyCcCompilerIntegrationTest {
         var host = TargetPlatform.getNativePlatform();
         var projectInfo = new CProjectInfo(
                 "tcc_integration_probe",
-                GodotVersion.V451,
+                TARGET,
                 buildDir,
                 COptimizationLevel.DEBUG,
                 host,

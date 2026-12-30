@@ -15,6 +15,9 @@ public enum BlockScopeKind {
     /// Body block owned by a `ConstructorDeclaration`.
     CONSTRUCTOR_BODY,
 
+    /// Body block owned by a `PropertyBlockAccessor`.
+    PROPERTY_ACCESSOR_BODY,
+
     /// Body block owned by a `LambdaExpression`.
     LAMBDA_BODY,
 

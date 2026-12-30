@@ -7,12 +7,14 @@ import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
+import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
@@ -22,6 +24,9 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -93,27 +98,99 @@ class CStoreStaticInsnGenTest {
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         clazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Worker", "count", "value")));
+        var unrelated = new LirFunctionDef("count");
+        unrelated.setStatic(true);
+        unrelated.setReturnType(GdVoidType.VOID);
+        unrelated.addParameter(new LirParameterDef("v", GdIntType.INT, null, unrelated));
+        clazz.addFunction(unrelated);
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
         assertTrue(body.contains("gdcc_static_Worker_count = $value;"), body);
+        assertFalse(body.contains("Worker_count("), body);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "@GlobalScope, Engine", "@GlobalScope, INT8_MAX", "Side, SIDE_LEFT",
+            "Vector3, BACK", "Vector3, AXIS_X", "Node, NOTIFICATION_ENTER_TREE",
+            "Input, MOUSE_MODE_VISIBLE", "UnknownClass, value"
+    })
+    void rawRejectsNonScriptStaticDestinations(String owner, String name) throws IOException {
+        var api = ExtensionApiLoader.loadDefault();
+        var clazz = new LirClassDef("Worker", "RefCounted");
+        var func = setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir(owner, name, "value", PropertyAccessMode.RAW));
+        clazz.addFunction(func);
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, clazz, func));
+        assertTrue(failure.getMessage().contains("raw requires a GDCC static property"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(owner + "." + name), failure.getMessage());
     }
 
     @Test
+    void rawRejectsInstancePropertyAsStaticStorage() throws IOException {
+        var api = ExtensionApiLoader.loadDefault();
+        var clazz = new LirClassDef("Worker", "RefCounted");
+        clazz.addProperty(new LirPropertyDef("value", GdIntType.INT));
+        var func = setupStoreStaticFunction(GdIntType.INT,
+                StoreStaticInsn.lir("Worker", "value", "value", PropertyAccessMode.RAW));
+        clazz.addFunction(func);
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, clazz, func));
+        assertTrue(failure.getMessage().contains("Static property 'value' not found"), failure.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PropertyAccessMode.class)
+    void inheritedStaticWriteDispatchesToOwnerSetterUnlessRaw(PropertyAccessMode mode) throws IOException {
+        var base = new LirClassDef("Base", "RefCounted");
+        base.addProperty(new LirPropertyDef("count", GdIntType.INT, true, null, null, "write_count", Map.of()));
+        var setter = new LirFunctionDef("write_count");
+        setter.setStatic(true);
+        setter.addParameter(new LirParameterDef("v", GdIntType.INT, null, setter));
+        setter.setReturnType(GdVoidType.VOID);
+        base.addFunction(setter);
+        var sub = new LirClassDef("Sub", "Base");
+        var func = setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Sub", "count", "value", mode));
+        sub.addFunction(func);
+        var codegen = new CCodegen();
+        codegen.prepare(newContext(ExtensionApiLoader.loadDefault()), new LirModule("test_module", List.of(base, sub)));
+
+        var body = codegen.generateFuncBody(sub, func);
+        if (mode == PropertyAccessMode.RAW) {
+            assertTrue(body.contains("gdcc_static_Base_count = $value;"), body);
+            assertFalse(body.contains("write_count("), body);
+        } else {
+            assertTrue(body.contains("Base_write_count($value);"), body);
+            assertFalse(body.contains("gdcc_static_"), body);
+        }
+    }
+
+    @Test
+    void rejectsMissingStaticSetter() throws IOException {
+        var clazz = new LirClassDef("Worker", "RefCounted");
+        clazz.addProperty(new LirPropertyDef("count", GdIntType.INT, true, null, null, "write_count", Map.of()));
+        var func = setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Worker", "count", "value"));
+        clazz.addFunction(func);
+        var api = ExtensionApiLoader.loadDefault();
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, clazz, func));
+        assertTrue(failure.getMessage().contains("Missing accessor function 'write_count' for Worker.count"), failure.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PropertyAccessMode.class)
     @DisplayName("store_static should write the declaring owner backing for inherited statics")
-    void shouldStoreInheritedGdccStaticPropertyToOwnerBacking() {
+    void shouldStoreInheritedGdccStaticPropertyToOwnerBacking(PropertyAccessMode mode) {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var baseClazz = new LirClassDef("Base", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         var subClazz = new LirClassDef("Sub", "Base", false, false, Map.of(), List.of(), List.of(), List.of());
-        subClazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Sub", "count", "value")));
+        subClazz.addFunction(setupStoreStaticFunction(GdIntType.INT, StoreStaticInsn.lir("Sub", "count", "value", mode)));
         var module = new LirModule("test_module", List.of(baseClazz, subClazz));
         var codegen = new CCodegen();
         codegen.prepare(newContext(api), module);
 
         var body = codegen.generateFuncBody(subClazz, subClazz.getFunctions().getFirst());
 
-        assertTrue(body.contains("gdcc_static_Base_count = $value;"), body);
+        assertTrue(body.contains("gdcc_static_Base_count ="), body);
         assertFalse(body.contains("gdcc_static_Sub_count"), body);
     }
 

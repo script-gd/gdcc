@@ -426,7 +426,7 @@ void ${classDef.name}_class_bind_methods() {
             <#-- Property outward metadata stays centralized in renderPropertyMetadata(...): it owns type/hint/hint_string/class_name/usage
                  for Variant, typed Array, typed Dictionary and Object exports alike; the class_name slot carries the
                  property type class (Object exports) instead of the owner class. -->
-            gdcc_bind_property_full(class_name, GD_STATIC_SN(u8"${property.name}"), ${propertyMetadata.typeEnumLiteral}, ${propertyMetadata.hintEnumLiteral}, ${propertyMetadata.hintStringExpr}, ${propertyMetadata.classNameExpr}, ${propertyMetadata.usageExpr}, GD_STATIC_SN(u8"${property.getterFunc}"), GD_STATIC_SN(u8"${property.setterFunc}"));
+            gdcc_bind_property_full(class_name, GD_STATIC_SN(u8"${property.name}"), ${propertyMetadata.typeEnumLiteral}, ${propertyMetadata.hintEnumLiteral}, ${propertyMetadata.hintStringExpr}, ${propertyMetadata.classNameExpr}, ${propertyMetadata.usageExpr}, GD_STATIC_SN(u8"${helper.propertyGetter(classDef, property).registrationName()}"), GD_STATIC_SN(u8"${helper.propertySetter(classDef, property).registrationName()}"));
         </#if>
     }
     </#list>

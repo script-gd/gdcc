@@ -15,6 +15,7 @@ import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdPackedNumericArrayType;
 import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
@@ -29,8 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// String-anchor tests for `AwaitInsnGen` (contract: `gdcc_low_ir.md` §Coroutine Instructions,
-/// `frontend_await_implementation.md` §7): signal / static-state / dynamic dispatch paths,
+/// String-anchor tests for `AwaitInsnGen`: signal / static-state / dynamic dispatch paths,
 /// the moved-from NULL source slot, the typed `out_typed` channel, and the cancel check after
 /// every resume point. Behavioral anchors (not text-only): the cancel check must sit between
 /// the helper call and any result-slot read, because a cancel-resume leaves the result channel
@@ -83,6 +83,23 @@ class AwaitInsnGenTest {
                 "$count = godot_new_int_with_Variant(&__gdcc_tmp_await_signal_out_0);"
         );
         assertOrdered(body, "_coro_state->_coro_header.cancel", "$count = godot_new_int_with_Variant(");
+    }
+
+    @Test
+    void incompatiblePackedSignalResultReleasesTheResumeValueBeforeLeaving() {
+        var func = newCoroutine("run");
+        func.createAndAddVariable("sig", new GdSignalType());
+        func.createAndAddVariable("bytes", GdPackedNumericArrayType.PACKED_BYTE_ARRAY);
+        entry(func).appendInstruction(AwaitInsn.lir("bytes", "sig"));
+        entry(func).setTerminator(ReturnInsn.lir(null));
+
+        var body = generateBody(func);
+        var call = body.indexOf("gdcc_coro_await_signal(");
+        var output = body.substring(body.indexOf(',', call) + 1, body.indexOf(')', call)).split(",")[0].trim();
+        var error = body.indexOf("Cannot assign Variant of incompatible payload type");
+        var exit = body.indexOf("goto __finally__;", error);
+        assertTrue(call >= 0 && error > call && exit > error, body);
+        assertTrue(body.substring(error, exit).contains("godot_Variant_destroy(" + output + ")"), body);
     }
 
     @Test
@@ -328,7 +345,7 @@ class AwaitInsnGenTest {
                 null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
         ));
         classRegistry.addGdccClass(workerClass);
-        ProjectInfo projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), module);

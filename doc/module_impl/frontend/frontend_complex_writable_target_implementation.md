@@ -60,9 +60,9 @@
 - ordinary CFG value 仍以 `valueId -> slotId` 为主路径；complex writable route 是并列合同，不是第二套求值器。
 - `AssignmentItem` 与 `CallItem` 当前都可以承载单个 frozen writable-route payload。
 - assignment final store 已经只消费 payload；legacy `targetOperandValueIds` 只保留 source-order sequencing 与 compound current-value read。
-- exact / dynamic instance mutating call 共享同一套 writable-route consumer。
+- 精确调用与动态方法调用共用接收者求值，只有精确调用可能需要方法调用后的回写。
 - direct-slot mutating receiver 当前允许发布 alias-backed receiver value，但 surface 保持严格收口，不泛化为普通 identifier/self read。
-- dynamic / `Variant` receiver writeback 已经接通 per-layer runtime gate，并要求后续 lowering 显式线程化 continuation block。
+- 赋值等写入经 `Variant` 载体反向提交时，按层门控并将后续指令接到 continuation block。
 - backend 对 destroyable non-object overwrite 已经区分 `PROVEN_NO_ALIAS` 与 `MAY_ALIAS`，`MAY_ALIAS` 路径使用 stable carrier，避免提前销毁。
 
 ## 1. 模型边界
@@ -111,12 +111,11 @@ route payload”和当前 identifier/self 的 published binding。这个 carrier
 
 ### 1.3 payload 不变量
 
-- payload 只能引用同一 `SequenceNode` 中更早已发布的 value id。
+- payload 只能引用在到达使用处的每条路径上都已发布的 value id。来源可以是更早的 `SequenceNode`（下标或右值含分支时），不要求同一序列；静态路由的接收者还须来自该静态属性的读取。由 `FrontendCfgGraph.validateWritableRouteContracts` 校验。
 - payload 不能表达 AST fallback、备用求值路径或“需要时再重读”。
 - `SUBSCRIPT` leaf/step 当前固定只支持一个 key operand。
 - `AttributeSubscriptStep` 的 access family 必须在 publication 阶段冻结，不能在 body lowering 按 prefix 类型事后猜。
-- `AttributeSubscriptStep` 的 named base 默认属于 Variant named member route：body lowering 先用 frozen receiver slot 与原始 receiver type materialize `receiver.member`，`GdObjectType` receiver 必须先 pack 成 `Variant` carrier，然后才把该 named-base `Variant` 用作 subscript effective receiver。Reverse commit 重建同一 named-base 写回形状，不能直接把 object receiver slot 传给 `VariantSetNamedInsn`。两个已实现的 typed 例外（见 `frontend_static_var_implementation.md` §4.3 / §4.5）：static property 容器经 `LoadStaticInsn`/`StoreStaticInsn` 走共享静态存储；已解析的非 static GDCC 实例 property 容器（`containerSourceType` 非 Variant）经 `LoadPropertyInsn`/`StorePropertyInsn` 走 typed 路由，key 转换与 access-kind 与裸下标一致，写回不省略（typed 路由恒定 `StorePropertyInsn` 提交整个容器，不假设原位修改对属性存储可见）。engine property 容器与 dynamic 成员不属于例外，保持 Variant named route。
-- focused tests 必须分别覆盖 `SubscriptLeaf.memberNameOrNull != null` 的 leaf read 与 `SubscriptCommitStep.memberNameOrNull != null` 的 reverse-commit 分支，避免只通过 final write 或端到端 body lowering 间接覆盖 named-base route。
+- 命名容器先取得属性值，再处理元素。静态属性用 `LoadStaticInsn`，静态解析出的非静态 GDCC 脚本属性（含声明为 `Variant` 的）用 `LoadPropertyInsn`，动态命名路径使用 `VariantGetNamedInsn`。外层是否需要提交按载体单独判断，不因内层写入就无条件回写属性。
 - `StaticPropertyCommitStep` 只能作为 terminal step；non-terminal static step 必须 fail-fast。
 - `DIRECT_SLOT` commit step 只允许出现在 `CallItem` payload 上，且必须同时满足：root/leaf 都是 `DIRECT_SLOT`、step 位于最外层（terminal，即 `reverseCommitSteps` 下标 0）。descriptor 本身不得携带 container / operand / member / access-kind 字段。
 
@@ -139,11 +138,13 @@ assignment / compound assignment 的 final store 必须只消费 `AssignmentItem
 
 compound assignment 继续保持如下 read-modify-write 结构：
 
-1. 读取 current leaf value
-2. 求值 RHS
-3. 计算 compound binary result
-4. 对同一条 route 执行 leaf write
-5. 执行 reverse commit
+1. 求值需要冻结的前缀。
+2. 求值 RHS（直接读取活字段的右值在使用时才读）。
+3. 求值末端下标并取当前叶值。
+4. 计算 compound binary result 并写回同一叶。
+5. 逐层判断是否向外提交。
+
+哪些前缀在右值之前冻结、赋值根何时可以延后读取，见 §2.5。
 
 不得新增：
 
@@ -177,6 +178,58 @@ gate 只回答“当前 carrier 是否需要写回当前这一层”，因此必
 - 跳过当前层时仍要把 carrier 提升到下一层 outer owner。
 - 更外层 reverse commit 仍继续执行。
 
+### 2.5 求值顺序与赋值根
+
+所有赋值（含没有访问器的代码）按这个顺序：目标链前缀（含中间读取和中间下标）→ 右值 → 末端下标 → 读当前值 → 运算 → 写入。最后三步中的读值和运算只用于复合赋值。例如 `obj().n += rhs()` 依次执行 `obj`、`rhs`、读 `n`、写 `n`；`local[k1()][k2()] = rhs()` 依次执行 `k1`、`rhs`、`k2`。
+
+目标前缀只读一次，链上已经求出的中间结果（如 `a[0][1]` 中的 `a[0]`）都是快照。右值或下标里的三元、短路表达式会切换 CFG 序列，冻结值必须在新序列中仍然可用。
+
+**赋值根是否读活的存储，与普通读分开判定。** 只有裸名脚本实例成员可能用活根（`FrontendPropertyAccess.liveAssignmentRoot`），且须同时满足：
+
+- 本次读取不调用 getter（没有 getter，或在自身 getter 内带 `"raw"`）。
+- 本次提交不会走自定义 setter（没有 setter、写带 `"raw"`，或属性静态类型是 `Array`、`Dictionary`、对象、`Packed*Array`）。
+
+其余一律在右值之前取快照，包括 `self.x`、`h.x`、静态属性。`Variant` 不算已知共享类型：只要提交会经过自定义 setter，即使当前装着数组也先取快照。
+
+`a = [1]`，`rhs()` 把 `a` 换成 `[2]` 并返回 `9`，执行 `a[0] = rhs()`（结果列为旧数组、当前值）：
+
+| 目标 | 结果 |
+| --- | --- |
+| 裸名实例 `Array`，没有 getter（含只有 setter） | `[1]`、`[9]`：右值之后才读 `a` |
+| 同上，位于 `a` 自己的 getter 内 | 同上 |
+| 本次读取调用 getter，或写成 `self.a[0]`、`h.a[0]`、`d.a[0]`（`d: Variant`） | `[9]`、`[2]`：右值之前读一次 |
+| 静态属性，裸名或 `self.` | `[9]`、`[2]` |
+
+实例属性 `p = Vector2(3, 4)`，`reset()` 把 `p` 改成 `(7, 8)` 并返回 `2.0`，执行 `p.x += reset()`：
+
+| 场景 | `p` |
+| --- | --- |
+| 没有访问器；只有 getter 且在自身 getter 内；只有 setter 且在自身 setter 内 | `(9, 8)` |
+| 只有 setter 且在普通函数内（`p: Variant` 装同一向量也一样）；`self.p.x`；静态属性；引擎属性 `position.x` | `(5, 4)` |
+
+只有 setter 的 `items: Variant = [3, 4]`，`items[0] += reset()`（`reset()` 把 `items` 换成 `[7, 8]` 并返回 `2`）之后，旧数组是 `[5, 4]`，`items` 仍是 `[7, 8]`，setter 只在 `reset()` 内调用一次。
+
+活根到实际用到时才读，末端下标也能改绑它：`a = [1]`，`key()` 把 `a` 换成 `[2]` 并返回 `0`，`a[key()] += 7` 之后旧数组是 `[1]`，`a` 是 `[9]`。
+
+深层回写沿用同一判定，只在提交根的下一层时刷新活根，不重算中间结果：
+
+- `t.origin.x += rhs()` 的 `origin` 始终是快照。没有访问器时，右值替换了 `t`，新 `basis` 保留，`origin.y` 仍取旧快照。
+- 要经过 setter 的 `Transform3D` 根不刷新：`rhs()` 换掉的 `basis` 被快照覆盖。
+- `Array[Vector2]` 是共享根，即使在自身 getter 内，`points[0].x += swap()` 也把快照中的新元素提交到换入的新数组。
+
+**直接作为右值的字段**：没有 getter 的实例字段 `x` / `self.x`（或自身 getter 内的裸 `x`）到使用时才读取。`x = 3`，`key()` 把 `x` 改成 `7` 并返回 `0`，`a[key()] = x` 写入 `7`，`+=` 也加 `7`。`h.x`、`x + 0`、`x if pick else 0` 和静态字段仍用算键之前的值。
+
+**非赋值下标**（含用下标结果调用修改方法）不套用赋值根判定：
+
+- 没有 getter 的实例属性，`a[k()]`、`self.a[k()]` 及其上的 `.append(7)` 在 `k()` 之后读 `a`。
+- 本次读取要调用 getter 时，`g[k()]`、`self.g[k()]` 先调一次 getter，再算键。
+- 静态类型查不到成员的动态接收者 `d.g[k()]` 保持动态顺序：先算键，再取容器。
+- 静态属性一律先取容器，再算键：`a[k()]`、`C.a[k()]`、`self.a[k()]`、`h.a[k()]` 相同，没有 getter 也一样。`k()` 改绑 `a` 不改变本次读取的容器。
+
+依据 Godot 赋值编译（[4.8](https://github.com/godotengine/godot/blob/4.8-stable/modules/gdscript/gdscript_compiler.cpp#L1073-L1090)、[4.5.2](https://github.com/godotengine/godot/blob/4.5.2-stable/modules/gdscript/gdscript_compiler.cpp#L1069-L1086)）：带 setter 且不在自身 setter 内、静态类型不是共享类型的成员先复制到临时值。与 Godot 现存的顺序差异见[属性访问器 §5.2](frontend_property_accessor_implementation.md)。
+
+回归：`test_suite/unit_test/{script,validation}/accessor/` 下的 `assignment_order.gd`、`assignment_roots.gd`、`live_and_snapshot.gd`、`branching_targets.gd`、`static_order.gd`、`static_routes.gd`，以及 `FrontendLoweringBuildCfgPassTest`。
+
 ## 3. Mutating receiver call 合同
 
 ### 3.1 published surface
@@ -197,20 +250,11 @@ complex writable target 不引入新的 call item 或新的 call instruction。�
 
 也就是说，若某条 mutating receiver 需要“真实源 slot”而不是普通 temp，它必须在 CFG publication 阶段就作为 dedicated value surface 发布出来。
 
-### 3.3 exact 与 dynamic 的共同点与差异
+### 3.3 接收者和回写分别决定
 
-共同点：
-
-- 二者都使用同一个 payload consumer
-- 二者都必须先发普通 `CallMethodInsn`
-- 二者都在 call 之后按 route provenance 决定是否接 shared writable-route reverse commit
-  （`Packed*Array` 的 `DIRECT_SLOT` / `STATIC_PROPERTY` / `ENGINE_PROPERTY_CALL` route 不发布/不写回，见 §5.1）
-
-差异：
-
-- exact route 的 post-call writeback 只使用静态 gate
-- dynamic route 先走同一套静态 family fast-path / fast-skip
-- 只有 current carrier 静态为 `Variant` 时，dynamic route 才发 `gdcc_variant_requires_writeback(...) + GoIfInsn`
+- 精确调用和 `DYNAMIC_FALLBACK` 都复用已求值的接收者并发出 `CallMethodInsn`。即使保留根和叶的来源信息，也不意味着需要提交。
+- 动态调用的 `reverseCommitSteps` 为空。`mayMutateReceiver` 对共享内容的修改保持保守，以保留直接槽别名和参数副本；body lowering 不为动态调用构建回写链，也不对它发运行期门控。
+- 精确调用仍按声明可变性和每层载体判断。`Callable.bindv` 返回新值，`Signal.connect/disconnect` 修改连接而非句柄，所以即便元数据不是 `const`，这两种接收者也不回写。对确需提交的精确调用，外层 `Variant` 与赋值路径一样按载体门控。
 
 ### 3.4 continuation block 合同
 
@@ -227,7 +271,7 @@ runtime-gated reverse commit 可能插入 `apply / skip / continue` block，因�
 direct-slot mutating receiver 有两条执行路线：
 
 - **alias 路线**：alias publication 成功，receiver value 直接绑定源 slot（`&$local` 原位修改），`reverseCommitSteps` 保持为空，禁止再补任何写回（自赋值会制造 destroy-then-copy 风险）。
-- **snapshot**：无法证明后续实参满足 §4.3 时，调用修改的是 `cfg_tmp_*`。`appendCallReceiverCommitSteps(...)` 仅在调用可能修改接收者、root 与 leaf 均为 `DIRECT_SLOT` 且满足以下条件时追加 terminal `DIRECT_SLOT` step：
+- **snapshot**：无法证明后续实参满足 §4.3 时，调用使用的是 `cfg_tmp_*`。`appendCallReceiverCommitSteps(...)` 仅在精确调用可能修改接收者、root 与 leaf 均为 `DIRECT_SLOT` 且满足以下条件时追加 terminal `DIRECT_SLOT` step：
   - `LOCAL_VAR` 有写回资格；`PARAMETER` 还要求**声明类型**满足 `requiresReverseCommitForCarrierType(type, DIRECT_SLOT)`，即需要隔离的值类型或 `Variant`。`CAPTURE` 没有此资格。
   - 接收者类型已知时还须满足 `requiresDirectSlotSnapshotCommit(...)`。`Packed*Array` 的快照与源槽共享数组身份，无需写回。
 
@@ -333,8 +377,8 @@ body lowering 按已发布的 step 执行：静态共享类型跳过，`Variant`
   - struct value-semantic builtin family（`String`、`Vector*`、`Color` 等）
   - `Variant`
 - `Packed*Array`（按 provenance）
-  - `false`：`DIRECT_SLOT`（局部或参数的 snapshot 与源槽共享身份）、`STATIC_PROPERTY`（静态 leaf 自持共享身份，不追加 promotion step）、`ENGINE_PROPERTY_CALL`（内建引擎属性 mutating-call，如 `poly.polygon.push_back(...)`——引擎 getter 返回副本，解释器同样不持久，见 §7.1）
-  - `true`：`SCRIPT_PROPERTY`、`CONTAINER_ELEMENT`（保留：同身份冗余存回，无害）、`GENERIC`（赋值 route，如 `poly.polygon[0] = v` 的 read-modify-write 合同，语义必需）
+  - `false`：直接槽、静态属性、脚本属性、容器元素、动态属性及引擎属性上的方法调用。
+  - `true`：`GENERIC`，即赋值给已知引擎属性上的 Packed 副本，例如 `poly.polygon[0] = v`。
 - `requiresDirectSlotSnapshotCommit(...)` 只排除 Packed；参数根还须通过 §3.5 的声明类型判定。
 
 `Variant` 在静态 helper 中返回 `true` 的含义不是“必定写回”，而是“静态阶段还不能证明该 carrier 属于 shared/reference family，需要交给 runtime helper 继续细分”。
@@ -428,12 +472,11 @@ backend 对 destroyable non-object slot write 已集中收口到 `CBodyBuilderAl
 - 内建引擎属性赋值 route（`GENERIC` / assignment）
   - 例如 `poly.polygon = p`、`poly.polygon[0] = v`
   - 写回保留：read-modify-write 语义，解释器中持久
-  - 实现经 `InstancePropertyCommitStep.engineProperty` 标记 + `reverseCommitWithRuntimeGate` 的 `ReverseCommitRouteOrigin`（`MUTATING_CALL` vs `ASSIGNMENT`）分流；engine 属性的正向识别必须单向安全——script 属性永不误标为 engine（否则保留的写回合同被错误跳过），engine 属性漏识别会把 getter 副本的 mutation 错误持久化（已知分歧风险，新锚点形态必须显式分类）
+  - `InstancePropertyCommitStep.engineProperty` 标记已知引擎属性，`ReverseCommitRouteOrigin` 区分修改方法和赋值。
 - GDCC 脚本属性 route（`SCRIPT_PROPERTY`）
   - 例如 `self.payloads.push_back(...)`
-  - 写回保留（存回同一身份，冗余无害）
-- Array/Dictionary 元素 route（`CONTAINER_ELEMENT`）
-  - 写回保留（同身份冗余存回，冗余无害）
+  - 不写回，共享存储已改变。把旧引用存回会触发 setter，也可能覆盖重绑后的值。
+- Array/Dictionary 中的 Packed 元素：不重新存回该元素。
 - method result route
   - 例如 `curve.get_baked_points().push_back(...)`
   - 不得写回到原 receiver
@@ -444,44 +487,17 @@ backend 对 destroyable non-object slot write 已集中收口到 `CBodyBuilderAl
 
 同一个 runtime family 若 provenance 不同，Godot 语义就可能不同。runtime gate 只能判断当前层 carrier family，不能替代 provenance。
 
-### 7.2 property-backed dynamic `Variant` receiver（SCRIPT_PROPERTY route）
+### 7.2 动态方法不重绑接收者
 
-对显式 `Variant` 的 GDCC **脚本** property / field 上的 mutating receiver call，当前已经冻结为 property-backed writeback，而不是 plain snapshot。
+`self.payloads.push_back(seed)`、`box.payloads.push_back(seed)` 先读一次属性，再用读取值调用方法；共享数组就地修改，不再把旧引用存回 `payloads`。`Variant` 值上的 `p.length()`、`p.position.length()` 以及 `d: Variant` 上的 `d.p.length()` 也不向任何一层提交。
 
-示例：
-
-- `self.payloads.push_back(seed)`
-- `box.payloads.push_back(seed)`
-
-当前允许出现这样的分层：
-
-- ordinary property read 仍走普通 value surface
-- writable-route payload 单独冻结真正的 owner / leaf / reverse-commit route
-- 因此 entry read 与 commit owner 可以不同
-
-`box.payloads.push_back(seed)` 的当前语义是：
-
-- ordinary `MemberLoadItem` 可以先通过 `box` 的 ordinary published value 做 property read
-- 但 payload root 仍保留 direct-slot owner `box`
-- 因而 runtime-gated property store 最终写回 `box`
-
-这不是偶发差异，而是当前 CFG / body-lowering 的刻意分层。注意本 route 只覆盖脚本属性；内建引擎属性的 mutating-call route 已在 §7.1 移除写回，二者不得混淆。
+这与赋值不同。`p.x += 2.0` 在 `p` 装着 `Vector2` 时修改了分量，需要把向量写回；`p.dot(k())` 未修改向量，若 `k()` 改绑 `p`，写回会覆盖新值。运行期门控只检查载体种类，不判断方法是否修改了载体，不能用于决定动态方法回写。
 
 ## 8. 长期风险与后续工程提醒
 
 ### 8.1 accessor / setter 重入风险
 
-当前 backend 已经切断最短直接自递归：当默认 getter/setter helper 在“当前 accessor + 当前实例 + 当前同 property”场景下再次读写同 property 时，backend 会直接走 backing field fast path，避免立即无限递归。
-
-但这只是 safety net，不是完整 accessor 语义。未来 frontend 支持 getter/setter 时，必须把以下语义前移为显式合同：
-
-- `current accessor + current instance + current property -> backing field`
-- `other.prop`
-- `self.other_prop`
-- `super.prop`
-- 跨 property / 跨 helper / 间接循环
-
-这些路线不能继续依赖 backend 仅凭函数名和 owner 类型去猜。
+在 setter 内调用 `self.p.length()` 只读属性。如果动态调用把未修改的值再交给 setter，可能造成无穷递归。是否直接访问存储由前端针对当前属性、当前方向及裸名来源发出 `"raw"`，不能由后端用函数名或接收者槽名猜测。
 
 ### 8.2 payload 双账本风险
 
@@ -493,14 +509,12 @@ payload 若重新承载求值解释，或 body lowering 恢复 AST replay，就�
 
 ### 8.4 性能与 code size 风险
 
-dynamic / `Variant` route 的 runtime gate 会增加分支和 block 数量。当前的开销控制手段必须保持：
+对 `Variant` 载体按层回写会增加分支和 block 数量。当前的开销控制手段必须保持：
 
 - 只对 runtime-open `Variant` carrier 发 gate
 - statically shared/reference carrier（`Object`/`Array`/`Dictionary`）直接 fast-skip；packed 按 §5.1 的 provenance 静态答案走 fast-skip 或 inline writeback
 - statically 仍需 commit 的 carrier 直接 inline writeback
-- 不为 exact route、shared carrier 或 ordinary read-only call 平白增加 scaffold
-
-动态 Variant 调用在缺少 const 事实时保守按 `mayMutateReceiver == true` 发射 gate，因此 runtime helper 的 `true` 分支对合法的非 mutating 调用仍会执行冗余但无害的写回（写回未被修改的 carrier），这是已接受的保守行为。
+- 动态方法调用根本不进入回写路径，不为它发 gate 或额外分支。
 
 ## 9. 回归测试基线
 
@@ -511,20 +525,20 @@ dynamic / `Variant` route 的 runtime gate 会增加分支和 block 数量。当
   - assignment payload-only final store
   - carrier-threaded reverse commit
   - static gate 只看 current carrier type + route provenance
-  - dynamic receiver runtime gate + continuation block threading
+  - 赋值中的 `Variant` 载体按层门控并衔接 continuation block
   - direct-slot alias publication 的 happy / negative path（含 `CAPTURE` root 放行）
-  - direct-slot snapshot receiver 的 `DIRECT_SLOT` commit step：struct 值语义 exact 静态写回、packed 豁免（无 step）、共享类型局部可发布冗余 step、值类型与 `Variant` 参数发布 step、共享类型参数和捕获不发布、dynamic `Variant` runtime gate 分支，以及 descriptor shape / step 位置负例
-  - packed route-provenance 分流：内建引擎属性 mutating-call 无写回（7a）、赋值 route 写回保留（7c）、脚本属性 / 容器元素 route 写回保留
+  - 精确调用的直接槽快照、终端提交位置和 Packed 豁免；动态方法在别名和快照两种情况下均无提交
+  - Packed：脚本属性和容器元素不回写，已知引擎属性的方法不写回，下标赋值保留
   - `IdentifierExpression + SELF` fail-fast
   - assignment / call 不得重复 getter / subscript get / pack / unpack
 - backend / codegen
   - `gdcc_variant_requires_writeback(...)` helper emission
   - value-semantic / shared family matrix（10 个 packed kind 全 `false`，含 Vector4）
   - non-object slot write `PROVEN_NO_ALIAS` / `MAY_ALIAS`
-  - getter-self / setter-self backing-field fast path
+  - 访问器内按方向使用 `"raw"` 的存储访问
 - integration
   - typed property-backed mutating receiver
-  - dynamic `Variant` property-backed mutating receiver
+  - `Variant` 属性上的动态调用只读接收者，不触发 setter 或覆盖实参求值时换入的新值
   - ordinary local/parameter direct-slot snapshot receiver（含 loop + nested-call argument 场景）
   - `PackedInt32Array`（runtime gate `false`）与 `String`（runtime gate `true`）两条 runtime helper 路线
   - 内建引擎属性：mutating-call 不持久 / 下标赋值持久的双跑锚定

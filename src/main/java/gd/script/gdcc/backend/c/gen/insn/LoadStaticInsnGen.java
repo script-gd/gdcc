@@ -8,6 +8,7 @@ import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
@@ -51,6 +52,7 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
         var staticName = insn.staticName();
 
         if (GLOBAL_SCOPE_RECEIVER.equals(className)) {
+            BackendPropertyAccessResolver.rejectRawStaticAccess(bodyBuilder, insn.mode(), className, staticName);
             var singletonType = classRegistry.findSingletonType(staticName);
             if (singletonType != null) {
                 if (!classRegistry.checkAssignable(singletonType, resultVar.type())) {
@@ -81,12 +83,14 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
         }
 
         if (classRegistry.findGlobalEnum(className) != null) {
+            BackendPropertyAccessResolver.rejectRawStaticAccess(bodyBuilder, insn.mode(), className, staticName);
             bodyBuilder.assignGlobalConst(target, className, staticName);
             return;
         }
 
         var builtinClass = classRegistry.findBuiltinClass(className);
         if (builtinClass != null) {
+            BackendPropertyAccessResolver.rejectRawStaticAccess(bodyBuilder, insn.mode(), className, staticName);
             var constantLookup = classRegistry.findBuiltinClassConstantInHierarchy(className, staticName);
             if (constantLookup != null) {
                 var constant = constantLookup.constant();
@@ -131,6 +135,9 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
         }
 
         var classDef = classRegistry.getClassDef(new GdObjectType(className));
+        if (!(classDef instanceof LirClassDef)) {
+            BackendPropertyAccessResolver.rejectRawStaticAccess(bodyBuilder, insn.mode(), className, staticName);
+        }
         if (classDef instanceof ExtensionGdClass engineClass) {
             var engineConstantLookup = classRegistry.findEngineClassConstantInHierarchy(engineClass.getName(), staticName);
             if (engineConstantLookup == null) {
@@ -169,11 +176,7 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
         }
 
         if (classDef instanceof LirClassDef) {
-            // GDCC script class static property: the frontend publishes only the
-            // access-start class name, so resolve the declaring owner along the inheritance
-            // chain here, then read the file-scope backing variable through the unified
-            // slot-write path. Storage reads are BORROWED; object result slots retain on write,
-            // exactly like instance property loads.
+            // The instruction names the access-start class, not necessarily the owner.
             var staticPropertyLookup = classRegistry.findStaticPropertyInHierarchy(className, staticName);
             if (staticPropertyLookup == null) {
                 throw bodyBuilder.invalidInsn(
@@ -189,9 +192,14 @@ public final class LoadStaticInsnGen implements CInsnGen<LoadStaticInsn<Lir>> {
                                 + property.getType().getTypeName() + "'"
                 );
             }
-            var backingExpr = bodyBuilder.helper().renderStaticBackingSymbol(
-                    staticPropertyLookup.ownerClass().getName(), staticName
-            );
+            var owner = staticPropertyLookup.ownerClass();
+            var getter = property.getGetterFunc();
+            if (insn.mode() != PropertyAccessMode.RAW && getter != null && !getter.isEmpty()) {
+                var signature = bodyBuilder.helper().propertyGetter(owner, property);
+                PropertyAccessorCall.forStatic(bodyBuilder, staticPropertyLookup, signature).read(resultVar);
+                return;
+            }
+            var backingExpr = bodyBuilder.helper().renderStaticBackingSymbol(owner.getName(), staticName);
             bodyBuilder.assignVar(target, bodyBuilder.valueOfAddressableExpr(backingExpr, property.getType()));
             return;
         }

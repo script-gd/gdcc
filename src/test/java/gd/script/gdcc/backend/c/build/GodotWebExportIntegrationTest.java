@@ -1,6 +1,7 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,8 +27,7 @@ class GodotWebExportIntegrationTest {
 
     @BeforeEach
     void prepare() throws Exception {
-        var target = GodotVersion.find(System.getenv().getOrDefault("GDCC_TEST_GODOT_TARGET", "4.5.1"));
-        assertNotNull(target, "Invalid GDCC_TEST_GODOT_TARGET");
+        var target = GdScriptUnitTestCompileRunner.requireTestTarget();
         var version = switch (target) {
             case V451 -> "4.5.2";
             case V480 -> "4.8";

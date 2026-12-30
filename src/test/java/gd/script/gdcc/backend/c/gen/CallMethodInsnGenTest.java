@@ -42,12 +42,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -194,7 +197,7 @@ class CallMethodInsnGenTest {
 
     @Test
     @DisplayName("CALL_METHOD should dispatch ResourceLoader.load with singleton receiver and default completion")
-    void callMethodResourceLoaderLoadShouldMaterializeDefaultsAndOwnResult() throws java.io.IOException {
+    void callMethodResourceLoaderLoadShouldMaterializeDefaultsAndOwnResult() throws IOException {
         // This is the instruction pair the frontend `load`/`preload` rewrite emits:
         // `load_static "@GlobalScope" "ResourceLoader"` + `call_method "load" $loader $path`.
         // The real API dump supplies the singleton registration and the exact method metadata
@@ -245,7 +248,7 @@ class CallMethodInsnGenTest {
 
     @Test
     @DisplayName("CALL_METHOD discard of ResourceLoader.load result should release the OWNED resource")
-    void callMethodResourceLoaderLoadDiscardShouldReleaseOwnedResult() throws java.io.IOException {
+    void callMethodResourceLoaderLoadDiscardShouldReleaseOwnedResult() throws IOException {
         // Fire-and-forget `load(path)`: the RefCounted return is caller-OWNED, so discarding it
         // must emit the balancing release instead of leaking the strong reference.
         var clazz = newClass("Worker");
@@ -1546,6 +1549,31 @@ class CallMethodInsnGenTest {
     }
 
     @Test
+    void rejectedPackedCallResultReleasesBothResultAndBoxedArgument() {
+        var clazz = newClass("Worker");
+        var func = newFunction("packed_dynamic_call");
+        func.createAndAddVariable("recv", GdVariantType.VARIANT);
+        func.createAndAddVariable("arg", GdStringType.STRING);
+        func.createAndAddVariable("ret", GdPackedNumericArrayType.PACKED_BYTE_ARRAY);
+        entry(func).appendInstruction(CallMethodInsn.lir("ret", "compute", "recv", List.of(new LirSlot("arg"))));
+        clazz.addFunction(func);
+
+        var body = generateBody(clazz, func, newApi(List.of(), List.of()), List.of(clazz));
+        var error = body.indexOf("Cannot assign Variant of incompatible payload type");
+        var exit = body.indexOf("goto __finally__;", error);
+        assertTrue(error >= 0 && exit > error, body);
+        var failure = body.substring(error, exit);
+        for (var producer : List.of("godot_new_Variant_with_String", "godot_Variant_call")) {
+            var temp = Pattern.compile("(\\w+)\\s*=\\s*" + producer + "\\(").matcher(body);
+            assertTrue(temp.find(), body);
+            var destroy = "godot_Variant_destroy(&" + temp.group(1) + ")";
+            assertTrue(failure.contains(destroy), failure);
+            assertEquals(failure.indexOf(destroy), failure.lastIndexOf(destroy), failure);
+        }
+        assertFalse(failure.contains("godot_Variant_destroy(&$recv)"), failure);
+    }
+
+    @Test
     @DisplayName("CALL_METHOD should fallback to class name when sourceFile is missing in VARIANT_DYNAMIC location")
     void callMethodVariantDynamicShouldUseClassNameWhenSourceFileMissing() {
         var clazz = newClass("WorkerNoSource");
@@ -1637,7 +1665,7 @@ class CallMethodInsnGenTest {
         assertTrue(ex.getMessage().contains("compiler-only type leaked into dynamic call result target variable 'ret'"), ex.getMessage());
     }
 
-    // ==== Coroutine internal ABI (frontend_await_implementation.md §10) ====
+    // ==== Coroutine internal ABI ====
     // A call on an `isCoroutine` GDCC callee targets the coroutine-start thunk and publishes
     // the OWNED state object reference as a compiler::GdccCoroState result.
 
@@ -1939,7 +1967,7 @@ class CallMethodInsnGenTest {
         for (var gdccClass : gdccClasses) {
             classRegistry.addGdccClass(gdccClass);
         }
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -2347,7 +2375,8 @@ class CallMethodInsnGenTest {
         );
     }
 
-    private ExtensionBuiltinClass arrayBuiltinWithTypedarrayPackedByteArrayParam() {        var method = new ExtensionBuiltinClass.ClassMethod(
+    private ExtensionBuiltinClass arrayBuiltinWithTypedarrayPackedByteArrayParam() {
+        var method = new ExtensionBuiltinClass.ClassMethod(
                 "accept_packed",
                 "int",
                 false,

@@ -389,7 +389,6 @@ class FrontendBodyLoweringSessionTest {
                 "source_text",
                 GdStringType.STRING,
                 nameDictionary,
-                null,
                 "string_key_for_string_name_dictionary"
         );
         var textKey = session.materializeSubscriptKey(
@@ -397,7 +396,6 @@ class FrontendBodyLoweringSessionTest {
                 "source_name",
                 GdStringNameType.STRING_NAME,
                 textDictionary,
-                null,
                 "string_name_key_for_string_dictionary"
         );
 

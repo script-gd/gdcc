@@ -75,8 +75,8 @@ class FrontendParameterStoragePlanTest {
         assertWrites(named(functions, "fields"), "v", "t", "indexed");
         assertWrites(named(functions, "nested"), "point", "indexed", "receiver");
         assertWrites(named(functions, "calls"), "direct", "snapshot");
-        assertWrites(named(functions, "subscribe"), "sig");
-        assertWrites(named(functions, "unsubscribe"), "sig");
+        assertWrites(named(functions, "subscribe"));
+        assertWrites(named(functions, "unsubscribe"));
     }
 
     @Test

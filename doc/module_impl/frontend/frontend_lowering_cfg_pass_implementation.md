@@ -151,7 +151,7 @@ fully-terminated 的 `if` / `elif` / `else` 允许把 region `mergeId` 指向 `S
 - `FrontendForRegion`
 - `FrontendMatchRegion`
 
-`FrontendMatchRegion` 记录 `match` 的 header（subject 单次求值）、每 section 的 `testEntryId` / `bodyEntryId`，以及 `mergeId`（全终止时为 `TERMINAL_MERGE`，不得作为 `goto` 目标）。所有 bind（顶层 `var x` 与解构嵌套 bind）走独立 `frontendMatchBindSlots` registry（key = `PatternBindingExpression`，slot id = 源码名，类型来自 `slotTypes()`），且在 section 建图前一次性预分配——与 Godot 在 pattern 编译前创建 bind local 一致，静态折叠的容器 pattern 也保留槽位供不可达 body 读取，只是不提交 `MatchBindItem`（跨表验证按 `foldedMatchBindDeclarations` 集合豁免）。同名 bind 的 exposed type 分歧（顶层精化类型 vs 嵌套恒 `Variant`）在 sema 的 `MATCH_PATTERN_RESOLUTION` 即预统一——同一 match 内分歧名字组整组保留 `Variant` 库存基线（Godot match bind 本无运行时类型）；跨 match 同名分歧只在 CFG `finishBuild` 统一为 `Variant`，被重定型的 bind 若是某 lambda 的非 `Variant` capture 来源则 fail-fast。bind 读取一律观察共享存储类型。顶层 `MatchBindItem` 挂在 section body 入口序列头部（guard 之前）；嵌套 bind 的 `MatchBindItem` 直接挂在取到元素的测试片段内，guard 同样可读。LITERAL / EXPRESSION 测试用 `MatchEqualItem` / `GetVariantTypeItem` / `IntConstantItem` / `VariantIsNilItem` / `BoolConstantItem`，多 pattern OR 与 String/StringName 交叉一律用 `BranchNode` 短路，禁止 value-context `BinaryOp(OR)`。ARRAY / DICTIONARY 解构按 route-A 分解为 `MatchContainerMaterializeItem`（typeof gate 后单次物化到静态容器槽）→ `MatchLengthCheckItem`（无 `..` 为 `==`，有 `..` 为 `>=`）→ 逐元素/entry 的 `MatchHasKeyItem`（仅字典）与 `MatchElementFetchItem` + 递归子测试；subject 静态族不兼容时整个容器 pattern 在分派处折叠到 miss 目标（无测试片段、不物化子表达式，子 pattern 表达式在运行时 typeof gate 失败时本就不会求值，折叠保持可观察行为）。
+`FrontendMatchRegion` 记录 `match` 的 header（subject 单次求值）、截至首个无 guard 兜底（含）各 section 的 `testEntryId` / `bodyEntryId`，以及 `mergeId`（全终止时为 `TERMINAL_MERGE`，不得作为 `goto` 目标）。建图范围内的 bind（顶层 `var x` 与解构嵌套 bind）走独立 `frontendMatchBindSlots` registry（key = `PatternBindingExpression`，slot id = 源码名，类型来自 `slotTypes()`），且在 section 建图前一次性预分配——与 Godot 在 pattern 编译前创建 bind local 一致，静态折叠的容器 pattern 也保留槽位供不可达 body 读取，只是不提交 `MatchBindItem`（跨表验证按 `foldedMatchBindDeclarations` 集合豁免）。同名 bind 的 exposed type 分歧（顶层精化类型 vs 嵌套恒 `Variant`）在 sema 的 `MATCH_PATTERN_RESOLUTION` 即预统一——同一 match 内分歧名字组整组保留 `Variant` 库存基线（Godot match bind 本无运行时类型）；跨 match 同名分歧只在 CFG `finishBuild` 统一为 `Variant`，被重定型的 bind 若是某 lambda 的非 `Variant` capture 来源则 fail-fast。bind 读取一律观察共享存储类型。顶层 `MatchBindItem` 挂在 section body 入口序列头部（guard 之前）；嵌套 bind 的 `MatchBindItem` 直接挂在取到元素的测试片段内，guard 同样可读。LITERAL / EXPRESSION 测试用 `MatchEqualItem` / `GetVariantTypeItem` / `IntConstantItem` / `VariantIsNilItem` / `BoolConstantItem`，多 pattern OR 与 String/StringName 交叉一律用 `BranchNode` 短路，禁止 value-context `BinaryOp(OR)`。ARRAY / DICTIONARY 解构按 route-A 分解为 `MatchContainerMaterializeItem`（typeof gate 后单次物化到静态容器槽）→ `MatchLengthCheckItem`（无 `..` 为 `==`，有 `..` 为 `>=`）→ 逐元素/entry 的 `MatchHasKeyItem`（仅字典）与 `MatchElementFetchItem` + 递归子测试；subject 静态族不兼容时整个容器 pattern 在分派处折叠到 miss 目标（无测试片段、不物化子表达式，子 pattern 表达式在运行时 typeof gate 失败时本就不会求值，折叠保持可观察行为）。
 
 字典模式逐 entry 消费同代 key AST identity 上已经发布的折叠值（§6.2），为每个 entry 物化一次 `ConstantValueItem`，接 `MatchHasKeyItem` 与真假分支。仅当有非 wildcard 的 value pattern 时才在 `has` 真边上取值，复用同一个 key value ID 做递归匹配或绑定；key-only（`value() == null`）与显式 wildcard 都不 fetch，但两种 AST 形态仍相互独立。键语义详见 [match 合同](frontend_match_statement_implementation.md)。
 
@@ -267,7 +267,7 @@ plain assignment、compound assignment 与 constructor materialization 当前各
   - 若 `RESOLVED(void)` call 仍出现在 value-required path，CFG builder 必须立刻 fail-fast，而不是继续发布一个假想 result value id；这是 compile gate / type-check regression 的 guard rail，不是兼容路径
   - 若某个 call site 后续需要 mutating receiver writeback，则同一个 `CallItem` 还必须承载单个 writable receiver access-chain payload
   - 这条 chain payload 必须以“整条 route”的形式冻结；CFG 不得为同一个 call receiver 再发布一串额外 step item 让 body lowering 事后拼装
-  - 对 property/subscript receiver call，payload 的 `reverseCommitSteps` 还必须包含“当前 leaf 提升后的第一层 commit step”；否则 body lowering 只有 receiver provenance，却没有真正可执行的 post-call writeback plan。该 step 的发布受 route provenance 门控：packed 的内建引擎属性 mutating-call route（`ENGINE_PROPERTY_CALL`）不发布 step（引擎 getter 返回副本，写回会被错误持久化）；packed 的赋值 route（`GENERIC`）与脚本属性 / 容器元素 route 仍发布 step
+  - 精确调用若需要反向提交，payload 必须包含从接收者叶开始的提交步骤。是否实际提交由载体与来源决定。动态调用保留接收者来源，不发布任何提交步骤。
   - call result runtime type 的真源是 call anchor 对应的 `expressionTypes()`；`resolvedCalls()` 只负责 route fact，不是 `DYNAMIC` call result type 的唯一来源
 
 当前 body lowering 侧已经把 writable-route 的 leaf read / leaf write / reverse commit 共用逻辑收敛到 package-private
@@ -281,19 +281,9 @@ sequencing 与 compound current-target read。exact instance-call receiver 则�
 payload 只继续承载 post-call reverse commit；payload-backed call 若缺失 dedicated receiver value slot 现在会在
 graph publication / body-lowering invariant 处直接失败，不再静默回退成 leaf 重读；direct-slot mutating receiver 的
 “真实源 slot”现在也不再由 body lowering 特判回推，而是通过 alias-backed receiver value 直接表达。
-dynamic instance-call receiver 现也冻结为同一套 payload consumer：
+`DYNAMIC_FALLBACK` 也使用已发布的接收者值，但 `reverseCommitSteps` 为空。根、叶仍供来源分析和参数副本判定使用；`FrontendCallMutabilitySupport` 对直接槽别名保持保守，不靠方法名猜测可变性。
 
-- `FrontendCallMutabilitySupport` 会把 `DYNAMIC_FALLBACK + INSTANCE` 视为 conservative may-mutate route
-- 因而已发布 writable receiver payload 的 dynamic call 也会在 call 之后进入 shared reverse-commit path
-- 若 current carrier 静态可判定，则继续复用 `FrontendWritableTypeWritebackSupport` 的 fast-path/fast-skip
-- 只有 runtime-open `Variant` carrier 才会发 `CallGlobalInsn("gdcc_variant_requires_writeback", ...) + GoIfInsn`
-- `SequenceNode` 线程化的 continuation block 现在就是 dynamic receiver runtime-gated writeback 的正式承载面；后续 item 不得再假设“继续挂回原 entry block”
-- 对 `box.payloads.push_back(seed)` 这类“direct-slot owner + property leaf + dynamic mutating call”：
-  - ordinary read 侧仍是 `OpaqueExprValueItem(box)` -> `MemberLoadItem(payloads, baseValueId = box_value_id)` -> `CallItem`
-  - 但同一个 `CallItem.writableRoutePayloadOrNull` 会把 root 冻结为 direct-slot `box`，并把 property leaf 提升到
-    `reverseCommitSteps`
-  - 因此后续 body lowering 允许出现“entry property read 经过 `cfg_tmp_*`，runtime-gated property store 写回 `box`”
-    的双轨形状；这是 publication 合同，不是 body lowering 临时修补
+`box.payloads.push_back(seed)` 依次求值 `box`、读取 `payloads`、求值 `seed`，再用前面读出的值调用方法。动态调用既不重新读属性，也不产生运行期门控或写回 `box.payloads`。不能把赋值时的逐层回写应用于这条调用链。
 
 当前 direct-slot alias publication 合同已经冻结为：
 
@@ -303,17 +293,19 @@ dynamic instance-call receiver 现也冻结为同一套 payload consumer：
 - `receiverValueIdOrNull == null` 时 fallback 到 `self` 的 implicit self receiver 不属于 payload-backed receiver publication，也不属于 direct-slot alias root
 - explicit `SelfExpression` 的 alias 安全性来自 `self` slot 不可被用户代码重绑定，因此不需要额外 argument no-rebinding 分类
 - `IdentifierExpression + LOCAL_VAR/PARAMETER/CAPTURE` 只有在后续 arguments 全部落在 proven no-rebinding 子集时才允许 alias publication
-- 未发布 alias 的 may-mutate 调用是否追加 terminal snapshot commit，见 `frontend_complex_writable_target_implementation.md` §3.5。
+- 未发布 alias 的 may-mutate 精确调用是否追加 terminal snapshot commit，见 `frontend_complex_writable_target_implementation.md` §3.5。
 - `STATIC_CONTEXT` bare 静态属性 route 上，packed receiver 不再追加 promotion step（静态 leaf 保持终态，Variant-backed 存储使 mutation 经共享身份天然可见）；`validateStaticWritableRouteTerminalContract` 合同原样保留
 - 当前 CFG builder 已明确把 nested `CallExpression`、`AttributeCallStep` 和其它尚未证明 no-rebinding 的 effect-open expression kind 视为 snapshot fallback trigger：遇到这些参数时继续保留 ordinary `OpaqueExprValueItem(identifier)`，不再发布 live-slot alias
 
-其中 compound assignment 的 source-order 合同固定为：
+复合赋值按以下顺序求值：
 
-1. 先冻结 assignment target 所需的 receiver/index/prefix operand
-2. 再基于这些 frozen operand 读取当前 target value
-3. 再求值 RHS
-4. 再发 `CompoundAssignmentBinaryOpItem`
-5. 最后用 `AssignmentItem` 走 payload-backed writable-route store/commit 提交结果
+1. 冻结必要的目标前缀，包括中间下标，不提前读取可延迟的赋值根（`liveAssignmentRoot`）。
+2. 求值右值。
+3. 求值末端下标的键（若有）。
+4. 读取当前叶值。
+5. 发出 `CompoundAssignmentBinaryOpItem`，再由 `AssignmentItem` 按已发布的可写路径提交结果。
+
+例外：右值本身是直接读取的活字段时，延迟到使用前才读。比如 `a[key()] += x` 的 `key()` 改绑了活字段 `x`，运算取改绑后的值；换成 `x + 0` 则整个表达式仍在第 2 步求值。
 
 value id 当前“基本单一定义”，但有一条刻意保留的窄例外：
 
@@ -556,7 +548,7 @@ CFG item 保留源码名。读取、写根、存储类型查询、alias 和闭�
 - 将 `BranchNode` lower 成 bool-only branch terminator
 - 将 `StopNode(kind = RETURN)` lower 成 `ReturnInsn`
   - `returnValueIdOrNull` 非空：经 `materializeFrontendBoundaryValue(...)` 物化后生成带值 `ReturnInsn`
-  - `returnValueIdOrNull` 为空（隐式 fallthrough 或显式裸 `return`）：按目标函数返回类型分流——void 生成无值 `ReturnInsn(null)`；Variant 先向 `cfg_return_nil_<n>` temp（`FrontendBodyLoweringSession.allocateReturnNilTemp`）追加 `LiteralNilInsn` 再生成带值 `ReturnInsn`；其它已声明非 void 类型 fail-fast（type-check 尚未实现 missing-return 分析，lowering 对 typed non-Variant fallthrough 保持 fail-closed，而非生成 backend 必拒的 terminator）
+  - `returnValueIdOrNull` 为空（隐式 fallthrough 或显式裸 `return`）：按目标函数返回类型分流——void 生成无值 `ReturnInsn(null)`；Variant 先向 `cfg_return_nil_<n>` temp（`FrontendBodyLoweringSession.allocateReturnNilTemp`）追加 `LiteralNilInsn` 再生成带值 `ReturnInsn`；其它已声明非 void 类型 fail-fast（type-check 已在源码上检查裸 `return` 和缺少返回路径，lowering 的检查仅用于保护内部不变量）
 - 保留 `StopNode(kind = TERMINAL_MERGE)` 在 frontend CFG 中，但不为其创建 LIR basic block
 - `FrontendBodyLoweringSupport.collectCfgValueMaterializations(...)` 只按 graph 已发布的 node/item 顺序收集 materialization facts；它依赖 graph publication 已经验证 merge source 的本地先后合同，而不是自己跨 sequence 回溯 producer
 - 对 `hasStandaloneMaterializationSlot() == false` 的 item，body lowering 必须跳过独立 temp slot 声明；当前稳定用例包括 statement-position resolved-void `CallItem`

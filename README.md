@@ -26,6 +26,7 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
 ## Highlights
 
 - Nearly full `GDScript` feature support, compatible with `Godot >= 4.5.0`, with access to any class, member, and function in the Godot engine.
+- Custom property getters and setters on instance and static variables (inline `get:`/`set(v):` and `get = f`/`set = g`), including overriding instance accessor functions in subclasses.
 - Supports code that mixes strongly typed and weakly typed variables; the compiler generates the necessary type-checking and conversion code for weakly typed variables to ensure runtime safety.
 - Allows the GDScript interpreter to call code compiled ahead-of-time by GDCC, enabling progressive migration.
 - Safer compiled artifacts: attackers cannot recover source code through decompilation, protecting your intellectual property.
@@ -43,6 +44,8 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
   - Global script or Autoload superclass binding
   - Attaching GDCC scripts to nodes; you need to change the node type to attach GDCC code to a node
 - Lambdas in property initializers.
+- Property accessors cannot suspend (a redundant `await` that never suspends only warns), and some accessor type combinations that Godot accepts (for example `bool` with a number) are compile errors.
+- A parent class `_init` must not reach subclass variables through overridden methods or accessors; they are not initialized yet.
 - Built-in keyed access such as `vector["x"]`; use property-style access such as `vector.x` where supported.
 - Broad Godot runtime implicit conversions are restricted; in some cases you may need an explicit `as` cast.
 

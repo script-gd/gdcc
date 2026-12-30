@@ -195,6 +195,34 @@ class FrontendLoopControlFlowAnalyzerTest {
     }
 
     @Test
+    void accessorLoopsDoNotLeakIntoNestedLambdasOrTheOtherAccessor() throws Exception {
+        var result = analyzeWithParserLoopErrors("accessor_loops.gd", """
+                class_name AccessorLoops
+                extends Node
+                @onready var child: Node = $Child:
+                    get:
+                        while true:
+                            var callback := func():
+                                break
+                            break
+                        return child
+                    set(incoming):
+                        continue
+                        for index in 2:
+                            if index == 0:
+                                continue
+                            break
+                        child = incoming
+                """, false, "break", "continue");
+        var fresh = analyzeUnit(result.unit(), new DiagnosticManager(), false);
+        var errors = fresh.diagnostics().asList();
+        assertTrue(errors.stream().allMatch(error -> error.category().equals("sema.loop_control_flow")),
+                errors::toString);
+        assertEquals(result.diagnostics().asList().stream().map(FrontendDiagnostic::range).toList(),
+                errors.stream().map(FrontendDiagnostic::range).toList());
+    }
+
+    @Test
     void analyzeResetsOuterLoopDepthAtLambdaBoundary() throws Exception {
         var result = analyzeWithParserLoopErrors("loop_control_lambda_boundary.gd", """
                 class_name LoopControlLambdaBoundary
@@ -355,7 +383,7 @@ class FrontendLoopControlFlowAnalyzerTest {
         for (var child : root.getChildren()) {
             try {
                 return findNode(child, nodeType, predicate);
-            } catch (AssertionError ignored) {
+            } catch (AssertionError _) {
                 // Continue searching remaining subtrees.
             }
         }

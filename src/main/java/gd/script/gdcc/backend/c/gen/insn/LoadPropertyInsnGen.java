@@ -6,7 +6,7 @@ import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.insn.LoadPropertyInsn;
 import gd.script.gdcc.insn.Phase.Lir;
-import gd.script.gdcc.lir.LirVariable;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
@@ -63,46 +63,36 @@ public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn<Lir>
             throw bodyBuilder.invalidInsn("Object variable ID " + useId(insn.object()) + " is not a valid property target type, but " + objectVar.type().getTypeName());
         }
 
-        var readResolution = resolvePropertyRead(bodyBuilder, objectVar.type(), resultVar.type(), insn.propertyName());
+        var readResolution = resolvePropertyRead(bodyBuilder, objectVar.type(), resultVar.type(), insn);
         var propertyType = readResolution.propertyType();
         var target = bodyBuilder.targetOfVar(resultVar);
 
-        if (objectVar.type() instanceof GdObjectType ownerObjectType) {
+        if (objectVar.type() instanceof GdObjectType) {
             var lookup = readResolution.objectLookup();
             if (lookup != null) {
-                var receiverValue = BackendPropertyAccessResolver.renderOwnerReceiverValue(
-                        bodyBuilder,
-                        objectVar,
-                        lookup,
-                        "LOAD_PROPERTY"
-                );
                 switch (lookup.ownerDispatchMode()) {
                     case GDCC -> {
-                        var ownerClassName = lookup.ownerClass().getName();
-                        var inGetterSelf = isLoadingInsideGetterSelf(bodyBuilder, objectVar, lookup);
-                        if (inGetterSelf) {
-                            var liveOwner = BackendPropertyAccessResolver.renderGdccLiveOwnerPointerExpr(
-                                    bodyBuilder,
-                                    objectVar,
-                                    ownerObjectType
-                            );
-                            var expr = liveOwner + "->" + insn.propertyName();
-                            // Getter-self fast path must treat the backing field as existing storage.
-                            // Value-semantic types need copy-by-address from `&self->field`, not
-                            // `tmp = self->field; copy(&tmp); destroy(tmp)`, otherwise the temp destroy
-                            // can invalidate the field's engine-side storage.
+                        if (insn.mode() == PropertyAccessMode.RAW) {
+                            var expr = BackendPropertyAccessResolver.renderGdccFieldExpr(
+                                    bodyBuilder, objectVar, lookup, "LOAD_PROPERTY");
+                            // Copy from the existing field address: destroying a shallow temporary
+                            // would invalidate the field's engine-side storage.
                             bodyBuilder.assignVar(target, bodyBuilder.valueOfAddressableExpr(expr, propertyType));
                             break;
                         }
                         var getterName = lookup.property().getGetterFunc();
                         if (getterName == null || getterName.isEmpty()) {
                             throw bodyBuilder.invalidInsn("Property '" + insn.propertyName() + "' in class " +
-                                    ownerClassName + " has no getter");
+                                    lookup.ownerClass().getName() + " has no getter");
                         }
-                        var getterCall = ownerClassName + "_" + getterName;
-                        bodyBuilder.callAssign(target, getterCall, propertyType, List.of(receiverValue));
+                        var getter = bodyBuilder.helper().propertyGetter(lookup.ownerClass(), lookup.property());
+                        var dispatch = BackendPropertyAccessResolver.resolveGdccAccessor(
+                                bodyBuilder, objectVar, lookup, getter.name(), "LOAD_PROPERTY");
+                        new PropertyAccessorCall(bodyBuilder, lookup.property(), getter, dispatch).read(resultVar);
                     }
                     case ENGINE -> {
+                        var receiverValue = BackendPropertyAccessResolver.renderOwnerReceiverValue(
+                                bodyBuilder, objectVar, lookup, "LOAD_PROPERTY");
                         var accessor = BackendPropertyAccessResolver.resolveEnginePropertyReadAccessor(
                                 bodyBuilder,
                                 lookup,
@@ -131,7 +121,8 @@ public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn<Lir>
                         target,
                         resultType,
                         tempVar,
-                        "property load result target"
+                        "property load result target",
+                        tempVar
                 );
                 bodyBuilder.destroyTempVar(tempVar);
             }
@@ -145,15 +136,12 @@ public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn<Lir>
     private @NotNull PropertyReadResolution resolvePropertyRead(@NotNull CBodyBuilder bodyBuilder,
                                                                 @NotNull GdType objectType,
                                                                 @NotNull GdType resultType,
-                                                                @NotNull String propertyName) {
+                                                                @NotNull LoadPropertyInsn<Lir> insn) {
         var registry = bodyBuilder.classRegistry();
-        if (objectType instanceof GdObjectType gdObjectType) {
-            var lookup = BackendPropertyAccessResolver.resolveObjectProperty(
-                    bodyBuilder,
-                    gdObjectType,
-                    propertyName,
-                    "LOAD_PROPERTY"
-            );
+        var propertyName = insn.propertyName();
+        var lookup = BackendPropertyAccessResolver.resolveInstanceOwner(
+                bodyBuilder, objectType, propertyName, insn.mode(), "LOAD_PROPERTY");
+        if (objectType instanceof GdObjectType) {
             if (lookup == null) {
                 // Unknown object types are read through godot_Object_get and unpacked into the expected result type.
                 return new PropertyReadResolution(resultType, null);
@@ -171,46 +159,17 @@ public final class LoadPropertyInsnGen implements CInsnGen<LoadPropertyInsn<Lir>
             return new PropertyReadResolution(propertyType, lookup);
         }
 
-        var lookup = BackendPropertyAccessResolver.resolveBuiltinProperty(bodyBuilder, objectType, propertyName);
-        var builtinClass = lookup.builtinClass();
-        if (!lookup.property().isReadable()) {
+        var builtin = BackendPropertyAccessResolver.resolveBuiltinProperty(bodyBuilder, objectType, propertyName);
+        var builtinClass = builtin.builtinClass();
+        if (!builtin.property().isReadable()) {
             throw bodyBuilder.invalidInsn("Property '" + propertyName + "' in builtin class " + builtinClass.getName() + " is not readable");
         }
-        var propertyType = lookup.property().getType();
+        var propertyType = builtin.property().getType();
         if (!registry.checkAssignable(propertyType, resultType)) {
             throw bodyBuilder.invalidInsn("Result type " + resultType.getTypeName() +
                     " is not assignable from property '" + propertyName + "' of type " + propertyType.getTypeName());
         }
         return new PropertyReadResolution(propertyType, null);
-    }
-
-    private boolean isLoadingInsideGetterSelf(@NotNull CBodyBuilder bodyBuilder,
-                                              @NotNull LirVariable objectVar,
-                                              @NotNull BackendPropertyAccessResolver.ObjectPropertyLookup lookup) {
-        var func = bodyBuilder.func();
-        if (func.isAbstract() || func.isStatic() || func.isLambda() || func.isVararg()) {
-            return false;
-        }
-        if (func.getParameterCount() != 1) {
-            return false;
-        }
-        var ownerClassName = lookup.ownerClass().getName();
-        if (!ownerClassName.equals(bodyBuilder.clazz().getName())) {
-            return false;
-        }
-        var registry = bodyBuilder.classRegistry();
-        var objectType = objectVar.type();
-        if (objectType instanceof GdObjectType gdObjectType) {
-            if (!gdObjectType.checkGdccType(registry)) {
-                return false;
-            }
-            if (!gdObjectType.getTypeName().equals(ownerClassName)) {
-                return false;
-            }
-            var getter = lookup.property().getGetterFunc();
-            return getter != null && getter.equals(func.getName());
-        }
-        return false;
     }
 
 }

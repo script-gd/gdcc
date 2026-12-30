@@ -16,6 +16,7 @@ import gd.script.gdcc.frontend.sema.FrontendMatchSupport;
 import gd.script.gdcc.frontend.sema.FrontendModuleSkeleton;
 import gd.script.gdcc.frontend.sema.LambdaCaptureEntry;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendConstDeclaredTypeSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.scope.ResolveRestriction;
 import gd.script.gdcc.scope.Scope;
 import gd.script.gdcc.scope.ScopeValue;
@@ -42,6 +43,7 @@ import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
@@ -274,10 +276,13 @@ public class FrontendVariableAnalyzer {
         public @NotNull FrontendASTTraversalDirective handleVariableDeclaration(
                 @NotNull VariableDeclaration variableDeclaration
         ) {
-            // Variable declarations are only interpreted as callable-local inventory once the
-            // walker is inside a supported executable block. Outside that region, the same AST
-            // shape may represent class members and must remain untouched here.
+            // The property itself stays in class scope. Only its inline bodies own local inventory.
             if (supportedExecutableBlockDepth <= 0) {
+                for (var accessor : variableDeclaration.accessors()) {
+                    if (accessor instanceof PropertyBlockAccessor block) {
+                        bindCallableParameters(block, FrontendInlineAccessorSupport.parameters(block), block.body());
+                    }
+                }
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             // Parser-damaged declarations carry no published scope (skipped-subtree contract), so
@@ -342,7 +347,7 @@ public class FrontendVariableAnalyzer {
             var previousCallableOwner = currentCallableOwner;
             var previousSelfSourceCallable = currentSelfSourceCallable;
             currentCallableOwner = callableOwner;
-            // Only a named function/constructor can be the `self` source for lambda captures;
+            // Only a class callable can be the `self` source for lambda captures;
             // a nested lambda keeps the enclosing non-lambda callable as its self source.
             if (!(callableOwner instanceof LambdaExpression)) {
                 currentSelfSourceCallable = callableOwner;
@@ -514,6 +519,8 @@ public class FrontendVariableAnalyzer {
                 case FunctionDeclaration functionDeclaration when !functionDeclaration.isStatic() ->
                         functionDeclaration;
                 case ConstructorDeclaration constructorDeclaration -> constructorDeclaration;
+                case PropertyBlockAccessor block when !FrontendInlineAccessorSupport.requireBinding(analysisData, block)
+                        .property().isStatic() -> block;
                 case null, default -> null;
             };
             if (instanceSelfSource == null) {
@@ -560,7 +567,7 @@ public class FrontendVariableAnalyzer {
             }
             try {
                 lambdaScope.defineCapture(capture.name(), GdVariantType.VARIANT, capture.sourceDeclaration());
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException _) {
                 reportBindingError(
                         lambdaExpression,
                         "Duplicate capture '" + capture.name() + "' in the same lambda"
@@ -626,16 +633,11 @@ public class FrontendVariableAnalyzer {
                 return;
             }
 
-            var parameterType = FrontendDeclaredTypeSupport.resolveTypeOrVariant(
-                    parameter.type(),
-                    callableScope,
-                    moduleSkeleton.topLevelCanonicalNameMap(),
-                    sourcePath,
-                    diagnosticManager,
-                    analysisData,
-                    parameter,
-                    "parameter.type"
-            );
+            var parameterType = currentCallableOwner instanceof PropertyBlockAccessor block
+                    ? FrontendInlineAccessorSupport.requireBinding(analysisData, block).property().getType()
+                    : FrontendDeclaredTypeSupport.resolveTypeOrVariant(
+                    parameter.type(), callableScope, moduleSkeleton.topLevelCanonicalNameMap(), sourcePath,
+                    diagnosticManager, analysisData, parameter, "parameter.type");
             var existingBinding = callableScope.resolveValueHere(parameterName);
             if (existingBinding != null) {
                 reportBindingError(parameter, switch (existingBinding.kind()) {
@@ -687,7 +689,7 @@ public class FrontendVariableAnalyzer {
             );
             try {
                 blockScope.defineLocal(variableName, variableType, variableDeclaration);
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException _) {
                 reportBindingError(
                         variableDeclaration,
                         "Duplicate local variable '" + variableName + "' in the same block"
@@ -752,7 +754,7 @@ public class FrontendVariableAnalyzer {
             };
             try {
                 blockScope.defineConstant(variableName, baselineType, variableDeclaration);
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException _) {
                 reportBindingError(
                         variableDeclaration,
                         "Duplicate local constant '" + variableName + "' in the same block"
@@ -841,7 +843,7 @@ public class FrontendVariableAnalyzer {
             }
             try {
                 blockScope.defineLocal(bindName, GdVariantType.VARIANT, patternBinding);
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException _) {
                 reportBindingError(
                         patternBinding,
                         "Duplicate pattern binding '" + bindName + "' in the same `match` section"
@@ -909,7 +911,7 @@ public class FrontendVariableAnalyzer {
 
         private @NotNull String describeLocalContext(@NotNull BlockScope blockScope) {
             return switch (blockScope.kind()) {
-                case FUNCTION_BODY, CONSTRUCTOR_BODY -> describeCallableContext();
+                case FUNCTION_BODY, CONSTRUCTOR_BODY, PROPERTY_ACCESSOR_BODY -> describeCallableContext();
                 case BLOCK_STATEMENT -> "block statement of " + describeCallableContext();
                 case IF_BODY -> "if-body of " + describeCallableContext();
                 case ELIF_BODY -> "elif-body of " + describeCallableContext();
@@ -925,6 +927,7 @@ public class FrontendVariableAnalyzer {
             return switch (currentCallableOwner) {
                 case FunctionDeclaration functionDeclaration -> "function '" + functionDeclaration.name().trim() + "'";
                 case ConstructorDeclaration _ -> "constructor '_init'";
+                case PropertyBlockAccessor block -> FrontendInlineAccessorSupport.description(block);
                 case LambdaExpression _ -> "lambda expression";
                 case null -> "callable";
                 default -> currentCallableOwner.getClass().getSimpleName();

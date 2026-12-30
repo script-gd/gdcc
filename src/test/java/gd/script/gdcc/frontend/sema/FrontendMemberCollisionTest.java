@@ -8,6 +8,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.scope.EngineMemberKind;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -27,10 +28,54 @@ class FrontendMemberCollisionTest {
     private final DiagnosticManager diagnostics = new DiagnosticManager();
 
     private FrontendModule engineModule(String declaration, DiagnosticManager reports) {
+        return engineModule("Node2D", declaration, reports);
+    }
+
+    private FrontendModule engineModule(String engine, String declaration, DiagnosticManager reports) {
         var leaf = parser.parseUnit(Path.of("leaf.gd"), "class_name Leaf\nextends Middle\n" + declaration + "\n", reports);
-        var mid = parser.parseUnit(Path.of("mid.gd"), "class_name Middle\nextends Node2D\n", reports);
+        var mid = parser.parseUnit(Path.of("mid.gd"), "class_name Middle\nextends " + engine + "\n", reports);
         assertTrue(reports.isEmpty(), () -> reports.snapshot().toString());
         return new FrontendModule("engineNames", List.of(leaf, mid));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "Node2D, visible, true, true",
+            "Node2D, ready, true, true",
+            "Node2D, NOTIFICATION_READY, true, true",
+            "Node2D, ProcessMode, true, true",
+            "Node2D, PROCESS_MODE_INHERIT, true, true",
+            "Control, custom_maximum_size, false, true",
+            "AnimationNodeBlendSpace2D, triangles, true, false",
+            "RefCounted, visible, false, false"
+    })
+    void checksAccessorRegistrationAgainstOnlyTheTargetEngineAncestors(String engine, String method,
+                                                                       boolean occupied451, boolean occupied480)
+            throws IOException {
+        for (var version : GodotVersion.values()) {
+            var reports = new DiagnosticManager();
+            var module = engineModule(engine, """
+                    var shown: bool: get = %s, set = set_shown
+                    func %s() -> bool: return shown
+                    func set_shown(value: bool) -> void: shown = value
+                    """.formatted(method, method), reports);
+            var registry = new ClassRegistry(ExtensionApiLoader.loadVersion(version));
+            var lowered = new FrontendLoweringPassManager().lower(module, registry, reports);
+            var all = reports.snapshot().asList();
+            var occupied = version == GodotVersion.V480 ? occupied480 : occupied451;
+            assertNotNull(lowered, all::toString);
+            var owner = lowered.getClassDefs().stream().filter(c -> !c.getProperties().isEmpty()).findFirst().orElseThrow();
+            assertEquals(method, owner.getProperties().getFirst().getGetterFunc());
+            assertEquals(occupied, EngineMemberKind.hasNonMethodAncestor(registry, owner, method));
+            var warnings = all.stream().filter(d -> d.severity() == FrontendDiagnosticSeverity.WARNING).toList();
+            assertEquals(warnings, all);
+            assertEquals(occupied && version == GodotVersion.V480 ? 1 : 0, warnings.size(), all::toString);
+            if (!warnings.isEmpty()) {
+                assertEquals("sema.class_skeleton", warnings.getFirst().category());
+                assertEquals(4, warnings.getFirst().range().start().line());
+                assertTrue(warnings.getFirst().message().contains("Leaf." + method));
+            }
+        }
     }
 
     @ParameterizedTest

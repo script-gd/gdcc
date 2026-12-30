@@ -1,8 +1,10 @@
 package gd.script.gdcc.backend.c.gen.insn;
 
 import gd.script.gdcc.backend.c.gen.CBodyBuilder;
+import gd.script.gdcc.backend.c.gen.CVtablePlanner;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.lir.LirVariable;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.scope.PropertyDef;
@@ -122,6 +124,72 @@ public final class BackendPropertyAccessResolver {
         };
     }
 
+    /// Reject a storage request before builtin dispatch or a dynamic Object.get/set fallback.
+    /// Even a GDCC receiver can resolve to an inherited engine property or a static member.
+    static @Nullable ObjectPropertyLookup resolveInstanceOwner(@NotNull CBodyBuilder bodyBuilder,
+                                                               @NotNull GdType receiverType,
+                                                               @NotNull String propertyName,
+                                                               @NotNull PropertyAccessMode mode,
+                                                               @NotNull String insnName) {
+        var lookup = receiverType instanceof GdObjectType objectType
+                ? resolveObjectProperty(bodyBuilder, objectType, propertyName, insnName) : null;
+        if (mode == PropertyAccessMode.RAW && (lookup == null
+                || lookup.ownerDispatchMode() != PropertyOwnerDispatchMode.GDCC || lookup.property().isStatic())) {
+            throw bodyBuilder.invalidInsn(insnName + " raw requires a GDCC instance property, got '"
+                    + receiverType.getTypeName() + "." + propertyName + "'");
+        }
+        return lookup;
+    }
+
+    static void rejectRawStaticAccess(@NotNull CBodyBuilder bodyBuilder,
+                                      @NotNull PropertyAccessMode mode,
+                                      @NotNull String className,
+                                      @NotNull String memberName) {
+        if (mode == PropertyAccessMode.RAW) {
+            throw bodyBuilder.invalidInsn("raw requires a GDCC static property, got '"
+                    + className + "." + memberName + "'");
+        }
+    }
+
+    sealed interface GdccAccessor {
+        /// @param function symbol of the nearest implementation visible to the static receiver
+        /// @param receiver borrowed view for that implementation; absent for static methods
+        record Direct(String function, @Nullable CBodyBuilder.ValueRef receiver) implements GdccAccessor {
+        }
+
+        /// @param slot accessor slot in the introducing class
+        /// @param receiver shared borrowed view for both table lookup and the first argument
+        record Virtual(CVtablePlanner.VtableSlot slot, CBodyBuilder.TempVar receiver) implements GdccAccessor {
+        }
+    }
+
+    /// As for method calls, only a further override below the static receiver type requires a
+    /// virtual call. A final or sibling type can still inherit a slot, which then identifies
+    /// its nearest implementation. Slotless accessors belong to the property's declaring class.
+    static @NotNull GdccAccessor resolveGdccAccessor(@NotNull CBodyBuilder bodyBuilder,
+                                                     @NotNull LirVariable receiver,
+                                                     @NotNull ObjectPropertyLookup lookup,
+                                                     @NotNull String method,
+                                                     @NotNull String insnName) {
+        var helper = bodyBuilder.helper();
+        var receiverClass = receiver.type().getTypeName();
+        var entry = helper.findVtableSlot(receiverClass, method);
+        if (entry.isPresent() && helper.isPolymorphicCall(receiver.type(), method)) {
+            var slot = entry.get().slot();
+            var introducer = new GdObjectType(slot.introducerClassName());
+            var value = renderReceiverValue(bodyBuilder, receiver, introducer, insnName,
+                    "vtable slot introducer", " for accessor '" + method + "'");
+            var temp = bodyBuilder.newTempVariable("vt_recv", introducer, value.generateCode());
+            bodyBuilder.declareTempVar(temp);
+            return new GdccAccessor.Virtual(slot, temp);
+        }
+        var owner = entry.map(CVtablePlanner.VtableSlotEntry::finalOverriderClassName)
+                .orElse(lookup.ownerClass().getName());
+        var value = renderReceiverValue(bodyBuilder, receiver, new GdObjectType(owner), insnName,
+                "accessor owner", " for accessor '" + method + "'");
+        return new GdccAccessor.Direct(owner + "_" + method, value);
+    }
+
     static @NotNull EnginePropertyAccessor resolveEnginePropertyReadAccessor(@NotNull CBodyBuilder bodyBuilder,
                                                                              @NotNull ObjectPropertyLookup lookup,
                                                                              @NotNull String insnName) {
@@ -193,13 +261,15 @@ public final class BackendPropertyAccessResolver {
         return bodyBuilder.valueOfVar(receiverVar);
     }
 
-    /// Materializes a validated live typed wrapper pointer for direct GDCC field access.
-    /// The `assert_object_live` guard is already present in the LIR stream before this instruction.
-    static @NotNull String renderGdccLiveOwnerPointerExpr(@NotNull CBodyBuilder bodyBuilder,
-                                                          @NotNull LirVariable ownerVar,
-                                                          @NotNull GdObjectType ownerType) {
-        var fatType = bodyBuilder.helper().renderObjectFatPtrStorageType(ownerType);
-        return fatType + "_live_ptr(" + bodyBuilder.valueOfVar(ownerVar).generateCode() + ")";
+    /// The field lives in the declaring wrapper, not necessarily the receiver's outer wrapper.
+    /// Liveness guards, when required, precede the instruction in LIR.
+    static @NotNull String renderGdccFieldExpr(@NotNull CBodyBuilder bodyBuilder,
+                                              @NotNull LirVariable receiver,
+                                              @NotNull ObjectPropertyLookup lookup,
+                                              @NotNull String insnName) {
+        var owner = renderOwnerReceiverValue(bodyBuilder, receiver, lookup, insnName);
+        var fatType = bodyBuilder.helper().renderObjectFatPtrStorageType(toOwnerObjectType(lookup));
+        return fatType + "_live_ptr(" + owner.generateCode() + ")->" + lookup.property().getName();
     }
 
     static @NotNull BuiltinPropertyLookup resolveBuiltinProperty(@NotNull CBodyBuilder bodyBuilder,

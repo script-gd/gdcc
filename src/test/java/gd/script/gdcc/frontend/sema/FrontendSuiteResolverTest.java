@@ -14,6 +14,7 @@ import dev.superice.gdparser.frontend.ast.MatchSection;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
@@ -68,6 +69,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendSuiteResolverTest {
     private static final @NotNull String STATEMENT_SNAPSHOT_TEST_CATEGORY = "sema.suite_statement_snapshot_probe";
+
+    @Test
+    void resolvesAccessorBodiesAndCapturesSeparatelyFromTheInitializer() throws Exception {
+        var input = phaseInput("accessor_bodies.gd", """
+                class_name AccessorBodies
+                extends RefCounted
+                var x: int = 1:
+                    get:
+                        var read := func() -> int:
+                            return self.x
+                        return x
+                    set(v):
+                        var write := func() -> int:
+                            return self.x + v
+                        x = v
+                """);
+        resolveWithDefaultOwnerProcedures(input);
+        assertTrue(input.diagnostics().isEmpty(), () -> input.diagnostics().snapshot().toString());
+        var data = input.analysisData();
+        var property = findStatement(input.unit().ast().statements(), VariableDeclaration.class, _ -> true);
+        assertEquals(GdIntType.INT, data.expressionTypes().get(property.value()).publishedType());
+        var getter = assertInstanceOf(PropertyBlockAccessor.class, property.accessors().getFirst());
+        var setter = assertInstanceOf(PropertyBlockAccessor.class, property.accessors().getLast());
+        assertEquals(GdIntType.INT, data.slotTypes().get(setter.parameter()));
+        var read = data.lambdaPlans().get(findNode(getter, LambdaExpression.class, _ -> true));
+        var write = data.lambdaPlans().get(findNode(setter, LambdaExpression.class, _ -> true));
+        assertNotNull(read);
+        assertNotNull(write);
+        assertSame(getter, read.enclosingCallable());
+        assertSame(setter, write.enclosingCallable());
+        assertEquals("AccessorBodies::_field_getter_x#0", read.sourceIdentityKey());
+        assertEquals("AccessorBodies::_field_setter_x#0", write.sourceIdentityKey());
+        assertTrue(read.capturesSelf());
+        assertTrue(write.capturesSelf());
+        assertEquals(2, write.captures().size());
+        assertEquals(GdIntType.INT, write.captures().getLast().type());
+    }
 
     @Test
     void statementResolutionVisitsDictionaryKeysAndHealthySiblingBranches() throws Exception {
@@ -573,7 +611,7 @@ class FrontendSuiteResolverTest {
                 FunctionDeclaration.class,
                 functionDeclaration -> functionDeclaration.name().equals("ping")
         );
-        var lambda = findNode(pingFunction.body(), LambdaExpression.class, ignored -> true);
+        var lambda = findNode(pingFunction.body(), LambdaExpression.class, _ -> true);
         var surface = new FrontendInterfacePhase().analyze(phaseInput.registry(), phaseInput.analysisData());
         // phaseInput stops before suite resolution, so no lambda plan exists anywhere on the
         // pending -> committed -> stable -> parent chain the hook reads through.

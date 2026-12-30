@@ -1,18 +1,25 @@
 package gd.script.gdcc.frontend.lowering.cfg;
 
 import gd.script.gdcc.frontend.lowering.cfg.item.AssignmentItem;
+import gd.script.gdcc.frontend.lowering.cfg.item.AwaitItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.CallItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.DirectSlotAliasValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.FrontendWritableRoutePayload;
+import gd.script.gdcc.frontend.lowering.cfg.item.MemberLoadItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.MergeValueItem;
+import gd.script.gdcc.frontend.lowering.cfg.item.OpaqueExprValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.SequenceItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.ValueOpItem;
 import gd.script.gdcc.util.StringUtil;
 import dev.superice.gdparser.frontend.ast.Expression;
+import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,7 +48,7 @@ public record FrontendCfgGraph(
         validateMergeSourceContracts(nodes);
         validateValueProducerContracts(nodes);
         validateDirectSlotAliasContracts(nodes);
-        validateWritableRouteContracts(nodes);
+        validateWritableRouteContracts(entryNodeId, nodes);
     }
 
     public boolean hasNode(@NotNull String nodeId) {
@@ -330,40 +337,153 @@ public record FrontendCfgGraph(
         }
     }
 
-    /// Writable-route payloads must stay self-contained at graph publication time:
-    /// - every referenced value id must already have been published earlier in the same sequence
-    /// - descriptor shapes must stay mechanically well-formed so later lowering never has to guess
-    /// - payload-backed mutating calls must also publish one dedicated receiver value slot instead of
-    ///   leaving body lowering to re-read the receiver leaf on demand
-    private static void validateWritableRouteContracts(@NotNull Map<String, NodeDef> nodes) {
+    /// Route values outlive their original sequence when an index or RHS branches. Ordinary
+    /// values have one function-local slot; a merge slot is written once by each alternative.
+    /// Publication order in the node map is not execution order.
+    private static void validateWritableRouteContracts(@NotNull String entryId, @NotNull Map<String, NodeDef> nodes) {
+        Map<String, List<String>> predecessors = null;
         for (var node : nodes.values()) {
             if (!(node instanceof SequenceNode(var nodeId, var items, _))) {
                 continue;
             }
-            var locallyPublishedValueIds = new ArrayList<String>();
-            for (var item : items) {
+            var localValues = new HashSet<String>();
+            for (var index = 0; index < items.size(); index++) {
+                var item = items.get(index);
                 var payload = extractWritableRoutePayload(item);
                 if (payload != null) {
                     validateCallWritableReceiverContract(item, nodeId);
-                    for (var valueId : payload.referencedValueIds()) {
-                        if (!locallyPublishedValueIds.contains(valueId)) {
+                    var staticReceiver = staticReceiverValueIdOrNull(item, payload, nodeId);
+                    var inputs = staticReceiver == null ? payload.referencedValueIds() : List.of(staticReceiver);
+                    for (var valueId : inputs) {
+                        // Local availability alone doesn't prove that a static call loaded the right property.
+                        if (staticReceiver == null && localValues.contains(valueId)) {
+                            continue;
+                        }
+                        if (predecessors == null) {
+                            predecessors = collectPredecessors(nodes);
+                        }
+                        if (!hasFrozenValueOnEveryPath(nodes, predecessors, entryId, nodeId, index, valueId,
+                                staticReceiver == null ? null : payload.leaf())) {
                             throw new IllegalArgumentException(
-                                    "Frontend CFG writable route in sequence '"
-                                            + nodeId
-                                            + "' references value id '"
-                                            + valueId
-                                            + "' before it is published locally"
+                                    "Frontend CFG writable route in sequence '" + nodeId
+                                            + "' needs a frozen value id '" + valueId + "' on every incoming path"
+                                            + (staticReceiver == null ? "" : " from static property '" + payload.leaf().memberNameOrNull() + "'")
                             );
                         }
                     }
-                    validateStaticWritableRouteTerminalContract(payload, nodeId);
                     validateDirectSlotCommitStepContract(item, payload, nodeId);
+                    localValues.removeAll(inputs);
                 }
-                if (item instanceof ValueOpItem valueOpItem && valueOpItem.resultValueIdOrNull() != null) {
-                    locallyPublishedValueIds.add(valueOpItem.resultValueIdOrNull());
+                if (item instanceof CallItem call) {
+                    localValues.remove(call.receiverValueIdOrNull());
+                } else if (item instanceof AwaitItem await) {
+                    // Await can transfer ownership and clear its input slot.
+                    localValues.remove(await.operandValueIdOrNull());
+                }
+                if (item instanceof ValueOpItem value && value.resultValueIdOrNull() != null
+                        && !(value instanceof MergeValueItem) && !(value instanceof DirectSlotAliasValueItem)) {
+                    localValues.add(value.resultValueIdOrNull());
                 }
             }
         }
+    }
+
+    private static @NotNull Map<String, List<String>> collectPredecessors(@NotNull Map<String, NodeDef> nodes) {
+        var predecessors = new HashMap<String, List<String>>();
+        for (var node : nodes.values()) {
+            switch (node) {
+                case SequenceNode(var id, _, var next) -> predecessors.computeIfAbsent(next, _ -> new ArrayList<>()).add(id);
+                case BranchNode(var id, _, _, var yes, var no) -> {
+                    predecessors.computeIfAbsent(yes, _ -> new ArrayList<>()).add(id);
+                    predecessors.computeIfAbsent(no, _ -> new ArrayList<>()).add(id);
+                }
+                case StopNode _ -> {
+                }
+            }
+        }
+        return predecessors;
+    }
+
+    /// Walk backwards to the first definition on each path. A path reaching the entry without
+    /// one cannot borrow a value from a loop back-edge. A receiver mutation is a write even
+    /// though it has no CFG result id, and a source-slot alias never constitutes a snapshot.
+    private static boolean hasFrozenValueOnEveryPath(
+            @NotNull Map<String, NodeDef> nodes,
+            @NotNull Map<String, List<String>> predecessors,
+            @NotNull String entryId,
+            @NotNull String useId,
+            int useIndex,
+            @NotNull String valueId,
+            FrontendWritableRoutePayload.@Nullable LeafDescriptor staticReceiver
+    ) {
+        // A back-edge must inspect the entire predecessor, even when that predecessor is
+        // the use node itself. Merge copies change which slot must be available upstream.
+        record Probe(String node, int before, String slot) {
+        }
+        var pending = new ArrayDeque<Probe>();
+        var visited = new HashSet<Probe>();
+        pending.add(new Probe(useId, useIndex, valueId));
+        var found = false;
+        while (!pending.isEmpty()) {
+            var probe = pending.removeFirst();
+            if (!visited.add(probe)) {
+                continue;
+            }
+            var id = probe.node();
+            var slot = probe.slot();
+            var defined = false;
+            if (nodes.get(id) instanceof SequenceNode(_, var items, _)) {
+                for (var i = probe.before() - 1; i >= 0; i--) {
+                    var item = items.get(i);
+                    if (item instanceof ValueOpItem producer && slot.equals(producer.resultValueIdOrNull())) {
+                        if (producer instanceof DirectSlotAliasValueItem) {
+                            return false;
+                        }
+                        if (producer instanceof MergeValueItem merge) {
+                            pending.add(new Probe(id, i, merge.sourceValueId()));
+                        } else {
+                            if (staticReceiver != null && !loadsStaticProperty(producer, staticReceiver)) {
+                                return false;
+                            }
+                            found = true;
+                        }
+                        defined = true;
+                        break;
+                    }
+                    var route = extractWritableRoutePayload(item);
+                    if (item instanceof CallItem call && slot.equals(call.receiverValueIdOrNull())
+                            || item instanceof AwaitItem await && slot.equals(await.operandValueIdOrNull())
+                            || route != null && route.referencedValueIds().contains(slot)) {
+                        return false;
+                    }
+                }
+            }
+            if (!defined) {
+                if (id.equals(entryId) || !predecessors.containsKey(id)) {
+                    return false;
+                }
+                for (var previous : predecessors.get(id)) {
+                    var end = nodes.get(previous) instanceof SequenceNode sequence ? sequence.items().size() : 0;
+                    pending.add(new Probe(previous, end, slot));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static boolean loadsStaticProperty(
+            @NotNull ValueOpItem producer,
+            FrontendWritableRoutePayload.@NotNull LeafDescriptor leaf
+    ) {
+        if (producer.anchor() != leaf.anchor()) {
+            return false;
+        }
+        return switch (producer) {
+            case MemberLoadItem load -> load.baseValueIdOrNull() == null && load.memberName().equals(leaf.memberNameOrNull());
+            case OpaqueExprValueItem load -> load.expression() instanceof IdentifierExpression identifier
+                    && identifier.name().equals(leaf.memberNameOrNull()) && load.operandValueIds().isEmpty();
+            default -> false;
+        };
     }
 
     private static void validateCallWritableReceiverContract(@NotNull SequenceItem item, @NotNull String nodeId) {
@@ -379,20 +499,28 @@ public record FrontendCfgGraph(
         }
     }
 
-    /// `StaticPropertyCommitStep` is not explicitly tagged on the payload surface; it is encoded as a
-    /// `PROPERTY` descriptor rooted at `STATIC_CONTEXT` without a runtime container slot. Publication
-    /// must reject non-terminal occurrences early so body lowering never reaches the later
-    /// reverse-commit fail-fast path with a malformed chain.
-    private static void validateStaticWritableRouteTerminalContract(
+    /// A static property has no container operand. A call still needs the loaded receiver even
+    /// when the carrier is shared and there is no terminal store. An assignment needs no load.
+    private static @Nullable String staticReceiverValueIdOrNull(
+            @NotNull SequenceItem item,
             @NotNull FrontendWritableRoutePayload payload,
             @NotNull String nodeId
     ) {
         if (payload.root().kind() != FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT) {
-            return;
+            return null;
         }
         if (payload.leaf().kind() == FrontendWritableRoutePayload.LeafKind.PROPERTY
-                && payload.leaf().containerValueIdOrNull() == null
-                && !payload.reverseCommitSteps().isEmpty()) {
+                && payload.leaf().containerValueIdOrNull() == null) {
+            if (payload.reverseCommitSteps().isEmpty()) {
+                return item instanceof CallItem call ? call.receiverValueIdOrNull() : null;
+            }
+            var step = payload.reverseCommitSteps().getFirst();
+            if (item instanceof CallItem call && payload.reverseCommitSteps().size() == 1
+                    && step.kind() == FrontendWritableRoutePayload.StepKind.PROPERTY
+                    && step.containerValueIdOrNull() == null && step.anchor() == payload.leaf().anchor()
+                    && Objects.equals(step.memberNameOrNull(), payload.leaf().memberNameOrNull())) {
+                return call.receiverValueIdOrNull();
+            }
             throw new IllegalArgumentException(
                     "Frontend CFG writable route in sequence '"
                             + nodeId
@@ -410,6 +538,7 @@ public record FrontendCfgGraph(
                 );
             }
         }
+        return null;
     }
 
     /// A `DIRECT_SLOT` commit step only exists for mutating calls whose bare direct-slot receiver

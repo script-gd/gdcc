@@ -16,6 +16,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -50,6 +51,8 @@ import java.util.concurrent.TimeUnit;
 /// scene-based `GodotGdextensionTestRunner` (which targets `main.tscn` node fixtures) or the
 /// gdscript-unit verifier scripts.
 public final class PackedRefSemanticsDualRunHarness {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     /// Classpath directory holding the shared probe library and the golden file.
     public static final @NotNull String RESOURCE_DIR = "/packed_ref_semantics";
     public static final @NotNull String PROBE_LIBRARY_RESOURCE = RESOURCE_DIR + "/packed_ref_probes.gd";
@@ -188,7 +191,7 @@ public final class PackedRefSemanticsDualRunHarness {
                 GdextensionMetadataFile.render(
                         "res://bin/" + libraryName,
                         COptimizationLevel.DEBUG,
-                        TargetPlatform.getNativePlatform(), GodotVersion.V451
+                        TargetPlatform.getNativePlatform(), TARGET
                 ),
                 StandardCharsets.UTF_8
         );
@@ -217,7 +220,7 @@ public final class PackedRefSemanticsDualRunHarness {
         var module = new FrontendModule(spec.moduleName(), units, Map.of(spec.className(), spec.className()));
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         if (lowered == null || diagnostics.hasErrors()) {
             throw new IOException("Probe library lowering failed: " + diagnostics.snapshot());
@@ -227,7 +230,7 @@ public final class PackedRefSemanticsDualRunHarness {
         Files.createDirectories(buildDir);
         var projectInfo = new CProjectInfo(
                 spec.moduleName(),
-                GodotVersion.V451,
+                TARGET,
                 buildDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -422,8 +425,8 @@ public final class PackedRefSemanticsDualRunHarness {
 
                 [application]
                 config/name="PackedRefSemanticsDualRun"
-                config/features=PackedStringArray("4.5")
-                """;
+                config/features=PackedStringArray("%s")
+                """.formatted(TARGET.compatibilityMinimum);
     }
 
     /// Interpreter-side driver: headless `-s` launches have no editor-generated global class

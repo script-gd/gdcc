@@ -84,7 +84,7 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
             [application]
             
             config/name="GdccEditorHotReloadTest"
-            config/features=PackedStringArray("4.5")
+            config/features=PackedStringArray("%s")
             """;
 
     private static @Nullable Path probedGodotBinary;
@@ -145,7 +145,8 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
             throw new IOException("v1 library not found: " + v1Library);
         }
         recreateProjectDir();
-        Files.writeString(projectDir.resolve("project.godot"), MINIMAL_PROJECT_GODOT, StandardCharsets.UTF_8);
+        Files.writeString(projectDir.resolve("project.godot"),
+                MINIMAL_PROJECT_GODOT.formatted(target.compatibilityMinimum), StandardCharsets.UTF_8);
         var binDir = projectDir.resolve("bin");
         Files.createDirectories(binDir);
         buildFileName = v1Library.getFileName().toString();

@@ -23,6 +23,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdColorType;
@@ -46,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -53,6 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CallGlobalInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("CALL_GLOBAL should call tan/fposmod/lerp/max/print in real engine")
@@ -67,7 +71,7 @@ class CallGlobalInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_global_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -77,7 +81,7 @@ class CallGlobalInsnGenEngineTest {
 
         var callGlobalClass = newCallGlobalEngineClass();
         var module = new LirModule("call_global_engine_module", List.of(callGlobalClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -95,7 +99,7 @@ class CallGlobalInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -122,7 +126,7 @@ class CallGlobalInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_global_variant_writeback_helper_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -132,7 +136,7 @@ class CallGlobalInsnGenEngineTest {
 
         var probeClass = newVariantWritebackHelperProbeClass();
         var module = new LirModule("call_global_variant_writeback_helper_module", List.of(probeClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -150,7 +154,7 @@ class CallGlobalInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantWritebackHelperTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -197,7 +201,7 @@ class CallGlobalInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_global_language_functions_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -207,7 +211,7 @@ class CallGlobalInsnGenEngineTest {
 
         var probeClass = newLanguageFunctionProbeClass();
         var module = new LirModule("call_global_language_functions_engine_module", List.of(probeClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -226,7 +230,7 @@ class CallGlobalInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(languageFunctionTestScript(
                         GodotGdextensionTestRunner.engineVersion().atLeast(4, 8)))
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -356,7 +360,7 @@ class CallGlobalInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_global_range_is_instance_of_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -366,7 +370,7 @@ class CallGlobalInsnGenEngineTest {
 
         var probeClass = newRangeIsInstanceOfProbeClass();
         var module = new LirModule("call_global_range_is_instance_of_engine_module", List.of(probeClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -384,7 +388,7 @@ class CallGlobalInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(rangeIsInstanceOfTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -420,7 +424,7 @@ class CallGlobalInsnGenEngineTest {
 
         for (var arity : List.of(1, 2, 3)) {
             var func = newMethod("probe_range" + arity, arrayType, selfType);
-            var args = new java.util.ArrayList<Operand<Phase.Lir>>();
+            var args = new ArrayList<Operand<Phase.Lir>>();
             for (var i = 0; i < arity; i++) {
                 var argName = "arg" + i;
                 func.addParameter(new LirParameterDef(argName, GdVariantType.VARIANT, null, func));

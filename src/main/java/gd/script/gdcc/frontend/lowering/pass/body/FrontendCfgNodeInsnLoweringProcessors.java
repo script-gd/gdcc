@@ -127,9 +127,8 @@ final class FrontendCfgNodeInsnLoweringProcessors {
 
         /// Lowers a bare return stop (implicit fallthrough or explicit `return` without a value)
         /// according to the target function return type: void keeps a value-less return, Variant
-        /// materializes a Variant nil slot first, and any other declared type fails fast because
-        /// missing-return analysis is not implemented in type-check, so lowering stays fail-closed
-        /// for typed non-Variant callables instead of emitting a terminator the backend rejects.
+        /// materializes a Variant nil slot first. Type checking rejects bare returns and missing
+        /// return paths for other slots, so reaching one here violates the frontend contract.
         private static void lowerBareReturn(
                 @NotNull FrontendBodyLoweringSession session,
                 @NotNull LirBasicBlock block,

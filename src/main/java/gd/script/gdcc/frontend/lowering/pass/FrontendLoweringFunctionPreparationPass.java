@@ -7,6 +7,7 @@ import gd.script.gdcc.frontend.scope.CallableScope;
 import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendLambdaPlan;
 import gd.script.gdcc.frontend.sema.FrontendSourceClassRelation;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendPropertyInitializerSupport;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.lir.LirClassDef;
@@ -23,6 +24,7 @@ import dev.superice.gdparser.frontend.ast.DeclarationKind;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import org.jetbrains.annotations.NotNull;
@@ -159,6 +161,13 @@ public final class FrontendLoweringFunctionPreparationPass implements FrontendLo
                     if (propertyInitContext != null) {
                         contexts.add(propertyInitContext);
                     }
+                    for (var accessor : variableDeclaration.accessors()) {
+                        if (accessor instanceof PropertyBlockAccessor block) {
+                            contexts.add(prepareInlineAccessor(
+                                    sourceClassRelation, owningClass, variableDeclaration, block, analysisData));
+                            collectLambdaContexts(block.body(), sourceClassRelation, owningClass, analysisData, contexts);
+                        }
+                    }
                 }
                 case ClassDeclaration classDeclaration -> visitStatements(
                         classDeclaration.body().statements(),
@@ -223,6 +232,40 @@ public final class FrontendLoweringFunctionPreparationPass implements FrontendLo
                 constructorDeclaration,
                 constructorDeclaration.body(),
                 analysisData
+        );
+    }
+
+    /// The skeleton keeps inline shells out of source method lookup. Attach the original
+    /// function only after analysis, preserving its signature and declaration identity.
+    private @NotNull FunctionLoweringContext prepareInlineAccessor(
+            @NotNull FrontendSourceClassRelation sourceClassRelation,
+            @NotNull LirClassDef owningClass,
+            @NotNull VariableDeclaration variable,
+            @NotNull PropertyBlockAccessor accessor,
+            @NotNull FrontendAnalysisData analysisData
+    ) {
+        requirePublishedScope(accessor, "inline accessor", analysisData);
+        requirePublishedScope(accessor.body(), "inline accessor body", analysisData);
+        var binding = FrontendInlineAccessorSupport.requireBinding(analysisData, accessor);
+        var property = requireProperty(owningClass, variable.name());
+        var function = binding.function();
+        var expectedName = switch (accessor.kind()) {
+            case GET -> property.getGetterFunc();
+            case SET -> property.getSetterFunc();
+        };
+        if (binding.property() != property || binding.accessor() != accessor
+                || !function.getName().equals(expectedName) || function.isStatic() != property.isStatic()) {
+            throw new IllegalStateException("Mismatched inline accessor binding for " + owningClass.getName() + "." + variable.name());
+        }
+        if (owningClass.hasFunction(function.getName())) {
+            throw new IllegalStateException("Duplicate inline accessor function " + owningClass.getName() + "." + function.getName());
+        }
+        requireShellOnlyExecutableFunction(owningClass, function);
+        ensureExecutableSelfParameter(owningClass, function);
+        owningClass.addFunction(function);
+        return new FunctionLoweringContext(
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, sourceClassRelation.unit().path(),
+                sourceClassRelation, owningClass, function, accessor, accessor.body(), analysisData
         );
     }
 

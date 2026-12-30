@@ -2,6 +2,7 @@ package gd.script.gdcc.frontend.lowering.pass.body;
 
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringContext;
+import gd.script.gdcc.frontend.lowering.FrontendPropertyAccess;
 import gd.script.gdcc.frontend.lowering.FunctionLoweringContext;
 import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
 import gd.script.gdcc.frontend.lowering.cfg.item.CallItem;
@@ -13,6 +14,7 @@ import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringFunctionPreparation
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.Edge;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.insn.LirEdge;
@@ -28,17 +30,14 @@ import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.LiteralStringNameInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
-import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.StorePropertyInsn;
-import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.insn.VariantGetKeyedInsn;
-import gd.script.gdcc.insn.VariantGetIndexedInsn;
 import gd.script.gdcc.insn.VariantGetNamedInsn;
 import gd.script.gdcc.insn.VariantSetIndexedInsn;
 import gd.script.gdcc.insn.VariantSetKeyedInsn;
 import gd.script.gdcc.insn.VariantSetNamedInsn;
-import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -49,6 +48,7 @@ import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdPackedNumericArrayType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdStringType;
+import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.Point;
@@ -57,16 +57,15 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -74,6 +73,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendWritableRouteSupportTest {
     private static final Range SYNTHETIC_RANGE = new Range(0, 1, new Point(0, 0), new Point(0, 1));
+    private static final FrontendWritableRouteSupport.ReverseCommitRuntimeGateEmitter STATIC_ONLY =
+            (_, _, _, carrier) -> {
+                throw new AssertionError("Unexpected runtime writeback gate for " + carrier);
+            };
+    private static final FrontendWritableRouteSupport.ReverseCommitRuntimeGateEmitter VARIANT_GATE =
+            (session, block, _, carrier) -> FrontendSequenceItemInsnLoweringProcessors.emitVariantRequiresWritebackCondition(
+                    session, block, carrier);
+
+    private record Gate(LirBasicBlock apply, LirBasicBlock continuation) {
+    }
+
+    private static @NotNull String requireLabel(@NotNull Edge<Lir> edge) {
+        return Objects.requireNonNull(LirEdge.labelOf(edge));
+    }
+
+    private static @NotNull String requireResultId(@NotNull LirInstruction<Lir> instruction) {
+        return Objects.requireNonNull(LirInstructionOps.resultId(instruction));
+    }
+
+    private static Gate assertVariantGate(FrontendBodyLoweringSession session, LirBasicBlock block, String carrier) {
+        var branch = assertLirType(GoIfInsn.class, block.getTerminator(), insn -> (GoIfInsn<Lir>) insn);
+        var condition = onlyInstruction(block.getNonTerminatorInstructions(), CallGlobalInsn.class, insn -> (CallGlobalInsn<Lir>) insn);
+        assertEquals("gdcc_variant_requires_writeback", condition.functionName());
+        assertEquals(carrier, onlyVariableOperandId(condition.args()));
+        assertEquals(LirInstructionOps.resultId(condition), LirSlot.useId(branch.condition()));
+        var apply = session.requireBlock(requireLabel(branch.yes()));
+        var skip = session.requireBlock(requireLabel(branch.no()));
+        assertTrue(skip.getNonTerminatorInstructions().isEmpty());
+        var applied = assertLirType(GotoInsn.class, apply.getTerminator(), insn -> (GotoInsn<Lir>) insn);
+        var skipped = assertLirType(GotoInsn.class, skip.getTerminator(), insn -> (GotoInsn<Lir>) insn);
+        assertEquals(LirEdge.labelOf(applied.target()), LirEdge.labelOf(skipped.target()));
+        return new Gate(apply, session.requireBlock(requireLabel(applied.target())));
+    }
 
     @Test
     void materializeLeafReadKeepsDirectSlotRoutesInstructionFree() throws Exception {
@@ -125,6 +157,28 @@ class FrontendWritableRouteSupportTest {
     }
 
     @Test
+    void instanceLeafUsesDifferentDirectionsForReadingAndWritingTheSameSlot() throws Exception {
+        for (var access : List.of(
+                new FrontendPropertyAccess(PropertyAccessMode.RAW, PropertyAccessMode.DEFAULT, true, false),
+                new FrontendPropertyAccess(PropertyAccessMode.DEFAULT, PropertyAccessMode.RAW, false, false))) {
+            var session = prepareSession();
+            var block = new LirBasicBlock("entry");
+            var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("payload"),
+                    new FrontendWritableRouteSupport.FrontendWritableRoot("self root", "self", GdObjectType.OBJECT),
+                    new FrontendWritableRouteSupport.InstancePropertyLeaf("self", "payload", GdIntType.INT, access),
+                    List.of()
+            );
+            var slot = FrontendWritableRouteSupport.materializeLeafRead(session, block, chain, "payload");
+            FrontendWritableRouteSupport.writeLeaf(session, block, chain, slot);
+            assertEquals(List.of(
+                    LoadPropertyInsn.lir(slot, "payload", "self", access.readMode()),
+                    StorePropertyInsn.lir("payload", "self", slot, access.writeMode())
+            ), block.getNonTerminatorInstructions());
+        }
+    }
+
+    @Test
     void materializeCallReceiverLeafRejectsPayloadBackedCallWithoutDedicatedReceiverSlot() throws Exception {
         var fixture = prepareMutatingCallFixture();
         var block = new LirBasicBlock("entry");
@@ -150,635 +204,137 @@ class FrontendWritableRouteSupportTest {
     }
 
     @Test
-    void materializeLeafReadPacksObjectReceiverBeforeNamedSubscriptRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var objectType = new GdObjectType("MissingWorker");
-        session.ensureVariable("receiver_slot", objectType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("leaf_result", GdVariantType.VARIANT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("payloads"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        objectType
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        objectType,
-                        "payloads",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT
-                ),
-                List.of()
-        );
-
-        var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("leaf_result", slotId),
-                () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
-                () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
-                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(getIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
-        );
+    void namedSubscriptUsesFrozenBaseAndGatesTheOuterVariantIndependently() throws Exception {
+        for (var receiver : List.of(GdVariantType.VARIANT, new GdObjectType("MissingWorker"))) {
+            var session = prepareSession();
+            var block = new LirBasicBlock("entry");
+            session.targetFunction().addBasicBlock(block);
+            session.ensureVariable("receiver", receiver);
+            session.ensureVariable("key", GdIntType.INT);
+            session.ensureVariable("rhs", GdVariantType.VARIANT);
+            var root = new FrontendWritableRouteSupport.FrontendWritableRoot("named base", "receiver", receiver);
+            var property = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("payloads"), root,
+                    new FrontendWritableRouteSupport.DynamicPropertyLeaf("receiver", receiver, "payloads", GdVariantType.VARIANT),
+                    List.of()
+            );
+            var base = FrontendWritableRouteSupport.materializeLeafRead(session, block, property, "container");
+            var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("payloads"), root,
+                    new FrontendWritableRouteSupport.SubscriptLeaf(
+                            base, GdVariantType.VARIANT, "key", GdIntType.INT, GdVariantType.VARIANT),
+                    List.of(new FrontendWritableRouteSupport.DynamicPropertyCommitStep("receiver", receiver, "payloads", null))
+            );
+            var carrier = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs");
+            var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                    session, block, chain, carrier,
+                    VARIANT_GATE,
+                    FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
+            );
+            var branch = assertLirType(GoIfInsn.class, block.getTerminator(), insn -> (GoIfInsn<Lir>) insn);
+            var apply = session.requireBlock(requireLabel(branch.yes()));
+            var skip = session.requireBlock(requireLabel(branch.no()));
+            var reads = block.getNonTerminatorInstructions();
+            var writes = apply.getNonTerminatorInstructions();
+            var load = onlyInstruction(reads, VariantGetNamedInsn.class, insn -> (VariantGetNamedInsn<Lir>) insn);
+            var set = onlyInstruction(reads, VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+            var condition = onlyInstruction(reads, CallGlobalInsn.class, insn -> (CallGlobalInsn<Lir>) insn);
+            var writeback = onlyInstruction(writes, VariantSetNamedInsn.class, insn -> (VariantSetNamedInsn<Lir>) insn);
+            var readName = onlyInstruction(reads, LiteralStringNameInsn.class, insn -> (LiteralStringNameInsn<Lir>) insn);
+            var writeName = onlyInstruction(writes, LiteralStringNameInsn.class, insn -> (LiteralStringNameInsn<Lir>) insn);
+            assertEquals("payloads", readName.value());
+            assertEquals("payloads", writeName.value());
+            assertEquals(LirInstructionOps.resultId(readName), LirSlot.useId(load.name()));
+            assertEquals(LirInstructionOps.resultId(writeName), LirSlot.useId(writeback.name()));
+            assertEquals(base, LirInstructionOps.resultId(load));
+            assertEquals(base, LirSlot.useId(set.variant()));
+            assertEquals("key", LirSlot.useId(set.index()));
+            assertEquals("rhs", LirSlot.useId(set.value()));
+            assertEquals("gdcc_variant_requires_writeback", condition.functionName());
+            assertEquals(base, ((LirSlot) condition.args().getFirst()).id());
+            assertEquals(LirInstructionOps.resultId(condition), LirSlot.useId(branch.condition()));
+            assertEquals(base, LirSlot.useId(writeback.value()));
+            assertTrue(writes.stream().noneMatch(VariantGetNamedInsn.class::isInstance));
+            assertTrue(skip.getNonTerminatorInstructions().isEmpty());
+            assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+            if (receiver instanceof GdObjectType) {
+                var readPack = onlyInstruction(reads, PackVariantInsn.class, insn -> (PackVariantInsn<Lir>) insn);
+                var writePack = onlyInstruction(writes, PackVariantInsn.class, insn -> (PackVariantInsn<Lir>) insn);
+                assertEquals("receiver", LirSlot.useId(readPack.value()));
+                assertEquals("receiver", LirSlot.useId(writePack.value()));
+                assertEquals(LirInstructionOps.resultId(readPack), LirSlot.useId(load.namedVariant()));
+                assertEquals(LirInstructionOps.resultId(writePack), LirSlot.useId(writeback.namedVariant()));
+            } else {
+                assertEquals("receiver", LirSlot.useId(load.namedVariant()));
+                assertEquals("receiver", LirSlot.useId(writeback.namedVariant()));
+            }
+        }
     }
 
     @Test
-    void readLeafLoadsTypedInstanceContainerThroughPropertyRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("leaf_result", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("items"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        receiverType
-                ),
-                // Resolved non-static GDCC instance container: the named base is the receiver's
-                // own property storage, so the leaf loads it through LoadPropertyInsn and
-                // subscripts it with the published container type — no Variant pack/named route.
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        receiverType,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdIntType.INT,
-                        new GdArrayType(GdIntType.INT),
-                        null,
-                        true
-                ),
-                List.of()
-        );
-
-        var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("leaf_result", slotId),
-                () -> assertEquals(2, instructions.size()),
-                () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
-                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(getIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
-        );
+    void subscriptStoreAlwaysWritesTheElementButOnlyCommitsAValueSemanticOwner() throws Exception {
+        for (var container : List.of(
+                new GdArrayType(GdIntType.INT), GdPackedNumericArrayType.PACKED_INT32_ARRAY, GdStringType.STRING)) {
+            var session = prepareSession();
+            var block = new LirBasicBlock("entry");
+            var element = container instanceof GdStringType ? GdStringType.STRING : GdIntType.INT;
+            session.ensureVariable("key", GdIntType.INT);
+            session.ensureVariable("value", element);
+            var root = new FrontendWritableRouteSupport.FrontendWritableRoot("self", "self", GdObjectType.OBJECT);
+            var owner = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("items"), root, new FrontendWritableRouteSupport.InstancePropertyLeaf("self", "items", container), List.of());
+            var base = FrontendWritableRouteSupport.materializeLeafRead(session, block, owner, "container");
+            var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("items"), root,
+                    new FrontendWritableRouteSupport.SubscriptLeaf(base, container, "key", GdIntType.INT, element),
+                    List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "items"))
+            );
+            var carrier = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "value");
+            assertSame(block, FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                    session, block, chain, carrier, STATIC_ONLY, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT));
+            var instructions = block.getNonTerminatorInstructions();
+            assertEquals(1, instructions.stream().filter(LoadPropertyInsn.class::isInstance).count());
+            assertEquals(base, LirInstructionOps.resultId(instructions.getFirst()));
+            var set = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), insn -> (VariantSetIndexedInsn<Lir>) insn);
+            assertEquals(base, LirSlot.useId(set.variant()));
+            assertEquals("value", LirSlot.useId(set.value()));
+            if (container instanceof GdStringType) {
+                var store = assertLirType(StorePropertyInsn.class, instructions.getLast(), insn -> (StorePropertyInsn<Lir>) insn);
+                assertEquals("items", store.propertyName());
+                assertEquals(base, LirSlot.useId(store.value()));
+            } else {
+                assertEquals(2, instructions.size());
+            }
+        }
     }
 
     @Test
-    void readLeafKeepsVariantNamedRouteWhenTypedInstanceFlagIsAbsent() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var objectType = new GdObjectType("MissingWorker");
-        session.ensureVariable("receiver_slot", objectType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("leaf_result", GdVariantType.VARIANT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("items"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        objectType
-                ),
-                // A declared container type without the typed-instance flag (engine-owned or
-                // otherwise non-GDCC storage) must still lower through the Variant named route.
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        objectType,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT,
-                        new GdArrayType(GdIntType.INT),
-                        null
-                ),
-                List.of()
-        );
-
-        var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var getIndexedInsn = assertLirType(VariantGetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("leaf_result", slotId),
-                () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
-                () -> assertEquals("items", nameInsn.value()),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
-                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getIndexedInsn)),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(getIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(getIndexedInsn.index()))
-        );
-    }
-
-    @Test
-    void writeLeafKeepsVariantNamedRouteWhenTypedInstanceFlagIsAbsent() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var objectType = new GdObjectType("MissingWorker");
-        session.ensureVariable("receiver_slot", objectType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("items"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        objectType
-                ),
-                // Same fail-closed contract as the read path: a declared container type without
-                // the typed-instance flag keeps the full Variant named write route.
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        objectType,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdIntType.INT,
-                        new GdArrayType(GdIntType.INT),
-                        null
-                ),
-                List.of()
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(4), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("receiver_slot", carrierSlotId),
-                () -> assertEquals(5, instructions.size()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
-                () -> assertEquals("items", nameInsn.value()),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value())),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof LoadPropertyInsn<Lir>
-                        || instruction instanceof StorePropertyInsn<Lir>))
-        );
-    }
-
-    @Test
-    void writeLeafWritesBackTypedInstanceContainerReferenceCarrierThroughPropertyRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("items"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        receiverType
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        receiverType,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdIntType.INT,
-                        new GdArrayType(GdIntType.INT),
-                        null,
-                        true
-                ),
-                List.of()
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-
-        // The typed route always writes the whole container back through StorePropertyInsn, even
-        // for reference carriers: it must not assume in-place mutation visibility through the
-        // property, so the contract stays correct when GDCC properties gain custom accessors.
-        assertAll(
-                () -> assertEquals("receiver_slot", carrierSlotId),
-                () -> assertEquals(3, instructions.size()),
-                () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals("items", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value())),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
-                        || instruction instanceof VariantSetNamedInsn<Lir>))
-        );
-    }
-
-    @Test
-    void writeLeafWritesBackValueSemanticTypedInstanceContainer() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdStringType.STRING);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("label"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        receiverType
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        receiverType,
-                        "label",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdStringType.STRING,
-                        GdStringType.STRING,
-                        null,
-                        true
-                ),
-                List.of()
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-
-        // String is value-semantic: the writeback is mandatory regardless of the carrier family,
-        // and the typed route always writes the whole container back through StorePropertyInsn.
-        assertAll(
-                () -> assertEquals("receiver_slot", carrierSlotId),
-                () -> assertEquals(3, instructions.size()),
-                () -> assertEquals("label", loadInsn.propertyName()),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals("label", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value()))
-        );
-    }
-
-    @Test
-    void readLeafMaterializesTypedInstanceContainerKeyAgainstContainerType() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        var containerType = new GdDictionaryType(GdFloatType.FLOAT, GdIntType.INT);
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("leaf_result", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("table"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        receiverType
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        receiverType,
-                        "table",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdIntType.INT,
-                        containerType,
-                        null,
-                        true
-                ),
-                List.of()
-        );
-
-        var slotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        var instructions = block.getNonTerminatorInstructions();
-        var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.get(0), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(1), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
-
-        // The int key converts to the dictionary's float key type and the access family is KEYED,
-        // exactly like a plain subscript on the same typed container.
-        assertAll(
-                () -> assertEquals("leaf_result", slotId),
-                () -> assertEquals(3, instructions.size()),
-                () -> assertEquals("c_int_to_float", castInsn.intrinsicName()),
-                () -> assertEquals("key_slot", onlyVariableOperandId(castInsn.args())),
-                () -> assertEquals("table", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
-                () -> assertEquals("leaf_result", LirInstructionOps.resultId(getKeyedInsn)),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(getKeyedInsn.keyedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(castInsn), LirSlot.useId(getKeyedInsn.key()))
-        );
-    }
-
-    @Test
-    void reverseCommitAppliesTypedInstanceContainerSubscriptThroughPropertyRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        session.ensureVariable("element_slot", receiverType);
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("value"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "named-base subscript owner",
-                        "receiver_slot",
-                        receiverType
-                ),
-                new FrontendWritableRouteSupport.InstancePropertyLeaf(
-                        "element_slot",
-                        "value",
-                        GdIntType.INT
-                ),
-                List.of(new FrontendWritableRouteSupport.InstanceContainerSubscriptCommitStep(
-                        "receiver_slot",
-                        "items",
-                        new GdArrayType(GdIntType.INT),
-                        "key_slot",
-                        GdIntType.INT
-                ))
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
-        );
-        var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(1), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(2), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var commitStoreInsn = assertLirType(StorePropertyInsn.class, instructions.get(3), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-
-        // The mutated element commits back into the typed container reloaded through
-        // LoadPropertyInsn, and the whole container always writes back through StorePropertyInsn
-        // (no carrier-family elision); the carrier promotes to the receiver slot for any further
-        // outer steps.
-        assertAll(
-                () -> assertEquals("element_slot", carrierSlotId),
-                () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("value", leafStore.propertyName()),
-                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
-                () -> assertEquals("items", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("element_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals("items", commitStoreInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(commitStoreInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(commitStoreInsn.value())),
-                () -> assertTrue(instructions.stream().noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
-                        || instruction instanceof VariantSetNamedInsn<Lir>)),
-                () -> assertEquals(2, instructions.stream().filter(StorePropertyInsn.class::isInstance).count())
-        );
-    }
-
-    @Test
-    void reverseCommitWritesBackValueSemanticTypedInstanceContainer() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var receiverType = new GdObjectType("RefCounted");
-        session.ensureVariable("receiver_slot", receiverType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("carrier_slot", GdStringType.STRING);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("label"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "named-base subscript owner",
-                        "receiver_slot",
-                        receiverType
-                ),
-                new FrontendWritableRouteSupport.DirectSlotLeaf("carrier_slot", GdStringType.STRING),
-                List.of(new FrontendWritableRouteSupport.InstanceContainerSubscriptCommitStep(
-                        "receiver_slot",
-                        "label",
-                        GdStringType.STRING,
-                        "key_slot",
-                        GdIntType.INT
-                ))
-        );
-
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                "carrier_slot",
-                FrontendWritableRouteSupport.ALWAYS_APPLY
-        );
-        var instructions = block.getNonTerminatorInstructions();
-        var loadInsn = assertLirType(LoadPropertyInsn.class, instructions.get(0), typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-
-        // The typed route writes the whole container back through StorePropertyInsn for every
-        // carrier family; reverse commit reloads the container and applies the indexed store first.
-        assertAll(
-                () -> assertEquals(3, instructions.size()),
-                () -> assertEquals("label", loadInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(loadInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("carrier_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals("label", storeInsn.propertyName()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(storeInsn.object())),
-                () -> assertEquals(LirInstructionOps.resultId(loadInsn), LirSlot.useId(storeInsn.value()))
-        );
-    }
-
-    @Test
-    void writeLeafCommitsNamedSubscriptThroughSharedNamedBaseRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.ensureVariable("receiver_slot", GdVariantType.VARIANT);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("payloads"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        GdVariantType.VARIANT
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        GdVariantType.VARIANT,
-                        "payloads",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT
-                ),
-                List.of()
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var instructions = block.getNonTerminatorInstructions();
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(0), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(1), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(2), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(3), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("receiver_slot", carrierSlotId),
-                () -> assertEquals(4, instructions.size()),
-                () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals("receiver_slot", LirSlot.useId(setNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
-        );
-    }
-
-    @Test
-    void writeLeafPacksObjectReceiverBeforeNamedSubscriptRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var objectType = new GdObjectType("MissingWorker");
-        session.ensureVariable("receiver_slot", objectType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdVariantType.VARIANT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("payloads"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "attribute-subscript receiver",
-                        "receiver_slot",
-                        objectType
-                ),
-                new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        objectType,
-                        "payloads",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT
-                ),
-                List.of()
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var instructions = block.getNonTerminatorInstructions();
-        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(0), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(1), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(3), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(4), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("receiver_slot", carrierSlotId),
-                () -> assertEquals(5, instructions.size()),
-                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
-                () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
-        );
-    }
-
-    @Test
-    void reverseCommitPacksObjectReceiverBeforeNamedSubscriptRoute() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        var objectType = new GdObjectType("MissingWorker");
-        session.ensureVariable("element_slot", GdVariantType.VARIANT);
-        session.ensureVariable("receiver_slot", objectType);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("value"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "named-base subscript owner",
-                        "receiver_slot",
-                        objectType
-                ),
-                new FrontendWritableRouteSupport.InstancePropertyLeaf(
-                        "element_slot",
-                        "value",
-                        GdIntType.INT
-                ),
-                List.of(new FrontendWritableRouteSupport.SubscriptCommitStep(
-                        "receiver_slot",
-                        objectType,
-                        "payloads",
-                        "key_slot",
-                        GdIntType.INT
-                ))
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
-        );
-        var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var packInsn = assertLirType(PackVariantInsn.class, instructions.get(1), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
-        var nameInsn = assertLirType(LiteralStringNameInsn.class, instructions.get(2), typedInstruction -> (LiteralStringNameInsn<Lir>) typedInstruction);
-        var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(3), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var setIndexedInsn = assertLirType(VariantSetIndexedInsn.class, instructions.get(4), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(5), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals("element_slot", carrierSlotId),
-                () -> assertEquals(6, instructions.size()),
-                () -> assertEquals("value", leafStore.propertyName()),
-                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
-                () -> assertEquals("receiver_slot", LirSlot.useId(packInsn.value())),
-                () -> assertEquals("payloads", nameInsn.value()),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(getNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(getNamedInsn.name())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setIndexedInsn.variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(setIndexedInsn.index())),
-                () -> assertEquals("element_slot", LirSlot.useId(setIndexedInsn.value())),
-                () -> assertEquals(LirInstructionOps.resultId(packInsn), LirSlot.useId(setNamedInsn.namedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(nameInsn), LirSlot.useId(setNamedInsn.name())),
-                () -> assertEquals(LirInstructionOps.resultId(getNamedInsn), LirSlot.useId(setNamedInsn.value()))
-        );
+    void nestedElementAndPropertyCommitsUseTheirOwnCarrier() throws Exception {
+        for (var container : List.of(new GdArrayType(GdStringType.STRING), GdStringType.STRING)) {
+            var session = prepareSession();
+            var block = new LirBasicBlock("entry");
+            session.ensureVariable("container", container);
+            session.ensureVariable("key", GdIntType.INT);
+            session.ensureVariable("element", GdStringType.STRING);
+            var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
+                    identifier("items"), new FrontendWritableRouteSupport.FrontendWritableRoot("self", "self", GdObjectType.OBJECT),
+                    new FrontendWritableRouteSupport.DirectSlotLeaf("element", GdStringType.STRING),
+                    List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "items"),
+                            new FrontendWritableRouteSupport.SubscriptCommitStep("container", container, "key", GdIntType.INT))
+            );
+            assertSame(block, FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                    session, block, chain, "element", STATIC_ONLY, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
+            ));
+            var instructions = block.getNonTerminatorInstructions();
+            var store = assertLirType(VariantSetIndexedInsn.class, instructions.getFirst(), insn -> (VariantSetIndexedInsn<Lir>) insn);
+            assertEquals("element", LirSlot.useId(store.value()));
+            assertEquals("container", LirSlot.useId(store.variant()));
+            assertEquals(container instanceof GdStringType ? 2 : 1, instructions.size());
+            if (container instanceof GdStringType) {
+                var outer = assertLirType(StorePropertyInsn.class, instructions.getLast(), insn -> (StorePropertyInsn<Lir>) insn);
+                assertEquals("container", LirSlot.useId(outer.value()));
+            }
+        }
     }
 
     @Test
@@ -787,7 +343,7 @@ class FrontendWritableRouteSupportTest {
         var block = new LirBasicBlock("entry");
         session.ensureVariable("box_slot", new GdDictionaryType(GdFloatType.FLOAT, GdVariantType.VARIANT));
         session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdVariantType.VARIANT);
+        session.targetFunction().addBasicBlock(block);
         session.ensureVariable("leaf_result", GdVariantType.VARIANT);
         var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 identifier("box"),
@@ -799,7 +355,6 @@ class FrontendWritableRouteSupportTest {
                 new FrontendWritableRouteSupport.SubscriptLeaf(
                         "box_slot",
                         new GdDictionaryType(GdFloatType.FLOAT, GdVariantType.VARIANT),
-                        null,
                         "key_slot",
                         GdIntType.INT,
                         GdVariantType.VARIANT
@@ -807,25 +362,25 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.SubscriptCommitStep(
                         "box_slot",
                         new GdDictionaryType(GdFloatType.FLOAT, GdVariantType.VARIANT),
-                        null,
                         "key_slot",
                         GdIntType.INT
                 ))
         );
 
         var leafSlotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                leafSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
+        var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, leafSlotId, VARIANT_GATE, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
+        var gate = assertVariantGate(session, block, leafSlotId);
+        assertSame(continuation, gate.continuation());
+        assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+        var writes = gate.apply().getNonTerminatorInstructions();
+        assertEquals(1, writes.size());
 
         var instructions = block.getNonTerminatorInstructions();
         var castInsn = assertLirType(CallIntrinsicInsn.class, instructions.getFirst(), typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction);
         var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(1), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
-        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
+        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, writes.getFirst(), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals(3, instructions.size()),
@@ -847,7 +402,7 @@ class FrontendWritableRouteSupportTest {
         var dictionaryType = new GdDictionaryType(GdStringNameType.STRING_NAME, GdVariantType.VARIANT);
         session.ensureVariable("box_slot", dictionaryType);
         session.ensureVariable("key_slot", GdStringType.STRING);
-        session.ensureVariable("rhs_slot", GdVariantType.VARIANT);
+        session.targetFunction().addBasicBlock(block);
         session.ensureVariable("leaf_result", GdVariantType.VARIANT);
         var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 identifier("box"),
@@ -859,7 +414,6 @@ class FrontendWritableRouteSupportTest {
                 new FrontendWritableRouteSupport.SubscriptLeaf(
                         "box_slot",
                         dictionaryType,
-                        null,
                         "key_slot",
                         GdStringType.STRING,
                         GdVariantType.VARIANT
@@ -867,26 +421,26 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.SubscriptCommitStep(
                         "box_slot",
                         dictionaryType,
-                        null,
                         "key_slot",
                         GdStringType.STRING
                 ))
         );
 
         var leafSlotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                leafSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
+        var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, leafSlotId, VARIANT_GATE, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
+        var gate = assertVariantGate(session, block, leafSlotId);
+        assertSame(continuation, gate.continuation());
+        assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+        var writes = gate.apply().getNonTerminatorInstructions();
+        assertEquals(1, writes.size());
 
         var instructions = block.getNonTerminatorInstructions();
         var constructInsn = assertLirType(ConstructBuiltinInsn.class, instructions.getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
         var getNamedInsn = assertLirType(VariantGetNamedInsn.class, instructions.get(1), typedInstruction -> (VariantGetNamedInsn<Lir>) typedInstruction);
-        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, instructions.get(2), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
-        var constructedKey = session.targetFunction().getVariableById(LirInstructionOps.resultId(constructInsn));
+        var setNamedInsn = assertLirType(VariantSetNamedInsn.class, writes.getFirst(), typedInstruction -> (VariantSetNamedInsn<Lir>) typedInstruction);
+        var constructedKey = session.targetFunction().getVariableById(requireResultId(constructInsn));
         assertNotNull(constructedKey);
 
         assertAll(
@@ -911,7 +465,7 @@ class FrontendWritableRouteSupportTest {
         var dictionaryType = new GdDictionaryType(GdStringType.STRING, GdVariantType.VARIANT);
         session.ensureVariable("box_slot", dictionaryType);
         session.ensureVariable("key_slot", GdStringNameType.STRING_NAME);
-        session.ensureVariable("rhs_slot", GdVariantType.VARIANT);
+        session.targetFunction().addBasicBlock(block);
         session.ensureVariable("leaf_result", GdVariantType.VARIANT);
         var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 identifier("box"),
@@ -923,7 +477,6 @@ class FrontendWritableRouteSupportTest {
                 new FrontendWritableRouteSupport.SubscriptLeaf(
                         "box_slot",
                         dictionaryType,
-                        null,
                         "key_slot",
                         GdStringNameType.STRING_NAME,
                         GdVariantType.VARIANT
@@ -931,26 +484,26 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.SubscriptCommitStep(
                         "box_slot",
                         dictionaryType,
-                        null,
                         "key_slot",
                         GdStringNameType.STRING_NAME
                 ))
         );
 
         var leafSlotId = FrontendWritableRouteSupport.materializeLeafReadInto(session, block, chain, "leaf_result");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                leafSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
+        var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, leafSlotId, VARIANT_GATE, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
+        var gate = assertVariantGate(session, block, leafSlotId);
+        assertSame(continuation, gate.continuation());
+        assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+        var writes = gate.apply().getNonTerminatorInstructions();
+        assertEquals(1, writes.size());
 
         var instructions = block.getNonTerminatorInstructions();
         var constructInsn = assertLirType(ConstructBuiltinInsn.class, instructions.getFirst(), typedInstruction -> (ConstructBuiltinInsn<Lir>) typedInstruction);
         var getKeyedInsn = assertLirType(VariantGetKeyedInsn.class, instructions.get(1), typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction);
-        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, instructions.get(2), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
-        var constructedKey = session.targetFunction().getVariableById(LirInstructionOps.resultId(constructInsn));
+        var setKeyedInsn = assertLirType(VariantSetKeyedInsn.class, writes.getFirst(), typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
+        var constructedKey = session.targetFunction().getVariableById(requireResultId(constructInsn));
         assertNotNull(constructedKey);
 
         assertAll(
@@ -969,9 +522,10 @@ class FrontendWritableRouteSupportTest {
     }
 
     @Test
-    void reverseCommitWritesBackPropertyBaseAndHonorsGateHook() throws Exception {
+    void reverseCommitGatesThePropertyButNotTheElementStore() throws Exception {
         var session = prepareSession();
         var block = new LirBasicBlock("entry");
+        session.targetFunction().addBasicBlock(block);
         session.ensureVariable("payload_slot", GdVariantType.VARIANT);
         session.ensureVariable("key_slot", GdIntType.INT);
         session.ensureVariable("rhs_slot", GdIntType.INT);
@@ -985,7 +539,6 @@ class FrontendWritableRouteSupportTest {
                 new FrontendWritableRouteSupport.SubscriptLeaf(
                         "payload_slot",
                         GdVariantType.VARIANT,
-                        null,
                         "key_slot",
                         GdIntType.INT,
                         GdVariantType.VARIANT
@@ -994,39 +547,33 @@ class FrontendWritableRouteSupportTest {
         );
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
+        var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, carrierSlotId, VARIANT_GATE, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
         );
-        var appliedInstructions = block.getNonTerminatorInstructions();
+        var gate = assertVariantGate(session, block, carrierSlotId);
+        assertSame(continuation, gate.continuation());
+        assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+        var appliedInstructions = gate.apply().getNonTerminatorInstructions();
+        var set = onlyInstruction(block.getNonTerminatorInstructions(), VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+        assertEquals("payload_slot", LirSlot.useId(set.variant()));
+        assertEquals("key_slot", LirSlot.useId(set.index()));
+        assertEquals("rhs_slot", LirSlot.useId(set.value()));
         var storeInsn = assertLirType(StorePropertyInsn.class, appliedInstructions.getLast(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertEquals("payload_slot", carrierSlotId),
-                () -> assertEquals(2, appliedInstructions.size()),
+                () -> assertEquals(1, appliedInstructions.size()),
                 () -> assertEquals("payloads", storeInsn.propertyName()),
                 () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
                 () -> assertEquals("payload_slot", LirSlot.useId(storeInsn.value()))
         );
-
-        var gatedBlock = new LirBasicBlock("gated");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                gatedBlock,
-                chain,
-                carrierSlotId,
-                (_, _) -> false
-        );
-        assertTrue(gatedBlock.getNonTerminatorInstructions().isEmpty());
     }
 
     @Test
     void reverseCommitThreadsCarrierAcrossMultipleSteps() throws Exception {
         var session = prepareSession();
         var block = new LirBasicBlock("entry");
+        session.targetFunction().addBasicBlock(block);
         session.ensureVariable("element_slot", GdVariantType.VARIANT);
         session.ensureVariable("items_slot", GdVariantType.VARIANT);
         session.ensureVariable("key_slot", GdIntType.INT);
@@ -1040,7 +587,6 @@ class FrontendWritableRouteSupportTest {
                         new FrontendWritableRouteSupport.SubscriptCommitStep(
                                 "items_slot",
                                 GdVariantType.VARIANT,
-                                null,
                                 "key_slot",
                                 GdIntType.INT
                         )
@@ -1048,21 +594,23 @@ class FrontendWritableRouteSupportTest {
         );
 
         var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                FrontendWritableRouteSupport.ALWAYS_APPLY
+        var continuation = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, carrierSlotId, VARIANT_GATE, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
         );
-        var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var indexedStore = assertLirType(VariantSetIndexedInsn.class, instructions.get(1), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
-        var outerStore = assertLirType(StorePropertyInsn.class, instructions.get(2), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
+        var inner = assertVariantGate(session, block, "element_slot");
+        var outer = assertVariantGate(session, inner.continuation(), "items_slot");
+        assertSame(continuation, outer.continuation());
+        assertTrue(continuation.getNonTerminatorInstructions().isEmpty());
+        assertEquals(2, block.getNonTerminatorInstructions().size());
+        assertEquals(1, inner.continuation().getNonTerminatorInstructions().size());
+        assertEquals(1, inner.apply().getNonTerminatorInstructions().size());
+        assertEquals(1, outer.apply().getNonTerminatorInstructions().size());
+        var leafStore = onlyInstruction(block.getNonTerminatorInstructions(), StorePropertyInsn.class, insn -> (StorePropertyInsn<Lir>) insn);
+        var indexedStore = onlyInstruction(inner.apply().getNonTerminatorInstructions(), VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+        var outerStore = onlyInstruction(outer.apply().getNonTerminatorInstructions(), StorePropertyInsn.class, insn -> (StorePropertyInsn<Lir>) insn);
 
         assertAll(
                 () -> assertEquals("element_slot", carrierSlotId),
-                () -> assertEquals(3, instructions.size()),
                 () -> assertEquals("x", leafStore.propertyName()),
                 () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
                 () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
@@ -1076,64 +624,7 @@ class FrontendWritableRouteSupportTest {
     }
 
     @Test
-    void reverseCommitUsesPromotedCarrierWhenGateRejectsInnerButAllowsOuter() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.ensureVariable("element_slot", GdVariantType.VARIANT);
-        session.ensureVariable("items_slot", GdVariantType.VARIANT);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("x"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot("nested owner route", "self", GdObjectType.OBJECT),
-                new FrontendWritableRouteSupport.InstancePropertyLeaf("element_slot", "x", GdIntType.INT),
-                List.of(
-                        new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "items"),
-                        new FrontendWritableRouteSupport.SubscriptCommitStep(
-                                "items_slot",
-                                GdVariantType.VARIANT,
-                                null,
-                                "key_slot",
-                                GdIntType.INT
-                        )
-                )
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var observedCarriers = new ArrayList<String>();
-        var gateDecisions = new ArrayList<Boolean>();
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                (_, currentCarrierSlotId) -> {
-                    observedCarriers.add(currentCarrierSlotId);
-                    var allow = observedCarriers.size() == 2;
-                    gateDecisions.add(allow);
-                    return allow;
-                }
-        );
-        var instructions = block.getNonTerminatorInstructions();
-        var leafStore = assertLirType(StorePropertyInsn.class, instructions.get(0), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var outerStore = assertLirType(StorePropertyInsn.class, instructions.get(1), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-
-        assertAll(
-                () -> assertEquals(List.of("element_slot", "items_slot"), observedCarriers),
-                () -> assertEquals(List.of(false, true), gateDecisions),
-                () -> assertEquals(2, instructions.size()),
-                () -> assertFalse(instructions.stream().anyMatch(VariantSetIndexedInsn.class::isInstance)),
-                () -> assertEquals("x", leafStore.propertyName()),
-                () -> assertEquals("element_slot", LirSlot.useId(leafStore.object())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(leafStore.value())),
-                () -> assertEquals("items", outerStore.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(outerStore.object())),
-                () -> assertEquals("items_slot", LirSlot.useId(outerStore.value()))
-        );
-    }
-
-    @Test
-    void reverseCommitWithRuntimeGateUsesStaticFastPathForConcreteCarrier() throws Exception {
+    void reverseCommitWithRuntimeGateSkipsPackedScriptPropertyForMutatingCallRoute() throws Exception {
         var session = prepareSession();
         var block = new LirBasicBlock("entry");
         session.targetFunction().addBasicBlock(block);
@@ -1152,29 +643,20 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "values"))
         );
 
-        var emitterCalls = new ArrayList<String>();
         var continuationBlock = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
                 session,
                 block,
                 chain,
                 "packed_slot",
-                (_, _, _, currentCarrierSlotId) -> {
-                    emitterCalls.add(currentCarrierSlotId);
-                    return "unused_gate";
-                },
+                STATIC_ONLY,
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
         var instructions = block.getNonTerminatorInstructions();
-        var storeInsn = assertLirType(StorePropertyInsn.class, instructions.getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertSame(block, continuationBlock),
-                () -> assertEquals(List.of(), emitterCalls),
                 () -> assertFalse(block.hasTerminator()),
-                () -> assertEquals(1, instructions.size()),
-                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
-                () -> assertEquals("values", storeInsn.propertyName()),
-                () -> assertEquals("packed_slot", LirSlot.useId(storeInsn.value()))
+                () -> assertTrue(instructions.isEmpty())
         );
     }
 
@@ -1198,22 +680,17 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "values"))
         );
 
-        var emitterCalls = new ArrayList<String>();
         var continuationBlock = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
                 session,
                 block,
                 chain,
                 "shared_slot",
-                (_, _, _, currentCarrierSlotId) -> {
-                    emitterCalls.add(currentCarrierSlotId);
-                    return "unused_gate";
-                },
+                STATIC_ONLY,
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
         );
 
         assertAll(
                 () -> assertSame(block, continuationBlock),
-                () -> assertEquals(List.of(), emitterCalls),
                 () -> assertTrue(block.getNonTerminatorInstructions().isEmpty()),
                 () -> assertFalse(block.hasTerminator())
         );
@@ -1236,46 +713,33 @@ class FrontendWritableRouteSupportTest {
                         new FrontendWritableRouteSupport.SubscriptCommitStep(
                                 "items_slot",
                                 GdPackedNumericArrayType.PACKED_INT32_ARRAY,
-                                null,
                                 "key_slot",
                                 GdIntType.INT
                         )
                 )
         );
         var blocksBefore = session.targetFunction().getBasicBlockCount();
-        var emittedRuntimeGateCarriers = new ArrayList<String>();
         var continuationBlock = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
                 session,
                 block,
                 chain,
                 "element_slot",
-                (innerSession, innerBlock, _, currentCarrierSlotId) -> {
-                    emittedRuntimeGateCarriers.add(currentCarrierSlotId);
-                    var gateSlotId = innerSession.allocateWritableRouteTemp("variant_requires_writeback", GdBoolType.BOOL);
-                    innerBlock.appendNonTerminatorInstruction(CallGlobalInsn.lir(
-                            gateSlotId,
-                            "gdcc_variant_requires_writeback",
-                            List.of(new LirSlot(currentCarrierSlotId))
-                    ));
-                    return gateSlotId;
-                },
+                VARIANT_GATE,
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
         var entryInstructions = block.getNonTerminatorInstructions();
         var gateCallInsn = assertLirType(CallGlobalInsn.class, entryInstructions.getFirst(), typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction);
         var entryTerminator = assertLirType(GoIfInsn.class, block.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
-        var applyBlock = session.requireBlock(LirEdge.labelOf(entryTerminator.yes()));
-        var skipBlock = session.requireBlock(LirEdge.labelOf(entryTerminator.no()));
-        var continueBlock = session.requireBlock(LirEdge.labelOf(assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target()));
+        var applyBlock = session.requireBlock(requireLabel(entryTerminator.yes()));
+        var skipBlock = session.requireBlock(requireLabel(entryTerminator.no()));
+        var continueBlock = session.requireBlock(requireLabel(assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target()));
         var applyInstructions = applyBlock.getNonTerminatorInstructions();
         var indexedStoreInsn = assertLirType(VariantSetIndexedInsn.class, applyInstructions.getFirst(), typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
         var skipTerminator = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
         var outerInstructions = continueBlock.getNonTerminatorInstructions();
-        var outerStoreInsn = assertLirType(StorePropertyInsn.class, outerInstructions.getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertSame(continueBlock, continuationBlock),
-                () -> assertEquals(List.of("element_slot"), emittedRuntimeGateCarriers),
                 () -> assertEquals(blocksBefore + 3, session.targetFunction().getBasicBlockCount()),
                 () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
                 () -> assertEquals("element_slot", ((LirSlot) gateCallInsn.args().getFirst()).id()),
@@ -1285,81 +749,7 @@ class FrontendWritableRouteSupportTest {
                 () -> assertEquals("key_slot", LirSlot.useId(indexedStoreInsn.index())),
                 () -> assertEquals("element_slot", LirSlot.useId(indexedStoreInsn.value())),
                 () -> assertEquals(LirEdge.labelOf(assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction).target()), LirEdge.labelOf(skipTerminator.target())),
-                () -> assertEquals(1, outerInstructions.size()),
-                () -> assertEquals("self", LirSlot.useId(outerStoreInsn.object())),
-                () -> assertEquals("items", outerStoreInsn.propertyName()),
-                () -> assertEquals("items_slot", LirSlot.useId(outerStoreInsn.value()))
-        );
-    }
-
-    /// The engine-owned property layer of a mutating-call route must skip the packed writeback:
-    /// the getter returned a detached copy and the interpreter does not persist the mutation.
-    @Test
-    void reverseCommitSkipsPackedEnginePropertyStepForMutatingCallGate() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.targetFunction().addBasicBlock(block);
-        session.ensureVariable("packed_slot", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("polygon"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "engine receiver root",
-                        "packed_slot",
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY
-                ),
-                new FrontendWritableRouteSupport.DirectSlotLeaf(
-                        "packed_slot",
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY
-                ),
-                List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "polygon", true))
-        );
-
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                "packed_slot",
-                FrontendWritableRouteSupport.createStaticCarrierWritebackGate(session)
-        );
-
-        assertTrue(block.getNonTerminatorInstructions().isEmpty());
-    }
-
-    /// The same packed carrier on a GDCC script property layer keeps the redundant same-identity
-    /// store (retained route), anchoring that the engine-property skip is provenance-scoped.
-    @Test
-    void reverseCommitKeepsPackedScriptPropertyStepForMutatingCallGate() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.targetFunction().addBasicBlock(block);
-        session.ensureVariable("packed_slot", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("payloads"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot(
-                        "script receiver root",
-                        "packed_slot",
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY
-                ),
-                new FrontendWritableRouteSupport.DirectSlotLeaf(
-                        "packed_slot",
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY
-                ),
-                List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "payloads"))
-        );
-
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                "packed_slot",
-                FrontendWritableRouteSupport.createStaticCarrierWritebackGate(session)
-        );
-
-        var storeInsn = assertLirType(StorePropertyInsn.class, block.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        assertAll(
-                () -> assertEquals("self", LirSlot.useId(storeInsn.object())),
-                () -> assertEquals("payloads", storeInsn.propertyName()),
-                () -> assertEquals("packed_slot", LirSlot.useId(storeInsn.value()))
+                () -> assertTrue(outerInstructions.isEmpty())
         );
     }
 
@@ -1385,30 +775,23 @@ class FrontendWritableRouteSupportTest {
                 List.of(new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "polygon", true))
         );
 
-        var emitterCalls = new ArrayList<String>();
         var continuationBlock = FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
                 session,
                 block,
                 chain,
                 "packed_slot",
-                (_, _, _, currentCarrierSlotId) -> {
-                    emitterCalls.add(currentCarrierSlotId);
-                    return "unused_gate";
-                },
+                STATIC_ONLY,
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
         );
 
         assertAll(
                 () -> assertSame(block, continuationBlock),
-                () -> assertEquals(List.of(), emitterCalls),
                 () -> assertTrue(block.getNonTerminatorInstructions().isEmpty()),
                 () -> assertFalse(block.hasTerminator())
         );
     }
 
-    /// The identical engine-property step on an assignment route keeps the writeback: the
-    /// interpreter persists `obj.prop[i] = v` through read-modify-write, so only mutating-call
-    /// routes may skip.
+    /// Known engine Packed properties retain the detached copy for assignments, not method calls.
     @Test
     void reverseCommitWithRuntimeGateKeepsPackedEnginePropertyForAssignmentRoute() throws Exception {
         var session = prepareSession();
@@ -1434,9 +817,7 @@ class FrontendWritableRouteSupportTest {
                 block,
                 chain,
                 "packed_slot",
-                (_, _, _, _) -> {
-                    throw new IllegalStateException("statically packed carrier must never reach the runtime emitter");
-                },
+                STATIC_ONLY,
                 FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
         );
 
@@ -1450,188 +831,48 @@ class FrontendWritableRouteSupportTest {
     }
 
     @Test
-    void reverseCommitUpdatesCarrierBeforeGatingOuterStep() throws Exception {
+    void staticContainerElementCommitUsesFrozenDictionaryAndTypedKey() throws Exception {
         var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.ensureVariable("element_slot", GdVariantType.VARIANT);
-        session.ensureVariable("items_slot", GdVariantType.VARIANT);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        session.ensureVariable("rhs_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("x"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot("nested owner route", "self", GdObjectType.OBJECT),
-                new FrontendWritableRouteSupport.InstancePropertyLeaf("element_slot", "x", GdIntType.INT),
-                List.of(
-                        new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "items"),
-                        new FrontendWritableRouteSupport.SubscriptCommitStep(
-                                "items_slot",
-                                GdVariantType.VARIANT,
-                                null,
-                                "key_slot",
-                                GdIntType.INT
-                        )
-                )
-        );
-
-        var carrierSlotId = FrontendWritableRouteSupport.writeLeaf(session, block, chain, "rhs_slot");
-        var observedCarriers = new ArrayList<String>();
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                carrierSlotId,
-                (_, currentCarrierSlotId) -> {
-                    observedCarriers.add(currentCarrierSlotId);
-                    return observedCarriers.size() == 1;
-                }
-        );
-        var instructions = block.getNonTerminatorInstructions();
-        var propertyStores = instructions.stream()
-                .filter(StorePropertyInsn.class::isInstance)
-                .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var indexedStores = instructions.stream()
-                .filter(VariantSetIndexedInsn.class::isInstance)
-                .map(typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction)
-                .toList();
-
-        assertAll(
-                () -> assertEquals(List.of("element_slot", "items_slot"), observedCarriers),
-                () -> assertEquals(2, instructions.size()),
-                () -> assertEquals(1, propertyStores.size()),
-                () -> assertEquals("x", propertyStores.getFirst().propertyName()),
-                () -> assertEquals("element_slot", LirSlot.useId(propertyStores.getFirst().object())),
-                () -> assertEquals("rhs_slot", LirSlot.useId(propertyStores.getFirst().value())),
-                () -> assertEquals(1, indexedStores.size()),
-                () -> assertEquals("items_slot", LirSlot.useId(indexedStores.getFirst().variant())),
-                () -> assertEquals("key_slot", LirSlot.useId(indexedStores.getFirst().index())),
-                () -> assertEquals("element_slot", LirSlot.useId(indexedStores.getFirst().value()))
-        );
-    }
-
-    /// Value-semantic carriers still apply the static container writeback inline: reverse commit
-    /// reloads the shared container through `LoadStaticInsn`, applies the indexed store and
-    /// commits through `StoreStaticInsn`, with no Variant named-member instruction. The container
-    /// type is honored for key materialization: a `float`-keyed Dictionary converts the `int` key
-    /// and stays `KEYED` instead of degrading to the Variant named route.
-    @Test
-    void reverseCommitAppliesStaticContainerSubscriptThroughStaticStorageRoute() throws Exception {
-        var fixture = prepareSessionFixture();
-        var session = fixture.session();
         var block = new LirBasicBlock("entry");
         session.ensureVariable("element_slot", GdFloatVectorType.VECTOR2);
         session.ensureVariable("key_slot", GdIntType.INT);
-        var containerType = new GdDictionaryType(GdFloatType.FLOAT, GdVariantType.VARIANT);
+        var containerType = new GdDictionaryType(GdFloatType.FLOAT, GdFloatVectorType.VECTOR2);
+        session.ensureVariable("frozen", containerType);
         var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 identifier("vectors"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot("static container route", "obj_slot", GdObjectType.OBJECT),
-                new FrontendWritableRouteSupport.InstancePropertyLeaf("element_slot", "x", GdFloatVectorType.VECTOR2),
-                List.of(
-                        new FrontendWritableRouteSupport.StaticContainerSubscriptCommitStep(
-                                "RuntimeWritableRouteHelper",
-                                "vectors",
-                                containerType,
-                                "key_slot",
-                                GdIntType.INT
-                        )
-                )
+                new FrontendWritableRouteSupport.FrontendWritableRoot("static route", null, GdObjectType.OBJECT),
+                new FrontendWritableRouteSupport.DirectSlotLeaf("element_slot", GdFloatVectorType.VECTOR2),
+                List.of(new FrontendWritableRouteSupport.StaticPropertyCommitStep("RuntimeWritableRouteHelper", "vectors"),
+                        new FrontendWritableRouteSupport.SubscriptCommitStep("frozen", containerType, "key_slot", GdIntType.INT))
         );
-
-        FrontendWritableRouteSupport.reverseCommit(
-                session,
-                block,
-                chain,
-                "element_slot",
-                FrontendWritableRouteSupport.ALWAYS_APPLY
-        );
-
+        assertSame(block, FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                session, block, chain, "element_slot", STATIC_ONLY, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.MUTATING_CALL
+        ));
         var instructions = block.getNonTerminatorInstructions();
-        var staticLoads = instructions.stream()
-                .filter(LoadStaticInsn.class::isInstance)
-                .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
-                .toList();
-        var staticStores = instructions.stream()
-                .filter(StoreStaticInsn.class::isInstance)
-                .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
-                .toList();
-        var keyedStores = instructions.stream()
-                .filter(VariantSetKeyedInsn.class::isInstance)
-                .map(typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction)
-                .toList();
-        assertAll(
-                () -> assertEquals(1, staticLoads.size()),
-                () -> assertEquals("RuntimeWritableRouteHelper", staticLoads.getFirst().className()),
-                () -> assertEquals("vectors", staticLoads.getFirst().staticName()),
-                () -> assertEquals(1, keyedStores.size()),
-                () -> assertEquals(LirInstructionOps.resultId(staticLoads.getFirst()), LirSlot.useId(keyedStores.getFirst().keyedVariant())),
-                () -> assertNotEquals("key_slot", LirSlot.useId(keyedStores.getFirst().key()),
-                        "float-keyed container must materialize a converted key slot"),
-                () -> assertEquals("element_slot", LirSlot.useId(keyedStores.getFirst().value())),
-                () -> assertEquals(1, staticStores.size()),
-                () -> assertEquals("RuntimeWritableRouteHelper", staticStores.getFirst().className()),
-                () -> assertEquals("vectors", staticStores.getFirst().staticName()),
-                () -> assertEquals(LirInstructionOps.resultId(staticLoads.getFirst()), LirSlot.useId(staticStores.getFirst().value())),
-                // The reverse-commit scratch must carry the declared container type, never
-                // Variant, or the backend static load/store assignability checks reject it.
-                () -> assertEquals(
-                        containerType,
-                        fixture.function().getVariableById(LirInstructionOps.resultId(staticLoads.getFirst())).type()
-                ),
-                () -> assertEquals(
-                        containerType,
-                        fixture.function().getVariableById(LirSlot.useId(staticStores.getFirst().value())).type()
-                ),
-                () -> assertTrue(instructions.stream()
-                        .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
-                                || instruction instanceof VariantSetNamedInsn<Lir>))
-        );
-    }
-
-    @Test
-    void reverseCommitFailsFastWhenStaticContainerSubscriptCommitIsNotTerminal() throws Exception {
-        var session = prepareSession();
-        var block = new LirBasicBlock("entry");
-        session.ensureVariable("value_slot", GdVariantType.VARIANT);
-        session.ensureVariable("key_slot", GdIntType.INT);
-        var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
-                identifier("value"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot("malformed route", "value_slot", GdVariantType.VARIANT),
-                new FrontendWritableRouteSupport.DirectSlotLeaf("value_slot", GdVariantType.VARIANT),
-                List.of(
-                        new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "payloads"),
-                        new FrontendWritableRouteSupport.StaticContainerSubscriptCommitStep(
-                                "RuntimeWritableRouteHelper",
-                                "payloads",
-                                GdVariantType.VARIANT,
-                                "key_slot",
-                                GdIntType.INT
-                        )
-                )
-        );
-
-        var exception = assertThrows(
-                IllegalStateException.class,
-                () -> FrontendWritableRouteSupport.reverseCommit(
-                        session,
-                        block,
-                        chain,
-                        "value_slot",
-                        FrontendWritableRouteSupport.ALWAYS_APPLY
-                )
-        );
-
-        assertTrue(exception.getMessage().contains("StaticContainerSubscriptCommitStep"));
+        assertEquals(2, instructions.size());
+        var cast = assertLirType(CallIntrinsicInsn.class, instructions.getFirst(), insn -> (CallIntrinsicInsn<Lir>) insn);
+        var store = assertLirType(VariantSetKeyedInsn.class, instructions.getLast(), insn -> (VariantSetKeyedInsn<Lir>) insn);
+        assertEquals("c_int_to_float", cast.intrinsicName());
+        assertEquals(LirInstructionOps.resultId(cast), LirSlot.useId(store.key()));
+        assertEquals("frozen", LirSlot.useId(store.keyedVariant()));
+        assertEquals("element_slot", LirSlot.useId(store.value()));
     }
 
     @Test
     void reverseCommitFailsFastWhenStaticPropertyCommitIsNotTerminal() throws Exception {
+        // Primitive carriers skip the store; Strings must reach the applying path.
+        assertNonTerminalStaticCommitRejected(GdIntType.INT);
+        assertNonTerminalStaticCommitRejected(GdStringType.STRING);
+    }
+
+    private static void assertNonTerminalStaticCommitRejected(GdType carrier) throws Exception {
         var session = prepareSession();
         var block = new LirBasicBlock("entry");
-        session.ensureVariable("value_slot", GdVariantType.VARIANT);
+        session.ensureVariable("value_slot", carrier);
         var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 identifier("value"),
-                new FrontendWritableRouteSupport.FrontendWritableRoot("malformed route", "value_slot", GdVariantType.VARIANT),
-                new FrontendWritableRouteSupport.DirectSlotLeaf("value_slot", GdVariantType.VARIANT),
+                new FrontendWritableRouteSupport.FrontendWritableRoot("malformed route", "value_slot", carrier),
+                new FrontendWritableRouteSupport.DirectSlotLeaf("value_slot", carrier),
                 List.of(
                         new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", "payloads"),
                         new FrontendWritableRouteSupport.StaticPropertyCommitStep("RuntimeWritableRouteHelper", "payload")
@@ -1640,12 +881,8 @@ class FrontendWritableRouteSupportTest {
 
         var exception = assertThrows(
                 IllegalStateException.class,
-                () -> FrontendWritableRouteSupport.reverseCommit(
-                        session,
-                        block,
-                        chain,
-                        "value_slot",
-                        FrontendWritableRouteSupport.ALWAYS_APPLY
+                () -> FrontendWritableRouteSupport.reverseCommitWithRuntimeGate(
+                        session, block, chain, "value_slot", STATIC_ONLY, FrontendWritableRouteSupport.ReverseCommitRouteOrigin.ASSIGNMENT
                 )
         );
 
@@ -1662,90 +899,18 @@ class FrontendWritableRouteSupportTest {
                 () -> new FrontendWritableRouteSupport.SubscriptLeaf(
                         "receiver_slot",
                         GdVariantType.VARIANT,
-                        null,
                         " ",
                         GdIntType.INT,
                         GdVariantType.VARIANT
-                )
-        );
-        var staticOwnerWithoutMember = assertThrows(
-                IllegalArgumentException.class,
-                () -> new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        GdVariantType.VARIANT,
-                        null,
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT,
-                        GdVariantType.VARIANT,
-                        "MissingWorker"
                 )
         );
         var blankProperty = assertThrows(
                 IllegalArgumentException.class,
                 () -> new FrontendWritableRouteSupport.InstancePropertyCommitStep("self", " ")
         );
-        var typedInstanceWithoutMember = assertThrows(
-                IllegalArgumentException.class,
-                () -> new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        GdVariantType.VARIANT,
-                        null,
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT,
-                        new GdArrayType(GdIntType.INT),
-                        null,
-                        true
-                )
-        );
-        var typedInstanceWithStaticOwner = assertThrows(
-                IllegalArgumentException.class,
-                () -> new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        GdVariantType.VARIANT,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT,
-                        new GdArrayType(GdIntType.INT),
-                        "MissingWorker",
-                        true
-                )
-        );
-        var typedInstanceWithVariantContainer = assertThrows(
-                IllegalArgumentException.class,
-                () -> new FrontendWritableRouteSupport.SubscriptLeaf(
-                        "receiver_slot",
-                        GdVariantType.VARIANT,
-                        "items",
-                        "key_slot",
-                        GdIntType.INT,
-                        GdVariantType.VARIANT,
-                        GdVariantType.VARIANT,
-                        null,
-                        true
-                )
-        );
-        var typedInstanceCommitWithVariantContainer = assertThrows(
-                IllegalArgumentException.class,
-                () -> new FrontendWritableRouteSupport.InstanceContainerSubscriptCommitStep(
-                        "receiver_slot",
-                        "items",
-                        GdVariantType.VARIANT,
-                        "key_slot",
-                        GdIntType.INT
-                )
-        );
-
         assertAll(
                 () -> assertTrue(blankKey.getMessage().contains("keySlotId")),
-                () -> assertTrue(staticOwnerWithoutMember.getMessage().contains("memberNameOrNull")),
-                () -> assertTrue(blankProperty.getMessage().contains("propertyName")),
-                () -> assertTrue(typedInstanceWithoutMember.getMessage().contains("memberNameOrNull")),
-                () -> assertTrue(typedInstanceWithStaticOwner.getMessage().contains("staticOwnerNameOrNull")),
-                () -> assertTrue(typedInstanceWithVariantContainer.getMessage().contains("containerSourceType")),
-                () -> assertTrue(typedInstanceCommitWithVariantContainer.getMessage().contains("containerType"))
+                () -> assertTrue(blankProperty.getMessage().contains("propertyName"))
         );
     }
 
@@ -1881,6 +1046,14 @@ class FrontendWritableRouteSupportTest {
             @NotNull FrontendBodyLoweringSession session,
             @NotNull CallItem callItem
     ) {
+    }
+
+    private static <T extends LirInstruction<Lir>> T onlyInstruction(
+            List<LirInstruction<Lir>> instructions, Class<?> type, Function<LirInstruction<Lir>, T> narrow
+    ) {
+        var matches = instructions.stream().filter(type::isInstance).toList();
+        assertEquals(1, matches.size(), () -> "Expected exactly one " + type.getSimpleName());
+        return narrow.apply(matches.getFirst());
     }
 
     private static <T extends LirInstruction<Lir>> T assertLirType(

@@ -11,6 +11,7 @@ import dev.superice.gdparser.frontend.ast.DeclarationKind;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.Statement;
@@ -28,7 +29,7 @@ import java.util.Locale;
 import java.util.Objects;
 
 /// Lambda identity pass. Assigns every lambda inside a supported executable body (a) its
-/// source pre-order ordinal within the outermost NAMED function/constructor body — the
+/// source pre-order ordinal within the outermost function, constructor or inline accessor — the
 /// traversal is isomorphic to
 /// `FrontendLoweringFunctionPreparationPass.collectLambdaContexts` (pre-order over
 /// `Node.getChildren()`; number the lambda on encounter, then recurse into its `body()` only),
@@ -90,7 +91,8 @@ public final class FrontendLambdaIdentityAnalyzer {
             if (skippedSubtreeRoots.containsKey(node)) {
                 return;
             }
-            if (node instanceof FunctionDeclaration || node instanceof ConstructorDeclaration) {
+            if (node instanceof FunctionDeclaration || node instanceof ConstructorDeclaration
+                    || node instanceof PropertyBlockAccessor) {
                 // A declaration inside an executable body cannot own a recorded lambda.
                 if (!insideNamedFunction) {
                     enterNamedFunction(node);
@@ -130,8 +132,9 @@ public final class FrontendLambdaIdentityAnalyzer {
             var body = switch (function) {
                 case FunctionDeclaration functionDeclaration -> functionDeclaration.body();
                 case ConstructorDeclaration constructorDeclaration -> constructorDeclaration.body();
+                case PropertyBlockAccessor block -> block.body();
                 default -> throw new IllegalStateException(
-                        "Named function boundary must be a function or constructor: "
+                        "Unexpected named callable boundary: "
                                 + function.getClass().getSimpleName()
                 );
             };
@@ -200,6 +203,7 @@ public final class FrontendLambdaIdentityAnalyzer {
                 }
                 if (node instanceof FunctionDeclaration
                         || node instanceof ConstructorDeclaration
+                        || node instanceof PropertyBlockAccessor
                         || node instanceof LambdaExpression) {
                     break;
                 }

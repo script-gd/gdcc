@@ -1,6 +1,7 @@
 package gd.script.gdcc.frontend.lowering.pass.body;
 
 import gd.script.gdcc.enums.GodotOperator;
+import gd.script.gdcc.frontend.lowering.FrontendPropertyAccess;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.insn.LirSlot;
 import gd.script.gdcc.insn.AssignInsn;
@@ -102,16 +103,19 @@ final class FrontendOpaqueExprInsnLoweringProcessors {
                 case LOCAL_VAR, PARAMETER, CAPTURE ->
                         block.appendNonTerminatorInstruction(AssignInsn.lir(resultSlotId, session.sourceSlotId(binding.symbolName())));
                 case PROPERTY -> {
+                    var access = FrontendPropertyAccess.forBareName(session.functionContext(), binding);
                     if (session.isStaticPropertyBinding(binding)) {
                         block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                                 resultSlotId,
                                 session.currentClassName(),
-                                binding.symbolName()
+                                binding.symbolName(),
+                                access.readMode()
                         ));
                         return block;
                     }
                     session.requireSelfSlot();
-                    block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(resultSlotId, binding.symbolName(), "self"));
+                    block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
+                            resultSlotId, binding.symbolName(), "self", access.readMode()));
                 }
                 case SIGNAL -> {
                     session.requireSelfSlot();

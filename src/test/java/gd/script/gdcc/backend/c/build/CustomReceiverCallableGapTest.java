@@ -11,6 +11,7 @@ import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirModule;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -25,22 +26,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Boundary anchors for custom-receiver Callables, originally written as minimal
-/// reproductions of two gaps found while building per-window reply tokens for the editor
-/// addon:
-///
-///   * GAP A (receiver retention) is PARITY with the official interpreter, not a bug:
-///     standard Callables store only `(ObjectID, StringName)` and never retain the receiver
-///     (probed on Godot 4.5.1 with isolated receivers; only lambdas retain, via
-///     `GDScriptLambdaSelfCallable`). Our compiled `token.bump` matches exactly: works in
-///     the creating scope, fails cross-scope with
-///     `Attempt to call function 'null::bump (Callable)' on a null instance`.
-///     Do NOT "fix" retention — parity is the goal.
-///   * GAP B (explicit `Callable(token, &"bump")` rejected by the C backend's
-///     ExtensionBuiltinClass constructor table) was FIXED by PR #83 (object-upcast
-///     materialization at fixed call arguments). These tests now pin the acceptance and the
-///     runtime parity of the explicit form.
+/// Standard Callables retain only an ObjectID and a method name, not the receiver.
+/// Both `token.bump` and `Callable(token, &"bump")` must work in the creating scope
+/// and fail on a null instance after the receiver dies. The explicit constructor
+/// also exercises the object upcast at a fixed call argument.
 public class CustomReceiverCallableGapTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     /// Minimal shape: an inner custom class with a method, converted to a Callable via both
     /// the method-reference sugar and the explicit constructor. `*_immediate` calls happen
     /// while the receiver local is alive; `arm_*`/`fire_*` split creation and call across
@@ -111,7 +103,7 @@ public class CustomReceiverCallableGapTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "custom_receiver_callable_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -152,7 +144,7 @@ public class CustomReceiverCallableGapTest {
                             else:
                                 print("callable %s gap reproduced: result=%d" % [label, result])
                         """)
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -183,7 +175,7 @@ public class CustomReceiverCallableGapTest {
         }
     }
 
-    /// GAP B fix anchor (PR #83): the explicit `Callable(Object, StringName)` constructor
+    /// The explicit `Callable(Object, StringName)` constructor
     /// with a custom-class receiver lowers cleanly and passes C code generation. A fake
     /// compiler keeps this off the Zig path.
     @Test
@@ -202,7 +194,7 @@ public class CustomReceiverCallableGapTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "custom_receiver_callable_explicit_build",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -253,7 +245,7 @@ public class CustomReceiverCallableGapTest {
         assertTrue(parseDiagnostics.isEmpty(), () -> "Unexpected parse diagnostics: " + parseDiagnostics.snapshot());
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var module = new FrontendModule(moduleName, List.of(unit), topLevelCanonicalNameMap);
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 

@@ -39,6 +39,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendAnalysisInspectionToolTest {
     @Test
+    void inspectWithInlineAccessorsAndCapturedSetterParameter() throws Exception {
+        var inspected = inspect("inspect_accessors.gd", """
+                class_name InspectAccessors
+                extends RefCounted
+                var n: int = 0:
+                    get:
+                        return absi(n)
+                    set(value):
+                        var read := func() -> int:
+                            return value
+                        n = value
+                """);
+        assertFalse(inspected.analysisData().diagnostics().hasErrors());
+        assertTrue(inspected.report().contains("SUMMARY diagnostics=0"));
+    }
+
+    @Test
     void inspectSingleScriptMatchesDirectRenderEntry() throws Exception {
         var tool = new FrontendAnalysisInspectionTool(defaultRegistry());
         var result = tool.inspectSingleScript(

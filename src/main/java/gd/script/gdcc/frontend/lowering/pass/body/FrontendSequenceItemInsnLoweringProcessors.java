@@ -37,6 +37,7 @@ import gd.script.gdcc.frontend.lowering.cfg.item.MergeValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.OpaqueExprValueItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.SequenceItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.SourceAnchorItem;
+import gd.script.gdcc.frontend.lowering.FrontendSubscriptAccessSupport;
 import gd.script.gdcc.frontend.lowering.cfg.item.SubscriptLoadItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.TypeTestItem;
 import gd.script.gdcc.frontend.sema.FrontendBindingKind;
@@ -104,6 +105,7 @@ import gd.script.gdcc.insn.VariantGetNamedInsn;
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
 import dev.superice.gdparser.frontend.ast.AssignmentExpression;
 import dev.superice.gdparser.frontend.ast.AttributeCallStep;
+import dev.superice.gdparser.frontend.ast.AttributeSubscriptStep;
 import dev.superice.gdparser.frontend.ast.AttributeExpression;
 import dev.superice.gdparser.frontend.ast.BinaryExpression;
 import dev.superice.gdparser.frontend.ast.CallExpression;
@@ -786,14 +788,8 @@ final class FrontendSequenceItemInsnLoweringProcessors {
     /// The processor is not allowed to repair missing receiver information, redo overload choice,
     /// or guess between global/static/instance call families once compile-ready facts exist. It
     /// only materializes the already-approved argument-side `Variant` boundaries required by the
-    /// selected callable signature for exact routes. Runtime-open `DYNAMIC_FALLBACK` instance calls
-    /// still reuse the ordinary `CallMethodInsn` surface, but the receiver side may now attach
-    /// conservative runtime-gated reverse commit when a writable payload is published. The
-    /// processor must therefore treat receiver writeback as one parallel contract around the same
-    /// call instruction instead of re-splitting the receiver chain into ad-hoc step items here.
-    /// The returned block is the active continuation block after any post-call writeback, because a
-    /// dynamic receiver gate may splice synthetic `apply/skip/continue` blocks and later sequence
-    /// items must keep lowering into that returned continuation.
+    /// selected callable signature for exact routes. If an exact call writes through a Variant
+    /// owner, subsequent items must continue after the conditional commit.
     private static final class FrontendCallInsnLoweringProcessor
             implements FrontendInsnLoweringProcessor<CallItem, Void> {
         @Override
@@ -876,7 +872,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             return emitCoroutineDetachIfNeeded(session, block, node);
         }
 
-        /// Fire-and-forget contract (`frontend_await_implementation.md` §7): a coroutine call whose
+        /// Fire-and-forget contract: a coroutine call whose
         /// result is not consumed by an await releases the call-site OWNED state reference right
         /// after the call; the coroutine frame stays alive through its own wait edges. Awaited
         /// results skip the destruct because the await moves the reference out of the slot.
@@ -1023,7 +1019,6 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 + resolvedCall.receiverKind()
                 );
             }
-            var mutatingReceiverRoute = mutatingReceiverRouteOrNull(session, node, resolvedCall);
             var receiverSlotId = session.materializeCallReceiverLeaf(block, node);
             var arguments = session.materializeCallArguments(block, node, resolvedCall);
             session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
@@ -1033,7 +1028,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                     receiverSlotId,
                     arguments
             ));
-            return continueAfterDynamicReceiverWriteback(session, block, mutatingReceiverRoute, receiverSlotId);
+            return block;
         }
 
         /// Exact call routes may legally omit a result slot only for resolved-void statement calls.
@@ -1072,32 +1067,10 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             return session.slotIdForValue(resultValueId);
         }
 
-        /// Returns the block that later lowering must keep appending to after post-call receiver
-        /// writeback. Exact routes use the shared static gate and therefore stay in-place.
+        /// Even an exact call can have a Variant owner in its receiver chain. The gate
+        /// keeps concrete carriers on the static path and returns the continuation for
+        /// later instructions when it needs a runtime branch.
         private @NotNull LirBasicBlock continueAfterReceiverWriteback(
-                @NotNull FrontendBodyLoweringSession session,
-                @NotNull LirBasicBlock block,
-                @Nullable FrontendWritableRouteSupport.FrontendWritableAccessChain mutatingReceiverRoute,
-                @NotNull String receiverSlotId
-        ) {
-            if (mutatingReceiverRoute == null) {
-                return block;
-            }
-            FrontendWritableRouteSupport.reverseCommit(
-                    session,
-                    block,
-                    mutatingReceiverRoute,
-                    receiverSlotId,
-                    FrontendWritableRouteSupport.createStaticCarrierWritebackGate(session)
-            );
-            return block;
-        }
-
-        /// Dynamic instance calls cannot answer receiver writeback from static constness alone, so
-        /// lowering reuses the shared runtime gate helper and keeps lowering on the returned
-        /// continuation block. The runtime helper only answers the `Variant` branch; concrete carrier
-        /// families still keep using the shared static fast path inside writable-route support.
-        private @NotNull LirBasicBlock continueAfterDynamicReceiverWriteback(
                 @NotNull FrontendBodyLoweringSession session,
                 @NotNull LirBasicBlock block,
                 @Nullable FrontendWritableRouteSupport.FrontendWritableAccessChain mutatingReceiverRoute,
@@ -1120,11 +1093,6 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             );
         }
 
-        /// Receiver writeback is enabled only for already-published writable receiver routes whose
-        /// call route is conservative may-mutate. Exact routes use declaration constness when
-        /// available; dynamic instance routes count as may-mutate because runtime-open dispatch has
-        /// no reliable constness fact and must not let a potentially mutating receiver collapse back
-        /// to plain snapshot semantics.
         private @Nullable FrontendWritableRouteSupport.FrontendWritableAccessChain mutatingReceiverRouteOrNull(
                 @NotNull FrontendBodyLoweringSession session,
                 @NotNull CallItem node,
@@ -1159,6 +1127,12 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                 @NotNull MemberLoadItem node,
                 @Nullable Void context
         ) {
+            if (node.anchor() instanceof AttributeSubscriptStep && node.baseValueIdOrNull() != null
+                    && FrontendSubscriptAccessSupport.usesVariantNamedContainer(
+                    session.findSubscriptContainerMemberOrNull(node.anchor()))) {
+                lowerVariantNamedLoad(session, block, node, session.slotIdForValue(node.resultValueId()));
+                return block;
+            }
             var resolvedMember = session.requireResolvedMember(node.anchor());
             if (resolvedMember.status() == FrontendMemberResolutionStatus.RESOLVED
                     && resolvedMember.bindingKind() == FrontendBindingKind.SIGNAL) {
@@ -1285,6 +1259,15 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                                 + resolvedMember.receiverKind()
                 );
             }
+            lowerVariantNamedLoad(session, block, node, resultSlotId);
+        }
+
+        private void lowerVariantNamedLoad(
+                @NotNull FrontendBodyLoweringSession session,
+                @NotNull LirBasicBlock block,
+                @NotNull MemberLoadItem node,
+                @NotNull String resultSlotId
+        ) {
             if (node.baseValueIdOrNull() == null) {
                 throw session.unsupportedSequenceItem(
                         node,
@@ -1551,28 +1534,17 @@ final class FrontendSequenceItemInsnLoweringProcessors {
             var keySlotId = session.slotIdForValue(keyValueId);
             var keyType = session.requireValueType(keyValueId);
             var receiverType = session.requireValueType(node.baseValueId());
-            var containerFacts = session.resolveSubscriptContainerFacts(
-                    node.memberNameOrNull(),
-                    receiverType,
-                    node.anchor()
-            );
             var chain = new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                     node.anchor(),
                     new FrontendWritableRouteSupport.FrontendWritableRoot(
-                            node.memberNameOrNull() == null ? "subscript base" : "attribute-subscript receiver",
+                            "subscript base",
                             baseSlotId,
                             receiverType
                     ),
                     new FrontendWritableRouteSupport.SubscriptLeaf(
                             baseSlotId,
                             receiverType,
-                            node.memberNameOrNull(),
-                            keySlotId,
-                            keyType,
-                            session.requireValueType(node.resultValueId()),
-                            containerFacts.containerSourceType(),
-                            containerFacts.staticOwnerNameOrNull(),
-                            containerFacts.typedInstanceContainer()
+                            keySlotId, keyType, session.requireValueType(node.resultValueId())
                     ),
                     List.of()
             );
@@ -1696,8 +1668,7 @@ final class FrontendSequenceItemInsnLoweringProcessors {
         }
     }
 
-    /// Lowers one await suspension point strictly from frozen facts
-    /// (`frontend_await_implementation.md` §9).
+    /// Lowers one await suspension point strictly from frozen facts.
     ///
     /// Dispatch follows the materialized operand type. Signal/Variant-returning non-coroutine calls
     /// remain suspension-capable (Godot dynamically awaits their returned value), while a RESOLVED
@@ -2069,8 +2040,8 @@ final class FrontendSequenceItemInsnLoweringProcessors {
                         session.materializeForLoopIntConstant(block, 1L)
                 );
                 case 2 -> List.of(
-                        operandSlots.get(0),
-                        operandSlots.get(1),
+                        operandSlots.getFirst(),
+                        operandSlots.getLast(),
                         session.materializeForLoopIntConstant(block, 1L)
                 );
                 default -> throw new IllegalStateException(

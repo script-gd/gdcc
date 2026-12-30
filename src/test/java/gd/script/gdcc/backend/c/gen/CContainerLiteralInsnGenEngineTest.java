@@ -21,6 +21,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdDictionaryType;
@@ -45,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Engine integration for `construct_container_literal` fill paths.
 class CContainerLiteralInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("container literal fill should run in real Godot with typed metadata and value checks")
@@ -59,7 +62,7 @@ class CContainerLiteralInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "container_literal_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -69,7 +72,7 @@ class CContainerLiteralInsnGenEngineTest {
 
         var engineClass = newContainerLiteralEngineClass();
         var module = new LirModule("container_literal_engine_module", List.of(engineClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -93,7 +96,7 @@ class CContainerLiteralInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

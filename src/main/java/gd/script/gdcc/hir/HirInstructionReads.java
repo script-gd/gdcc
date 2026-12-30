@@ -169,17 +169,17 @@ public final class HirInstructionReads {
                     visitSet(context, position, index, visitor, set.variant(), "index", set.index(), set.value());
             case VariantTypeRequiresWritebackInsn(_, var receiver) ->
                     visitor.visit(context, position, index, FIXED_SLOT, "receiver", receiver);
-            case LoadPropertyInsn(_, _, var receiver) ->
+            case LoadPropertyInsn(_, _, var receiver, _) ->
                     visitor.visit(context, position, index, FIXED_SLOT, "receiver", receiver);
             case WithPropertyInsn(_, _, var receiver, var value) -> {
                 visitor.visit(context, position, index, FIXED_SLOT, "receiver", receiver);
                 visitor.visit(context, position, index, FIXED_SLOT, "value", value);
             }
-            case StorePropertyInsn(_, var receiver, var value) -> {
+            case StorePropertyInsn(_, var receiver, var value, _) -> {
                 visitor.visit(context, position, index, FIXED_SLOT, "receiver", receiver);
                 visitor.visit(context, position, index, FIXED_SLOT, "value", value);
             }
-            case StoreStaticInsn(_, _, var value) ->
+            case StoreStaticInsn(_, _, var value, _) ->
                     visitor.visit(context, position, index, FIXED_SLOT, "value", value);
             case HirTerminator<?> _ -> throw new IllegalArgumentException("Expected an ordinary HIR instruction");
         }

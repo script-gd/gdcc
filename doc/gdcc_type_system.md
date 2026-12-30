@@ -135,13 +135,14 @@ The intended interpretation is:
 | `DIRECT_SLOT` (local-var snapshot) | `false` | the snapshot is a Variant holder copy sharing identity; mutation is visible without a commit step |
 | `STATIC_PROPERTY` (bare static leaf) | `false` | the static slot stores the shared Variant holder itself; no promotion step is appended |
 | `ENGINE_PROPERTY_CALL` (mutating call on a builtin engine property, e.g. `poly.polygon.push_back(...)`) | `false` | the engine getter returns a copy, so the Godot interpreter does not persist the mutation either; gdcc must match it |
-| `SCRIPT_PROPERTY` | `true` | kept: a redundant same-identity store-back, harmless |
-| `CONTAINER_ELEMENT` | `true` | kept: a redundant same-identity store-back, harmless |
-| `GENERIC` (assignment routes, e.g. `poly.polygon[0] = v`, `poly.polygon = p`) | `true` | read-modify-write assignment contract: the engine setter must receive the updated array |
+| `SCRIPT_PROPERTY` | `false` | a shared array needs no second store; it could invoke a setter or undo a rebind |
+| `CONTAINER_ELEMENT` | `false` | the element already shares the modified array |
+| `DYNAMIC_PROPERTY` | `false` | no static evidence identifies a detached engine property copy |
+| `GENERIC` (assignment through a statically identified engine property, e.g. `poly.polygon[0] = v`) | `true` | the engine setter must receive the updated copy |
 
-- Assignment (`=`) routes always consult the `GENERIC` provenance regardless of the call-route split above.
-- Direct-slot snapshot commit has a dedicated gate, `FrontendWritableTypeWritebackSupport.requiresDirectSlotSnapshotCommit(...)`,
-  which exempts only packed carriers; other families keep the historical publication behavior.
+- Assignments decide reverse writeback separately for each layer. A direct assignment such as `poly.polygon = p` writes the leaf itself; the matrix concerns its enclosing layers.
+- Dynamic method calls (`DYNAMIC_FALLBACK`) never write back their receiver or its owners. They can still modify shared contents in place.
+- For exact calls, `FrontendWritableTypeWritebackSupport.requiresDirectSlotSnapshotCommit(...)` exempts Packed snapshots from direct-slot commit.
 
 For static typing:
 
@@ -149,9 +150,9 @@ For static typing:
 - public code anchors: `FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(...)` (route-provenance aware) and `requiresDirectSlotSnapshotCommit(...)`
 - frontend writable-route lowering should first use the static shortcut:
   - statically known shared/reference families (`Object`, `Array`, `Dictionary`) skip the current writeback layer directly
-  - `Packed*Array` does NOT use the family shortcut: its answer always comes from the route-provenance matrix above (`false` for `DIRECT_SLOT`/`STATIC_PROPERTY`/`ENGINE_PROPERTY_CALL`, `true` for `SCRIPT_PROPERTY`/`CONTAINER_ELEMENT`/`GENERIC`)
+  - `Packed*Array` requires reverse writeback only for `GENERIC` in the matrix above
   - statically known value-semantic families apply the current layer directly
-- dynamic/`Variant` receiver routes are the only remaining runtime-open branch, so they must defer to the runtime helper `gdcc_variant_requires_writeback(...)`
+- A `Variant` carrier in a reverse-commit chain uses `gdcc_variant_requires_writeback(...)` at that layer. A dynamic call does not enter this chain.
 - the helper contract is currently frozen as:
   - returns `false` for `NIL`, `BOOL`, `INT`, `FLOAT`, `ARRAY`, `DICTIONARY`, `OBJECT`
   - returns `false` for all 10 packed kinds: `PACKED_BYTE_ARRAY`, `PACKED_INT32_ARRAY`, `PACKED_INT64_ARRAY`, `PACKED_FLOAT32_ARRAY`, `PACKED_FLOAT64_ARRAY`, `PACKED_STRING_ARRAY`, `PACKED_VECTOR2_ARRAY`, `PACKED_VECTOR3_ARRAY`, `PACKED_COLOR_ARRAY`, `PACKED_VECTOR4_ARRAY`
@@ -161,8 +162,8 @@ For static typing:
 If this matrix changes, the following fact sources must be updated together:
 
 - this document
-- `frontend_complex_writable_target_implementation.md`
-- `FrontendWritableTypeWritebackSupport` 与 receiver-side writable-route helpers in frontend lowering
+- `frontend_complex_writable_target_implementation.md`, `frontend_dynamic_call_lowering_implementation.md` and `packed_array_implementation.md`
+- `FrontendWritableTypeWritebackSupport`, `FrontendWritableRouteSupport` and `FrontendCfgGraphBuilder` in frontend lowering
 - runtime `Variant` writeback helper contracts in `gdcc_helper.h`
 
 

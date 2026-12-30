@@ -1,5 +1,6 @@
 package gd.script.gdcc.frontend.lowering.pass.body;
 
+import gd.script.gdcc.frontend.lowering.FrontendPropertyAccess;
 import gd.script.gdcc.frontend.lowering.FrontendWritableTypeWritebackSupport;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.insn.AssignInsn;
@@ -14,6 +15,7 @@ import gd.script.gdcc.insn.VariantGetNamedInsn;
 import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringNameType;
+import gd.script.gdcc.type.GdPackedArrayType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.util.StringUtil;
@@ -32,7 +34,7 @@ import java.util.Objects;
 /// write the updated carrier back into outer owners". The same mechanical workflow is needed by:
 /// - assignment targets
 /// - compound-assignment read/modify/write routes
-/// - mutating call receivers that will later need post-call writeback
+/// - mutating call receivers that need post-call writeback
 ///
 /// The support deliberately consumes only a frozen `FrontendWritableAccessChain`. It does not own:
 /// - semantic analysis
@@ -41,54 +43,42 @@ import java.util.Objects;
 /// - call/assignment legality decisions
 ///
 /// Once a caller constructs the chain, this support must treat it as the only truth source and stay
-/// out of AST replay. That constraint is what keeps writeback behavior aligned across assignment and
-/// future mutating-call lowering instead of growing separate ad-hoc patches.
-///
-/// Two reverse-commit entrypoints intentionally coexist:
-/// - `reverseCommit(..., ReverseCommitGateHook)` is the compile-time gate path. It stays in one
-///   block and can only answer "apply this layer or skip it" statically.
-/// - `reverseCommitWithRuntimeGate(...)` is the runtime-gated path. It still reuses the same carrier
-///   threading and static family shortcut, but when the current carrier is `Variant` it lets the
-///   caller emit a runtime bool condition and splices one per-layer branch shape into the LIR CFG.
+/// out of AST replay. Assignment and call lowering share one walk, gating each `Variant` carrier
+/// at runtime while resolving known carrier types inline.
 final class FrontendWritableRouteSupport {
     private FrontendWritableRouteSupport() {
     }
 
-    /// Trivial gate used by routes that must always apply every reverse-commit layer.
-    static final @NotNull ReverseCommitGateHook ALWAYS_APPLY = (_, _) -> true;
-
-    /// Creates the static writeback gate from the current carrier slot type.
-    ///
-    /// The family matrix itself lives in the public `frontend.lowering` helper so assignment
-    /// lowering, call writeback, and tests cannot silently drift into separate copies. The gate is
-    /// step-aware: the same packed carrier can require writeback on one route (script property /
-    /// container element) yet skip it on another (engine property reached by a mutating call).
-    static @NotNull ReverseCommitGateHook createStaticCarrierWritebackGate(
-            @NotNull FrontendBodyLoweringSession session
-    ) {
-        Objects.requireNonNull(session, "session must not be null");
-        return (step, currentCarrierSlotId) -> FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
-                session.requireFunctionVariableType(currentCarrierSlotId),
-                provenanceOfCommitStep(step)
-        );
-    }
-
-    /// Maps a materialized commit step to the route provenance the family predicate consults.
-    /// `DynamicPropertyCommitStep` answers GENERIC because the owner is runtime-open; assignment
-    /// routes never consult this mapping (they always answer via GENERIC).
     private static FrontendWritableTypeWritebackSupport.@NotNull WritebackRouteProvenance provenanceOfCommitStep(
-            @NotNull FrontendWritableCommitStep step
+            @NotNull FrontendWritableCommitStep step,
+            @NotNull ReverseCommitRouteOrigin origin
     ) {
-        return switch (Objects.requireNonNull(step, "step must not be null")) {
+        var engineProperty = origin == ReverseCommitRouteOrigin.ASSIGNMENT
+                ? FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.GENERIC
+                : FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.ENGINE_PROPERTY_CALL;
+        return switch (step) {
             case DirectSlotCommitStep _ -> FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.DIRECT_SLOT;
             case StaticPropertyCommitStep _ -> FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.STATIC_PROPERTY;
-            case InstancePropertyCommitStep propertyStep -> propertyStep.engineProperty()
-                    ? FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.ENGINE_PROPERTY_CALL
-                    : FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.SCRIPT_PROPERTY;
-            case DynamicPropertyCommitStep _ -> FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.GENERIC;
-            case SubscriptCommitStep _, InstanceContainerSubscriptCommitStep _, StaticContainerSubscriptCommitStep _ ->
+            case InstancePropertyCommitStep property -> property.engineProperty()
+                    ? engineProperty : FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.SCRIPT_PROPERTY;
+            case DynamicPropertyCommitStep property -> property.enginePackedType() != null
+                    ? engineProperty : FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.DYNAMIC_PROPERTY;
+            case SubscriptCommitStep _ ->
                     FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.CONTAINER_ELEMENT;
         };
+    }
+
+    /// A named load uses a Variant slot even for a statically known engine Packed array.
+    /// Only that specific property layer must preserve the getter's detached copy on assignment.
+    private static @NotNull GdType carrierType(
+            @NotNull FrontendBodyLoweringSession session,
+            @NotNull FrontendWritableCommitStep step,
+            @NotNull String slot
+    ) {
+        if (step instanceof DynamicPropertyCommitStep property && property.enginePackedType() != null) {
+            return property.enginePackedType();
+        }
+        return session.requireFunctionVariableType(slot);
     }
 
     static @NotNull String materializeLeafRead(
@@ -126,7 +116,8 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
                         actualResultSlotId,
                         leaf.propertyName(),
-                        leaf.receiverSlotId()
+                        leaf.receiverSlotId(),
+                        leaf.access().readMode()
                 ));
                 yield actualResultSlotId;
             }
@@ -150,7 +141,8 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
                         actualResultSlotId,
                         leaf.receiverTypeName(),
-                        leaf.propertyName()
+                        leaf.propertyName(),
+                        leaf.access().readMode()
                 ));
                 yield actualResultSlotId;
             }
@@ -185,7 +177,8 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                         leaf.propertyName(),
                         leaf.receiverSlotId(),
-                        actualWrittenValueSlotId
+                        actualWrittenValueSlotId,
+                        leaf.access().writeMode()
                 ));
                 yield leaf.receiverSlotId();
             }
@@ -209,7 +202,8 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                         leaf.receiverTypeName(),
                         leaf.propertyName(),
-                        actualWrittenValueSlotId
+                        actualWrittenValueSlotId,
+                        leaf.access().writeMode()
                 ));
                 yield actualWrittenValueSlotId;
             }
@@ -217,57 +211,17 @@ final class FrontendWritableRouteSupport {
         };
     }
 
-    /// Walks reverse-commit steps from inner to outer owner using compile-time gate decisions only.
-    ///
-    /// If a gate rejects one layer, only that layer's writeback is skipped. The carrier is still
-    /// promoted to the next outer owner before the walk continues so gdcc stays aligned with
-    /// Godot's per-layer `JUMP_IF_SHARED` behavior.
-    static void reverseCommit(
-            @NotNull FrontendBodyLoweringSession session,
-            @NotNull LirBasicBlock block,
-            @NotNull FrontendWritableAccessChain chain,
-            @NotNull String writtenBackValueSlotId,
-            @Nullable ReverseCommitGateHook gateHook
-    ) {
-        Objects.requireNonNull(session, "session must not be null");
-        Objects.requireNonNull(block, "block must not be null");
-        var actualChain = Objects.requireNonNull(chain, "chain must not be null");
-        var actualWrittenBackValueSlotId = StringUtil.requireNonBlank(writtenBackValueSlotId, "writtenBackValueSlotId");
-        var actualGateHook = gateHook == null ? ALWAYS_APPLY : gateHook;
-        var reverseCommitSteps = actualChain.reverseCommitSteps();
-        var currentCarrierSlotId = actualWrittenBackValueSlotId;
-        for (var index = reverseCommitSteps.size() - 1; index >= 0; index--) {
-            var step = reverseCommitSteps.get(index);
-            var terminalStep = index == 0;
-            if (!actualGateHook.shouldApply(step, currentCarrierSlotId)) {
-                currentCarrierSlotId = nextOuterCarrierSlotId(step, currentCarrierSlotId, terminalStep);
-                continue;
-            }
-            currentCarrierSlotId = appendReverseCommitStep(
-                    session,
-                    block,
-                    actualChain,
-                    step,
-                    currentCarrierSlotId,
-                    terminalStep
-            );
-        }
-    }
-
     /// Walks reverse-commit steps from inner to outer owner, inserting runtime gate branches when
     /// the current carrier is statically `Variant`.
     ///
-    /// This is the runtime-gated companion of the boolean-only `reverseCommit(...)` API:
     /// - statically known shared/reference carriers still use
     ///   `FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(...)` as the fast
     ///   path and skip the current layer without emitting any runtime branch
     /// - statically known value-semantic carriers still apply inline in the current block
     /// - only `Variant` carriers ask the caller to emit a runtime bool condition
     ///
-    /// `routeOrigin` scopes the provenance split: mutating-call routes answer per-step provenance
-    /// (so an engine-owned property layer skips the packed writeback), while assignment routes use
-    /// the GENERIC answer (the interpreter persists `obj.prop[i] = v` through
-    /// read-modify-write even on engine properties, so that writeback must stay).
+    /// Origin matters only on a known engine Packed property. An element commit and
+    /// its owner property are independent decisions, even on a single source subscript.
     ///
     /// The returned block is the continuation block that outer lowering should keep appending to.
     /// It may be the original `block` when no runtime branch was needed, or the last synthetic
@@ -293,22 +247,18 @@ final class FrontendWritableRouteSupport {
         for (var index = reverseCommitSteps.size() - 1; index >= 0; index--) {
             var step = reverseCommitSteps.get(index);
             var terminalStep = index == 0;
-            var currentCarrierType = session.requireFunctionVariableType(currentCarrierSlotId);
+            var currentCarrierType = carrierType(session, step, currentCarrierSlotId);
             if (!requiresRuntimeWritebackGate(currentCarrierType)) {
-                var provenance = routeOrigin == ReverseCommitRouteOrigin.ASSIGNMENT
-                        ? FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.GENERIC
-                        : provenanceOfCommitStep(step);
+                var provenance = provenanceOfCommitStep(step, routeOrigin);
                 if (!FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(currentCarrierType, provenance)) {
                     currentCarrierSlotId = nextOuterCarrierSlotId(step, currentCarrierSlotId, terminalStep);
                     continue;
                 }
+                var appliedStep = prepareAssignmentCommit(
+                        session, currentBlock, reverseCommitSteps, index, currentCarrierSlotId, routeOrigin
+                );
                 currentCarrierSlotId = appendReverseCommitStep(
-                        session,
-                        currentBlock,
-                        actualChain,
-                        step,
-                        currentCarrierSlotId,
-                        terminalStep
+                        session, currentBlock, actualChain, appliedStep, currentCarrierSlotId, terminalStep
                 );
                 continue;
             }
@@ -326,15 +276,23 @@ final class FrontendWritableRouteSupport {
             var continueBlock = session.createWritableRouteBlock("reverse_commit_continue");
             currentBlock.setTerminator(GoIfInsn.lir(gateConditionSlotId, applyBlock.id(), skipBlock.id()));
             var nextCarrierSlotId = nextOuterCarrierSlotId(step, currentCarrierSlotId, terminalStep);
+            var appliedStep = prepareAssignmentCommit(
+                    session, applyBlock, reverseCommitSteps, index, currentCarrierSlotId, routeOrigin
+            );
             var appliedCarrierSlotId = appendReverseCommitStep(
                     session,
                     applyBlock,
                     actualChain,
-                    step,
+                    appliedStep,
                     currentCarrierSlotId,
                     terminalStep
             );
-            if (!appliedCarrierSlotId.equals(nextCarrierSlotId)) {
+            if (appliedStep != step) {
+                // Only the applying arm refreshed the field. Promote the frozen owner on
+                // the skipped arm so the outer gate still sees a defined carrier.
+                skipBlock.appendNonTerminatorInstruction(AssignInsn.lir(appliedCarrierSlotId, nextCarrierSlotId));
+                nextCarrierSlotId = appliedCarrierSlotId;
+            } else if (!appliedCarrierSlotId.equals(nextCarrierSlotId)) {
                 throw new IllegalStateException(
                         "Runtime-gated reverse commit requires applied and skipped carrier promotion to agree, but step "
                                 + step.getClass().getSimpleName()
@@ -360,50 +318,9 @@ final class FrontendWritableRouteSupport {
             @NotNull SubscriptLeaf leaf,
             @NotNull String resultSlotId
     ) {
-        var key = materializeSubscriptKey(
-                session,
-                block,
-                chain,
-                leaf.keySlotId(),
-                leaf.keyType(),
-                // Static and typed instance containers keep their published container type for key
-                // materialization; only the Variant named route degrades the named base to Variant.
-                leaf.staticOwnerNameOrNull() != null || leaf.typedInstanceContainer()
-                        ? leaf.containerSourceType()
-                        : leaf.receiverType(),
-                leaf.staticOwnerNameOrNull() != null || leaf.typedInstanceContainer()
-                        ? null
-                        : leaf.memberNameOrNull(),
-                "subscript_read_key"
-        );
-        if (leaf.memberNameOrNull() == null) {
-            FrontendSubscriptInsnSupport.appendLoad(
-                    block,
-                    resultSlotId,
-                    leaf.baseOrReceiverSlotId(),
-                    key.slotId(),
-                    key.accessKind()
-            );
-            return;
-        }
-        var scratch = materializeNamedMemberScratch(
-                session,
-                block,
-                leaf.staticOwnerNameOrNull(),
-                leaf.typedInstanceContainer(),
-                leaf.containerSourceType(),
-                leaf.baseOrReceiverSlotId(),
-                leaf.receiverType(),
-                leaf.memberNameOrNull(),
-                "leaf_read"
-        );
-        FrontendSubscriptInsnSupport.appendLoad(
-                block,
-                resultSlotId,
-                scratch.namedBaseSlotId(),
-                key.slotId(),
-                key.accessKind()
-        );
+        var key = materializeSubscriptKey(session, block, chain, leaf.keySlotId(), leaf.keyType(),
+                leaf.receiverType(), "subscript_read_key");
+        FrontendSubscriptInsnSupport.appendLoad(block, resultSlotId, leaf.baseSlotId(), key.slotId(), key.accessKind());
     }
 
     private static @NotNull String writeSubscriptLeaf(
@@ -413,50 +330,41 @@ final class FrontendWritableRouteSupport {
             @NotNull SubscriptLeaf leaf,
             @NotNull String writtenValueSlotId
     ) {
-        var key = materializeSubscriptKey(
-                session,
-                block,
-                chain,
-                leaf.keySlotId(),
-                leaf.keyType(),
-                leaf.staticOwnerNameOrNull() != null || leaf.typedInstanceContainer()
-                        ? leaf.containerSourceType()
-                        : leaf.receiverType(),
-                leaf.staticOwnerNameOrNull() != null || leaf.typedInstanceContainer()
-                        ? null
-                        : leaf.memberNameOrNull(),
-                "subscript_write_key"
-        );
-        if (leaf.memberNameOrNull() == null) {
-            FrontendSubscriptInsnSupport.appendStore(
-                    block,
-                    leaf.baseOrReceiverSlotId(),
-                    key.slotId(),
-                    writtenValueSlotId,
-                    key.accessKind()
-            );
-            return leaf.baseOrReceiverSlotId();
+        var key = materializeSubscriptKey(session, block, chain, leaf.keySlotId(), leaf.keyType(),
+                leaf.receiverType(), "subscript_write_key");
+        FrontendSubscriptInsnSupport.appendStore(block, leaf.baseSlotId(), key.slotId(), writtenValueSlotId, key.accessKind());
+        return leaf.baseSlotId();
+    }
+
+    /// For t.origin.x += rhs(), origin is a snapshot. Only a live assignment root uses the
+    /// current t as its destination; a setter must receive the original t with origin updated.
+    /// Refresh only on the applying path, without re-evaluating intermediate values or keys.
+    private static @NotNull FrontendWritableCommitStep prepareAssignmentCommit(
+            @NotNull FrontendBodyLoweringSession session,
+            @NotNull LirBasicBlock block,
+            @NotNull List<FrontendWritableCommitStep> steps,
+            int index,
+            @NotNull String carrier,
+            @NotNull ReverseCommitRouteOrigin origin
+    ) {
+        var step = steps.get(index);
+        if (origin != ReverseCommitRouteOrigin.ASSIGNMENT || index != 1
+                || !(steps.getFirst() instanceof InstancePropertyCommitStep field) || !field.access().liveAssignmentRoot()) {
+            return step;
         }
-        var scratch = materializeNamedMemberScratch(
-                session,
-                block,
-                leaf.staticOwnerNameOrNull(),
-                leaf.typedInstanceContainer(),
-                leaf.containerSourceType(),
-                leaf.baseOrReceiverSlotId(),
-                leaf.receiverType(),
-                leaf.memberNameOrNull(),
-                "leaf_write"
-        );
-        FrontendSubscriptInsnSupport.appendStore(
-                block,
-                scratch.namedBaseSlotId(),
-                key.slotId(),
-                writtenValueSlotId,
-                key.accessKind()
-        );
-        appendNamedBaseWriteback(block, scratch);
-        return leaf.baseOrReceiverSlotId();
+        var owner = nextOuterCarrierSlotId(step, carrier, false);
+        var live = session.allocateWritableRouteTemp("live_field", session.requireFunctionVariableType(owner));
+        block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
+                live, field.propertyName(), field.receiverSlotId(), field.access().readMode()));
+        return switch (step) {
+            case InstancePropertyCommitStep property -> new InstancePropertyCommitStep(
+                    live, property.propertyName(), property.engineProperty(), property.access());
+            case DynamicPropertyCommitStep property -> new DynamicPropertyCommitStep(
+                    live, property.receiverType(), property.propertyName(), property.enginePackedType());
+            case SubscriptCommitStep subscript -> new SubscriptCommitStep(
+                    live, subscript.receiverType(), subscript.keySlotId(), subscript.keyType());
+            default -> throw new IllegalStateException("A bare field can only own a property or a subscript");
+        };
     }
 
     /// Emits one reverse-commit step and returns the next outer owner carrier.
@@ -490,7 +398,8 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
                         propertyStep.propertyName(),
                         propertyStep.receiverSlotId(),
-                        writtenBackValueSlotId
+                        writtenBackValueSlotId,
+                        propertyStep.access().writeMode()
                 ));
                 yield nextOuterCarrierSlotId(propertyStep, writtenBackValueSlotId, terminalStep);
             }
@@ -519,150 +428,18 @@ final class FrontendWritableRouteSupport {
                 block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
                         propertyStep.receiverTypeName(),
                         propertyStep.propertyName(),
-                        writtenBackValueSlotId
+                        writtenBackValueSlotId,
+                        propertyStep.access().writeMode()
                 ));
                 yield writtenBackValueSlotId;
             }
-            case InstanceContainerSubscriptCommitStep subscriptStep -> {
-                var key = materializeSubscriptKey(
-                        session,
-                        block,
-                        chain,
-                        subscriptStep.keySlotId(),
-                        subscriptStep.keyType(),
-                        subscriptStep.containerType(),
-                        null,
-                        "subscript_commit_key"
-                );
-                // Reload the typed container from the receiver's instance storage, apply the
-                // mutation, then commit the whole container back through `StorePropertyInsn`
-                // unconditionally: the typed route never reasons about in-place visibility of
-                // reference carriers, so the writeback stays correct when GDCC properties gain
-                // custom accessors later. Eliding redundant stores is a later backend/optimizer
-                // concern, not a lowering-level contract.
-                session.emitAssertObjectLiveIfNeeded(block, subscriptStep.receiverSlotId());
-                var namedBaseSlotId = session.allocateWritableRouteTemp(
-                        "reverse_commit_named_base",
-                        subscriptStep.containerType()
-                );
-                block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
-                        namedBaseSlotId,
-                        subscriptStep.propertyName(),
-                        subscriptStep.receiverSlotId()
-                ));
+            case SubscriptCommitStep subscript -> {
+                var key = materializeSubscriptKey(session, block, chain, subscript.keySlotId(),
+                        subscript.keyType(), subscript.receiverType(), "subscript_commit_key");
                 FrontendSubscriptInsnSupport.appendStore(
-                        block,
-                        namedBaseSlotId,
-                        key.slotId(),
-                        writtenBackValueSlotId,
-                        key.accessKind()
+                        block, subscript.baseSlotId(), key.slotId(), writtenBackValueSlotId, key.accessKind()
                 );
-                block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
-                        subscriptStep.propertyName(),
-                        subscriptStep.receiverSlotId(),
-                        namedBaseSlotId
-                ));
-                yield nextOuterCarrierSlotId(subscriptStep, writtenBackValueSlotId, terminalStep);
-            }
-            case SubscriptCommitStep subscriptStep -> {
-                var key = materializeSubscriptKey(
-                        session,
-                        block,
-                        chain,
-                        subscriptStep.keySlotId(),
-                        subscriptStep.keyType(),
-                        subscriptStep.receiverType(),
-                        subscriptStep.memberNameOrNull(),
-                        "subscript_commit_key"
-                );
-                if (subscriptStep.memberNameOrNull() == null) {
-                    FrontendSubscriptInsnSupport.appendStore(
-                            block,
-                            subscriptStep.baseOrReceiverSlotId(),
-                            key.slotId(),
-                            writtenBackValueSlotId,
-                            key.accessKind()
-                    );
-                    yield nextOuterCarrierSlotId(subscriptStep, writtenBackValueSlotId, terminalStep);
-                }
-                // Static and typed instance container properties never reach this branch: the
-                // session materializes them as StaticContainerSubscriptCommitStep /
-                // InstanceContainerSubscriptCommitStep instead, so the named base here is always
-                // rebuilt through the Variant named route on the instance receiver.
-                var scratch = materializeVariantNamedMemberReceiver(
-                        session,
-                        block,
-                        subscriptStep.baseOrReceiverSlotId(),
-                        subscriptStep.receiverType(),
-                        subscriptStep.memberNameOrNull(),
-                        "reverse_commit_named"
-                );
-                var namedBaseSlotId = session.allocateWritableRouteTemp(
-                        "reverse_commit_named_base",
-                        GdVariantType.VARIANT
-                );
-                block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
-                        namedBaseSlotId,
-                        scratch.receiverVariantSlotId(),
-                        scratch.nameSlotId()
-                ));
-                FrontendSubscriptInsnSupport.appendStore(
-                        block,
-                        namedBaseSlotId,
-                        key.slotId(),
-                        writtenBackValueSlotId,
-                        key.accessKind()
-                );
-                block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
-                        scratch.receiverVariantSlotId(),
-                        scratch.nameSlotId(),
-                        namedBaseSlotId
-                ));
-                yield nextOuterCarrierSlotId(subscriptStep, writtenBackValueSlotId, terminalStep);
-            }
-            case StaticContainerSubscriptCommitStep subscriptStep -> {
-                if (!terminalStep) {
-                    throw new IllegalStateException(
-                            "StaticContainerSubscriptCommitStep must be terminal in reverse commit, but outer steps still remain"
-                    );
-                }
-                var key = materializeSubscriptKey(
-                        session,
-                        block,
-                        chain,
-                        subscriptStep.keySlotId(),
-                        subscriptStep.keyType(),
-                        subscriptStep.containerType(),
-                        null,
-                        "subscript_commit_key"
-                );
-                // Reload the shared container, apply the indexed mutation, then commit the whole
-                // container back to static storage. There is no instance receiver writeback: the
-                // receiver slot was only evaluated for side effects and ordering. The scratch is
-                // typed with the published container type (same rule as the leaf named-base path)
-                // so the backend static load/store assignability checks hold for typed statics.
-                var namedBaseSlotId = session.allocateWritableRouteTemp(
-                        "reverse_commit_named_base",
-                        subscriptStep.containerType()
-                );
-                block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
-                        namedBaseSlotId,
-                        subscriptStep.staticOwnerName(),
-                        subscriptStep.propertyName()
-                ));
-                FrontendSubscriptInsnSupport.appendStore(
-                        block,
-                        namedBaseSlotId,
-                        key.slotId(),
-                        writtenBackValueSlotId,
-                        key.accessKind()
-                );
-                block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
-                        subscriptStep.staticOwnerName(),
-                        subscriptStep.propertyName(),
-                        namedBaseSlotId
-                ));
-                yield writtenBackValueSlotId;
+                yield subscript.baseSlotId();
             }
         };
     }
@@ -680,14 +457,12 @@ final class FrontendWritableRouteSupport {
             @NotNull String sourceKeySlotId,
             @NotNull GdType sourceKeyType,
             @NotNull GdType receiverType,
-            @Nullable String memberNameOrNull,
             @NotNull String boundaryUse
     ) {
         var cacheKey = new SubscriptMaterializationKey(
                 sourceKeySlotId,
                 sourceKeyType,
-                receiverType,
-                memberNameOrNull
+                receiverType
         );
         var cached = chain.materializedSubscriptKeys().get(cacheKey);
         if (cached != null) {
@@ -698,7 +473,6 @@ final class FrontendWritableRouteSupport {
                 sourceKeySlotId,
                 sourceKeyType,
                 receiverType,
-                memberNameOrNull,
                 boundaryUse
         );
         chain.materializedSubscriptKeys().put(cacheKey, materialized);
@@ -727,122 +501,8 @@ final class FrontendWritableRouteSupport {
                 }
                 yield writtenBackValueSlotId;
             }
-            case SubscriptCommitStep subscriptStep -> subscriptStep.baseOrReceiverSlotId();
-            case InstanceContainerSubscriptCommitStep subscriptStep -> subscriptStep.receiverSlotId();
-            case StaticContainerSubscriptCommitStep _ -> {
-                if (!terminalStep) {
-                    throw new IllegalStateException(
-                            "StaticContainerSubscriptCommitStep must be terminal in reverse commit, but outer steps still remain"
-                    );
-                }
-                yield writtenBackValueSlotId;
-            }
+            case SubscriptCommitStep subscript -> subscript.baseSlotId();
         };
-    }
-
-    private static @NotNull NamedMemberScratch materializeNamedMemberScratch(
-            @NotNull FrontendBodyLoweringSession session,
-            @NotNull LirBasicBlock block,
-            @Nullable String staticContainerOwnerNameOrNull,
-            boolean typedInstanceContainer,
-            @NotNull GdType containerSourceType,
-            @NotNull String receiverSlotId,
-            @NotNull GdType receiverType,
-            @NotNull String memberName,
-            @NotNull String purpose
-    ) {
-        var actualPurpose = StringUtil.requireNonBlank(purpose, "purpose");
-        if (staticContainerOwnerNameOrNull != null) {
-            // Static container property: the named base comes from shared class storage. Type the
-            // scratch with the published container source type (the declared property type; Variant
-            // only for untyped statics) so the backend static load/store assignability checks hold.
-            // The receiver slot is intentionally not packed or touched; writeback must target the
-            // same static storage via `StoreStaticInsn`.
-            var namedBaseSlotId = session.allocateWritableRouteTemp(
-                    actualPurpose + "_named_base", containerSourceType
-            );
-            block.appendNonTerminatorInstruction(LoadStaticInsn.lir(
-                    namedBaseSlotId,
-                    staticContainerOwnerNameOrNull,
-                    memberName
-            ));
-            return new NamedMemberScratch.StaticContainer(
-                    staticContainerOwnerNameOrNull,
-                    memberName,
-                    namedBaseSlotId
-            );
-        }
-        if (typedInstanceContainer) {
-            // Resolved non-static GDCC instance container: the named base is the receiver's own
-            // property storage, loaded through `LoadPropertyInsn` into a scratch typed with the
-            // published container type. No Variant pack, no named get; writeback goes through
-            // `StorePropertyInsn` unconditionally in `appendNamedBaseWriteback`.
-            session.emitAssertObjectLiveIfNeeded(block, receiverSlotId);
-            var namedBaseSlotId = session.allocateWritableRouteTemp(
-                    actualPurpose + "_named_base", containerSourceType
-            );
-            block.appendNonTerminatorInstruction(LoadPropertyInsn.lir(
-                    namedBaseSlotId,
-                    memberName,
-                    receiverSlotId
-            ));
-            return new NamedMemberScratch.InstanceProperty(
-                    receiverSlotId,
-                    memberName,
-                    namedBaseSlotId
-            );
-        }
-        var namedBaseSlotId = session.allocateWritableRouteTemp(actualPurpose + "_named_base", GdVariantType.VARIANT);
-        var scratch = materializeVariantNamedMemberReceiver(
-                session,
-                block,
-                receiverSlotId,
-                receiverType,
-                memberName,
-                actualPurpose + "_named"
-        );
-        block.appendNonTerminatorInstruction(VariantGetNamedInsn.lir(
-                namedBaseSlotId,
-                scratch.receiverVariantSlotId(),
-                scratch.nameSlotId()
-        ));
-        return new NamedMemberScratch.VariantRoute(
-                scratch.receiverVariantSlotId(),
-                scratch.nameSlotId(),
-                namedBaseSlotId
-        );
-    }
-
-    /// Writes the mutated named base back to its owner after an attribute-subscript store:
-    /// static containers commit to shared class storage, typed GDCC instance containers always
-    /// commit back through `StorePropertyInsn` (no carrier-family elision — the route must not
-    /// assume in-place mutation visibility through the property, so it stays correct when GDCC
-    /// properties gain custom accessors; eliding redundant stores belongs to a later backend/
-    /// optimizer layer), and every other receiver keeps the Variant named-member writeback shape.
-    private static void appendNamedBaseWriteback(
-            @NotNull LirBasicBlock block,
-            @NotNull NamedMemberScratch scratch
-    ) {
-        switch (scratch) {
-            case NamedMemberScratch.StaticContainer staticContainer ->
-                    block.appendNonTerminatorInstruction(StoreStaticInsn.lir(
-                            staticContainer.staticOwnerName(),
-                            staticContainer.staticPropertyName(),
-                            staticContainer.namedBaseSlotId()
-                    ));
-            case NamedMemberScratch.InstanceProperty instanceProperty ->
-                    block.appendNonTerminatorInstruction(StorePropertyInsn.lir(
-                            instanceProperty.propertyName(),
-                            instanceProperty.receiverSlotId(),
-                            instanceProperty.namedBaseSlotId()
-                    ));
-            case NamedMemberScratch.VariantRoute variantRoute ->
-                    block.appendNonTerminatorInstruction(VariantSetNamedInsn.lir(
-                            variantRoute.receiverVariantSlotId(),
-                            variantRoute.nameSlotId(),
-                            variantRoute.namedBaseSlotId()
-                    ));
-        }
     }
 
     /// Materializes the receiver side of a Variant named member route.
@@ -892,24 +552,10 @@ final class FrontendWritableRouteSupport {
         return Objects.requireNonNull(currentCarrierType, "currentCarrierType must not be null") instanceof GdVariantType;
     }
 
-    /// Why a reverse-commit walk is running. The packed engine-property writeback removal applies
-    /// only to mutating receiver calls; assignment routes on the same engine property must keep the
-    /// writeback because the interpreter persists subscript assignment through read-modify-write.
+    /// A known engine Packed property retains its detached copy only for assignments.
     enum ReverseCommitRouteOrigin {
         MUTATING_CALL,
         ASSIGNMENT
-    }
-
-    @FunctionalInterface
-    interface ReverseCommitGateHook {
-        /// `writtenBackValueSlotId` is the current carrier about to be written into this step.
-        /// Returning false skips only the current step's writeback. The carrier is still promoted to
-        /// the next outer owner so later layers can keep checking their own runtime gate, matching
-        /// Godot's per-layer `JUMP_IF_SHARED` regions.
-        boolean shouldApply(
-                @NotNull FrontendWritableCommitStep step,
-                @NotNull String writtenBackValueSlotId
-        );
     }
 
     @FunctionalInterface
@@ -941,7 +587,7 @@ final class FrontendWritableRouteSupport {
     /// - `reverseCommitSteps`: how the mutated leaf value must be written back into outer owners
     ///
     /// This split is the core design choice of the shared support. Assignment targets, subscript
-    /// writes, and future mutating-receiver calls all need the same workflow:
+    /// writes, and mutating-receiver calls all need the same workflow:
     /// 1. materialize the current leaf value
     /// 2. mutate that leaf
     /// 3. walk outward and commit the new value back into enclosing owners
@@ -985,16 +631,12 @@ final class FrontendWritableRouteSupport {
     private record SubscriptMaterializationKey(
             @NotNull String sourceKeySlotId,
             @NotNull GdType sourceKeyType,
-            @NotNull GdType receiverType,
-            @Nullable String memberNameOrNull
+            @NotNull GdType receiverType
     ) {
         private SubscriptMaterializationKey {
             sourceKeySlotId = StringUtil.requireNonBlank(sourceKeySlotId, "sourceKeySlotId");
             Objects.requireNonNull(sourceKeyType, "sourceKeyType must not be null");
             Objects.requireNonNull(receiverType, "receiverType must not be null");
-            if (memberNameOrNull != null) {
-                memberNameOrNull = StringUtil.requireNonBlank(memberNameOrNull, "memberNameOrNull");
-            }
         }
     }
 
@@ -1073,12 +715,18 @@ final class FrontendWritableRouteSupport {
     record InstancePropertyLeaf(
             @NotNull String receiverSlotId,
             @NotNull String propertyName,
-            @NotNull GdType valueType
+            @NotNull GdType valueType,
+            @NotNull FrontendPropertyAccess access
     ) implements FrontendWritableLeaf {
         InstancePropertyLeaf {
             receiverSlotId = StringUtil.requireNonBlank(receiverSlotId, "receiverSlotId");
             propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
             Objects.requireNonNull(valueType, "valueType must not be null");
+            Objects.requireNonNull(access, "access must not be null");
+        }
+
+        InstancePropertyLeaf(@NotNull String receiverSlotId, @NotNull String propertyName, @NotNull GdType valueType) {
+            this(receiverSlotId, propertyName, valueType, FrontendPropertyAccess.DEFAULT);
         }
     }
 
@@ -1100,7 +748,7 @@ final class FrontendWritableRouteSupport {
         }
     }
 
-    /// A leaf addressed as `TypeName.property`.
+    /// A static property leaf, including bare names and access through an instance.
     ///
     /// Static property writes have no enclosing runtime owner slot to carry forward, so `writeLeaf`
     /// returns the written value slot itself. This is different from instance/property/subscript
@@ -1108,163 +756,43 @@ final class FrontendWritableRouteSupport {
     record StaticPropertyLeaf(
             @NotNull String receiverTypeName,
             @NotNull String propertyName,
-            @NotNull GdType valueType
+            @NotNull GdType valueType,
+            @NotNull FrontendPropertyAccess access
     ) implements FrontendWritableLeaf {
         StaticPropertyLeaf {
             receiverTypeName = StringUtil.requireNonBlank(receiverTypeName, "receiverTypeName");
             propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
             Objects.requireNonNull(valueType, "valueType must not be null");
+            Objects.requireNonNull(access, "access must not be null");
         }
     }
 
-    /// `memberNameOrNull` freezes the attribute-subscript named-base contract:
-    /// - `null` means a plain `base[key]`
-    /// - non-null means `receiver.member[key]`, so the support must materialize one named-base temp
-    ///   and write it back into the outer receiver as part of the same leaf operation. The named-base
-    ///   route is chosen by `staticOwnerNameOrNull` / `typedInstanceContainer`; only the fallback
-    ///   Variant named route packs Object-family receivers before the named get/set.
-    ///
-    /// `containerSourceType` always freezes the compile-time-known type of the container being
-    /// subscripted: the base type for plain subscripts, the published container property type for
-    /// resolved named containers (instance or static), or `Variant` when the container member is
-    /// runtime-dynamic. Plain subscripts, static containers, and typed instance containers consume
-    /// it for key materialization and access-kind selection; the Variant named route ignores it.
-    ///
-    /// `staticOwnerNameOrNull` (only meaningful together with `memberNameOrNull`) marks the named
-    /// base as a static property container (`receiver.member[key]` with static `member`): the
-    /// named-base temp is loaded through `LoadStaticInsn` from the start class's shared storage and
-    /// written back through `StoreStaticInsn`, while the receiver slot stays untouched (it was
-    /// already evaluated in CFG order, preserving side effects).
-    ///
-    /// `typedInstanceContainer` (only meaningful together with `memberNameOrNull`) marks the named
-    /// base as a resolved non-static GDCC instance property with a concrete declared type
-    /// (`receiver.member[key]` with `var member: Array[int]`-style storage): the named-base temp is
-    /// loaded through `LoadPropertyInsn`, subscripted with the published container type, and always
-    /// written back through `StorePropertyInsn`. Unlike the bare `member[key]` route (whose shared
-    /// reverse-commit walk elides the store for reference carriers), this route never assumes
-    /// in-place mutation visibility through the property, keeping the contract correct when GDCC
-    /// properties gain custom accessors; store elision belongs to a later backend/optimizer layer.
+    /// The container was already read before the key or RHS could change its owner.
+    /// Writing the element never implies that the container itself needs storing.
     record SubscriptLeaf(
-            @NotNull String baseOrReceiverSlotId,
+            @NotNull String baseSlotId,
             @NotNull GdType receiverType,
-            @Nullable String memberNameOrNull,
             @NotNull String keySlotId,
             @NotNull GdType keyType,
-            @NotNull GdType valueType,
-            @NotNull GdType containerSourceType,
-            @Nullable String staticOwnerNameOrNull,
-            boolean typedInstanceContainer
+            @NotNull GdType valueType
     ) implements FrontendWritableLeaf {
-        /// Convenience for plain subscripts and dynamic named routes: the container source type
-        /// defaults to the base type for plain subscripts, or `Variant` for named routes whose
-        /// container member has no published static type. The session passes the resolved
-        /// container provenance explicitly when chain binding published one.
-        SubscriptLeaf(
-                @NotNull String baseOrReceiverSlotId,
-                @NotNull GdType receiverType,
-                @Nullable String memberNameOrNull,
-                @NotNull String keySlotId,
-                @NotNull GdType keyType,
-                @NotNull GdType valueType
-        ) {
-            this(
-                    baseOrReceiverSlotId,
-                    receiverType,
-                    memberNameOrNull,
-                    keySlotId,
-                    keyType,
-                    valueType,
-                    memberNameOrNull == null ? receiverType : GdVariantType.VARIANT,
-                    null,
-                    false
-            );
-        }
-
-        /// Convenience for provenance-carrying routes that are not typed instance containers
-        /// (plain subscripts, dynamic named routes, static containers).
-        SubscriptLeaf(
-                @NotNull String baseOrReceiverSlotId,
-                @NotNull GdType receiverType,
-                @Nullable String memberNameOrNull,
-                @NotNull String keySlotId,
-                @NotNull GdType keyType,
-                @NotNull GdType valueType,
-                @NotNull GdType containerSourceType,
-                @Nullable String staticOwnerNameOrNull
-        ) {
-            this(
-                    baseOrReceiverSlotId,
-                    receiverType,
-                    memberNameOrNull,
-                    keySlotId,
-                    keyType,
-                    valueType,
-                    containerSourceType,
-                    staticOwnerNameOrNull,
-                    false
-            );
-        }
-
         SubscriptLeaf {
-            baseOrReceiverSlotId = StringUtil.requireNonBlank(baseOrReceiverSlotId, "baseOrReceiverSlotId");
+            baseSlotId = StringUtil.requireNonBlank(baseSlotId, "baseSlotId");
             Objects.requireNonNull(receiverType, "receiverType must not be null");
-            if (memberNameOrNull != null) {
-                memberNameOrNull = StringUtil.requireNonBlank(memberNameOrNull, "memberNameOrNull");
-            }
             keySlotId = StringUtil.requireNonBlank(keySlotId, "keySlotId");
             Objects.requireNonNull(keyType, "keyType must not be null");
             Objects.requireNonNull(valueType, "valueType must not be null");
-            Objects.requireNonNull(containerSourceType, "containerSourceType must not be null");
-            if (staticOwnerNameOrNull != null) {
-                staticOwnerNameOrNull = StringUtil.requireNonBlank(staticOwnerNameOrNull, "staticOwnerNameOrNull");
-                if (memberNameOrNull == null) {
-                    throw new IllegalArgumentException(
-                            "static container subscript leaf requires memberNameOrNull (the static property name)"
-                    );
-                }
-            }
-            if (typedInstanceContainer) {
-                if (memberNameOrNull == null) {
-                    throw new IllegalArgumentException(
-                            "typed instance container subscript leaf requires memberNameOrNull (the instance property name)"
-                    );
-                }
-                if (staticOwnerNameOrNull != null) {
-                    throw new IllegalArgumentException(
-                            "typed instance container subscript leaf must not also publish staticOwnerNameOrNull"
-                    );
-                }
-                if (containerSourceType instanceof GdVariantType) {
-                    throw new IllegalArgumentException(
-                            "typed instance container subscript leaf requires a concrete containerSourceType, not Variant"
-                    );
-                }
-            }
         }
     }
 
-    /// One outward writeback step executed after the direct leaf mutation has completed.
-    ///
-    /// `FrontendWritableCommitStep` exists because mutating the leaf is often not enough. For
-    /// value-semantic chains such as `self.payloads[i] = rhs`, the indexed store mutates the inner
-    /// container first, then that mutated container must be written back into `self.payloads`, and
-    /// possibly further outward if the chain is longer. Each applied step therefore produces the
-    /// next outer owner carrier consumed by the following reverse-commit step.
-    ///
-    /// This type deliberately mirrors only the operations needed for *reverse* commit:
-    /// - property commit
-    /// - static property commit
-    /// - subscript commit
-    ///
-    /// It is not another "leaf" hierarchy. The leaf describes the innermost direct operation; commit
-    /// steps describe the outer owners that must observe the already-mutated carrier value.
+    /// An outward writeback step after the leaf mutation. For example, in `self.points[i].x = x`
+    /// a Vector2 must be stored back into the Array, but that shared Array must not be stored
+    /// back into the property. Each step promotes the owner even if its own store was skipped.
     sealed interface FrontendWritableCommitStep permits
             DirectSlotCommitStep,
-            InstanceContainerSubscriptCommitStep,
             InstancePropertyCommitStep,
             DynamicPropertyCommitStep,
             StaticPropertyCommitStep,
-            StaticContainerSubscriptCommitStep,
             SubscriptCommitStep {
     }
 
@@ -1283,19 +811,21 @@ final class FrontendWritableRouteSupport {
 
     /// Writes the mutated carrier back into `receiver.property`.
     ///
-    /// `engineProperty` records whether the frozen member resolution identified the property as
-    /// engine-owned (getter returns a detached copy). Only mutating-call routes consult it: there
-    /// the packed writeback must be skipped so the mutation stays non-persistent like the
-    /// interpreter; GDCC script properties and assignment routes keep the redundant same-identity
-    /// store either way.
+    /// The engine getter may return a detached Packed copy that only assignments persist.
     record InstancePropertyCommitStep(
             @NotNull String receiverSlotId,
             @NotNull String propertyName,
-            boolean engineProperty
+            boolean engineProperty,
+            @NotNull FrontendPropertyAccess access
     ) implements FrontendWritableCommitStep {
         InstancePropertyCommitStep {
             receiverSlotId = StringUtil.requireNonBlank(receiverSlotId, "receiverSlotId");
             propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
+            Objects.requireNonNull(access, "access must not be null");
+        }
+
+        InstancePropertyCommitStep(@NotNull String receiverSlotId, @NotNull String propertyName, boolean engineProperty) {
+            this(receiverSlotId, propertyName, engineProperty, FrontendPropertyAccess.DEFAULT);
         }
 
         /// Convenience form for a script-owned property.
@@ -1311,7 +841,8 @@ final class FrontendWritableRouteSupport {
     record DynamicPropertyCommitStep(
             @NotNull String receiverSlotId,
             @NotNull GdType receiverType,
-            @NotNull String propertyName
+            @NotNull String propertyName,
+            @Nullable GdPackedArrayType enginePackedType
     ) implements FrontendWritableCommitStep {
         DynamicPropertyCommitStep {
             receiverSlotId = StringUtil.requireNonBlank(receiverSlotId, "receiverSlotId");
@@ -1324,145 +855,32 @@ final class FrontendWritableRouteSupport {
     /// This is a terminal reverse-commit step because there is no outer runtime owner slot to return.
     record StaticPropertyCommitStep(
             @NotNull String receiverTypeName,
-            @NotNull String propertyName
+            @NotNull String propertyName,
+            @NotNull FrontendPropertyAccess access
     ) implements FrontendWritableCommitStep {
         StaticPropertyCommitStep {
             receiverTypeName = StringUtil.requireNonBlank(receiverTypeName, "receiverTypeName");
             propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
+            Objects.requireNonNull(access, "access must not be null");
+        }
+
+        StaticPropertyCommitStep(@NotNull String receiverTypeName, @NotNull String propertyName) {
+            this(receiverTypeName, propertyName, FrontendPropertyAccess.DEFAULT);
         }
     }
 
-    /// Writes the mutated carrier back through one subscript owner layer.
-    ///
-    /// This is used both for plain `base[key]` routes and for attribute-subscript cases where the
-    /// effective subscript base first comes from `receiver.member`. In the latter case the step keeps
-    /// `memberNameOrNull` so reverse commit can rebuild the same named-base writeback shape instead of
-    /// assuming the base was already a standalone slot. That rebuilt named-base route uses the original
-    /// receiver type to pack Object-family receivers before the Variant named set. After the write
-    /// completes, the next carrier is always the owning base/receiver slot itself.
+    /// One element update on a frozen base. Any enclosing property is a separate commit.
     record SubscriptCommitStep(
-            @NotNull String baseOrReceiverSlotId,
+            @NotNull String baseSlotId,
             @NotNull GdType receiverType,
-            @Nullable String memberNameOrNull,
             @NotNull String keySlotId,
             @NotNull GdType keyType
     ) implements FrontendWritableCommitStep {
         SubscriptCommitStep {
-            baseOrReceiverSlotId = StringUtil.requireNonBlank(baseOrReceiverSlotId, "baseOrReceiverSlotId");
+            baseSlotId = StringUtil.requireNonBlank(baseSlotId, "baseSlotId");
             Objects.requireNonNull(receiverType, "receiverType must not be null");
-            if (memberNameOrNull != null) {
-                memberNameOrNull = StringUtil.requireNonBlank(memberNameOrNull, "memberNameOrNull");
-            }
             keySlotId = StringUtil.requireNonBlank(keySlotId, "keySlotId");
             Objects.requireNonNull(keyType, "keyType must not be null");
-        }
-    }
-
-    /// Writes the mutated carrier back through one subscript layer whose container is a resolved
-    /// non-static GDCC instance property (`obj.items[i]` with typed `items`): reverse commit reloads
-    /// the container through `LoadPropertyInsn`, applies the typed store, then always writes the
-    /// whole container back through `StorePropertyInsn`. The writeback is deliberately not elided
-    /// for reference carriers: the route must not assume in-place mutation visibility through the
-    /// property, so it stays correct when GDCC properties gain custom accessors. Engine-owned and
-    /// dynamic containers never reach this step; they keep the Variant named `SubscriptCommitStep`
-    /// route.
-    ///
-    /// `containerType` keeps the instance property's published container type so key materialization
-    /// and access-kind selection match a plain subscript on that typed container. The next outer
-    /// carrier is the owning receiver slot, so the step is valid at any reverse-commit position.
-    record InstanceContainerSubscriptCommitStep(
-            @NotNull String receiverSlotId,
-            @NotNull String propertyName,
-            @NotNull GdType containerType,
-            @NotNull String keySlotId,
-            @NotNull GdType keyType
-    ) implements FrontendWritableCommitStep {
-        InstanceContainerSubscriptCommitStep {
-            receiverSlotId = StringUtil.requireNonBlank(receiverSlotId, "receiverSlotId");
-            propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
-            Objects.requireNonNull(containerType, "containerType must not be null");
-            if (containerType instanceof GdVariantType) {
-                throw new IllegalArgumentException(
-                        "typed instance container commit step requires a concrete containerType, not Variant"
-                );
-            }
-            keySlotId = StringUtil.requireNonBlank(keySlotId, "keySlotId");
-            Objects.requireNonNull(keyType, "keyType must not be null");
-        }
-    }
-
-    /// Writes the mutated carrier back through one subscript layer whose container is a static
-    /// property (`receiver.values[i]` with static `values`): reverse commit reloads the shared
-    /// container from static storage, applies the indexed store, then writes the whole container
-    /// back through `StoreStaticInsn`. Like `StaticPropertyCommitStep` this is terminal-only:
-    /// static storage has no outer runtime owner slot to carry forward.
-    ///
-    /// `containerType` keeps the static property's published container type so key materialization
-    /// and access-kind selection match a plain subscript on that typed container (the Variant named
-    /// route is only for instance/dynamic receivers); the outer receiver slot is never read.
-    record StaticContainerSubscriptCommitStep(
-            @NotNull String staticOwnerName,
-            @NotNull String propertyName,
-            @NotNull GdType containerType,
-            @NotNull String keySlotId,
-            @NotNull GdType keyType
-    ) implements FrontendWritableCommitStep {
-        StaticContainerSubscriptCommitStep {
-            staticOwnerName = StringUtil.requireNonBlank(staticOwnerName, "staticOwnerName");
-            propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
-            Objects.requireNonNull(containerType, "containerType must not be null");
-            keySlotId = StringUtil.requireNonBlank(keySlotId, "keySlotId");
-            Objects.requireNonNull(keyType, "keyType must not be null");
-        }
-    }
-
-    /// One materialized named-base temp plus the provenance needed to write it back to its owner.
-    /// The variant encodes the three named-base routes: the fallback Variant named route, the
-    /// static-container route, and the typed GDCC instance property route.
-    private sealed interface NamedMemberScratch {
-
-        @NotNull String namedBaseSlotId();
-
-        /// Fallback route: the named base is read/written through `VariantGetNamedInsn` /
-        /// `VariantSetNamedInsn` on the packed receiver.
-        record VariantRoute(
-                @NotNull String receiverVariantSlotId,
-                @NotNull String nameSlotId,
-                @NotNull String namedBaseSlotId
-        ) implements NamedMemberScratch {
-            public VariantRoute {
-                receiverVariantSlotId = StringUtil.requireNonBlank(receiverVariantSlotId, "receiverVariantSlotId");
-                nameSlotId = StringUtil.requireNonBlank(nameSlotId, "nameSlotId");
-                namedBaseSlotId = StringUtil.requireNonBlank(namedBaseSlotId, "namedBaseSlotId");
-            }
-        }
-
-        /// Static container route: the named base comes from shared class storage and is written
-        /// back through `StoreStaticInsn`; the instance receiver slot is never touched.
-        record StaticContainer(
-                @NotNull String staticOwnerName,
-                @NotNull String staticPropertyName,
-                @NotNull String namedBaseSlotId
-        ) implements NamedMemberScratch {
-            public StaticContainer {
-                staticOwnerName = StringUtil.requireNonBlank(staticOwnerName, "staticOwnerName");
-                staticPropertyName = StringUtil.requireNonBlank(staticPropertyName, "staticPropertyName");
-                namedBaseSlotId = StringUtil.requireNonBlank(namedBaseSlotId, "namedBaseSlotId");
-            }
-        }
-
-        /// Typed GDCC instance property route: the named base is loaded through
-        /// `LoadPropertyInsn` and always written back through `StorePropertyInsn`.
-        record InstanceProperty(
-                @NotNull String receiverSlotId,
-                @NotNull String propertyName,
-                @NotNull String namedBaseSlotId
-        ) implements NamedMemberScratch {
-            public InstanceProperty {
-                receiverSlotId = StringUtil.requireNonBlank(receiverSlotId, "receiverSlotId");
-                propertyName = StringUtil.requireNonBlank(propertyName, "propertyName");
-                namedBaseSlotId = StringUtil.requireNonBlank(namedBaseSlotId, "namedBaseSlotId");
-            }
         }
     }
 

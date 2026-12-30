@@ -11,7 +11,8 @@ import java.util.Objects;
 /// The region names the stable anchors inside the graph:
 /// - `headerEntryId` is the subject-evaluation subgraph; it aliases `entryId()` and runs exactly
 ///   once before any section test
-/// - `sections` holds per-section `testEntryId` / `bodyEntryId` pairs in source order
+/// - `sections` holds `testEntryId` / `bodyEntryId` pairs in source order through the first
+///   unguarded catch-all. The semantic plan still includes the source sections after it.
 /// - `mergeId` is the fallthrough join after the full match, or a `TERMINAL_MERGE` stop when every
 ///   path terminates (same rule as `if`; the id must never be a `goto` target)
 ///

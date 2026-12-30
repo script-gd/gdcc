@@ -3,6 +3,7 @@ package gd.script.gdcc.frontend.sema.analyzer;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -10,6 +11,8 @@ import org.jetbrains.annotations.Nullable;
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import dev.superice.gdparser.frontend.ast.*;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -395,8 +398,8 @@ class FrontendTypeCheckAnalyzerTest {
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
         var returnStatement = findNode(
                 pingFunction,
-                dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                ignored -> true
+                ReturnStatement.class,
+                _ -> true
         );
         preparedInput.analysisData().expressionTypes().remove(returnStatement.value());
 
@@ -425,8 +428,8 @@ class FrontendTypeCheckAnalyzerTest {
                 """);
         var ifStatement = findNode(
                 preparedInput.unit().ast(),
-                dev.superice.gdparser.frontend.ast.IfStatement.class,
-                ignored -> true
+                IfStatement.class,
+                _ -> true
         );
         preparedInput.analysisData().expressionTypes().remove(ifStatement.condition());
 
@@ -497,7 +500,7 @@ class FrontendTypeCheckAnalyzerTest {
         assertEquals(11, analyzer.events().size());
 
         assertEvent(
-                analyzer.events().get(0),
+                analyzer.events().getFirst(),
                 "property",
                 "instance_field",
                 "TypeCheckContextProbe",
@@ -875,6 +878,614 @@ class FrontendTypeCheckAnalyzerTest {
         assertEquals(1, typeCheckDiagnostics.size(), typeCheckDiagnostics::toString);
         assertTrue(typeCheckDiagnostics.getFirst().message()
                 .contains("Return value type 'String' is not assignable to callable return slot type 'int'"));
+    }
+
+    @Test
+    void checksStructuralReturnsForIfLoopsAndAssert() throws Exception {
+        assertMissingReturns("""
+                class_name StructuralReturns
+                extends RefCounted
+
+                func missing_else(n: int) -> int:
+                    if n > 0:
+                        return 1
+
+                func missing_elif(n: int) -> int:
+                    if n > 0:
+                        return 1
+                    elif n == 0:
+                        pass
+                    else:
+                        return -1
+
+                func complete(n: int) -> int:
+                    if n > 0:
+                        return 1
+                    elif n == 0:
+                        return 0
+                    else:
+                        return -1
+                    pass
+
+                func while_only() -> int:
+                    while true:
+                        return 1
+
+                func for_only() -> int:
+                    for i in range(1):
+                        return i
+
+                func assert_only() -> int:
+                    assert(false)
+
+                func fallback(n: int) -> int:
+                    if n > 0:
+                        return 1
+                    return 0
+                """, List.of("missing_else", "missing_elif", "while_only", "for_only", "assert_only"));
+    }
+
+    @Test
+    void checksEveryMatchBodyAndRequiresAnUnguardedTopLevelCatchAll() throws Exception {
+        assertMissingReturns("""
+                class_name MatchReturns
+                extends RefCounted
+
+                func guarded(n: int) -> int:
+                    match n:
+                        _ when n > 0:
+                            return 1
+
+                func nested(n: Array) -> int:
+                    match n:
+                        [var item]:
+                            return item
+
+                func incomplete(n: int) -> int:
+                    match n:
+                        0:
+                            pass
+                        _:
+                            return 2
+
+                func dead_tail(n: int) -> int:
+                    match n:
+                        _:
+                            return 1
+                        0:
+                            pass
+
+                func bound(n: int) -> int:
+                    match n:
+                        var v:
+                            return v
+
+                func all_paths(n: int) -> int:
+                    match n:
+                        var v when v > 0:
+                            return v
+                        0, _:
+                            return 2
+                        3:
+                            return 3
+                """, List.of("guarded", "nested", "incomplete", "dead_tail"));
+    }
+
+    @Test
+    void checksVirtualAndSuspendingFunctionsButNotInitializersOrVariant() throws Exception {
+        assertMissingReturns("""
+                class_name CallableReturns
+                extends Control
+
+                signal tick
+
+                func _init():
+                    pass
+
+                static func _static_init() -> void:
+                    pass
+
+                func _has_point(point: Vector2) -> bool:
+                    pass
+
+                func suspended() -> int:
+                    var resumed = await tick
+
+                func suspended_ok() -> int:
+                    var resumed = await tick
+                    return 1
+
+                func dynamic() -> Variant:
+                    var cb := func() -> Variant:
+                        pass
+
+                func untyped():
+                    pass
+                """, List.of("_has_point", "suspended"));
+    }
+
+    @Test
+    void isolatesMissingReturnAndBareReturnDiagnosticsAcrossCallableBoundaries() throws Exception {
+        var input = prepareTypeCheckInput("return_boundaries.gd", """
+                class_name ReturnBoundaries
+                extends RefCounted
+
+                func outer() -> int:
+                    var cb := func(flag: bool) -> int:
+                        if flag:
+                            return
+
+                func valid_outer() -> int:
+                    var cb := func() -> int:
+                        pass
+                    return 1
+
+                func bare(flag: bool) -> int:
+                    if flag:
+                        return
+                """);
+        new FrontendTypeCheckAnalyzer().analyze(input.classRegistry(), input.analysisData(), input.diagnosticManager());
+        var root = input.unit().ast();
+        var outer = findFunction(root, "outer");
+        var lambda = findNode(findFunction(root, "valid_outer"), LambdaExpression.class, _ -> true);
+        var diagnostics = input.diagnosticManager().snapshot().asList();
+        assertEquals(4, diagnostics.size(), diagnostics::toString);
+        var missing = diagnostics.stream().filter(d -> d.message().equals("Not all code paths return a value."))
+                .map(FrontendDiagnostic::range).toList();
+        assertEquals(List.of(FrontendRange.fromAstRange(outer.range()), FrontendRange.fromAstRange(lambda.range())), missing);
+        assertEquals(2, diagnostics.stream().filter(d -> d.message().contains("Bare 'return'")).count());
+    }
+
+    @Test
+    void avoidsMissingReturnForDamagedBodiesButStillChecksHealthySiblings() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "damaged_return.gd"), """
+                class_name DamagedReturn
+                extends RefCounted
+
+                func broken() -> int:
+                    var n = 1 +
+
+                func sibling() -> int:
+                    pass
+                """, diagnostics);
+        assertTrue(diagnostics.hasErrors());
+        var data = new FrontendSemanticAnalyzer().analyzeForCompile(FrontendModule.singleUnit("test_module", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics);
+        var errors = diagnosticsByCategory(data.diagnostics(), "sema.type_check");
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals(FrontendRange.fromAstRange(findFunction(unit.ast(), "sibling").range()), errors.getFirst().range());
+    }
+
+    @Test
+    void missingAccessorBodyKeepsSetterAndHealthyGetterDiagnostics() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "empty_getter.gd"), """
+                class_name EmptyGetter
+                extends RefCounted
+                var x: int:
+                    get:
+                    set(v):
+                        x = v
+                var y: int:
+                    get: pass
+                """, diagnostics);
+        var parserErrors = diagnostics.snapshot().asList();
+        assertEquals(1, parserErrors.size(), parserErrors::toString);
+        var data = new FrontendSemanticAnalyzer().analyze(FrontendModule.singleUnit("test", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics);
+        var x = findVariable(unit.ast(), "x");
+        var getter = assertInstanceOf(PropertyBlockAccessor.class, x.accessors().getFirst());
+        var setter = assertInstanceOf(PropertyBlockAccessor.class, x.accessors().getLast());
+        assertNotNull(data.scopesByAst().get(getter.body()));
+        assertNotNull(data.scopesByAst().get(setter.body()));
+        assertEquals(GdIntType.INT, data.slotTypes().get(setter.parameter()));
+        var healthy = findVariable(unit.ast(), "y").accessors().getFirst();
+        var missing = FrontendDiagnostic.error("sema.type_check", "Not all code paths return a value.",
+                FrontendDiagnostic.sourcePathText(unit.path()), FrontendRange.fromAstRange(healthy.range()));
+        assertEquals(List.of(parserErrors.getFirst(), missing), data.diagnostics().asList());
+    }
+
+    @Test
+    void missingFunctionAndBranchSuitesDoNotProduceExtraReturnErrors() throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "missing_suites.gd"), """
+                class_name MissingSuites
+                extends RefCounted
+                func absent() -> int:
+                func broken(flag: bool) -> int:
+                    if flag:
+                        return 1
+                    else:
+                func healthy(flag: bool) -> int:
+                    if flag:
+                        return 1
+                    else:
+                        pass
+                """, diagnostics);
+        var expected = new ArrayList<>(diagnostics.snapshot().asList());
+        assertEquals(2, expected.size(), expected::toString);
+        var data = new FrontendSemanticAnalyzer().analyzeForCompile(FrontendModule.singleUnit("test", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics);
+        expected.add(FrontendDiagnostic.error("sema.type_check", "Not all code paths return a value.",
+                FrontendDiagnostic.sourcePathText(unit.path()),
+                FrontendRange.fromAstRange(findFunction(unit.ast(), "healthy").range())));
+        assertEquals(expected, data.diagnostics().asList());
+    }
+
+    @Test
+    void checksTypeErrorsAfterAnUnguardedMatchCatchAll() throws Exception {
+        var input = prepareTypeCheckInput("dead_return_type.gd", """
+                class_name DeadReturnType
+                extends RefCounted
+
+                func ping(n: int) -> int:
+                    match n:
+                        _:
+                            return 1
+                        0:
+                            return "wrong"
+                """);
+        new FrontendTypeCheckAnalyzer().analyze(input.classRegistry(), input.analysisData(), input.diagnosticManager());
+        var diagnostics = input.diagnosticManager().snapshot().asList();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        assertEquals("sema.type_check", diagnostics.getFirst().category());
+        assertTrue(diagnostics.getFirst().message().contains("Return value type 'String'"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            int            | var result = self.x                  | getter
+            Array[int]     | var result = self.x.size()           | getter
+            Array[int]     | self.x.append(2)                     | getter
+            Array[int]     | var result = self.x[0]               | getter
+            Array[int]     | self.x[self.x.size() - 1] = 1        | getter
+            int            | self.x += self.x                     | getter
+            Array          | self.x.front().y = 1                 | getter
+            int            | self.x = v                           | setter
+            int            | self.x += 1                          | setter
+            """)
+    void rejectsExplicitSelfOnlyAtTheOffendingAccessorPrefix(String type, String statement, String direction)
+            throws Exception {
+        var body = direction.equals("getter") ? "get:\n        " + statement + "\n        return x"
+                : "set(v):\n        " + statement;
+        var source = "class_name AccessorReads\nextends RefCounted\nvar x: " + type + ":\n    " + body;
+        var data = analyzeAccessorSource(source);
+        var diagnostics = data.diagnostics().asList();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        var error = diagnostics.getFirst();
+        assertEquals("sema.type_check", error.category(), diagnostics::toString);
+        assertEquals(FrontendDiagnosticSeverity.ERROR, error.severity());
+        assertEquals("Must use 'x' instead of 'self.x' in " + direction + ".", error.message());
+        assertEquals(source.lastIndexOf("self.x"), error.range().startByte());
+        assertEquals(source.lastIndexOf("self.x") + "self.x".length(), error.range().endByte());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            int            | x += 1                      | x = v
+            int            | self.x = 1                  | var old = self.x
+            int            | self.x += 1                 | x += 2
+            Array[int]     | self.x[0] += 1              | self.x[0] = 1
+            Array[int]     | self.x[0] = 1               | self.x[0] += 1
+            Vector2        | self.x.y = 2.0              | self.x.y += 2.0
+            Vector2        | self.x.y += 2.0             | self.x.y = 2.0
+            Array[int]     | x.append(1)                 | self.x.append(2)
+            Array[int]     | var result = x[0]           | x[0] = v[0]
+            Array[int]     | var result = x.size()       | var old = x[0]
+            int            | var result = get("x")       | set("x", v)
+            """)
+    void allowsOppositeDirectionsAndNestedAssignmentTargets(String type, String getter, String setter)
+            throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name AllowedAccess
+                extends RefCounted
+                var x: %s:
+                    get:
+                        %s
+                        return x
+                    set(v):
+                        %s
+                """.formatted(type, getter, setter));
+        assertEquals(List.of(), data.diagnostics().asList());
+    }
+
+    @Test
+    void explicitSelfSubscriptRetainsOnlyTheKnownObjectLimitation() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name IndexedAccessor
+                extends RefCounted
+                var x: int:
+                    get:
+                        var old = self["x"]
+                        return x
+                    set(v):
+                        self["x"] = v
+                """);
+        var errors = data.diagnostics().asList();
+        assertEquals(2, errors.size(), errors::toString);
+        assertTrue(errors.stream().allMatch(error -> error.category().equals("sema.expression_resolution")
+                && error.message().contains("does not support subscript")), errors::toString);
+    }
+
+    @Test
+    void aliasesOtherReceiversHelpersAndLambdasDoNotInheritTheSelfRule() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name AccessorReceivers
+                extends RefCounted
+                var other: AccessorReceivers
+                var x: int:
+                    get:
+                        var me = self
+                        var d: Variant = self
+                        var old = d["x"]
+                        var fn := func() -> int:
+                            return self.x + x
+                        return other.x + me.x + helper()
+                    set(v):
+                        var me = self
+                        var d: Variant = self
+                        d["x"] = v
+                        var fn := func():
+                            self.x = v
+                            x = v
+                        other.x = v
+                        me.x = v
+                func helper() -> int:
+                    return self.x + x
+                static var count: int:
+                    get:
+                        return AccessorReceivers.count
+                    set(v):
+                        AccessorReceivers.count = v
+                """);
+        assertEquals(List.of(), data.diagnostics().asList());
+    }
+
+    @Test
+    void diagnosesSharedNamedAccessorsAndDerivedImplementationsPerProperty() throws Exception {
+        var source = """
+                class_name NamedAccessors
+                extends RefCounted
+                class Base:
+                    var x: int: get = read_value, set = write_value
+                    var y: int: get = read_value, set = write_value
+                    func read_value() -> int:
+                        return self.x + self.y
+                    func write_value(v: int) -> void:
+                        self.x = v
+                class Derived extends Base:
+                    func read_value() -> int:
+                        return self.y
+                    func write_value(v: int) -> void:
+                        self.y += v
+                """;
+        var data = analyzeAccessorSource(source);
+        var errors = data.diagnostics().asList();
+        assertEquals(5, errors.size(), errors::toString);
+        assertTrue(errors.stream().allMatch(error -> error.category().equals("sema.type_check")));
+        assertEquals(List.of("getter", "getter", "setter", "getter", "setter"),
+                errors.stream().map(error -> error.message().contains("in getter.") ? "getter" : "setter").toList());
+        assertEquals(List.of("self.x", "self.y", "self.x", "self.y", "self.y"),
+                errors.stream().map(error -> source.substring(error.range().startByte(), error.range().endByte())).toList());
+    }
+
+    @Test
+    void checksAccessorReturnAndLocalTypesSeparatelyFromThePropertyInitializer() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name AccessorTypes
+                extends RefCounted
+                var x: int = "not an int":
+                    get:
+                        return "not an int"
+                    set(incoming):
+                        var local: String = incoming
+                        return incoming
+                var y: int:
+                    get:
+                        return
+                """);
+        var errors = data.diagnostics().asList();
+        assertEquals(5, errors.size(), errors::toString);
+        assertTrue(errors.stream().allMatch(error -> error.category().equals("sema.type_check")), errors::toString);
+        assertTrue(errors.getFirst().message().contains("Property 'x'"), errors::toString);
+        assertTrue(errors.get(1).message().contains("Return value type 'String'"), errors::toString);
+        assertTrue(errors.get(2).message().contains("'local'"), errors::toString);
+        assertTrue(errors.get(3).message().contains("returns 'void'"), errors::toString);
+        assertTrue(errors.get(4).message().contains("Bare 'return'"), errors::toString);
+    }
+
+    @Test
+    void staticAccessorsReportUnavailableSelfWithoutTheInstanceDirectionError() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name StaticAccessors
+                extends RefCounted
+                static var x: int:
+                    get:
+                        return self.x
+                    set(v):
+                        self.x = v
+                static var y: int: get = read_y, set = put
+                static func read_y() -> int: return self.y
+                static func put(v: int) -> void: self.y += v
+                """);
+        var errors = data.diagnostics().asList().stream()
+                .filter(d -> d.severity() == FrontendDiagnosticSeverity.ERROR).toList();
+        assertEquals(4, diagnosticsByCategory(data.diagnostics(), "sema.binding").size(), errors::toString);
+        assertTrue(errors.stream().allMatch(d -> d.message().contains("Keyword 'self' is not available in static context")),
+                errors::toString);
+        assertEquals(List.of(), diagnosticsByCategory(data.diagnostics(), "sema.type_check"));
+    }
+
+    @Test
+    void staticAndOnreadyInitializersAndAccessorsKeepSeparateReceiverContexts() throws Exception {
+        var source = """
+                class_name AccessorContexts
+                extends Node
+                @onready var child: Node = $Child:
+                    get:
+                        return self
+                    set(incoming):
+                        child = $Child
+                static var count: int = 1:
+                    get:
+                        var invalid = self
+                        return count
+                    set(incoming):
+                        var invalid = $StaticNode
+                        count = incoming
+                var sibling: Node = null:
+                    get:
+                        return $Sibling
+                    set(incoming):
+                        sibling = self
+                """;
+        var errors = analyzeAccessorSource(source).diagnostics().asList();
+        assertEquals(2, errors.size(), errors::toString);
+        assertEquals("sema.binding", errors.getFirst().category());
+        assertTrue(errors.getFirst().message().contains("Keyword 'self' is not available in static context"));
+        assertEquals(source.indexOf("self", source.indexOf("static var")), errors.getFirst().range().startByte());
+        assertEquals("sema.expression_resolution", errors.getLast().category());
+        assertTrue(errors.getLast().message().contains("Get-node expression cannot be used in a static function"));
+        assertEquals(source.indexOf("$StaticNode"), errors.getLast().range().startByte());
+    }
+
+    @Test
+    void checksMissingReturnsOnlyForTypedGettersAndExplicitVariantAccessors() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name AccessorReturns
+                extends RefCounted
+                var i: int:
+                    get:
+                        pass
+                var v: Variant:
+                    get:
+                        if true:
+                            return
+                var complete: Variant:
+                    get:
+                        return
+                var weak:
+                    get:
+                        pass
+                var initialized = 1:
+                    get:
+                        pass
+                var named: Variant: get = read_value, set = write_value
+                func read_value() -> Variant:
+                    pass
+                func write_value(value: Variant) -> Variant:
+                    pass
+                var implicit: int: get = implicit_read, set = implicit_write
+                func implicit_read():
+                    pass
+                func implicit_write(value: int):
+                    pass
+                func ordinary() -> Variant:
+                    var cb := func() -> Variant:
+                        pass
+                """);
+        var root = data.sourceUnits().getFirst().ast();
+        var expected = List.of(findVariable(root, "i").accessors().getFirst(), findVariable(root, "v").accessors().getFirst(),
+                findFunction(root, "read_value"), findFunction(root, "write_value"));
+        assertCallableErrors(data, expected, "Not all code paths return a value.");
+    }
+
+    @Test
+    void checksVariantAndSuspensionOncePerActualImplementationAfterTheFixedPoint() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name AccessorSuspension
+                extends RefCounted
+                class Base:
+                    signal tick
+                    var x: Variant: get = read_value, set = put
+                    var y: Variant: get = read_value, set = put
+                    func read_value() -> Variant:
+                        return await delayed()
+                    func delayed() -> int:
+                        return await later()
+                    func later() -> int:
+                        var ignored = await tick
+                        return 1
+                    func put(v: Variant) -> Variant:
+                        return v
+                class Child extends Base:
+                    func read_value() -> Variant:
+                        pass
+                    func put(v: Variant) -> Variant:
+                        var ignored = await tick
+                        return v
+                """);
+        var root = data.sourceUnits().getFirst().ast();
+        var base = findNode(root, ClassDeclaration.class, c -> c.name().equals("Base"));
+        var child = findNode(root, ClassDeclaration.class, c -> c.name().equals("Child"));
+        var diagnostics = data.diagnostics().asList();
+        assertEquals(3, diagnostics.size(), diagnostics::toString);
+        assertEquals(List.of("Property accessors cannot suspend.", "Not all code paths return a value.",
+                "Property accessors cannot suspend."), diagnostics.stream().map(FrontendDiagnostic::message).toList());
+        assertEquals(Stream.of(findFunction(base, "read_value"), findFunction(child, "read_value"), findFunction(child, "put"))
+                        .map(node -> FrontendRange.fromAstRange(node.range())).toList(),
+                diagnostics.stream().map(FrontendDiagnostic::range).toList());
+        assertTrue(diagnostics.stream().allMatch(error -> error.category().equals("sema.type_check")));
+    }
+
+    @Test
+    void distinguishesSuspensionFromRedundantAwaitAndAsyncLambdaConstruction() throws Exception {
+        var data = analyzeAccessorSource("""
+                class_name InlineSuspension
+                extends RefCounted
+                signal tick
+                var x: int:
+                    get:
+                        var callback := func() -> int:
+                            var resumed = await tick
+                            return x
+                        return x
+                    set(v):
+                        var resumed = await tick
+                        x = v
+                static var y: int:
+                    set(v):
+                        y = await abs(v)
+                static var z: int:
+                    set(v):
+                        z = await absi(v)
+                """);
+        var root = data.sourceUnits().getFirst().ast();
+        assertEquals(1, data.coroutineLambdaOwners().size());
+        assertEquals(1, diagnosticsByCategory(data.diagnostics(), "sema.redundant_await").size());
+        assertCallableErrors(data, List.of(findVariable(root, "x").accessors().getLast(),
+                findVariable(root, "y").accessors().getFirst()), "Property accessors cannot suspend.");
+    }
+
+    private static FrontendAnalysisData analyzeAccessorSource(String source) throws Exception {
+        var manager = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(Path.of("tmp", "accessor_body.gd"), source, manager);
+        assertTrue(manager.isEmpty(), manager.snapshot()::toString);
+        return new FrontendSemanticAnalyzer().analyze(FrontendModule.singleUnit("test_module", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), manager);
+    }
+
+    private static void assertCallableErrors(FrontendAnalysisData data, List<? extends Node> owners, String message) {
+        var expected = owners.stream().map(node -> FrontendDiagnostic.error("sema.type_check", message,
+                FrontendDiagnostic.sourcePathText(data.sourceUnits().getFirst().path()),
+                FrontendRange.fromAstRange(node.range()))).toList();
+        assertEquals(expected, data.diagnostics().asList().stream()
+                .filter(diagnostic -> diagnostic.severity() == FrontendDiagnosticSeverity.ERROR).toList());
+    }
+
+    private static void assertMissingReturns(String source, List<String> names) throws Exception {
+        var diagnostics = new DiagnosticManager();
+        var path = Path.of("tmp", "return_paths.gd");
+        var unit = new GdScriptParserService().parseUnit(path, source, diagnostics);
+        assertTrue(diagnostics.isEmpty(), diagnostics.snapshot()::toString);
+        var data = new FrontendSemanticAnalyzer().analyzeForCompile(FrontendModule.singleUnit("test_module", unit),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics);
+        var expected = names.stream().map(name -> FrontendDiagnostic.error(
+                "sema.type_check", "Not all code paths return a value.", FrontendDiagnostic.sourcePathText(path),
+                FrontendRange.fromAstRange(findFunction(unit.ast(), name).range())
+        )).toList();
+        assertEquals(expected, data.diagnostics().asList());
     }
 
     @Test
@@ -1530,8 +2141,8 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "accepts_exact_variant_source"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                                        ignored -> true).value()
+                                        ReturnStatement.class,
+                                        _ -> true).value()
                         )
                 ).status()
         );
@@ -1540,8 +2151,8 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "accepts_dynamic_variant_source"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                                        ignored -> true).value()
+                                        ReturnStatement.class,
+                                        _ -> true).value()
                         )
                 ).status()
         );
@@ -1550,8 +2161,8 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "accepts_primitive_float_boundary"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                                        ignored -> true).value()
+                                        ReturnStatement.class,
+                                        _ -> true).value()
                         )
                 ).status()
         );
@@ -1561,8 +2172,8 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "skips_failed"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                                        ignored -> true).value()
+                                        ReturnStatement.class,
+                                        _ -> true).value()
                         )
                 ).status()
         );
@@ -1571,8 +2182,8 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "skips_deferred"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
-                                        ignored -> true).value()
+                                        ReturnStatement.class,
+                                        _ -> true).value()
                         )
                 ).status()
         );
@@ -1605,7 +2216,7 @@ class FrontendTypeCheckAnalyzerTest {
                 Objects.requireNonNull(
                         preparedInput.analysisData().expressionTypes().get(
                                 findNode(findFunction(preparedInput.unit().ast(), "accepts_vector_widening"),
-                                        dev.superice.gdparser.frontend.ast.ReturnStatement.class,
+                                        ReturnStatement.class,
                                         _ -> true).value()
                         )
                 ).status()
@@ -1799,13 +2410,13 @@ class FrontendTypeCheckAnalyzerTest {
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
         var ifStatements = findNodes(
                 pingFunction,
-                dev.superice.gdparser.frontend.ast.IfStatement.class,
-                ignored -> true
+                IfStatement.class,
+                _ -> true
         );
         var whileStatement = findNode(
                 pingFunction,
-                dev.superice.gdparser.frontend.ast.WhileStatement.class,
-                ignored -> true
+                WhileStatement.class,
+                _ -> true
         );
         var firstIf = ifStatements.getFirst();
         assertEquals(
@@ -1861,8 +2472,8 @@ class FrontendTypeCheckAnalyzerTest {
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
         var ifStatement = findNode(
                 pingFunction,
-                dev.superice.gdparser.frontend.ast.IfStatement.class,
-                ignored -> true
+                IfStatement.class,
+                _ -> true
         );
         preparedInput.analysisData().expressionTypes().put(
                 ifStatement.condition(),
@@ -1892,7 +2503,7 @@ class FrontendTypeCheckAnalyzerTest {
                         pass
                 """);
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
-        var forStatement = findNode(pingFunction, ForStatement.class, ignored -> true);
+        var forStatement = findNode(pingFunction, ForStatement.class, _ -> true);
         preparedInput.analysisData().forIterationPlans().remove(forStatement);
 
         var failure = assertThrows(
@@ -1928,7 +2539,7 @@ class FrontendTypeCheckAnalyzerTest {
 
         var diagnostics = diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.type_check");
         assertEquals(2, diagnostics.size());
-        assertTrue(diagnostics.get(0).message().contains("range(...) expects between 1 and 3 arguments but got 0"));
+        assertTrue(diagnostics.getFirst().message().contains("range(...) expects between 1 and 3 arguments but got 0"));
         assertTrue(diagnostics.get(1).message().contains("range(...) expects between 1 and 3 arguments but got 4"));
     }
 
@@ -2012,7 +2623,7 @@ class FrontendTypeCheckAnalyzerTest {
 
         var diagnostics = diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.type_check");
         assertEquals(3, diagnostics.size());
-        assertTrue(diagnostics.get(0).message().contains("range(...) argument #1 type 'String' is not assignable to 'int'"));
+        assertTrue(diagnostics.getFirst().message().contains("range(...) argument #1 type 'String' is not assignable to 'int'"));
         assertTrue(diagnostics.get(1).message().contains("range(...) argument #2 type 'String' is not assignable to 'int'"));
         assertTrue(diagnostics.get(2).message().contains("range(...) argument #3 type 'String' is not assignable to 'int'"));
     }
@@ -2039,7 +2650,7 @@ class FrontendTypeCheckAnalyzerTest {
         assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.type_check").isEmpty());
 
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
-        var forStatements = findNodes(pingFunction, ForStatement.class, ignored -> true);
+        var forStatements = findNodes(pingFunction, ForStatement.class, _ -> true);
         assertEquals(2, forStatements.size());
         var firstPlan = Objects.requireNonNull(
                 preparedInput.analysisData().forIterationPlans().get(forStatements.getFirst())
@@ -2076,7 +2687,7 @@ class FrontendTypeCheckAnalyzerTest {
         assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.type_check").isEmpty());
 
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
-        var forStatements = findNodes(pingFunction, ForStatement.class, ignored -> true);
+        var forStatements = findNodes(pingFunction, ForStatement.class, _ -> true);
         var floatPlan = Objects.requireNonNull(
                 preparedInput.analysisData().forIterationPlans().get(forStatements.getFirst())
         );
@@ -2441,7 +3052,7 @@ class FrontendTypeCheckAnalyzerTest {
         assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.type_check").isEmpty());
 
         var pingFunction = findFunction(preparedInput.unit().ast(), "ping");
-        var forStatements = findNodes(pingFunction, ForStatement.class, ignored -> true);
+        var forStatements = findNodes(pingFunction, ForStatement.class, _ -> true);
         assertEquals(2, forStatements.size());
         var rangePlan = Objects.requireNonNull(
                 preparedInput.analysisData().forIterationPlans().get(forStatements.getFirst())
@@ -2670,7 +3281,7 @@ class FrontendTypeCheckAnalyzerTest {
         for (var child : root.getChildren()) {
             try {
                 return findNode(child, nodeType, predicate);
-            } catch (AssertionError ignored) {
+            } catch (AssertionError _) {
                 // Continue searching remaining subtrees.
             }
         }
@@ -2748,7 +3359,7 @@ class FrontendTypeCheckAnalyzerTest {
         @Override
         protected void visitOrdinaryLocalInitializer(
                 @NotNull TypeCheckAccess access,
-                @NotNull dev.superice.gdparser.frontend.ast.VariableDeclaration variableDeclaration
+                @NotNull VariableDeclaration variableDeclaration
         ) {
             events.add(toEvent("local", variableDeclaration.name(), access));
         }
@@ -2756,7 +3367,7 @@ class FrontendTypeCheckAnalyzerTest {
         @Override
         protected void visitPropertyInitializer(
                 @NotNull TypeCheckAccess access,
-                @NotNull dev.superice.gdparser.frontend.ast.VariableDeclaration variableDeclaration
+                @NotNull VariableDeclaration variableDeclaration
         ) {
             events.add(toEvent("property", variableDeclaration.name(), access));
         }
@@ -2764,7 +3375,7 @@ class FrontendTypeCheckAnalyzerTest {
         @Override
         protected void visitReturnStatement(
                 @NotNull TypeCheckAccess access,
-                @NotNull dev.superice.gdparser.frontend.ast.ReturnStatement returnStatement
+                @NotNull ReturnStatement returnStatement
         ) {
             events.add(toEvent("return", returnStatement.value() == null ? "bare" : "valued", access));
         }
@@ -2772,8 +3383,8 @@ class FrontendTypeCheckAnalyzerTest {
         @Override
         protected void visitConditionExpression(
                 @NotNull TypeCheckAccess access,
-                @NotNull dev.superice.gdparser.frontend.ast.Expression condition,
-                @NotNull dev.superice.gdparser.frontend.ast.Node owner
+                @NotNull Expression condition,
+                @NotNull Node owner
         ) {
             events.add(toEvent("condition", owner.getClass().getSimpleName(), access));
         }

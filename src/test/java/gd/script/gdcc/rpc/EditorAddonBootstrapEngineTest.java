@@ -8,6 +8,8 @@ import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
+import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Gated on zig and `GODOT_BIN`; aborts cleanly when either is missing.
 @Tag("editor_addon")
 class EditorAddonBootstrapEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path ADDON_PROJECT_DIR = Path.of("src/editor_addon");
     private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_bootstrap/default");
     private static final String RESULT_MARKER = "RPC_TEST_RESULT: ";
@@ -134,6 +138,7 @@ class EditorAddonBootstrapEngineTest {
                     return
                 var opts: Dictionary = options_rpc["result"]
                 opts["projectPath"] = str(_config["project_path"])
+                opts["godotVersion"] = _config["godot_version"]
                 # Exercise the provisioned Zig toolchain regardless of the host default.
                 opts["cCompilerKind"] = "ZIG_CC"
                 var options_set: Dictionary = await client.set_compile_options("demo", opts).completed
@@ -214,7 +219,7 @@ class EditorAddonBootstrapEngineTest {
         //    the driver talks to is a separate API instance started below). The module now
         //    bundles every addon `.gd3` source; this test still exercises only the RPC client.
         var compileResult = EditorAddonProjectInstaller.compileClientLibrary(
-                CASE_ROOT.resolve("client-build"), TargetPlatform.getNativePlatform());
+                CASE_ROOT.resolve("client-build"), TargetPlatform.getNativePlatform(), TARGET);
         assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
                 () -> "client library native build failed: " + compileResult.failureMessage()
                         + "\nbuild log:\n" + compileResult.buildLog());
@@ -231,7 +236,7 @@ class EditorAddonBootstrapEngineTest {
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
         EditorAddonProjectInstaller.installExtension(
                 projectDir, compileResult.artifacts(), EditorAddonProjectInstaller.EXTENSION_FILE_NAME,
-                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), TARGET);
 
         // 3) Serve the API the driver will talk to; both the server and the API are closed
         //    before the test exits even on failure (the API owns the compile task cleaner and
@@ -241,6 +246,7 @@ class EditorAddonBootstrapEngineTest {
                      new JsonRpcDispatcher(api), "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             var config = new JsonObject();
             config.addProperty("port", server.port());
+            config.addProperty("godot_version", TARGET.name());
             config.addProperty("project_path", CASE_ROOT.resolve("demo-build").toAbsolutePath().toString());
             Files.writeString(projectDir.resolve("rpc_test_config.json"), config.toString());
             Files.writeString(projectDir.resolve("rpc_driver.gd"), DRIVER_SCRIPT);

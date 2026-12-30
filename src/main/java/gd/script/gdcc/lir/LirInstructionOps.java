@@ -50,6 +50,7 @@ import gd.script.gdcc.insn.ObjectIsNullInsn;
 import gd.script.gdcc.insn.Operand;
 import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.insn.StoreStaticInsn;
@@ -141,12 +142,14 @@ public final class LirInstructionOps {
             case ReturnInsn(var returnValue) ->
                     LirSlot.useId(returnValue) == null ? List.of() : List.of(returnValue);
             case AwaitInsn(_, var operand) -> List.of(operand);
-            case LoadPropertyInsn(_, var propertyName, var object) -> List.of(string(propertyName), object);
-            case StorePropertyInsn(var propertyName, var object, var value) ->
-                    List.of(string(propertyName), object, value);
-            case LoadStaticInsn(_, var className, var staticName) -> List.of(string(className), string(staticName));
-            case StoreStaticInsn(var className, var staticName, var value) ->
-                    List.of(string(className), string(staticName), value);
+            case LoadPropertyInsn(_, var propertyName, var object, var mode) ->
+                    propertyOperands(mode, List.of(string(propertyName), object));
+            case StorePropertyInsn(var propertyName, var object, var value, var mode) ->
+                    propertyOperands(mode, List.of(string(propertyName), object, value));
+            case LoadStaticInsn(_, var className, var staticName, var mode) ->
+                    propertyOperands(mode, List.of(string(className), string(staticName)));
+            case StoreStaticInsn(var className, var staticName, var value, var mode) ->
+                    propertyOperands(mode, List.of(string(className), string(staticName), value));
             case AssignInsn(_, var source) -> List.of(source);
             case NopInsn<Lir> _ -> List.of();
             case LineNumberInsn(var lineNumber) -> List.of(new IntValue<>(lineNumber));
@@ -165,6 +168,15 @@ public final class LirInstructionOps {
 
     private static StringValue<Lir> string(String value) {
         return new StringValue<>(value);
+    }
+
+    private static List<Operand<Lir>> propertyOperands(PropertyAccessMode mode, List<Operand<Lir>> required) {
+        if (mode == PropertyAccessMode.DEFAULT) {
+            return required;
+        }
+        var operands = new ArrayList<>(required);
+        operands.add(string(PropertyAccessMode.RAW_TOKEN));
+        return List.copyOf(operands);
     }
 
     private static List<Operand<Lir>> dictionaryHints(@Nullable String keyClassName, @Nullable String valueClassName) {

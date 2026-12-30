@@ -21,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.superice.gdparser.frontend.ast.AnnotationStatement;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -935,6 +936,38 @@ class FrontendAnnotationUsageAnalyzerTest {
         var fresh = analyzeUnits(List.of(unit), new DiagnosticManager()).analysisData().diagnostics().asList();
         assertEquals(1, fresh.size());
         assertEquals("sema.class_skeleton", fresh.getFirst().category());
+    }
+
+    @Test
+    void accessorAnnotationsStayOnTheirLocalAndUseLocalPlacementRules() throws Exception {
+        var input = prepareAnnotationUsageInput("accessor_annotations.gd", """
+                extends Node
+                @onready var child: Node = $Child:
+                    set(incoming):
+                        @warning_ignore("unused_variable")
+                        var local = incoming
+                        child = incoming
+                """);
+        var data = input.analysisData();
+        var property = assertInstanceOf(VariableDeclaration.class, input.unit().ast().statements().getLast());
+        var setter = assertInstanceOf(PropertyBlockAccessor.class, property.accessors().getFirst());
+        var local = setter.body().statements().stream().filter(VariableDeclaration.class::isInstance)
+                .findFirst().orElseThrow();
+        assertEquals(List.of("onready"), data.annotationsByAst().get(property).stream()
+                .map(FrontendGdAnnotation::name).toList());
+        assertEquals(List.of("warning_ignore"), data.annotationsByAst().get(local).stream()
+                .map(FrontendGdAnnotation::name).toList());
+        // The parser normally rejects a local @onready before this phase. Supply the
+        // retained projection directly to exercise placement in an intact setter.
+        var range = FrontendRange.fromAstRange(local.range());
+        data.annotationsByAst().put(local, List.of(new FrontendGdAnnotation("onready", List.of(), range, null)));
+        var diagnostics = new DiagnosticManager();
+        new FrontendAnnotationUsageAnalyzer().analyze(input.classRegistry(), data, diagnostics);
+        var errors = diagnostics.snapshot().asList();
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals("sema.annotation_usage", errors.getFirst().category());
+        assertTrue(errors.getFirst().message().contains("@onready can only be used on class properties"));
+        assertEquals(range, errors.getFirst().range());
     }
 
     @Test

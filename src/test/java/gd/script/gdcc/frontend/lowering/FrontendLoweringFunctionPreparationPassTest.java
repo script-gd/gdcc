@@ -31,6 +31,7 @@ import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import org.jetbrains.annotations.NotNull;
@@ -40,6 +41,7 @@ import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
@@ -54,6 +56,86 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendLoweringFunctionPreparationPassTest {
+    @Test
+    void attachesDetachedInlineShellsInSourceOrderWithoutDuplicatingNamedAccessors() throws Exception {
+        var context = FrontendAccessorLoweringFixture.skeleton("""
+                class_name AccessorHost
+                extends RefCounted
+
+                var x: int:
+                    set(v):
+                        var change: Callable = func() -> int: return v
+                        x = v
+                    get:
+                        var read: Callable = func() -> int: return x
+                        return x
+                var y: int = 5:
+                    get: return y
+                static var shared: int:
+                    set(value): shared = value
+                var named: int: get = fetch
+                func fetch() -> int:
+                    return named
+                """);
+        var owner = requireClass(context.requireLirModule(), "AccessorHost");
+        var data = context.requireAnalysisData();
+        var variable = requireStatement(data.moduleSkeleton().sourceClassRelations().getFirst().unit().ast().statements(),
+                VariableDeclaration.class, v -> v.name().equals("x"));
+        var detached = data.propertyAccessor(variable.accessors().getFirst()).function();
+        assertFalse(owner.hasFunction(detached.getName()));
+        var named = requireFunction(owner, "fetch");
+
+        new FrontendLoweringFunctionPreparationPass().run(context);
+        var contexts = context.requireFunctionLoweringContexts();
+        assertEquals(List.of("_field_setter_x", "_lambda_0", "_field_getter_x", "_lambda_1",
+                        "_field_init_y", "_field_getter_y", "_field_setter_shared", "fetch"),
+                contexts.stream().map(c -> c.targetFunction().getName()).toList());
+        assertSame(detached, contexts.getFirst().targetFunction());
+        assertSame(named, contexts.getLast().targetFunction());
+        for (var unit : contexts) {
+            var function = unit.targetFunction();
+            assertEquals(1, owner.getFunctions().stream().filter(f -> f.getName().equals(function.getName())).count());
+            assertSame(function, requireFunction(owner, function.getName()));
+            if (unit.sourceOwner() instanceof PropertyBlockAccessor accessor) {
+                assertEquals(FunctionLoweringContext.Kind.EXECUTABLE_BODY, unit.kind());
+                assertSame(accessor.body(), unit.loweringRoot());
+                assertSame(data.propertyAccessor(accessor).function(), function);
+                assertEquals(0, function.getBasicBlockCount());
+            }
+        }
+        assertEquals(2, detached.getParameterCount());
+        assertEquals("self", detached.getParameter(0).name());
+        assertEquals("AccessorHost", detached.getParameter(0).type().getTypeName());
+        assertEquals("v", detached.getParameter(1).name());
+        assertEquals(GdIntType.INT, detached.getParameter(1).type());
+        var getter = requireFunction(owner, "_field_getter_x");
+        assertEquals(1, getter.getParameterCount());
+        assertEquals("self", getter.getParameter(0).name());
+        assertEquals(GdIntType.INT, getter.getReturnType());
+        var shared = requireFunction(owner, "_field_setter_shared");
+        assertTrue(shared.isStatic());
+        assertEquals(1, shared.getParameterCount());
+        assertEquals("value", shared.getParameter(0).name());
+        assertEquals("AccessorHost::_field_setter_x#0", requireFunction(owner, "_lambda_0").getLambdaMeta().sourceIdentityKey());
+        assertEquals("AccessorHost::_field_getter_x#0", requireFunction(owner, "_lambda_1").getLambdaMeta().sourceIdentityKey());
+    }
+
+    @Test
+    void rejectsInlineAccessorShellCollisionBeforePublishingContexts() throws Exception {
+        var context = FrontendAccessorLoweringFixture.skeleton("""
+                class_name ConflictingGetter
+                extends RefCounted
+                var points: int:
+                    get: return points
+                """);
+        var owner = requireClass(context.requireLirModule(), "ConflictingGetter");
+        owner.addFunction(new LirFunctionDef("_field_getter_points"));
+        var error = assertThrows(IllegalStateException.class,
+                () -> new FrontendLoweringFunctionPreparationPass().run(context));
+        assertTrue(error.getMessage().contains("_field_getter_points"));
+        assertNull(context.functionLoweringContextsOrNull());
+    }
+
     @Test
     void runSkipsLambdasInParserDamagedBranchesAndPreservesIdentityOrder() throws Exception {
         var diagnostics = new DiagnosticManager();
@@ -123,8 +205,8 @@ class FrontendLoweringFunctionPreparationPassTest {
         var outerClass = requireClass(lirModule, "RuntimePreparationOuter");
         var innerClass = requireClass(lirModule, "RuntimePreparationOuter__sub__Inner");
         var outerSourceFile = prepared.module().units().getFirst().ast();
-        var innerDeclaration = requireStatement(outerSourceFile.statements(), ClassDeclaration.class, ignored -> true);
-        var outerConstructor = requireStatement(outerSourceFile.statements(), ConstructorDeclaration.class, ignored -> true);
+        var innerDeclaration = requireStatement(outerSourceFile.statements(), ClassDeclaration.class, _ -> true);
+        var outerConstructor = requireStatement(outerSourceFile.statements(), ConstructorDeclaration.class, _ -> true);
         var outerStaticFunction = requireStatement(
                 outerSourceFile.statements(),
                 FunctionDeclaration.class,
@@ -392,7 +474,7 @@ class FrontendLoweringFunctionPreparationPassTest {
         targetFunction.addParameter(new LirParameterDef("self", outerClassAsType(owningClass), null, targetFunction));
         owningClass.addFunction(targetFunction);
         var sourceRelation = analyzed.analysisData().moduleSkeleton().sourceClassRelations().getFirst();
-        var defaultValueExpression = java.util.Objects.requireNonNull(
+        var defaultValueExpression = Objects.requireNonNull(
                 defaultedParameter.defaultValue(),
                 "parameter default value must exist"
         );
@@ -1083,7 +1165,7 @@ class FrontendLoweringFunctionPreparationPassTest {
                 FunctionDeclaration.class,
                 function -> function.name().equals("build")
         );
-        var codeParameter = buildFunction.parameters().get(0);
+        var codeParameter = buildFunction.parameters().getFirst();
         var labelParameter = buildFunction.parameters().get(1);
 
         // Static function defaults materialize static shells with no parameters at all: the
@@ -1484,7 +1566,7 @@ class FrontendLoweringFunctionPreparationPassTest {
         for (var child : root.getChildren()) {
             try {
                 return findNode(child, nodeType, predicate);
-            } catch (AssertionError ignored) {
+            } catch (AssertionError _) {
             }
         }
         throw new AssertionError("Node not found: " + nodeType.getSimpleName());

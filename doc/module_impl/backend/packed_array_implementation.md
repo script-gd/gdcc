@@ -16,7 +16,7 @@
   - `src/main/c/codegen/include_common/gdcc/intrinsic/for_packed_array_iter.h`
   - `src/test/resources/packed_ref_semantics/**`
   - `src/test/java/gd/script/gdcc/backend/c/build/packedref/**`
-- 语义基线：两个[编译目标](multi_godot_target_implementation.md)共用 Godot 4.5.2 的解释器基线。
+- 语义基线：两个[编译目标](multi_godot_target_implementation.md)生成同一套语义，以 Godot 4.5.2 解释器为基线；脚本属性的自定义 setter 例外（见 §2）。
 - 关联文档：
   - `doc/gdcc_c_backend.md`
   - `doc/gdcc_low_ir.md`
@@ -75,6 +75,21 @@ Array/Dictionary 元素、信号参数、lambda 捕获、协程 frame、`for-in`
 矩阵之外的组合场景同样以双跑锁定：动态 Variant mutation、混合场景（属性 + lambda +
 信号 + 协程 + 活迭代同链组合）、复杂控制流分支体内 mutation、返回值身份五种形态、
 引擎方法 packed 参数/返回边界、PackedStringArray mutation 专项。
+
+### 脚本属性的自定义 setter
+
+元素写入与修改方法只调用 getter，不调用 setter：
+
+```gdscript
+var data: PackedInt32Array = PackedInt32Array([1]):
+    get: return data
+    set(v): data = v
+
+data[0] = 3      # 编译产物：只调 getter
+data.append(8)   # 同上
+```
+
+`data[0] = 3` 这类元素写入，4.5.2 解释器会再调用一次 setter，4.8 不会。两个编译目标都按 4.8。回归见 `test_suite/unit_test/{script,validation}/accessor/inline_packed.gd`。
 
 ## 3. 引擎机制依据（godotengine/godot 4.5 分支核实）
 
@@ -215,15 +230,18 @@ by-value struct）：
 | direct-slot（PARAMETER） | 不涉及 step；形参共享身份，mutation 天然可见 |
 | 内建引擎属性 route（`poly.polygon`）mutating call | **不写回**（getter 副本语义；与旧 gdcc 合同相反，属有意对齐） |
 | 内建引擎属性 route 显式赋值 / 索引写（§2-7b/7c） | 写回（read-modify-write 持久化） |
-| GDCC 脚本属性 route | 保留写回（冗余无害，存回同一身份；可选清理项） |
-| STATIC_CONTEXT 静态属性 route | 不追加 step；Variant 存储使静态 leaf 共享身份后自然解锁（旧值语义 carrier 曾被 static-terminal 合同 fail-closed） |
-| Array/Dictionary 元素 route | 保留写回（冗余无害；可选清理项） |
+| 脚本属性（`SCRIPT_PROPERTY`） | 不写回；重新存入共享数组会触发 setter，还可能覆盖新绑定 |
+| 静态属性（`STATIC_PROPERTY`） | 不写回，带自定义 setter 时也不调用；加载的值与静态存储（或 getter 返回的数组）共享 |
+| 容器元素（`CONTAINER_ELEMENT`） | 不把修改过的 Packed 数组重新存回外层元素 |
+| 动态属性（`DYNAMIC_PROPERTY`） | 不写回；没有静态证据表明这是引擎属性的副本 |
 | method-result route（`get_baked_points().push_back`） | 不写回 |
 
-动态 Variant receiver route：runtime gate helper `gdcc_variant_requires_writeback`
-对全部 10 个 packed kind 返回 `false`（**必须显式列出全部 kind**——漏列会落入
-`default: true`）；`default` 分支保持 `true`（"未知 kind 保守 true" 的冻结合同，见
-`gdcc_type_system.md`），其余值类型分支（`String`、`Vector*`、`Color` 等）不受影响。
+Packed 仅在 `GENERIC` 层反向写回，即赋值路径中的静态已知引擎属性。例如 `poly.polygon[0] = v`
+要把 getter 返回的副本交给引擎 setter。直接给属性赋值是叶写入，不属于反向写回。
+
+动态方法调用（`DYNAMIC_FALLBACK`）不回写接收者，也不发运行期门控。动态赋值仍逐层判断：
+载体为 `Variant` 时，`gdcc_variant_requires_writeback` 对全部 10 种 Packed 显式返回 `false`，
+对未列举的类型默认返回 `true`。因此 `d: Variant` 上的 `d.polygon[0] = v` 不会把副本写回属性。
 
 **迁移顺序教训**：存储切换必须先于（或同提交于）DIRECT_SLOT snapshot commit 的关闭；
 反向顺序会在 struct 存储下重新引入 snapshot detach 丢更新，且可能静默通过部分旧测试。
@@ -285,5 +303,4 @@ by-value struct）：
 ## 9. 非目标
 
 - 不改变 `String`/`Array`/`Dictionary`/`Object` 的既有语义合同。
-- 脚本属性/容器元素 route 冗余写回的清理（保留以降低迁移风险，列为可选后续项）。
 - 迭代器 size 求值融合的 perf 优化（见 §8-2，记录为可选方向）。

@@ -178,8 +178,9 @@ LIR 侧统一标记接口：`IndexingInstruction extends LirInstruction`。
 ### 5.4 `r_ret` 专项约束
 
 1. `r_ret` 使用 `declareUninitializedTempVar` 声明。
-2. `r_valid=false` 路径下，`r_ret` 可能未初始化，需先置 `godot_new_Variant_nil()` 再销毁。
-3. `r_oob=true` 路径下，`r_ret` 已写入，直接销毁。
+2. Godot 4.8 与 4.5.2 的 `variant_get`、`variant_get_keyed`、`variant_get_named` 和 `variant_get_indexed` 都先构造 `r_ret`，再写有效性和越界标记。调用返回后立即将结果标记为已初始化。
+3. `r_valid=false` 和 `r_oob=true` 都直接销毁原结果。读取已释放的对象时结果可能持有错误字符串，不能先覆盖成 nil。
+4. packed 数组解包拒绝不兼容的值时，必须在提前返回前释放 `r_ret`、key 和 self 的已初始化临时量，并保留成功路径的清理。借用的原变量不在此处销毁。
 
 ---
 
@@ -228,6 +229,8 @@ LIR 侧统一标记接口：`IndexingInstruction extends LirInstruction`。
 4. ref key/value：`variant_set` + `variant_get` 读写一致。
 5. ref named：`variant_set_named` + `variant_get_named` 读写一致。
 6. ref String key/value：`variant_set_keyed` + `variant_get_keyed` 读写一致。
+
+`subscript/read_lifetime.gd` 对比读取活节点和已释放节点时的内存变化，并验证数组中元素类型不符时，读取不会额外保留数组或元素的引用。
 
 ---
 

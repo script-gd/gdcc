@@ -25,8 +25,10 @@ import gd.script.gdcc.enums.GodotVersion;
 public class GdScriptUnitTestCompileRunnerTest {
     @Test
     void targetSelectionDoesNotSilentlyDowngradeOrSkipIncompatibleEngines() {
-        assertEquals(GodotVersion.V451, GdScriptUnitTestCompileRunner.requireTarget(null));
+        assertEquals(GodotVersion.V480, GdScriptUnitTestCompileRunner.requireTarget(null));
+        assertEquals(GodotVersion.V480, GdScriptUnitTestCompileRunner.requireTarget("4.8"));
         assertEquals(GodotVersion.V480, GdScriptUnitTestCompileRunner.requireTarget("4.8.0"));
+        assertEquals(GodotVersion.V451, GdScriptUnitTestCompileRunner.requireTarget("4.5.1"));
         for (var invalid : List.of("", "4.7.0", "4.8.1")) {
             assertThrows(IllegalArgumentException.class, () -> GdScriptUnitTestCompileRunner.requireTarget(invalid));
         }
@@ -63,11 +65,38 @@ public class GdScriptUnitTestCompileRunnerTest {
             "abi/variant/method_roundtrip.gd",
             "abi/variant/non_variant_guard.gd",
             "abi/variant/property_roundtrip.gd",
+            "accessor/adapter_dispatch.gd",
+            "accessor/assignment_order.gd",
+            "accessor/assignment_roots.gd",
+            "accessor/branching_targets.gd",
+            "accessor/call_failures.gd",
+            "accessor/container_guards.gd",
+            "accessor/conversions.gd",
+            "accessor/inline_entry.gd",
+            "accessor/inline_initialization.gd",
+            "accessor/inline_live.gd",
+            "accessor/inline_order.gd",
+            "accessor/inline_packed.gd",
+            "accessor/inline_reentry.gd",
+            "accessor/inline_values.gd",
+            "accessor/live_and_snapshot.gd",
+            "accessor/method_receivers.gd",
+            "accessor/named_contract.gd",
+            "accessor/named_dispatch.gd",
+            "accessor/object_guard.gd",
+            "accessor/packed_writeback.gd",
+            "accessor/static_conversion.gd",
+            "accessor/static_dispatch.gd",
+            "accessor/static_initialization.gd",
+            "accessor/static_order.gd",
+            "accessor/static_routes.gd",
+            "accessor/variant_index.gd",
             "algorithm/fibonacci_sequence.gd",
             "algorithm/graph_traversal.gd",
             "annotation/export_object_hints.gd",
             "annotation/export_variant_hints.gd",
             "annotation/tool_process_runtime.gd",
+            "cast/builtin_cast_lifetime.gd",
             "cast/builtin_identity_conversion.gd",
             "cast/cast_result_consumers.gd",
             "cast/engine_object_cast.gd",
@@ -270,6 +299,7 @@ public class GdScriptUnitTestCompileRunnerTest {
             "smoke/not_in_membership.gd",
             "smoke/object_identity_equality.gd",
             "smoke/object_nil_equality.gd",
+            "smoke/variant_operator_lifetime.gd",
             "string_format/array_multi_placeholder.gd",
             "string_format/compound_assignment.gd",
             "string_format/numeric_family.gd",
@@ -281,6 +311,7 @@ public class GdScriptUnitTestCompileRunnerTest {
             "subscript/array_roundtrip.gd",
             "subscript/dictionary_float_key_roundtrip.gd",
             "subscript/packed_array_mutation_roundtrip.gd",
+            "subscript/read_lifetime.gd",
             "subscript/string_stringname_dictionary_key_roundtrip.gd",
             "ternary/basic_same_type.gd",
             "ternary/condition_context.gd",
@@ -299,6 +330,7 @@ public class GdScriptUnitTestCompileRunnerTest {
             "type_test/variant_type_test.gd"
     );
     private static final List<String> ABI_SCRIPT_PATHS = scriptPathsWithPrefix("abi/");
+    private static final List<String> ACCESSOR_SCRIPT_PATHS = scriptPathsWithPrefix("accessor/");
     private static final List<String> ALGORITHM_SCRIPT_PATHS = scriptPathsWithPrefix("algorithm/");
     private static final List<String> ANNOTATION_SCRIPT_PATHS = scriptPathsWithPrefix("annotation/");
     private static final List<String> CAST_SCRIPT_PATHS = scriptPathsWithPrefix("cast/");
@@ -342,6 +374,14 @@ public class GdScriptUnitTestCompileRunnerTest {
         return compileAndValidateBundledUnitScripts(
                 ABI_SCRIPT_PATHS,
                 "Zig not found; skipping ABI GDScript compile-run tests"
+        );
+    }
+
+    @TestFactory
+    Stream<DynamicTest> compilesAndValidatesAccessorScripts() throws Exception {
+        return compileAndValidateBundledUnitScripts(
+                ACCESSOR_SCRIPT_PATHS,
+                "Zig not found; skipping ACCESSOR GDScript compile-run tests"
         );
     }
 

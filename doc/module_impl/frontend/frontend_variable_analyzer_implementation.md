@@ -82,7 +82,8 @@
 
 - `FunctionDeclaration` parameter -> owning `CallableScope`
 - `ConstructorDeclaration` parameter -> owning `CallableScope`
-- function / constructor body 中的普通局部 `var` -> body `BlockScope`
+- `PropertyBlockAccessor` 的 setter 参数 -> 自身 `CallableScope`
+- function / constructor / inline accessor body 中的普通局部 `var` -> body `BlockScope`
 - supported nested executable block 中的普通局部 `var` -> 对应 `BlockScope`
 - `ForStatement` iterator -> 对应 `FOR_BODY` scope，declaration identity 为 owning `ForStatement`
 - for body 中的普通局部 `var` -> 对应 `FOR_BODY` scope
@@ -94,6 +95,7 @@
 
 - `FUNCTION_BODY`
 - `CONSTRUCTOR_BODY`
+- `PROPERTY_ACCESSOR_BODY`
 - `BLOCK_STATEMENT`
 - `IF_BODY`
 - `ELIF_BODY`
@@ -134,7 +136,7 @@ block-local `const` 由本 analyzer 发布 `CONSTANT` inventory（见 [const 合
 
 ### 3.1 声明类型解析入口
 
-参数与 ordinary local `var` 当前统一通过 `FrontendDeclaredTypeSupport.resolveTypeOrVariant(...)` 解析声明类型。
+内联 setter 参数没有独立的类型标注，直接使用已绑定属性的类型。其他参数与 ordinary local `var` 通过 `FrontendDeclaredTypeSupport.resolveTypeOrVariant(...)` 解析声明类型。
 
 稳定规则为：
 
@@ -184,6 +186,7 @@ block-local `const` 由本 analyzer 发布 `CONSTANT` inventory（见 [const 合
 - `ClassDeclaration.body().statements()`
 - `FunctionDeclaration`
 - `ConstructorDeclaration`
+- 类属性的 `PropertyBlockAccessor`
 - supported executable `Block`
 - `IfStatement` / `ElifClause` / `elseBody`
 - `WhileStatement`
@@ -289,7 +292,7 @@ lambda 内局部声明命中外层同名绑定时，错误阻止代码生成，�
 ### 6.1 局部重名与 lambda 边界
 
 `var`、`const`、`for` 迭代名和 `match` 模式绑定不可遮蔽可见的形参或外层局部名。
-普通函数和构造器沿用同一 callable 内的检查。lambda 还沿词法祖先查到外围函数或构造器，
+普通函数、构造器和内联访问器沿用同一 callable 内的检查。lambda 还沿词法祖先查到外围函数、构造器或内联访问器，
 跨越任意层 lambda，不进入类或全局作用域。lambda 形参只在本 callable 中检查重名，可与外层同名，
 此时不捕获该外层名字。这些规则与 Godot 4.5.2、4.8 一致。
 

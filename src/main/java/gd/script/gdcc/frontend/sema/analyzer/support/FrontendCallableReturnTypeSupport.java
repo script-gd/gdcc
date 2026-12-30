@@ -2,6 +2,8 @@ package gd.script.gdcc.frontend.sema.analyzer.support;
 
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
+import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.scope.ClassDef;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
@@ -16,6 +18,18 @@ import java.util.Objects;
 /// skeleton-backed definition so return expected types cannot drift between owners.
 public final class FrontendCallableReturnTypeSupport {
     private FrontendCallableReturnTypeSupport() {
+    }
+
+    /// Inline accessors are absent from the source method namespace.
+    public static @Nullable GdType resolveReturnTypeOrNull(
+            @NotNull Node callableOwner,
+            @Nullable ClassDef owningClassOrNull,
+            @NotNull FrontendAnalysisData data
+    ) {
+        if (callableOwner instanceof PropertyBlockAccessor block) {
+            return FrontendInlineAccessorSupport.requireBinding(data, block).function().getReturnType();
+        }
+        return resolveReturnTypeOrNull(callableOwner, owningClassOrNull);
     }
 
     /// Resolves the published return slot for a callable owner, or null when the owner is not a

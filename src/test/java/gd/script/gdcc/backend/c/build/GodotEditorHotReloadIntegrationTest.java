@@ -33,6 +33,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 
 /// Automated end-to-end editor hot-reload tests (source of truth:
 /// `doc/module_impl/backend/hot_reload_implementation.md`). The non-editor direct-path
@@ -57,6 +58,8 @@ import gd.script.gdcc.scope.ClassRegistry;
 /// editor project dirs are recreated per run.
 @Execution(ExecutionMode.CONCURRENT)
 public class GodotEditorHotReloadIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path SCENARIO_ROOT = Path.of("tmp/test/editor_hot_reload");
     private static final String SHARED_COMPILER_CACHE_DIR_NAME = "shared-compiler-cache";
     private static final String UNREGISTER_ORDER_ERROR = "Attempt to unregister class while other extension classes inherit from it";
@@ -95,7 +98,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir, COptimizationLevel.DEBUG, compiler
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), basicDriver());
             // Native texture resources need no prior import. Exercise icon re-registration
             // across generations without assuming anything about the editor's UI cache.
@@ -176,7 +179,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 nameMap,
                 buildDir
         );
-        var session = new GodotEditorHotReloadTestSession(projectDir);
+        var session = new GodotEditorHotReloadTestSession(projectDir, TARGET);
         try (session) {
             session.prepareProject(requireSharedLibrary(v1), onreadyMixedDriver());
             // The interpreted subclass script is a project resource the driver loads at
@@ -236,7 +239,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), virtualDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -264,7 +267,7 @@ public class GodotEditorHotReloadIntegrationTest {
         var scenario = "moving_slot";
         var project = prepareScenarioProjectDir(scenario);
         var build = requireScenarioBuildDir(scenario);
-        try (var session = new GodotEditorHotReloadTestSession(project)) {
+        try (var session = new GodotEditorHotReloadTestSession(project, TARGET)) {
             for (var generation = 1; generation <= 3; generation++) {
                 var method = "\nfunc score() -> int:\n    return " + generation + "\n";
                 var sources = List.of(
@@ -327,8 +330,11 @@ public class GodotEditorHotReloadIntegrationTest {
                 new SourceFileSpec(sourceLabel(scenario, "base.gd"), Files.readString(fixtures.resolve("base.gd"))),
                 new SourceFileSpec(sourceLabel(scenario, "child.gd"), Files.readString(fixtures.resolve("child.gd")))
         );
-        var library = requireSharedLibrary(buildModule(scenario, sources, Map.of(), build));
-        try (var session = new GodotEditorHotReloadTestSession(project)) {
+        // The 4.8 target rejects these collisions at compile time; only legacy builds reach the runtime guard.
+        var version = GodotVersion.V451;
+        var library = requireSharedLibrary(buildModule(scenario, sources, Map.of(), build,
+                COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC, version));
+        try (var session = new GodotEditorHotReloadTestSession(project, version)) {
             session.prepareProject(library, Files.readString(fixtures.resolve("driver.gd")));
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -388,7 +394,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir, level, compiler
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), coroutineDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -435,7 +441,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), lifecycleDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -488,7 +494,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), methodCbDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -527,7 +533,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), lambdaRebindDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -573,7 +579,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), lambdaInvalidateDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -615,7 +621,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), lambdaDeferredDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -661,7 +667,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), sigChangeDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -710,7 +716,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), staticResetDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -750,7 +756,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), parentChangeDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -814,7 +820,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 buildDir
         );
 
-        try (var session = new GodotEditorHotReloadTestSession(projectDir)) {
+        try (var session = new GodotEditorHotReloadTestSession(projectDir, TARGET)) {
             session.prepareProject(requireSharedLibrary(v1), lambdaOrdinalDriver());
             session.start();
             session.awaitMarker(GodotEditorHotReloadTestSession.PHASE1_MARKER);
@@ -869,7 +875,7 @@ public class GodotEditorHotReloadIntegrationTest {
                 : Map.of("HrOnreadyReload", "RuntimeHrOnreadyReload");
 
         var v1 = buildModule(moduleName, onreadyReloadSources(scenario, scenarioCase, 1), nameMap, buildDir);
-        var session = new GodotEditorHotReloadTestSession(projectDir);
+        var session = new GodotEditorHotReloadTestSession(projectDir, TARGET);
         try (session) {
             session.prepareProject(requireSharedLibrary(v1), onreadyReloadDriver(scenarioCase));
             session.start();
@@ -1377,7 +1383,7 @@ public class GodotEditorHotReloadIntegrationTest {
     private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
                                             Map<String, String> topLevelCanonicalNameMap, Path buildDir,
                                             COptimizationLevel level, CCompilerKind compiler) throws IOException {
-        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, level, compiler, GodotVersion.V451);
+        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, level, compiler, TARGET);
     }
 
     static Path buildReloadLibrary(String scenario, Map<String, String> sources, Path buildDir,

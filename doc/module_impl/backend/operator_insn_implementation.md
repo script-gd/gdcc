@@ -195,10 +195,10 @@ metadata 条目按 plain 容器名注册，而 LIR 类型可能是 richer generi
 
 ### 5.2 `godot_variant_evaluate` 槽位与生命周期
 
-1. `r_return` 使用未初始化临时槽位（`declareUninitializedTempVar`）。
-2. evaluate 后通过 `callAssign` 写回目标。
+1. `r_return` 调用前使用未初始化临时槽位（`declareUninitializedTempVar`）。Godot 在求值前构造结果，因此调用返回后无论 `valid` 为何，结果都已初始化。
+2. 成功时按目标类型写回；失败时直接销毁原结果，再返回函数默认值。除零、模零或格式化失败时原结果可能持有错误字符串，不得先用 nil 覆盖。没有匹配的运算符时，已构造的 nil 也可直接销毁。
 3. 禁止直接把 `r_return` 指向已初始化目标槽位。
-4. 输入侧按需 `pack`；结果侧按目标类型分流：
+4. 输入侧借用已有的 `Variant`，只为非 `Variant` 操作数创建 `pack` 临时量。求值失败、解包类型检查失败和正常写回三条路径都必须各自销毁一次已初始化的临时量（含求值结果）。生成提前返回分支后，恢复后续路径的初始化标记。结果侧按目标类型分流：
    - `Nil -> Variant`：必须使用 dedicated nullary ctor `godot_new_Variant_nil()`；
    - `Variant -> Variant`：构造拷贝写回；
    - `Variant -> 非 Variant`：运行时类型检查通过后 `unpack`。

@@ -10,7 +10,9 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
+import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
@@ -20,6 +22,7 @@ import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdObjectType;
@@ -39,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LoadStorePropertyInsnGenEngineInheritanceTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("LOAD_PROPERTY should run ENGINE child receiver -> ENGINE parent property path in real engine")
@@ -306,6 +311,61 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         assertFalse(output.contains("check failed"), "No check should fail.\nOutput:\n" + output);
     }
 
+    @Test
+    void virtualAccessorsReachRawStorageThroughTwoAncestorLevels() throws IOException, InterruptedException {
+        Assumptions.assumeFalse(isZigUnavailable(), "Zig not found; skipping integration test");
+        var base = new LirClassDef("GDAccessBase", "Node");
+        var mid = new LirClassDef("GDAccessMid", base.getName());
+        var leaf = new LirClassDef("GDAccessLeaf", mid.getName());
+        base.addProperty(new LirPropertyDef("tally", GdIntType.INT, false, null, "read_tally", "write_tally", Map.of()));
+
+        // The base setter does nothing and the base getter returns a sentinel. Only dispatching
+        // both operations to the leaf can round-trip the caller's value through the base field.
+        for (var owner : List.of(base, leaf)) {
+            var getter = newLirMethod(owner, "read_tally", GdIntType.INT);
+            getter.createAndAddVariable("result", GdIntType.INT);
+            var read = getter.getBasicBlock("entry");
+            var setter = newLirMethod(owner, "write_tally", GdVoidType.VOID);
+            setter.addParameter(new LirParameterDef("value", GdIntType.INT, null, setter));
+            var write = setter.getBasicBlock("entry");
+            if (owner == base) {
+                read.appendInstruction(LiteralIntInsn.lir("result", -1));
+            } else {
+                read.appendInstruction(LoadPropertyInsn.lir("result", "tally", "self", PropertyAccessMode.RAW));
+                write.appendInstruction(StorePropertyInsn.lir("tally", "self", "value", PropertyAccessMode.RAW));
+            }
+            read.appendInstruction(ReturnInsn.lir("result"));
+            write.appendInstruction(ReturnInsn.lir(null));
+            owner.addFunction(getter);
+            owner.addFunction(setter);
+        }
+
+        var probe = newLirMethod(base, "round_trip", GdIntType.INT);
+        probe.addParameter(new LirParameterDef("value", GdIntType.INT, null, probe));
+        probe.createAndAddVariable("result", GdIntType.INT);
+        var entry = probe.getBasicBlock("entry");
+        entry.appendInstruction(StorePropertyInsn.lir("tally", "self", "value"));
+        entry.appendInstruction(LoadPropertyInsn.lir("result", "tally", "self"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
+        base.addFunction(probe);
+
+        var dir = Path.of("tmp/test/property_virtual_raw");
+        Files.createDirectories(dir);
+        var built = buildProject(dir, "property_virtual_raw", new LirModule("property_virtual_raw", List.of(base, mid, leaf)));
+        var run = runWithSceneAndScript(built.artifacts(), "AccessLeaf", leaf.getName(), """
+                extends Node
+
+                func _ready() -> void:
+                    var target = get_parent().get_node("AccessLeaf")
+                    if target.round_trip(17) == 17 and target.round_trip(23) == 23:
+                        print("inherited raw storage passed")
+                    else:
+                        push_error("inherited raw storage failed")
+                """);
+        assertTrue(run.stopSignalSeen(), run.combinedOutput());
+        assertTrue(run.combinedOutput().contains("inherited raw storage passed"), run.combinedOutput());
+    }
+
     private static boolean isZigUnavailable() {
         return ZigUtil.findZig() == null;
     }
@@ -315,7 +375,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                                              @NotNull LirModule module) throws IOException {
         var projectInfo = new CProjectInfo(
                 projectName,
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -323,7 +383,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -342,7 +402,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 artifacts,
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(sceneName, className, ".", Map.of())),
                 new GodotGdextensionTestRunner.TestScriptSpec(script)
-        ));
+        ), TARGET);
         return runner.run(true);
     }
 
@@ -429,8 +489,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var func = newLirMethod(owner, "_field_getter_obj", new GdObjectType("RefCounted"));
         func.createAndAddVariable("tmp", new GdObjectType("RefCounted"));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self"));
-        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self", PropertyAccessMode.RAW));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "obj", "self", PropertyAccessMode.RAW));
         entry.appendInstruction(ReturnInsn.lir("tmp"));
         return func;
     }
@@ -439,7 +499,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var func = newLirMethod(owner, "_field_setter_obj", GdVoidType.VOID);
         func.addParameter(new LirParameterDef("value", new GdObjectType("RefCounted"), null, func));
         var entry = func.getBasicBlock("entry");
-        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "value"));
+        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "value", PropertyAccessMode.RAW));
         entry.appendInstruction(ReturnInsn.lir(null));
         return func;
     }

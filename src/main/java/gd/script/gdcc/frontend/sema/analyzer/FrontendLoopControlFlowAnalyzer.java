@@ -24,6 +24,7 @@ import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.MatchSection;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
@@ -181,6 +182,11 @@ public class FrontendLoopControlFlowAnalyzer {
                 @NotNull VariableDeclaration variableDeclaration
         ) {
             scanNestedCallableBoundaries(variableDeclaration.value());
+            for (var accessor : variableDeclaration.accessors()) {
+                if (accessor instanceof PropertyBlockAccessor block) {
+                    walkCallableBody(block, block.body());
+                }
+            }
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 

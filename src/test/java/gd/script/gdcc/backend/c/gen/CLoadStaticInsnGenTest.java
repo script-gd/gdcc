@@ -13,6 +13,7 @@ import gd.script.gdcc.gdextension.ExtensionGlobalEnum;
 import gd.script.gdcc.gdextension.ExtensionSingleton;
 import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
@@ -29,6 +30,9 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -480,20 +484,94 @@ class CLoadStaticInsnGenTest {
         var clazz = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         clazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Worker", "count")));
+        var unrelated = new LirFunctionDef("count");
+        unrelated.setStatic(true);
+        unrelated.setReturnType(GdIntType.INT);
+        clazz.addFunction(unrelated);
 
         var body = generateBody(api, clazz, clazz.getFunctions().getFirst());
 
         assertTrue(body.contains("$out = gdcc_static_Worker_count;"), body);
+        assertFalse(body.contains("Worker_count("), body);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "@GlobalScope, Engine", "@GlobalScope, INT8_MAX", "Side, SIDE_LEFT",
+            "Vector3, BACK", "Vector3, AXIS_X", "Node, NOTIFICATION_ENTER_TREE",
+            "Input, MOUSE_MODE_VISIBLE", "UnknownClass, value"
+    })
+    void rawRejectsNonScriptStaticSources(String owner, String name) throws IOException {
+        var api = ExtensionApiLoader.loadDefault();
+        var func = setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", owner, name, PropertyAccessMode.RAW));
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, func));
+        assertTrue(failure.getMessage().contains("raw requires a GDCC static property"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(owner + "." + name), failure.getMessage());
     }
 
     @Test
+    void rawRejectsInstancePropertyAsStaticStorage() throws IOException {
+        var api = ExtensionApiLoader.loadDefault();
+        var clazz = new LirClassDef("Worker", "RefCounted");
+        clazz.addProperty(new LirPropertyDef("value", GdIntType.INT));
+        var func = setupLoadStaticFunction(GdIntType.INT,
+                LoadStaticInsn.lir("out", "Worker", "value", PropertyAccessMode.RAW));
+        clazz.addFunction(func);
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, clazz, func));
+        assertTrue(failure.getMessage().contains("Static property 'value' not found"), failure.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PropertyAccessMode.class)
+    void inheritedStaticReadDispatchesToOwnerGetterUnlessRaw(PropertyAccessMode mode) throws IOException {
+        var base = new LirClassDef("Base", "RefCounted");
+        base.addProperty(new LirPropertyDef("count", GdIntType.INT, true, null, "read_count", null, Map.of()));
+        var getter = new LirFunctionDef("read_count");
+        getter.setStatic(true);
+        getter.setReturnType(GdIntType.INT);
+        base.addFunction(getter);
+        var sub = new LirClassDef("Sub", "Base");
+        var func = setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Sub", "count", mode));
+        sub.addFunction(func);
+        var codegen = new CCodegen();
+        codegen.prepare(newContext(ExtensionApiLoader.loadDefault()), new LirModule("test_module", List.of(base, sub)));
+
+        var body = codegen.generateFuncBody(sub, func);
+        if (mode == PropertyAccessMode.RAW) {
+            assertTrue(body.contains("$out = gdcc_static_Base_count;"), body);
+            assertFalse(body.contains("read_count("), body);
+        } else {
+            assertTrue(body.contains("$out = Base_read_count();"), body);
+            assertFalse(body.contains("gdcc_static_"), body);
+        }
+    }
+
+    @Test
+    void rejectsAmbiguousStaticGetter() throws IOException {
+        var clazz = new LirClassDef("Worker", "RefCounted");
+        clazz.addProperty(new LirPropertyDef("count", GdIntType.INT, true, null, "read_count", null, Map.of()));
+        for (int i = 0; i < 2; ++i) {
+            var getter = new LirFunctionDef("read_count");
+            getter.setStatic(true);
+            getter.setReturnType(GdIntType.INT);
+            clazz.addFunction(getter);
+        }
+        var func = setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Worker", "count"));
+        clazz.addFunction(func);
+        var api = ExtensionApiLoader.loadDefault();
+        var failure = assertThrows(InvalidInsnException.class, () -> generateBody(api, clazz, func));
+        assertTrue(failure.getMessage().contains("Ambiguous accessor 'read_count' for Worker.count"), failure.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PropertyAccessMode.class)
     @DisplayName("load_static should resolve the declaring owner backing along the hierarchy")
-    void shouldLoadInheritedGdccStaticPropertyFromOwnerBacking() {
+    void shouldLoadInheritedGdccStaticPropertyFromOwnerBacking(PropertyAccessMode mode) {
         var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var baseClazz = new LirClassDef("Base", "RefCounted", false, false, Map.of(), List.of(),
                 List.of(new LirPropertyDef("count", GdIntType.INT, true, null, null, null, Map.of())), List.of());
         var subClazz = new LirClassDef("Sub", "Base", false, false, Map.of(), List.of(), List.of(), List.of());
-        subClazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Sub", "count")));
+        subClazz.addFunction(setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Sub", "count", mode)));
         var module = new LirModule("test_module", List.of(baseClazz, subClazz));
         var codegen = new CCodegen();
         codegen.prepare(newContext(api), module);
@@ -502,7 +580,7 @@ class CLoadStaticInsnGenTest {
 
         // The frontend publishes only the access-start class; the backend must read the declaring
         // owner's shared storage, never a per-subclass symbol.
-        assertTrue(body.contains("$out = gdcc_static_Base_count;"), body);
+        assertTrue(body.contains("= gdcc_static_Base_count"), body);
         assertFalse(body.contains("gdcc_static_Sub_count"), body);
     }
 

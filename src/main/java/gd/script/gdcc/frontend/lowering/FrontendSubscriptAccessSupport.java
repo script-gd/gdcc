@@ -16,6 +16,7 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVectorType;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
@@ -70,16 +71,9 @@ public final class FrontendSubscriptAccessSupport {
                 || receiverType instanceof GdPackedArrayType;
     }
 
-    /// Whether an attribute-subscript container member (`receiver.member[key]`) is a resolved,
-    /// non-static GDCC instance property with a concrete declared type, so body lowering may load
-    /// the named base through `LoadPropertyInsn` and subscript it with the published container
-    /// type instead of rebuilding the Variant named route.
-    ///
-    /// Fail-closed by construction: dynamic members, engine-owned properties (including
-    /// `ExtensionGdClass.PropertyInfo`, which implements `PropertyDef` but is not GDCC storage),
-    /// static properties, and untyped (`Variant`) properties all keep the Variant named route.
-    /// CFG access-kind freezing and body lowering must both consult this single predicate so the
-    /// frozen route contract cannot drift from the emitted instructions.
+    /// A statically resolved script property must use property instructions even if its
+    /// declared type is Variant. Otherwise a failed setter conversion during writeback
+    /// would only exit the engine's adapter. The index operation still uses the value type.
     public static boolean isResolvedTypedInstanceContainerMember(@NotNull FrontendResolvedMember containerMember) {
         Objects.requireNonNull(containerMember, "containerMember must not be null");
         return containerMember.status() == FrontendMemberResolutionStatus.RESOLVED
@@ -88,8 +82,15 @@ public final class FrontendSubscriptAccessSupport {
                 && containerMember.ownerKind() == ScopeOwnerKind.GDCC
                 && containerMember.declarationSite() instanceof PropertyDef propertyDef
                 && !propertyDef.isStatic()
-                && containerMember.resultType() != null
-                && !(containerMember.resultType() instanceof GdVariantType);
+                && containerMember.resultType() != null;
+    }
+
+    /// Dynamic receivers and engine properties use named Variant access; static containers
+    /// have their own storage route.
+    public static boolean usesVariantNamedContainer(@Nullable FrontendResolvedMember member) {
+        return member == null || member.bindingKind() == FrontendBindingKind.PROPERTY
+                && !(member.declarationSite() instanceof PropertyDef property && property.isStatic())
+                && !isResolvedTypedInstanceContainerMember(member);
     }
 
     public enum AccessKind {

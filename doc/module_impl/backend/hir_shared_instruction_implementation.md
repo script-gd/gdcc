@@ -125,11 +125,16 @@ HIR 有 **59** 个具体指令类，LIR 有 **57** 个，两者共享 **50** 个
 | `call_method` | 1/2 | 方法名、接收者、实参；仅 `post` 或 `(ret, post)`。 |
 | `variant_get`, `variant_get_keyed`, `variant_get_named`, `variant_get_indexed` | 1 | 接收者、选择子。名称也是 SSA 值，保留原寻址和失败行为。 |
 | `variant_set`, `variant_set_keyed`, `variant_set_named`, `variant_set_indexed` | 1 | 接收者、选择子、写入值；正常交付同型 `post`，外层提交另写。 |
-| `load_property`, `store_property` | 1、0 | 引号内属性名、实例接收者，写时再给值；不同于值更新。 |
-| `load_static`, `store_static` | 1、0 | owner、静态成员名，写时再给值。 |
+| `load_property`, `store_property` | 1、0 | 引号内属性名、实例接收者，写时再给值，末尾可选 `"raw"`；不同于值更新。 |
+| `load_static`, `store_static` | 1、0 | owner、静态成员名，写时再给值，末尾可选 `"raw"`。 |
 | `goto`, `go_if`, `return` | 0 | 终结指令：一条边；条件与真、假边；可选返回值。 |
 | `nop`, `line_number` | 0 | 无字段或正整数源码行号。 |
 | `assert`, `assert_object_live` | 0 | 条件及可选消息，或对象；保留显式检查和失败效果，不是终结指令。 |
+
+`"raw"` 是带引号、区分大小写的存储访问标记，仅用于 GDCC 脚本属性，实例与静态指令必须匹配属性种类。
+引擎属性、内建成员、动态接收者、单例、常量和枚举不支持此标记。省略时，实例读写调用对应访问器
+（含默认访问器），静态属性没有对应访问器时才读写存储。HIR XML 默认不写该字段。
+迁移手写 LIR 时，访问器体内直接读写自身字段也必须显式加 `"raw"`；仅写 `self` 不会绕过访问器，可能递归调用自身。
 
 ### 4.2 HIR 专属具体类的 9 条
 

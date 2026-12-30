@@ -6,24 +6,14 @@ import gd.script.gdcc.frontend.sema.FrontendReceiverKind;
 import gd.script.gdcc.frontend.sema.FrontendResolvedCall;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.type.GdCallableType;
+import gd.script.gdcc.type.GdSignalType;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
 
-/// Shared receiver-mutability rule for lowering-ready instance calls.
-///
-/// Writable-route call lowering only needs one narrow question here:
-/// - should this already-resolved instance call keep the post-call reverse-commit path available?
-///
-/// The answer intentionally stays conservative:
-/// - gdextension metadata is trusted when it explicitly marks a method `const`
-/// - every other declaration source is treated as may-mutate so frontend does not silently skip
-///   receiver writeback for GDCC/user-defined methods or future metadata carriers without constness
-/// - dynamic instance routes also count as may-mutate because runtime-open dispatch has no reliable
-///   constness fact at lowering time;
-///   a const-like method name such as `size` is not enough to prove immutability on a runtime-open route
-///   frontend must therefore preserve direct-slot alias/writeback eligibility instead of letting a
-///   potentially mutating dynamic call tunnel through a temp snapshot
+/// A dynamic call can mutate shared contents, so it keeps direct-slot alias eligibility and
+/// conservative parameter storage. That does not imply the receiver value needs storing back.
 public final class FrontendCallMutabilitySupport {
     private FrontendCallMutabilitySupport() {
     }
@@ -38,6 +28,12 @@ public final class FrontendCallMutabilitySupport {
         }
         if (actualResolvedCall.status() != FrontendCallResolutionStatus.RESOLVED
                 || actualResolvedCall.callKind() != FrontendCallResolutionKind.INSTANCE_METHOD) {
+            return false;
+        }
+        // bindv returns a new Callable; connect/disconnect change the signal owner's connections.
+        // Their non-const metadata does not mean the handle itself changes.
+        if (actualResolvedCall.receiverType() instanceof GdCallableType
+                || actualResolvedCall.receiverType() instanceof GdSignalType) {
             return false;
         }
         return switch (actualResolvedCall.declarationSite()) {

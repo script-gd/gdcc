@@ -20,10 +20,8 @@ import java.util.Objects;
 /// - `Variant` currently returns `true` here because the static shortcut only skips families already
 ///   proven shared; the runtime helper refines the unknown branch later
 ///
-/// Packed*Array is Variant-backed (holder copies share the engine-side array identity), so its
-/// answer additionally depends on the route provenance. Some routes are exempt and some store the
-/// same identity redundantly, but `GENERIC` assignment must write back: `poly.polygon[0] = v`
-/// mutates a getter copy that has to be stored into the property.
+/// Packed arrays share identity except when a known engine property returns a detached copy.
+/// In that case a subscript assignment persists the copy; a method call does not.
 public final class FrontendWritableTypeWritebackSupport {
     /// Which writable route is asking for a reverse-commit decision. The family matrix alone cannot
     /// answer for Packed*Array anymore, so every call site must declare its route.
@@ -34,20 +32,16 @@ public final class FrontendWritableTypeWritebackSupport {
         DIRECT_SLOT,
         /// Bare static property route: whether the terminal leaf must be promoted into a commit
         /// step. Packed static storage shares identity with the loaded value, so no promotion is
-        /// needed (and promoting would trip the static-terminal contract).
+        /// needed.
         STATIC_PROPERTY,
-        /// Builtin engine property commit reached through a mutating receiver *call*. The engine
-        /// getter returns a detached copy and the interpreter does not persist the mutation, so
-        /// writing the carrier back would wrongly persist it. Assignment routes on the same
-        /// properties are a different surface (the interpreter persists subscript assignment
-        /// through read-modify-write) and must use {@link #GENERIC} instead.
+        /// Engine getters return detached Packed copies. Method calls discard them,
+        /// whereas assignments to known engine properties use {@link #GENERIC}.
         ENGINE_PROPERTY_CALL,
-        /// GDCC script instance property commit. Packed writeback is a redundant same-identity
-        /// store; harmless, so it is kept.
+        /// Shared storage must not be rebound to an old snapshot after RHS side effects.
         SCRIPT_PROPERTY,
-        /// Array/Dictionary element commit. Kept for the same reason as {@link #SCRIPT_PROPERTY}.
         CONTAINER_ELEMENT,
-        /// Assignment-driven and runtime-open routes write packed carriers back.
+        DYNAMIC_PROPERTY,
+        /// Assignment to a statically identified engine property, e.g. poly.polygon[0].
         GENERIC
     }
 
@@ -65,10 +59,7 @@ public final class FrontendWritableTypeWritebackSupport {
             );
             // Packed*Array must be answered before the shared-family rule: it is Variant-backed
             // (identity-shared), so whether it writes back depends on the route.
-            case GdPackedArrayType _ -> switch (provenance) {
-                case DIRECT_SLOT, STATIC_PROPERTY, ENGINE_PROPERTY_CALL -> false;
-                case SCRIPT_PROPERTY, CONTAINER_ELEMENT, GENERIC -> true;
-            };
+            case GdPackedArrayType _ -> provenance == WritebackRouteProvenance.GENERIC;
             case GdPrimitiveType _, GdObjectType _, GdArrayType _, GdDictionaryType _ -> false;
             default -> true;
         };

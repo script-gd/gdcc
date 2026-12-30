@@ -14,7 +14,9 @@ import dev.superice.gdparser.frontend.ast.IfStatement;
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.Statement;
+import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.ast.WhileStatement;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import org.jetbrains.annotations.NotNull;
@@ -205,6 +207,13 @@ public final class FrontendAnnotationCollector {
     ) {
         switch (statement) {
             case Block block -> collectStatementList(block, block.statements(), annotationsByAst);
+            case VariableDeclaration variable -> {
+                for (var accessor : variable.accessors()) {
+                    if (accessor instanceof PropertyBlockAccessor block) {
+                        collectStatementList(block.body(), block.body().statements(), annotationsByAst);
+                    }
+                }
+            }
             case ClassDeclaration classDeclaration -> collectStatementList(
                     classDeclaration,
                     classDeclaration.body().statements(),

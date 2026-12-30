@@ -26,6 +26,7 @@ import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdFloatType;
@@ -48,11 +49,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CConstructInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     @DisplayName("construct insns should generate runnable typed container and builtin constructors in real engine")
     void constructInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
@@ -66,7 +70,7 @@ class CConstructInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -76,7 +80,7 @@ class CConstructInsnGenEngineTest {
 
         var constructClass = newConstructEngineClass();
         var module = new LirModule("construct_engine_module", List.of(constructClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -105,7 +109,7 @@ class CConstructInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -133,7 +137,7 @@ class CConstructInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_engine_packed_all",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -143,7 +147,7 @@ class CConstructInsnGenEngineTest {
 
         var constructClass = newPackedConstructEngineClass();
         var module = new LirModule("construct_engine_packed_all_module", List.of(constructClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -176,7 +180,7 @@ class CConstructInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(packedTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -208,7 +212,7 @@ class CConstructInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_engine_object",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -219,7 +223,7 @@ class CConstructInsnGenEngineTest {
         var moduleClasses = newObjectConstructEngineClasses();
         var constructNodeClass = moduleClasses.getFirst();
         var module = new LirModule("construct_engine_object_module", moduleClasses);
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -295,7 +299,7 @@ class CConstructInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(objectConstructTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -337,7 +341,7 @@ class CConstructInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "construct_engine_packed_property_init",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -347,7 +351,7 @@ class CConstructInsnGenEngineTest {
 
         var constructClass = newPackedPropertyInitEngineClass();
         var module = new LirModule("construct_engine_packed_property_init_module", List.of(constructClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -384,7 +388,7 @@ class CConstructInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(packedPropertyInitTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -740,7 +744,7 @@ class CConstructInsnGenEngineTest {
         );
     }
 
-    private static LirFunctionDef newMethod(String name, gd.script.gdcc.type.GdType returnType, GdObjectType selfType) {
+    private static LirFunctionDef newMethod(String name, GdType returnType, GdObjectType selfType) {
         var func = new LirFunctionDef(name);
         func.setReturnType(returnType);
         func.addParameter(new LirParameterDef("self", selfType, null, func));
@@ -749,7 +753,7 @@ class CConstructInsnGenEngineTest {
         return func;
     }
 
-    private static LirFunctionDef newMethodWithMarker(String name, gd.script.gdcc.type.GdType returnType, GdObjectType selfType) {
+    private static LirFunctionDef newMethodWithMarker(String name, GdType returnType, GdObjectType selfType) {
         var func = newMethod(name, returnType, selfType);
         func.addParameter(new LirParameterDef("marker", GdIntType.INT, null, func));
         return func;
@@ -764,17 +768,17 @@ class CConstructInsnGenEngineTest {
     }
 
     private static String resolveCreateInstanceBody(String cCode, String className) {
-        var functionPrefix = "GDExtensionObjectPtr\\s+" + java.util.regex.Pattern.quote(className) + "_class_create_instance";
-        var pattern = java.util.regex.Pattern.compile(functionPrefix + "\\([^)]*\\)\\s*\\{(.*?)return obj;\\s*}", java.util.regex.Pattern.DOTALL);
+        var functionPrefix = "GDExtensionObjectPtr\\s+" + Pattern.quote(className) + "_class_create_instance";
+        var pattern = Pattern.compile(functionPrefix + "\\([^)]*\\)\\s*\\{(.*?)return obj;\\s*}", Pattern.DOTALL);
         var matcher = pattern.matcher(cCode);
         assertTrue(matcher.find(), "Missing create_instance body for class " + className);
         return matcher.group(1);
     }
 
     private static String resolveFunctionBody(String cCode, String functionName) {
-        var pattern = java.util.regex.Pattern.compile(
-                java.util.regex.Pattern.quote(functionName) + "\\s*\\([^)]*\\)\\s*\\{(.*?)return _return_val;\\s*}",
-                java.util.regex.Pattern.DOTALL
+        var pattern = Pattern.compile(
+                Pattern.quote(functionName) + "\\s*\\([^)]*\\)\\s*\\{(.*?)return _return_val;\\s*}",
+                Pattern.DOTALL
         );
         var matcher = pattern.matcher(cCode);
         assertTrue(matcher.find(), "Missing function body for " + functionName);

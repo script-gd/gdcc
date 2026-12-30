@@ -28,6 +28,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdIntType;
@@ -51,6 +52,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CallMethodInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("CALL_METHOD should keep exact engine vararg success, discard and error paths stable in real engine")
@@ -65,7 +68,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine_vararg",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -75,7 +78,7 @@ class CallMethodInsnGenEngineTest {
 
         var varargClass = newEngineVarargTestClass();
         var module = new LirModule("call_method_engine_vararg_module", List.of(varargClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -105,7 +108,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(varargTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -142,7 +145,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_resource_loader_load_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -152,7 +155,7 @@ class CallMethodInsnGenEngineTest {
 
         var probeClass = newResourceLoaderProbeClass();
         var module = new LirModule("call_method_resource_loader_load_engine_module", List.of(probeClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -170,7 +173,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(resourceLoaderTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -203,7 +206,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine_gdcc_cross",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -214,7 +217,7 @@ class CallMethodInsnGenEngineTest {
         var hostClass = newGdccCrossCallHostClass();
         var peerClass = newGdccPeerClass();
         var module = new LirModule("call_method_engine_gdcc_cross_module", List.of(hostClass, peerClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -237,7 +240,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccCrossCallTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -260,7 +263,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine_parent_dynamic",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -272,7 +275,7 @@ class CallMethodInsnGenEngineTest {
         var baseClass = newGdccDynamicBaseClass();
         var childClass = newGdccDynamicChildClass();
         var module = new LirModule("call_method_engine_parent_dynamic_module", List.of(hostClass, baseClass, childClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -301,7 +304,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccParentDynamicTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -324,7 +327,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine_owner_bridge",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -334,7 +337,7 @@ class CallMethodInsnGenEngineTest {
 
         var bridgeClass = newGdccEngineOwnerBridgeClass();
         var module = new LirModule("call_method_engine_owner_bridge_module", List.of(bridgeClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -360,7 +363,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccEngineOwnerBridgeTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -383,7 +386,7 @@ class CallMethodInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -393,7 +396,7 @@ class CallMethodInsnGenEngineTest {
 
         var callMethodClass = newCallMethodEngineClass();
         var module = new LirModule("call_method_engine_module", List.of(callMethodClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -434,7 +437,7 @@ class CallMethodInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
