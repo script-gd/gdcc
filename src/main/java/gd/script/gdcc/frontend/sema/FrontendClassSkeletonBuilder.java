@@ -145,6 +145,7 @@ public final class FrontendClassSkeletonBuilder {
         }
         validateStaticPropertyHierarchyConflicts(pendingStaticPropertyChecks, classRegistry, diagnosticManager, analysisData);
         FrontendMemberCollisionCheck.check(sourceClassRelations, classRegistry, analysisData, diagnosticManager);
+        new FrontendPropertyAccessorBinder(classRegistry, analysisData, diagnosticManager).bind(sourceClassRelations);
         // The failed-const mask is complete exactly once — before scope analysis builds scopes —
         // so it is published as one immutable snapshot instead of a mutable side table.
         analysisData.publishRejectedClassConstants(rejectedClassConstants);
@@ -1960,9 +1961,8 @@ public final class FrontendClassSkeletonBuilder {
             if (unit.parseFailed()) {
                 // A parse-failed unit contributes no class header at all: synthesizing a fictional
                 // empty top-level script class would pollute cross-file references, so references
-                // to its names surface as ordinary unresolved-symbol diagnostics instead
-                // (`frontend_lsp_foundation_implementation.md` §2.2.5). Its `parse.internal`
-                // diagnostic stays in the shared manager.
+                // to its names surface as ordinary unresolved-symbol diagnostics instead.
+                // Its `parse.internal` diagnostic stays in the shared manager.
                 continue;
             }
             var topLevelHeader = discoverTopLevelHeader(
@@ -2061,9 +2061,9 @@ public final class FrontendClassSkeletonBuilder {
         if (classRegistry.isGdClass(topLevelCanonicalName)) {
             var message = topLevelSourceName.equals(topLevelCanonicalName)
                     ? "Class name '" + topLevelSourceName + "' conflicts with a built-in Godot engine class. "
-                    + (classNameStatement == null ? "Rename the file or specify a different class_name." : "Rename the class.")
+                      + (classNameStatement == null ? "Rename the file or specify a different class_name." : "Rename the class.")
                     : "Class '" + topLevelSourceName + "' maps to the built-in Godot engine class '"
-                    + topLevelCanonicalName + "'. Choose a different class mapping.";
+                      + topLevelCanonicalName + "'. Choose a different class mapping.";
             diagnosticManager.error(CLASS_SKELETON_CATEGORY, message, unit.path(), topLevelHeader.range());
             // Indexing even a rejected header here would shadow the engine class in other scripts' extends clauses.
             rejectDiscoveredSubtree(topLevelHeader, rejectedCandidates, rejectedSubtreeRoots);
@@ -2071,7 +2071,7 @@ public final class FrontendClassSkeletonBuilder {
         }
         discoveredHeadersInOrder.add(topLevelHeader);
         // Reject compiler-owned class-level identities at the source boundary: the coroutine
-        // state-class prefix (contract §1.3 rule 1) and the reserved sequences (`__sub__` /
+        // state-class prefix and the reserved sequences (`__sub__` /
         // `__coro__`), so source-space names stay disjoint from generated canonical identities.
         if (FrontendClassNameContract.startsWithCoroStateClassPrefix(topLevelSourceName)) {
             diagnosticManager.error(

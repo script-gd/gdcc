@@ -19,6 +19,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
@@ -36,6 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CallMethodInsnGenEngineInheritanceTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("CALL_METHOD inheritance should preserve safe GDCC conversion and variant packing in real engine")
@@ -50,7 +53,7 @@ class CallMethodInsnGenEngineInheritanceTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_engine_inheritance",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -67,7 +70,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                 "call_method_engine_inheritance_module",
                 List.of(hostClass, baseClass, childClass, peerClass)
         );
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -107,7 +110,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(inheritanceEngineTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -134,7 +137,7 @@ class CallMethodInsnGenEngineInheritanceTest {
 
         var projectInfo = new CProjectInfo(
                 "call_method_vtable_dispatch",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -156,7 +159,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                         newConstFooClass("GDSibOverrideWorker", "GDSibBaseWorker", "baz", 101),
                         newWorkerClass("GDSibPlainWorker", "GDSibBaseWorker"))
         );
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -205,7 +208,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(vtableDispatchEngineTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

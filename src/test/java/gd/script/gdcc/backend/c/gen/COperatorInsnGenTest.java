@@ -38,7 +38,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -409,7 +411,7 @@ class COperatorInsnGenTest {
         );
 
         assertTrue(body.contains(
-                "$result = gdcc_eval_binary_in_int_packedint32array_to_bool($left, gdcc_packed_int32_array_internal_ptr(&$right));"),
+                        "$result = gdcc_eval_binary_in_int_packedint32array_to_bool($left, gdcc_packed_int32_array_internal_ptr(&$right));"),
                 body);
         assertFalse(body.contains("gdcc_eval_binary_in_int_packedint32array_to_bool($left, &"), body);
     }
@@ -429,8 +431,8 @@ class COperatorInsnGenTest {
         );
 
         assertTrue(body.contains(
-                "$result = gdcc_eval_binary_equal_packedint32array_packedint32array_to_bool("
-                        + "gdcc_packed_int32_array_internal_ptr(&$left), gdcc_packed_int32_array_internal_ptr(&$right));"),
+                        "$result = gdcc_eval_binary_equal_packedint32array_packedint32array_to_bool("
+                                + "gdcc_packed_int32_array_internal_ptr(&$left), gdcc_packed_int32_array_internal_ptr(&$right));"),
                 body);
     }
 
@@ -1118,10 +1120,40 @@ class COperatorInsnGenTest {
         );
 
         assertTrue(body.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_MODULE"), body);
-        assertTrue(body.contains("gdcc_check_variant_type_builtin(&__gdcc_tmp_op_eval_result_"), body);
-        assertTrue(body.contains("GDEXTENSION_VARIANT_TYPE_STRING"), body);
-        assertTrue(body.contains("$result = godot_new_String_with_Variant(&__gdcc_tmp_op_eval_result_"), body);
+        assertTrue(body.contains("godot_variant_evaluate failed for operator 'MODULE'"), body);
         assertTrue(body.contains("variant_evaluate type check failed for operator 'MODULE': expected String"), body);
+
+        // Follow the evaluator's actual slots, not a particular ordering of the guards.
+        var evaluation = body.substring(body.indexOf("godot_variant_evaluate("));
+        var args = evaluation.substring(evaluation.indexOf('(') + 1, evaluation.indexOf(')')).split(",\\s*");
+        var packed = args[1];
+        var result = args[3];
+        assertTrue(evaluation.contains("gdcc_check_variant_type_builtin(" + result + ", GDEXTENSION_VARIANT_TYPE_STRING)"),
+                body);
+        var overwrite = Pattern.compile(Pattern.quote(result.substring(1)) + "\\s*=(?!=)");
+        assertFalse(overwrite.matcher(evaluation).find(), evaluation);
+
+        // A destroy after a jump is unreachable, even when the total number of destroys looks correct.
+        var returns = Pattern.compile("\\{([^{}]*?)\\b(?:goto|return)\\b[^{}]*}").matcher(evaluation);
+        var success = new StringBuilder();
+        while (returns.find()) {
+            assertEvaluationCleanup(returns.group(1), packed, result);
+            returns.appendReplacement(success, "");
+        }
+        returns.appendTail(success);
+        assertEquals(-1, success.indexOf("GDCC_PRINT_RUNTIME_ERROR("), "Error path falls through:\n" + success);
+        var unpack = success.indexOf("$result = godot_new_String_with_Variant(" + result + ")");
+        assertTrue(unpack >= 0, body);
+        assertEvaluationCleanup(success.toString(), packed, result);
+        assertTrue(success.indexOf("godot_Variant_destroy(" + result + ")") > unpack, body);
+    }
+
+    private static void assertEvaluationCleanup(@NotNull String path, @NotNull String packed, @NotNull String result) {
+        for (var address : List.of(packed, result)) {
+            var destroy = "godot_Variant_destroy(" + address + ")";
+            assertTrue(path.contains(destroy), path);
+            assertEquals(path.indexOf(destroy), path.lastIndexOf(destroy), path);
+        }
     }
 
     private @NotNull String generateBody(@NotNull ExtensionAPI api,
@@ -1168,7 +1200,7 @@ class COperatorInsnGenTest {
         for (var gdccClass : gdccClasses) {
             classRegistry.addGdccClass(gdccClass);
         }
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();
@@ -1341,7 +1373,8 @@ class COperatorInsnGenTest {
         );
     }
 
-    private @NotNull ExtensionAPI evaluatorIntApi() {        var intBuiltin = new ExtensionBuiltinClass(
+    private @NotNull ExtensionAPI evaluatorIntApi() {
+        var intBuiltin = new ExtensionBuiltinClass(
                 "int",
                 false,
                 List.of(

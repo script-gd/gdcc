@@ -167,15 +167,17 @@ public final class CallMethodInsnGen implements CInsnGen<CallMethodInsn<Lir>> {
         var dynamicResultTemp = bodyBuilder.newTempVariable("dynamic_result", GdVariantType.VARIANT);
         bodyBuilder.declareTempVar(dynamicResultTemp);
         bodyBuilder.callAssign(dynamicResultTemp, cFunctionName, GdVariantType.VARIANT, fixedArgs, varargs);
+        var liveTemps = dynamicArgTemps.toArray(new CBodyBuilder.TempVar[dynamicArgTemps.size() + 1]);
+        liveTemps[dynamicArgTemps.size()] = dynamicResultTemp;
         InsnGenSupport.unpackVariantAssign(
                 bodyBuilder,
                 bodyBuilder.targetOfVar(resultVar),
                 resultVar.type(),
                 dynamicResultTemp,
-                "dynamic call result target"
+                "dynamic call result target",
+                liveTemps
         );
-        bodyBuilder.destroyTempVar(dynamicResultTemp);
-        destroyDefaultTemps(bodyBuilder, dynamicArgTemps);
+        InsnGenSupport.destroyInitializedTemps(bodyBuilder, liveTemps);
     }
 
     private @NotNull DynamicVariantArgs materializeDynamicVariantArgs(@NotNull CBodyBuilder bodyBuilder,

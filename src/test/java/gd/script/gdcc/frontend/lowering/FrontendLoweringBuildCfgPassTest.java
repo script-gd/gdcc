@@ -15,6 +15,8 @@ import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringClassSkeletonPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringFunctionPreparationPass;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
+import gd.script.gdcc.frontend.sema.FrontendBindingKind;
+import gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import dev.superice.gdparser.frontend.ast.AttributeCallStep;
@@ -22,18 +24,22 @@ import dev.superice.gdparser.frontend.ast.AttributeExpression;
 import dev.superice.gdparser.frontend.ast.AttributePropertyStep;
 import dev.superice.gdparser.frontend.ast.ConditionalExpression;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
+import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.IfStatement;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
+import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +52,95 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendLoweringBuildCfgPassTest {
+    @Test
+    void readsKnownGettersBeforeKeysAndKeepsDynamicAndLiveReadsAfterKeys() throws Exception {
+        var context = FrontendAccessorLoweringFixture.cfg("""
+                class_name GetterOrder
+                extends RefCounted
+
+                var plain: Array
+                var g: Array:
+                    get:
+                        var first = g[key()]
+                        var read: Callable = func(): return g[key()]
+                        return g
+                var boxed: Variant:
+                    get: return boxed
+                func key() -> int: return 0
+                func probe(d: Variant) -> void:
+                    var bare = g[key()]
+                    var named = self.g[key()]
+                    self.g[key()].append(1)
+                    var known = self.boxed[key()]
+                    var dynamic = d.g[key()]
+                    var field = plain[key()]
+                    var explicit_field = self.plain[key()]
+                """);
+        var functions = context.requireFunctionLoweringContexts();
+        var probe = requireContext(functions, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "GetterOrder", "probe");
+        var getter = requireContext(functions, FunctionLoweringContext.Kind.EXECUTABLE_BODY, "GetterOrder", "_field_getter_g");
+        var lambda = requireContext(functions, FunctionLoweringContext.Kind.LAMBDA_BODY, "GetterOrder", "_lambda_0");
+        assertEquals(List.of("g", "key", "g", "key", "g", "key", "append", "boxed", "key",
+                "key", "g", "key", "plain", "key", "plain"), propertyAndCallOrder(probe));
+        assertEquals(List.of("key", "g", "g"), propertyAndCallOrder(getter));
+        assertEquals(List.of("g", "key"), propertyAndCallOrder(lambda));
+    }
+
+    @Test
+    void getterStorageIsLiveForBareTargetsAndRightHandSidesOnlyInThatGetter() throws Exception {
+        var context = FrontendAccessorLoweringFixture.cfg("""
+                class_name RuntimeOrder
+                extends RefCounted
+
+                var g: Array:
+                    get:
+                        g[key()] = rhs()
+                        self.g[key()] = rhs()
+                        return g
+                    set(v):
+                        g[key()] = rhs()
+                var number: int:
+                    get:
+                        var a: Array[int] = [0]
+                        a[key()] = number
+                        return number
+                func key() -> int: return 0
+                func rhs() -> int: return 2
+                func outside() -> void:
+                    g[key()] += rhs()
+                    var a: Array[int] = [0]
+                    a[key()] = number
+                """);
+        var functions = context.requireFunctionLoweringContexts();
+        var kind = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        assertEquals(List.of("rhs", "key", "g", "g", "rhs", "key", "g"),
+                propertyAndCallOrder(requireContext(functions, kind, "RuntimeOrder", "_field_getter_g")));
+        assertEquals(List.of("g", "rhs", "key"),
+                propertyAndCallOrder(requireContext(functions, kind, "RuntimeOrder", "_field_setter_g")));
+        assertEquals(List.of("key", "number", "number"),
+                propertyAndCallOrder(requireContext(functions, kind, "RuntimeOrder", "_field_getter_number")));
+        assertEquals(List.of("g", "rhs", "key", "number", "key"),
+                propertyAndCallOrder(requireContext(functions, kind, "RuntimeOrder", "outside")));
+    }
+
+    private static List<String> propertyAndCallOrder(FunctionLoweringContext context) {
+        var graph = context.requireFrontendCfgGraph();
+        var sequence = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, graph.requireNode(graph.entryNodeId()));
+        var order = new ArrayList<String>();
+        for (var item : sequence.items()) {
+            switch (item) {
+                case OpaqueExprValueItem read when read.expression() instanceof IdentifierExpression identifier
+                        && context.analysisData().symbolBindings().get(identifier).kind() == FrontendBindingKind.PROPERTY ->
+                        order.add(identifier.name());
+                case MemberLoadItem load -> order.add(load.memberName());
+                case CallItem call -> order.add(call.callableName());
+                default -> {
+                }
+            }
+        }
+        return order;
+    }
+
     @Test
     void runPublishesFrontendCfgGraphForExecutableBodiesAndKeepsLirShellOnly() throws Exception {
         var prepared = prepareContext(
@@ -109,7 +204,7 @@ class FrontendLoweringBuildCfgPassTest {
         var branchyBlock = branchyFunction.body();
         var branchyIf = assertInstanceOf(IfStatement.class, branchyBlock.statements().getFirst());
         var readyValueProperty = requirePropertyDeclaration(prepared.module().units().getFirst().ast(), "ready_value");
-        var propertyInitializer = assertInstanceOf(dev.superice.gdparser.frontend.ast.AttributeExpression.class, readyValueProperty.value());
+        var propertyInitializer = assertInstanceOf(AttributeExpression.class, readyValueProperty.value());
         var zeroStep = assertInstanceOf(AttributePropertyStep.class, propertyInitializer.steps().getFirst());
         var lengthStep = assertInstanceOf(AttributeCallStep.class, propertyInitializer.steps().get(1));
 
@@ -121,12 +216,13 @@ class FrontendLoweringBuildCfgPassTest {
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, graph.requireNode("seq_0"));
         var stopNode = assertInstanceOf(FrontendCfgGraph.StopNode.class, graph.requireNode("stop_1"));
         var items = entryNode.items();
-        var firstSeed = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var firstSeed = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var firstHelper = assertInstanceOf(CallItem.class, items.get(1));
         var buildCall = assertInstanceOf(CallItem.class, items.get(2));
-        var payloadsSubscript = assertInstanceOf(SubscriptLoadItem.class, items.get(5));
-        var fetchCall = assertInstanceOf(CallItem.class, items.get(8));
-        var valueRead = assertInstanceOf(MemberLoadItem.class, items.get(9));
+        var container = assertInstanceOf(MemberLoadItem.class, items.get(5));
+        var payloadsSubscript = assertInstanceOf(SubscriptLoadItem.class, items.get(6));
+        var fetchCall = assertInstanceOf(CallItem.class, items.get(9));
+        var valueRead = assertInstanceOf(MemberLoadItem.class, items.get(10));
 
         var structuredGraph = structuredContext.requireFrontendCfgGraph();
         var structuredRootRegion = assertInstanceOf(
@@ -157,7 +253,7 @@ class FrontendLoweringBuildCfgPassTest {
                 FrontendCfgGraph.StopNode.class,
                 propertyGraph.requireNode(propertyEntry.nextId())
         );
-        var propertyZeroLoad = assertInstanceOf(MemberLoadItem.class, propertyEntry.items().get(0));
+        var propertyZeroLoad = assertInstanceOf(MemberLoadItem.class, propertyEntry.items().getFirst());
         var propertyLengthCall = assertInstanceOf(CallItem.class, propertyEntry.items().get(1));
 
         assertAll(
@@ -166,19 +262,19 @@ class FrontendLoweringBuildCfgPassTest {
                 () -> assertEquals("seq_0", graph.entryNodeId()),
                 () -> assertEquals("seq_0", blockRegion.entryId()),
                 () -> assertEquals("stop_1", entryNode.nextId()),
-                () -> assertEquals(10, items.size()),
+                () -> assertEquals(11, items.size()),
                 () -> assertEquals(List.of(), firstSeed.operandValueIds()),
                 () -> assertEquals("helper", firstHelper.callableName()),
                 () -> assertEquals(List.of("v0"), firstHelper.operandValueIds()),
                 () -> assertEquals("build", buildCall.callableName()),
                 () -> assertEquals(List.of("v1"), buildCall.operandValueIds()),
-                () -> assertEquals("payloads", payloadsSubscript.memberNameOrNull()),
-                () -> assertEquals(List.of("v2", "v4"), payloadsSubscript.operandValueIds()),
+                () -> assertEquals("payloads", container.memberName()),
+                () -> assertEquals(List.of(container.resultValueId(), "v4"), payloadsSubscript.operandValueIds()),
                 () -> assertEquals(fetchStep, fetchCall.anchor()),
-                () -> assertEquals(List.of("v5", "v7"), fetchCall.operandValueIds()),
+                () -> assertEquals(List.of("v6", "v8"), fetchCall.operandValueIds()),
                 () -> assertEquals(valueStep, valueRead.anchor()),
-                () -> assertEquals(List.of("v8"), valueRead.operandValueIds()),
-                () -> assertEquals("v9", stopNode.returnValueIdOrNull()),
+                () -> assertEquals(List.of("v9"), valueRead.operandValueIds()),
+                () -> assertEquals("v10", stopNode.returnValueIdOrNull()),
                 () -> assertEquals(0, linearContext.targetFunction().getBasicBlockCount()),
                 () -> assertTrue(linearContext.targetFunction().getEntryBlockId().isEmpty()),
                 () -> assertEquals(structuredRootRegion.entryId(), structuredGraph.entryNodeId()),
@@ -207,7 +303,7 @@ class FrontendLoweringBuildCfgPassTest {
     void runPublishesSingletonBackedPropertyInitCfgGraph() throws Exception {
         var prepared = prepareContext(
                 "build_cfg_property_init_singleton_receiver.gd",
-                        """
+                """
                         class_name BuildCfgPropertyInitSingletonReceiver
                         extends RefCounted
 
@@ -340,7 +436,7 @@ class FrontendLoweringBuildCfgPassTest {
                 "_field_init_ready_value"
         );
         var propertyDeclaration = requirePropertyDeclaration(prepared.module().units().getFirst().ast(), "ready_value");
-        var initializerExpression = java.util.Objects.requireNonNull(
+        var initializerExpression = Objects.requireNonNull(
                 propertyDeclaration.value(),
                 "property initializer must not be null"
         );
@@ -403,7 +499,7 @@ class FrontendLoweringBuildCfgPassTest {
                 FrontendCfgGraph.StopNode.class,
                 amountGraph.requireNode(amountEntry.nextId())
         );
-        var selfRead = assertInstanceOf(OpaqueExprValueItem.class, amountEntry.items().get(0));
+        var selfRead = assertInstanceOf(OpaqueExprValueItem.class, amountEntry.items().getFirst());
         var hpLoad = assertInstanceOf(MemberLoadItem.class, amountEntry.items().get(1));
         assertAll(
                 () -> assertEquals(2, amountEntry.items().size()),
@@ -589,7 +685,7 @@ class FrontendLoweringBuildCfgPassTest {
         var zeroStop = assertInstanceOf(FrontendCfgGraph.StopNode.class, zeroGraph.requireNode(zeroEntry.nextId()));
         var redEntry = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, redGraph.requireNode(redGraph.entryNodeId()));
         var redStop = assertInstanceOf(FrontendCfgGraph.StopNode.class, redGraph.requireNode(redEntry.nextId()));
-        var zeroStaticLoad = assertInstanceOf(MemberLoadItem.class, zeroEntry.items().get(0));
+        var zeroStaticLoad = assertInstanceOf(MemberLoadItem.class, zeroEntry.items().getFirst());
         var zeroLengthCall = assertInstanceOf(CallItem.class, zeroEntry.items().get(1));
         var redStaticLoad = assertInstanceOf(MemberLoadItem.class, redEntry.items().getFirst());
 
@@ -824,7 +920,7 @@ class FrontendLoweringBuildCfgPassTest {
         var diagnostics = new DiagnosticManager();
         var module = parseModule(List.of(new SourceFixture(fileName, source)), topLevelCanonicalNameMap);
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        var analysisData = new gd.script.gdcc.frontend.sema.analyzer.FrontendSemanticAnalyzer()
+        var analysisData = new FrontendSemanticAnalyzer()
                 .analyze(module, classRegistry, diagnostics);
         var context = new FrontendLoweringContext(
                 module,
@@ -867,7 +963,7 @@ class FrontendLoweringBuildCfgPassTest {
     }
 
     private static @NotNull FunctionDeclaration requireFunctionDeclaration(
-            @NotNull dev.superice.gdparser.frontend.ast.SourceFile sourceFile,
+            @NotNull SourceFile sourceFile,
             @NotNull String functionName
     ) {
         return sourceFile.statements().stream()
@@ -879,7 +975,7 @@ class FrontendLoweringBuildCfgPassTest {
     }
 
     private static @NotNull VariableDeclaration requirePropertyDeclaration(
-            @NotNull dev.superice.gdparser.frontend.ast.SourceFile sourceFile,
+            @NotNull SourceFile sourceFile,
             @NotNull String propertyName
     ) {
         return sourceFile.statements().stream()

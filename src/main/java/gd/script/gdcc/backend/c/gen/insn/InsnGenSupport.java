@@ -52,23 +52,32 @@ final class InsnGenSupport {
                                   @NotNull CBodyBuilder.TargetRef target,
                                   @NotNull LirVariable valueVar) {
         rejectCompilerOnlyVariable(bodyBuilder, valueVar, "Variant pack source");
-        if (valueVar.type() instanceof GdNilType) {
+        packVariantAssign(bodyBuilder, target, bodyBuilder.valueOfVar(valueVar));
+    }
+
+    static void packVariantAssign(@NotNull CBodyBuilder bodyBuilder,
+                                  @NotNull CBodyBuilder.TargetRef target,
+                                  @NotNull CBodyBuilder.ValueRef value) {
+        if (value.type() instanceof GdNilType) {
             bodyBuilder.callAssign(target, "godot_new_Variant_nil", GdVariantType.VARIANT, List.of());
             return;
         }
 
-        var packFunctionName = bodyBuilder.helper().renderPackFunctionName(valueVar.type());
-        bodyBuilder.callAssign(target, packFunctionName, GdVariantType.VARIANT, List.of(bodyBuilder.valueOfVar(valueVar)));
+        var packFunctionName = bodyBuilder.helper().renderPackFunctionName(value.type());
+        bodyBuilder.callAssign(target, packFunctionName, GdVariantType.VARIANT, List.of(value));
     }
 
+    /// @param liveTemps initialized, instruction-owned temps in declaration order (including any
+    ///                  temporary source); a rejected packed payload bypasses the caller's cleanup
     static void unpackVariantAssign(@NotNull CBodyBuilder bodyBuilder,
                                     @NotNull CBodyBuilder.TargetRef target,
                                     @NotNull GdType targetType,
                                     @NotNull CBodyBuilder.ValueRef variantValue,
-                                    @NotNull String useSite) {
+                                    @NotNull String useSite,
+                                    @Nullable CBodyBuilder.TempVar @NotNull ... liveTemps) {
         rejectCompilerOnlyType(bodyBuilder, targetType, useSite);
         if (targetType instanceof GdPackedArrayType packedTargetType) {
-            emitPackedUnpackAssign(bodyBuilder, target, packedTargetType, variantValue, useSite);
+            emitPackedUnpackAssign(bodyBuilder, target, packedTargetType, variantValue, useSite, liveTemps);
             return;
         }
         var unpackFunctionName = bodyBuilder.helper().renderUnpackFunctionName(targetType);
@@ -105,7 +114,8 @@ final class InsnGenSupport {
                                                @NotNull CBodyBuilder.TargetRef target,
                                                @NotNull GdPackedArrayType packedTargetType,
                                                @NotNull CBodyBuilder.ValueRef variantValue,
-                                               @NotNull String useSite) {
+                                               @NotNull String useSite,
+                                               @Nullable CBodyBuilder.TempVar @NotNull ... liveTemps) {
         var variantArg = bodyBuilder.renderArgument(variantValue, false);
         if (variantArg.preCode() != null && !variantArg.preCode().isBlank()) {
             bodyBuilder.appendRaw(variantArg.preCode());
@@ -137,8 +147,14 @@ final class InsnGenSupport {
         bodyBuilder.appendLine("} else {");
         emitRuntimeFailureReturn(bodyBuilder,
                 "Cannot assign Variant of incompatible payload type to " + packedTargetType.getTypeName()
-                        + " (" + useSite + ")");
+                        + " (" + useSite + ")", liveTemps);
         bodyBuilder.appendLine("}");
+        // The generated failure branch consumes these values; either successful conversion still owns them.
+        for (var temp : liveTemps) {
+            if (temp != null) {
+                temp.setInitialized(true);
+            }
+        }
     }
 
     static @NotNull VariantOperand materializeVariantOperand(@NotNull CBodyBuilder bodyBuilder,
@@ -171,7 +187,7 @@ final class InsnGenSupport {
 
     /// Destroys any still-initialized temps in reverse declaration order (last-in first-out).
     static void destroyInitializedTemps(@NotNull CBodyBuilder bodyBuilder,
-                                        @NotNull CBodyBuilder.TempVar @NotNull ... temps) {
+                                        @Nullable CBodyBuilder.TempVar @NotNull ... temps) {
         for (var i = temps.length - 1; i >= 0; i--) {
             var temp = temps[i];
             if (temp != null) {
@@ -183,7 +199,7 @@ final class InsnGenSupport {
     /// Prints a stable runtime error, destroys the listed temps, then leaves via default-return cleanup.
     static void emitRuntimeFailureReturn(@NotNull CBodyBuilder bodyBuilder,
                                          @NotNull String errorDescription,
-                                         @NotNull CBodyBuilder.TempVar @NotNull ... tempsToDestroy) {
+                                         @Nullable CBodyBuilder.TempVar @NotNull ... tempsToDestroy) {
         bodyBuilder.appendLine(
                 "GDCC_PRINT_RUNTIME_ERROR(\"" + errorDescription + "\", __func__, __FILE__, __LINE__);"
         );

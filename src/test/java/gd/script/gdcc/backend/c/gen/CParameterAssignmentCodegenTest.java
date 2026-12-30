@@ -12,6 +12,7 @@ import gd.script.gdcc.insn.AssignInsn;
 import gd.script.gdcc.insn.DestructInsn;
 import gd.script.gdcc.insn.LirSlot;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
@@ -145,6 +146,15 @@ class CParameterAssignmentCodegenTest {
         assertNotNull(setterName, "Expected a generated setter for label");
         var setter = requireFunction(setterName);
         assertNoBorrowedCleanup(setter);
+        var writes = new ArrayList<PropertyAccessMode>();
+        for (var block : setter) {
+            for (var insn : block.getInstructions()) {
+                if (insn instanceof StorePropertyInsn<Lir> store && store.propertyName().equals("label")) {
+                    writes.add(store.mode());
+                }
+            }
+        }
+        assertEquals(List.of(PropertyAccessMode.RAW), writes);
     }
 
     private static @NotNull LirFunctionDef requireFunction(@NotNull String name) {

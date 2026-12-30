@@ -12,6 +12,8 @@ import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,7 +48,7 @@ class FrontendWritableTypeWritebackSupportTest {
     void packedCarrierAnswerDependsOnRouteProvenance() {
         // All ten packed families share the Variant-backed identity, so the per-route answer must
         // hold for every one of them, not just the numeric family.
-        var packedFamilies = new gd.script.gdcc.type.GdPackedArrayType[]{
+        var packedFamilies = List.of(
                 GdPackedNumericArrayType.PACKED_BYTE_ARRAY,
                 GdPackedNumericArrayType.PACKED_INT32_ARRAY,
                 GdPackedNumericArrayType.PACKED_INT64_ARRAY,
@@ -57,7 +59,7 @@ class FrontendWritableTypeWritebackSupportTest {
                 GdPackedVectorArrayType.PACKED_VECTOR3_ARRAY,
                 GdPackedVectorArrayType.PACKED_COLOR_ARRAY,
                 GdPackedVectorArrayType.PACKED_VECTOR4_ARRAY
-        };
+        );
         for (var packedType : packedFamilies) {
             assertAll(
                     // Snapshot temps share identity with the source slot: no DIRECT_SLOT step.
@@ -72,12 +74,14 @@ class FrontendWritableTypeWritebackSupportTest {
                     () -> assertFalse(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
                             packedType, FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.ENGINE_PROPERTY_CALL
                     )),
-                    // Retained redundant-but-harmless routes keep the legacy true answer.
-                    () -> assertTrue(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
+                    () -> assertFalse(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
                             packedType, FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.SCRIPT_PROPERTY
                     )),
-                    () -> assertTrue(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
+                    () -> assertFalse(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
                             packedType, FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.CONTAINER_ELEMENT
+                    )),
+                    () -> assertFalse(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
+                            packedType, FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.DYNAMIC_PROPERTY
                     )),
                     () -> assertTrue(FrontendWritableTypeWritebackSupport.requiresReverseCommitForCarrierType(
                             packedType, FrontendWritableTypeWritebackSupport.WritebackRouteProvenance.GENERIC

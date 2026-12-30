@@ -144,9 +144,19 @@ compile gate 可以沿 callable body、支持岛 property initializer 与已接�
 static property metadata 由 lowering/backend 直接承接（共享 backing 存储 + 两段式全局
 static 初始化，见 `frontend_static_var_implementation.md`）。
 
-class-level variable declaration（实例或 static）带 supported initializer 时走统一的
-property-initializer 路径：锚定 `VariableDeclaration` 为 compile-surface 节点并递归扫描
-initializer subtree；无 initializer 的 declaration 不产生 compile-surface 节点。
+类级 `var`（实例或 static）的初始化器与访问器独立检查。存在支持的初始化器时，
+`VariableDeclaration` 进入 compile surface，初始化器只递归扫描 `value()`。
+实例或静态属性的自定义端全为内联时，按绑定和已发布的作用域进入各自的函数体，
+包括嵌套 lambda；另一个端可以省略。访问器体不属于初始化器。
+全部自定义端均为具名时，接受通过共享语义检查的绑定，包含需要转换的签名和非 `void` setter。
+具名函数和覆盖方法在普通函数声明处检查一次，不沿属性引用再次进入函数体。
+签名与属性不完全一致或访问器名被当前目标引擎祖先的非方法成员占用时，后端为实例属性注册生成适配函数；
+静态属性不注册，直接调用声明类的静态访问器。普通成员冲突诊断不变。
+混写或缺失有效绑定的自定义端在各自的访问器节点上拒绝编译。某端已有同范围的
+`sema.class_skeleton` 错误时，该端不再报 `sema.compile_check`。最近父实现有歧义时，
+未绑定的具名引用通过 `propagatedFailureOrigins()` 指向本类覆盖方法，编译门只保留该方法上
+已报告的错误。仅有来源记录而没有上游错误时，缺失绑定仍会阻止编译。
+另一端或无关派生方法上的错误不抑制本端的编译诊断。
 
 ### 3.3 expression 级封口
 

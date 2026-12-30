@@ -164,8 +164,8 @@ local/property initializer、assignment RHS、return、fixed call argument、con
 - 调用 `godot_variant_construct`；target enum 与 result type 一致。
 - 参数化 `Array[T]` / `Dictionary[K, V]` 使用 base ARRAY/DICTIONARY enum，不调用 typed metadata guard/constructor。
 - 检查 `GDExtensionCallError.error == GDEXTENSION_CALL_OK`。
-- 成功后 exact unpack 到 target result。
-- 失败路径打印稳定 runtime error（`godot_variant_construct failed for builtin_cast to '<target>'`），销毁 initialized temp，走 default-return cleanup。
+- 成功后 exact unpack 到 target result，再销毁构造结果和源值装箱临时量。已有的 `Variant` 源只借用，不销毁。
+- 失败路径打印稳定 runtime error（`godot_variant_construct failed for builtin_cast to '<target>'`），只销毁源值装箱临时量（如有），走 default-return cleanup。生成此分支后要恢复成功路径的源临时量初始化标记。
 - exact/identity/Variant target LIR 若误入 generator，明确 invalid-instruction fail-fast。
 
 注意：Godot `Variant::construct` 只接受已注册 constructor pair。`can_convert` 允许但无 constructor 的 pair（例如 `int → String`）在 runtime 会走 failure path；frontend 分类仍按 `can_convert` 表放行，与 Godot VM `OPCODE_CAST_TO_BUILTIN` 使用同一 construct 入口。

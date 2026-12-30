@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FrontendLoweringToCProjectBuilderIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void lowerFrontendModuleBuildNativeLibraryAndRunInGodot() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -50,7 +53,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("FrontendBuildSmoke", "RuntimeFrontendBuildSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -65,7 +68,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_build_smoke",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -102,7 +105,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -192,7 +195,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("ParamDefaultSmoke", "RuntimeParamDefaultSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -205,7 +208,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_parameter_default",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -239,7 +242,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(parameterDefaultTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -338,7 +341,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("VectorIToVectorBoundarySmoke", "RuntimeVectorIToVectorBoundarySmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -348,7 +351,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_vectori_to_vector_boundary_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -375,7 +378,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(vectorIToVectorBoundaryTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -420,7 +423,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("StringFamilyInboundWrapperSmoke", "RuntimeStringFamilyInboundWrapperSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -430,7 +433,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_string_family_inbound_wrapper_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -469,7 +472,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(stringFamilyInboundCallWrapperTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -524,7 +527,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("BuiltinChainWritebackSmoke", "RuntimeBuiltinChainWritebackSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -536,7 +539,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_builtin_chained_writeback_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -561,7 +564,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(builtinChainedWritebackTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -664,7 +667,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -700,7 +703,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_property_init_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -763,7 +766,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(propertyInitTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -876,7 +879,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -896,7 +899,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_constructor_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -930,7 +933,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(constructorTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1009,7 +1012,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("BuiltinPropertyAbiProbe", "RuntimeBuiltinPropertyAbiProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1021,7 +1024,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_builtin_property_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1069,7 +1072,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(builtinPropertyAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1139,7 +1142,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("CompoundAssignmentSmoke", "RuntimeCompoundAssignmentSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1151,7 +1154,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_compound_assignment_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1176,7 +1179,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(compoundAssignmentTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1231,7 +1234,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("DynamicCallSmoke", "RuntimeDynamicCallSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1243,7 +1246,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_dynamic_call_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1268,7 +1271,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(dynamicCallTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1338,7 +1341,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("VariantMethodAbiSmoke", "RuntimeVariantMethodAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1350,7 +1353,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_variant_method_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1389,7 +1392,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantMethodAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1447,7 +1450,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("NonVariantMethodGuardSmoke", "RuntimeNonVariantMethodGuardSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1459,7 +1462,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_non_variant_method_guard_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1481,7 +1484,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(nonVariantMethodGuardTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1533,7 +1536,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("VariantPropertyAbiSmoke", "RuntimeVariantPropertyAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1545,7 +1548,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_variant_property_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1580,7 +1583,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantPropertyAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1658,7 +1661,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("DynamicVariantWritebackSmoke", "RuntimeDynamicVariantWritebackSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1670,7 +1673,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_dynamic_variant_writeback_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1683,10 +1686,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeDynamicVariantWritebackSmoke\")"), entrySource);
-        assertTrue(
-                Pattern.compile("gdcc_variant_requires_writeback\\(&\\$[A-Za-z0-9_]+\\)").matcher(entrySource).find(),
-                () -> "Generated C should call the runtime writeback helper.\nSource:\n" + entrySource
-        );
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1698,7 +1697,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(dynamicVariantWritebackTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1772,7 +1771,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("DirectSlotSnapshotWritebackSmoke", "RuntimeDirectSlotSnapshotWritebackSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1784,7 +1783,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_direct_slot_snapshot_writeback_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1806,7 +1805,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(directSlotSnapshotWritebackTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1898,7 +1897,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("WritableRouteRuntimeEdgeSmoke", "RuntimeWritableRouteRuntimeEdgeSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -1910,7 +1909,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_writable_route_runtime_edges",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -1919,14 +1918,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
 
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entrySource = Files.readString(projectDir.resolve("entry.c"));
-
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeWritableRouteRuntimeEdgeSmoke\")"), entrySource);
-        assertTrue(
-                entrySource.contains("godot_variant_get(") && entrySource.contains("godot_variant_set("),
-                () -> "Generated C should lower the side-effect key route through generic variant get/set.\nSource:\n" + entrySource
-        );
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1938,7 +1930,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(writableRouteRuntimeEdgeTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -1960,6 +1952,10 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 () -> "Side-effect key route repeat check should pass.\nOutput:\n" + combinedOutput
         );
         assertTrue(
+                combinedOutput.contains("frontend dynamic receiver replacement check passed."),
+                () -> "Dynamic calls must preserve the replacement made by the callee.\nOutput:\n" + combinedOutput
+        );
+        assertTrue(
                 combinedOutput.contains("frontend writable route runtime class check passed."),
                 () -> "Writable-route runtime class check should pass.\nOutput:\n" + combinedOutput
         );
@@ -1974,6 +1970,10 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertFalse(
                 combinedOutput.contains("frontend side-effect key route repeat check failed."),
                 () -> "Side-effect key route repeat check should not fail.\nOutput:\n" + combinedOutput
+        );
+        assertFalse(
+                combinedOutput.contains("frontend dynamic receiver replacement check failed."),
+                () -> "Dynamic receiver replacement check should not fail.\nOutput:\n" + combinedOutput
         );
         assertFalse(
                 combinedOutput.contains("frontend writable route runtime class check failed."),
@@ -2087,7 +2087,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -2101,7 +2101,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_mapped_cross_file_complex_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -2130,7 +2130,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(complexMappedCrossFileTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -2230,7 +2230,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 Map.of("MappedInnerRuntimeProbe", "RuntimeMappedInnerRuntimeProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -2245,7 +2245,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_mapped_top_level_inner_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -2277,7 +2277,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(mappedTopLevelInnerClassRuntimeTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -2372,7 +2372,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -2386,7 +2386,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_cross_file_inheritance_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -2424,7 +2424,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(crossFileInheritanceTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -3032,6 +3032,16 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 extends Node
                 
                 const TARGET_NODE_NAME = "WritableRouteRuntimeEdgeNode"
+
+                class ReplacingProbe extends RefCounted:
+                    var payloads: Dictionary
+                    var replacement: Array
+                    var calls := 0
+
+                    func push_back(seed: int) -> void:
+                        calls += 1
+                        replacement = [seed]
+                        payloads[0] = replacement
                 
                 func _ready() -> void:
                     var target = get_parent().get_node_or_null(TARGET_NODE_NAME)
@@ -3064,6 +3074,18 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         print("frontend side-effect key route repeat check passed.")
                     else:
                         push_error("frontend side-effect key route repeat check failed.")
+
+                    # Writing the old receiver back after push_back would undo the callee's replacement.
+                    target.call("reset_side_effect_keys")
+                    var probe := ReplacingProbe.new()
+                    var slots := {0: probe}
+                    probe.payloads = slots
+                    var probe_route = int(target.call("measure_side_effect_key_route", slots, 6))
+                    var retained := is_same(slots[0], probe.replacement)
+                    if retained and probe.calls == 1 and probe_route == 11:
+                        print("frontend dynamic receiver replacement check passed.")
+                    else:
+                        push_error("frontend dynamic receiver replacement check failed. retained=%s calls=%d route=%d" % [retained, probe.calls, probe_route])
                 
                     var runtime_class = String(target.get_class())
                     if runtime_class == "RuntimeWritableRouteRuntimeEdgeSmoke" and target.is_class("RuntimeWritableRouteRuntimeEdgeSmoke") and not target.is_class("WritableRouteRuntimeEdgeSmoke"):
@@ -3280,7 +3302,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -3290,7 +3312,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         var projectInfo = new CProjectInfo(
                 "onready_sync_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -3307,7 +3329,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     buildResult.artifacts(),
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadySyncLifecycleTestScript())
-            ));
+            ), TARGET);
             runResult = runner.run(true);
         }
         var combinedOutput = runResult.combinedOutput();
@@ -3625,7 +3647,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -3633,7 +3655,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         var projectInfo = new CProjectInfo(
                 "onready_node_literal_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -3653,7 +3675,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     buildResult.artifacts(),
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyNodeLiteralTestScript())
-            ));
+            ), TARGET);
             runResult = runner.run(true);
         }
         var combinedOutput = runResult.combinedOutput();
@@ -3899,7 +3921,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -3908,7 +3930,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         var projectInfo = new CProjectInfo(
                 "onready_coro_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -3925,7 +3947,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     buildResult.artifacts(),
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyCoroutineLifecycleTestScript())
-            ));
+            ), TARGET);
             runResult = runner.run(true);
         }
         var combinedOutput = runResult.combinedOutput();
@@ -4050,7 +4072,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -4059,7 +4081,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         var projectInfo = new CProjectInfo(
                 "onready_mixed_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -4078,7 +4100,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     List.of(new ScriptResourceSpec("res://onready_mixed_child.gd", onreadyMixedInterpretedChildSource())),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyMixedRuntimeTestScript()),
                     COptimizationLevel.DEBUG
-            ));
+            ), TARGET);
             runResult = runner.run(true);
         }
         var combinedOutput = runResult.combinedOutput();

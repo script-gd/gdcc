@@ -11,6 +11,7 @@ import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.TypeRef;
 import dev.superice.gdparser.frontend.gdscript.CompletionContext;
@@ -20,6 +21,7 @@ import dev.superice.gdparser.frontend.gdscript.GdTokenType;
 import gd.script.gdcc.frontend.sema.FrontendBinding;
 import gd.script.gdcc.frontend.sema.FrontendBindingKind;
 import gd.script.gdcc.frontend.sema.FrontendMemberResolutionStatus;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.sema.resolver.FrontendVisibleValueEnumerator;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionEnumValue;
@@ -99,7 +101,8 @@ public final class FrontendSnapshotCompletionService {
         var replaceableRange = sanitizedReplaceableRange(unitIndex, context, byteOffset);
         List<CompletionCandidate> candidates = switch (contextKind) {
             case CALL_ARGUMENT, PARAMETER_NAME, UNKNOWN -> List.of();
-            case EXPECTED_KEYWORD -> List.of(new CompletionCandidate("in", CompletionCandidateKind.KEYWORD, null, null));
+            case EXPECTED_KEYWORD ->
+                    List.of(new CompletionCandidate("in", CompletionCandidateKind.KEYWORD, null, null));
             case SUITE_START -> suiteStartCandidates(snapshot, unitIndex, view.source(), byteOffset);
             case MEMBER_ACCESS, IDENTIFIER, TYPE_POSITION -> {
                 var cursorNode = locateCursorNode(unitIndex, byteOffset, context);
@@ -360,6 +363,8 @@ public final class FrontendSnapshotCompletionService {
                         new SuiteHost(function, function.parameters(), function.returnType(), function.body());
                 case ConstructorDeclaration constructor ->
                         new SuiteHost(constructor, constructor.parameters(), constructor.returnType(), constructor.body());
+                case PropertyBlockAccessor block ->
+                        new SuiteHost(block, FrontendInlineAccessorSupport.parameters(block), null, block.body());
                 case LambdaExpression lambda ->
                         new SuiteHost(lambda, lambda.parameters(), lambda.returnType(), lambda.body());
                 default -> null;
@@ -416,7 +421,7 @@ public final class FrontendSnapshotCompletionService {
     /// binding selects the lexical superclass's method surface, an enum-group declaration (via
     /// binding or resolved-member fact) selects the group's values, and a published expression
     /// type selects the instance surface. No fact anywhere means the receiver was swallowed by
-    /// an error structure or is dynamically typed: empty candidates (acceptance 2).
+    /// an error structure or is dynamically typed: empty candidates.
     private static @NotNull List<CompletionCandidate> memberAccessCandidates(
             @NotNull ModuleAnalysisSnapshot snapshot,
             @NotNull AstUnitIndex unitIndex,

@@ -140,6 +140,9 @@ public record FrontendWritableRoutePayload(
                     }
                 }
                 case SUBSCRIPT -> {
+                    if (memberNameOrNull != null) {
+                        throw new IllegalArgumentException("SUBSCRIPT leaf requires a frozen container, not a member name");
+                    }
                     if (operandValueIds.size() != 1) {
                         throw new IllegalArgumentException("SUBSCRIPT leaf currently requires exactly one key operand");
                     }
@@ -215,6 +218,9 @@ public record FrontendWritableRoutePayload(
                     }
                 }
                 case SUBSCRIPT -> {
+                    if (memberNameOrNull != null) {
+                        throw new IllegalArgumentException("SUBSCRIPT step requires a frozen container, not a member name");
+                    }
                     if (operandValueIds.size() != 1) {
                         throw new IllegalArgumentException("SUBSCRIPT step currently requires exactly one key operand");
                     }

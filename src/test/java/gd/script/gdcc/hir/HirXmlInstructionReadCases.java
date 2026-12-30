@@ -28,7 +28,9 @@ import gd.script.gdcc.insn.NopInsn;
 import gd.script.gdcc.insn.ObjectCastInsn;
 import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.insn.Phase.Hir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
+import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.insn.UnaryOpInsn;
 import gd.script.gdcc.insn.VariantSetIndexedInsn;
@@ -182,6 +184,46 @@ public interface HirXmlInstructionReadCases {
         assertTrue(unchanged.instructions().isEmpty());
         var unchangedReturn = assertInstanceOf(ReturnInsn.class, unchanged.terminator());
         assertSame(parent, assertInstanceOf(HirUse.class, unchangedReturn.returnValue()).id());
+    }
+
+    @Test
+    default void preservesRawPropertyAccessAcrossXmlRoundTrip() throws IOException {
+        var xml = fixtureText("/hir/reader/module-contracts.xml")
+                .replace("<variable id=\"one\" type=\"int\" ownership=\"trivial\"/>", """
+                        <variable id="one" type="int" ownership="trivial"/>
+                        <variable id="count" type="int" ownership="trivial"/>
+                        <variable id="total" type="int" ownership="trivial"/>""")
+                .replace("call_static_method \"SubLater\" \"staticM\" $one;", """
+                        assert_object_live $target;
+                        $count = load_property "count" $target "raw";
+                        store_property "count" $target $one "raw";
+                        $total = load_static "SubLater" "global" "raw";
+                        store_static "SubLater" "global" $count "raw";""");
+        var module = read(xml);
+        assertRawProperties(firstBlock(module, "callM"));
+        var output = new ByteArrayOutputStream();
+        HirXmlCodec.write(module, output);
+        assertRawProperties(firstBlock(read(output.toString(UTF_8)), "callM"));
+    }
+
+    private static void assertRawProperties(HirFunction.Block block) {
+        assertEquals(PropertyAccessMode.RAW, firstInstruction(block, LoadPropertyInsn.class).mode());
+        assertEquals(PropertyAccessMode.RAW, firstInstruction(block, StorePropertyInsn.class).mode());
+        assertEquals(PropertyAccessMode.RAW, firstInstruction(block, LoadStaticInsn.class).mode());
+        assertEquals(PropertyAccessMode.RAW, firstInstruction(block, StoreStaticInsn.class).mode());
+    }
+
+    @Test
+    default void rejectsInvalidPropertyAccessModes() throws IOException {
+        var xml = opcodeDocument();
+        for (var instruction : List.of("$v14 = load_property \"name\" $v5", "store_property \"name\" $v5 $v2",
+                "$v15 = load_static \"Later\" \"slot\"", "store_static \"Later\" \"slot\" $v3")) {
+            for (var invalid : List.of("raw", "\"RAW\"", "\"default\"", "\"\"", "\"raw\" \"raw\"")) {
+                var mutated = replaceLine(xml, instruction, instruction + " " + invalid + ";");
+                var failure = assertThrows(InvalidHirModuleException.class, () -> read(mutated));
+                assertMessageContains(failure, "access", "<instructions>");
+            }
+        }
     }
 
     @Test

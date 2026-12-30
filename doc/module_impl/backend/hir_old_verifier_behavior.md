@@ -2,6 +2,8 @@
 
 本文记录移除语义准入检查前的验证行为。下文的“当前”、API、符号记法和测试均指该历史快照。现行结构检查、XML 文法和语义边界见 [HIR 与共享指令实现说明](hir_shared_instruction_implementation.md)。
 
+下文的属性访问器规则（包括静态属性不能链接访问器、访问器签名检查）同样是历史记录。现行 HIR 只检查访问器引用的符号拼写，不检查签名，也不校验 `"raw"` 参数的适用范围；现行属性访问合同见 [load_property / store_property](load_store_property_implementation.md)。
+
 下列 Java 文件名相对于 `src/main/java/gd/script/gdcc/hir/`。反例用真实指令名和 API；`%v:T` 表示携带类型 `T` 的新 `HirDef`，使用 `%v` 表示读取同一 ID 的 `HirUse`，`Object[C]` 表示 `new GdObjectType("C")`。除注明 CFG、模块或 XML 的例子外，假定输入是同函数入口参数，结果 ID 已分配且唯一，单块函数正确以 `return` 终结；只破坏表中一项。指令写法为简记，不是 XML wire 语法。`默认 registry` 指 `HirInstructionFacts.fromClassRegistry(new ClassRegistry(ExtensionApiLoader.loadDefault()))`；指定合成 facts 的例子不要求引擎恰有该声明。
 
 ## 1. 验证什么时候发生

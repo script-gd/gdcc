@@ -1,236 +1,86 @@
 # LOAD_PROPERTY / STORE_PROPERTY 实现说明
 
-> 本文档作为 `load_property` / `store_property` 在 C Backend 的长期维护说明。  
-> 仅保留当前实现事实与后续工程可复用约定；阶段实施过程与执行记录已清理。
+`load_property` / `store_property` 按名称读写实例属性。**字段在哪个类、实际调用哪个方法、引擎按什么名字注册**是三个不同的问题。字段和访问器签名属于属性声明类；实际执行的方法由接收者和覆盖关系决定；引擎注册可能另用适配函数。
 
-## 文档状态
+相关合同：[Low IR](../../gdcc_low_ir.md)、[HIR 共享指令](hir_shared_instruction_implementation.md)、[方法调用](call_method_implementation.md)、[CBodyBuilder](cbodybuilder_implementation.md)、[对象布局](explicit_c_inheritance_layout_contract.md)、[所有权](../../gdcc_ownership_lifecycle_spec.md)。静态属性见 [load_static / store_static](load_static_implementation.md)。
 
-- 状态：Implemented / Maintained
-- 更新时间：2026-04-11
-- 适用范围：
-  - `src/main/java/gd/script/gdcc/backend/c/gen/insn/LoadPropertyInsnGen.java`
-  - `src/main/java/gd/script/gdcc/backend/c/gen/insn/StorePropertyInsnGen.java`
-  - `src/main/java/gd/script/gdcc/backend/c/gen/insn/PropertyAccessResolver.java`
-- 关联文档：
-  - `doc/gdcc_low_ir.md`
-  - `doc/gdcc_c_backend.md`
-  - `doc/gdcc_ownership_lifecycle_spec.md`
-  - `doc/module_impl/call_method_implementation.md`
-  - `doc/module_impl/cbodybuilder_implementation.md`
-  - `doc/module_impl/backend/explicit_c_inheritance_layout_contract.md`
+## 1. 先解析属性，再选择行为
 
----
+`LoadPropertyInsnGen` / `StorePropertyInsnGen` 检查变量、目标槽和类型，调用 `BackendPropertyAccessResolver.resolveInstanceOwner`。对象属性由 `ScopePropertyResolver` 沿继承链取最近声明。分支看**属性声明类**，不是接收者静态类型。已知类上找不到属性、继承环、继承链中途缺少元数据或不支持的 owner 都是编译错误，不回退到动态查找。
 
-## 1. 语义边界（长期有效）
+| 解析结果 | 普通读写 | 末尾带 `"raw"` |
+| --- | --- | --- |
+| GDCC 实例属性 | 调用真实 getter / setter（含合成的默认端） | 直接读写声明类字段 |
+| 引擎属性，包括 GDCC 类继承的引擎属性 | 按引擎方法元数据调用，索引属性传入固定索引 | 拒绝 |
+| 内建类型成员 | 使用对应内建 getter / setter | 拒绝 |
+| 接收者是元数据未知的对象 | `godot_Object_get` 后拆箱，或装箱后 `godot_Object_set` | 拒绝 |
 
-### 1.1 指令语义
+内建和引擎属性仍校验 `isReadable()` / `isWritable()`；引擎 API 缺省这两个字段时按 `true` 处理。已知属性按 `checkAssignable(propertyType, resultType)` 校验读、按 `checkAssignable(valueType, propertyType)` 校验写。访问器本身的类型转换是另一段边界，不能反过来放宽指令的类型检查。
 
-- `load_property` / `store_property` 语义是“按属性名访问对象属性”。
-- 后端需要完整支持继承链可见性：子类 receiver 访问父类 owner 属性（GDCC/ENGINE）。
+## 2. 显式访问存储
 
-### 1.2 非目标
-
-- 不修改 Low IR 指令定义。
-- 不修改 `_super` 布局（布局约束由既有实现与文档维护）。
-- 不扩展 `load_static` / `store_static` 行为。
-
----
-
-## 2. 当前最终状态（与代码对齐）
-
-### 2.1 解析与分派
-
-- 对象类型路径通过 `PropertyAccessResolver.resolveObjectProperty(...)` 解析 `owner + property + ownerDispatchMode`。
-- 分派以 `ownerDispatchMode` 为准，不再以 receiver 静态类型直接决定 GDCC/ENGINE 分支。
-- `GenMode` 旧分派模型已移除；`findPropertyDef(...)` 旧入口已移除。
-
-### 2.2 已支持的继承访问路径
-
-- GDCC 子类 receiver -> GDCC 父类 owner：使用 `_super` 链安全上行。
-- ENGINE 子类 receiver -> ENGINE 父类 owner：按 owner 显式 cast。
-- GDCC receiver -> ENGINE owner：先 `gdcc_object_to_godot_object_ptr(...)`，再 owner-cast。
-- 多级链（包括 `GDCC -> GDCC -> ENGINE`）按“最近命中 owner”解析并生成。
-
-### 2.3 已支持的 fallback 路径
-
-- receiver 为对象类型但 class metadata 未知：走 GENERAL fallback。
-  - `LOAD_PROPERTY`：`godot_Object_get` + unpack
-  - `STORE_PROPERTY`：pack Variant + `godot_Object_set`
-- builtin receiver 保持独立路径，不共享对象 owner 解析。
-
-### 2.4 self 直访优化（已加 owner 约束）
-
-- getter-self 直读仅在以下条件同时满足时启用：
-  - 当前函数是属性 getter
-  - 当前类名 == 属性 owner 类名
-  - receiver 静态类型是 owner 本类 GDCC 类型
-- setter-self 直写同理，仅在 owner/函数/receiver 全匹配时启用。
-- 以上约束避免继承场景下“同名函数误判”导致错误 `self->field` 路径。
-- 对 value-semantic backing field：
-  - getter-self 直读必须按 `&self->field` 做 copy-by-address，不得先 shallow-copy 到 temp 再 destroy temp
-  - 若当前 target overwrite 在 Builder 的 sealed provenance 模型下属于 `may-alias`，getter-self 允许先用 copy ctor 从 `&self->field` 生成 stable carrier，再 destroy target 并 consume 该 carrier
-  - setter-self 直写同理：对 `ref=true` parameter 这类 alias-open source，Builder 会先生成 stable carrier，再 destroy backing field，并把 carrier consume 到 field；但仍不得走“copy temp -> field = temp -> destroy temp”
-- packed backing field 同属上述 stable-carrier 模型，但存储是 `godot_Variant`：copy/destroy 经 helper 名映射解析为
-  `godot_new_Variant_with_Variant` / `godot_Variant_destroy`（持有者拷贝共享身份），不会生成任何
-  `godot_new_Packed*Array_with_*` struct 转换符号。
-
-### 2.5 可读写校验状态
-
-- `LOAD_PROPERTY`：
-  - builtin 属性：校验 `isReadable()`
-  - engine 属性（对象路径）：校验 `isReadable()`
-- `STORE_PROPERTY`：
-  - builtin 属性：校验 `isWritable()`
-  - engine 属性（对象路径）：校验 `isWritable()`
-
----
-
-## 3. 架构与职责分离
-
-### 3.1 `PropertyAccessResolver`
-
-核心职责：
-
-- 继承链属性解析（对象路径）
-- builtin 属性解析
-- owner 对齐 receiver 渲染（复用 `CBodyBuilder.valueOfCastedVar(...)`）
-
-当前关键结构：
-
-- `PropertyOwnerDispatchMode`：`GDCC` / `ENGINE`
-- `ObjectPropertyLookup(ownerClass, property, ownerDispatchMode)`
-- `resolveObjectProperty(...)`
-- `renderOwnerReceiverValue(...)` / `renderReceiverValue(...)`
-
-### 3.2 `LoadPropertyInsnGen`
-
-职责：
-
-- 完成指令级参数合法性检查（变量存在、result 可写、目标类型合法）
-- 调用 `resolvePropertyRead(...)` 完成类型与可读性校验
-- 根据对象 owner 分派发射 getter 调用或 self 直读
-- unknown object 保持 `godot_Object_get` 路径
-
-### 3.3 `StorePropertyInsnGen`
-
-职责：
-
-- 完成指令级参数合法性检查（变量存在、目标类型合法）
-- 调用 `validatePropertyWrite(...)` 完成类型与可写性校验
-- 根据对象 owner 分派发射 setter 调用或 self 直写
-- unknown object 保持 `godot_Object_set` 路径
-
-### 3.4 `CBodyBuilder` 协作边界
-
-- 指针转换、上行表达式、对象写槽生命周期统一由 `CBodyBuilder` 承载。
-- 生成器不复制 own/release 规则，不手工拼接对象表示转换逻辑。
-- `valueOfCastedVar(...)` 是 receiver 对齐的唯一推荐入口。
-
----
-
-## 4. 长期约定（必须保持）
-
-### 4.1 继承链解析约定
-
-- 对已知对象类型必须执行继承链查找，命中即停止（最近 owner 优先）。
-- 允许同名遮蔽；解析结果固定为最近命中层，不做冲突拒绝。
-- 已知对象类型下属性不存在必须 fail-fast，不允许静默回退 GENERAL。
-
-### 4.2 防御性约定
-
-- 继承环必须 fail-fast（错误信息需带层级链路）。
-- 中途父类 metadata 缺失必须 fail-fast（错误信息需带 receiver/property/insn 上下文）。
-- unsupported owner 分类必须 fail-fast（只接受 GDCC / ENGINE owner）。
-
-### 4.3 分派与转换约定
-
-- 属性调用符号名必须使用 owner 类名生成，不允许按 receiver 类名直拼。
-- receiver 与 owner 类型不一致时，必须通过 `renderOwnerReceiverValue(...)` 对齐。
-- 禁止在生成器中以手写 C cast 替代 `CBodyBuilder` 的上行/表示转换逻辑。
-
-### 4.4 类型校验方向约定
-
-- `LOAD_PROPERTY`：`checkAssignable(propertyType, resultType)`
-- `STORE_PROPERTY`：`checkAssignable(valueType, propertyType)`
-- 后续修改若触及校验方向，必须补负向测试，不允许只改断言文本。
-
-### 4.5 生命周期约定
-
-- self 直写/直读依然进入 `assignVar` / `assignExpr` 路径，遵循统一槽位语义。
-- 对象槽写入顺序必须保持：
-  - capture old -> assign -> own(BORROWED only) -> release old
-- 不允许在生成器层绕开该顺序直接拼接生命周期调用。
-- 非对象 destroyable/value-semantic 槽位写入也有对应硬约束：
-  - `proven no-alias` 的 `BORROWED` source，继续生成 `slot = godot_new_<Type>_with_<Type>(source_ptr)`
-  - `may-alias` 的 `BORROWED` source，必须先生成 stable carrier，再 destroy old slot，并把 carrier consume 到 slot
-  - 不允许生成“copy temp -> plain `slot = temp` -> destroy temp”，因为 `slot = temp` 只做浅层 struct 赋值
-  - packed 槽位是 Variant-backed 存储：同一 overwrite 模型下 copy helper 为
-    `godot_new_Variant_with_Variant`（共享身份）、destroy 为 `godot_Variant_destroy`；上述 struct 形状约束
-    对 packed 的适用点在于“不得退化为浅层 Variant struct 赋值”，而非任何 packed struct 转换路径。
-- getter-self 读取 backing field 时，若后续 copy helper 需要地址，必须优先使用 `&self->field` 这类现有 storage 地址；
-  不得通过 `tmp = self->field` 人工物化地址。
-
-### 4.6 Extension API 兼容约定
-
-- 对 engine class property 元数据，若 `is_readable` / `is_writable` 字段缺失，
-  在加载层按默认 `true` 处理（兼容 Godot API 数据中缺省字段场景）。
-- 若字段存在，则以显式值为准。
-
----
-
-## 5. 回归测试基线
-
-### 5.1 单元生成测试
-
-- `src/test/java/gd/script/gdcc/backend/c/gen/CLoadPropertyInsnGenTest.java`
-  - 继承链 owner 解析（GDCC/ENGINE/跨类别）
-  - 可读性校验（含 engine unreadable）
-  - fallback 与 fail-fast 路径
-  - getter-self backing-field copy 直接取 `&self->field`
-  - value-semantic getter-self 不残留 shallow temp materialization
-- `src/test/java/gd/script/gdcc/backend/c/gen/CStorePropertyInsnGenTest.java`
-  - 继承链 owner 解析（GDCC/ENGINE/跨类别）
-  - 可写性与类型方向校验
-  - setter-self owner 保护与生命周期顺序断言
-  - value-semantic setter-self 不残留 temp lifetime leakage
-- `src/test/java/gd/script/gdcc/backend/c/gen/insn/PropertyAccessResolverTest.java`
-  - 命中即停止、遮蔽、unknown/fail-fast、环检测
-
-### 5.2 引擎运行时集成测试
-
-- `src/test/java/gd/script/gdcc/backend/c/gen/LoadStorePropertyInsnGenEngineInheritanceTest.java`
-  - ENGINE child -> ENGINE owner（LOAD/STORE）
-  - GDCC receiver -> ENGINE owner（LOAD/STORE）
-  - getter-self / setter-self 引擎继承专项（功能 + 生命周期顺序）
-
-建议命令：
-
-```bash
-./gradlew test --tests PropertyAccessResolverTest --tests CLoadPropertyInsnGenTest --tests CStorePropertyInsnGenTest --tests LoadStorePropertyInsnGenEngineInheritanceTest --no-daemon --info --console=plain
-./gradlew classes --no-daemon --info --console=plain
+```text
+$n = load_property "hp" $self "raw"
+store_property "hp" $self $v "raw"
 ```
 
----
+`"raw"` 是可省略、带引号、区分大小写的最后一个操作数。这里只允许 GDCC 实例属性，静态属性没有实例字段，必须用静态指令。前端按每一层、每一方向单独决定是否带标记：同方向访问器（含覆盖）内的裸名可以直访字段，显式 `self.hp`、其他对象的 `hp` 和 lambda 都不因此直访。例如在 getter 里写 `p.x = 1`，读取裸 `p` 可直读，若需回写 `p` 仍调用 setter。初始化器应用走独立的字段写入路径，不调用 setter。
 
-## 6. 当前残余风险与后续建议
+**手写 LIR 迁移**：后端不再根据当前函数名、接收者类型或 `$self` 推断直访。访问器里的普通指令也会调用访问器，省略 `"raw"` 可能导致递归。`CCodegen` 为未声明的一端生成 `_field_getter_<属性>` / `_field_setter_<属性>`，函数体用 `"raw"`；同前缀的内联访问器则执行用户函数体，不能仅凭前缀绕过调用。
 
-1. `resolveObjectProperty(...)` 终止条件当前使用 `superName.isBlank()`。若后续需要更严格元数据约束，可评估收敛为 `isEmpty()` + 显式格式校验。
-2. `resolveOwnerDispatchMode(...)` 依赖 `ClassRegistry` 对根类（如 `Object`）分类完整性。若 registry 策略变化，应优先补回归测试再调整分派逻辑。
-3. self 直访优化依赖“当前函数名 == getter/setter 名称”这一契约。若未来支持属性访问器重命名映射或多态访问器，需要同步升级判定规则。
+`renderGdccFieldExpr` 先把接收者上转到声明类包装类型，再从该类的 live pointer 访问字段。派生类继承的字段位于 `_super` 链上，不能在最外层结构体直接取同名字段。接收者的表示转换统一走 `renderReceiverValue` / `CBodyBuilder.valueOfCastedVar`。需要的对象存活检查在 LIR 中先于属性指令。
 
----
+## 3. 普通指令的分派与注册
 
-## 7. 工程反思（保留长期价值）
+`CGenHelper.propertyGetter` / `propertySetter` 按**属性和方向**缓存 `CPropertyAccessor`。真实方法从属性声明类按名唯一解析，实例签名去掉合成的 `self` 后，getter 无参且非 `void`，setter 恰有一个参数；静态性须一致且不可变参。缺失或歧义的具名方法是错误。单条指令独立生成、尚无默认函数定义时，仅 `_field_getter_` / `_field_setter_` 对应方向的实例端可由属性类型推导默认签名。
 
-1. 属性访问在继承场景中必须先解析 owner 再生成代码；直接按 receiver 静态类型发射符号名会系统性出错。
-2. receiver 上行和指针表示转换应长期维持单点实现（`PropertyAccessResolver` + `CBodyBuilder`），否则 load/store/call_method 很容易再次语义分叉。
-3. self 直访优化必须带 owner 约束；仅靠函数名匹配会在继承链场景产生隐蔽错误。
-4. 实现文档应保持“当前事实 + 长期约定”最小集合，阶段执行日志应留在提交历史，不应长期保留在 module 实现文档中。
+`BackendPropertyAccessResolver.resolveGdccAccessor` 与 `call_method` 遵循同一分派规则：
 
----
+- 没有虚表槽，直接调用属性声明类的方法，不扫描派生类。
+- 有槽且接收者静态类型下仍可能出现覆盖，调用引入类的虚表槽。查表和首参数共用上转后的借用视图，不另增减引用。
+- 有槽但没有更深的覆盖，直调该接收者可见的最近实现，而非强制调用声明类方法。覆盖方法和被覆盖方法的签名仍须一致。
 
-## 8. 非目标（当前不做）
+`getter_func` / `setter_func` 始终指向真实方法。`entry.c.ftl` 为 ClassDB 绑定属性时才取 `registrationName`。通常直接注册真实方法（覆盖仍使用既有的 `$dispatch` 入口）；以下情况由 `CCodegen.preparePropertyAccessor` 在声明类**逐端**生成可注册的 `_gdcc_prop_get_<属性>` / `_gdcc_prop_set_<属性>`：
 
-1. 改造 Low IR 指令层语义或指令集。
-2. 扩展 `load_static` / `store_static` 的语义边界。
-3. 为属性访问引入新的独立生命周期模型（继续复用 `CBodyBuilder` 统一模型）。
+1. getter 返回类型或 setter 参数类型与属性类型不完全相等，或 setter 返回非 `void`。即使静态类型间可直接赋值，注册签名也要与属性一致。
+2. 具名方法与当前目标 API 的引擎祖先属性、信号、整数常量、枚举或枚举值同名。例如 `CanvasItem` 派生类用 `visible()` 读 `shown`，即使签名精确，也不能依赖引擎按 `visible` 找到这个方法。
+
+适配函数的 getter 返回属性类型，setter 接收属性类型并返回 `void`。函数体只含一次**不带 `"raw"`** 的对应属性指令和返回，复用同一套分派、转换和清理，不把适配函数名写回属性。直接调用用户方法不会经过它。占名判断不合并其他版本的 API：旧目标产物在较新引擎上若撞上新增名称，整个属性可能注册失败，应按新目标重新编译或改名。
+
+## 4. 转换与失败出口
+
+`PropertyAccessorCall` 在执行指令的函数中转换。getter **先调用一次**，按真实返回类型接收，再转为属性类型；setter **先从属性类型转到参数类型**，成功才调用。普通赋值在进入指令前的转换不变。例如将 `Variant("bad")` 赋给 `int` 属性，已有普通拆箱可能先得到 `0`；若属性本身是 `Variant` 且 setter 参数为 `int`，则在调用前拒绝字符串。
+
+| 输入 → 目标 | 处理 |
+| --- | --- |
+| 可直接赋值，如子类 → 父类、`Array[int]` → `Array` | 按现有 `checkAssignable` 直接传递 |
+| `float` → `int` | 交给引擎 `godot_new_int_with_Variant`，有限范围内向零截断；不自行定义溢出或非有限值的行为 |
+| `int` → `float`、同维整型向量 → 浮点向量、`String` ↔ `StringName` | 使用已有数值转换或内建构造函数 |
+| 静态类型 → `Variant` | 装箱 |
+| `Variant` → 静态类型 | 检查实际类型和所需元数据，再按允许的组合拆箱 |
+| 对象父类属性 → 子类 setter 参数 | 允许 `null`；活对象必须是目标类或其子类，不能把类型不匹配当作 `null` |
+
+静态声明不兼容时前端报错；只有实际值才能判定时，后端执行运行期检查。有类型 `Array` / `Dictionary` 的 `Variant` 载荷须精确匹配目标元数据；无类型容器目标接受同种容器。例如静态 `Array[Node2D]` 可按已有协变规则给 `Array[Node]`，装入 `Variant` 后则不匹配，给 `Array` 仍可。`Packed*Array` 只接受同种载荷，不能让 `Variant(Array)` 走普通拆箱中会创建独立 Packed 数组的路径。
+
+失败时输出 `GDCC_PRINT_RUNTIME_ERROR`，并经 `__finally__` 离开执行转换的函数。getter 已有的副作用保留；setter 不执行。
+
+| 入口 | 失败后 |
+| --- | --- |
+| 内部读、写 | 当前函数 `returnDefault()`，不执行后续语句；默认值取决于当前函数返回类型 |
+| 引擎 `get` | 适配函数返回属性类型默认值；有类型容器取 `__prepare__` 中尚未写入的结果槽，保留元数据 |
+| 引擎 `set` | 仅结束适配函数，外部调用者继续执行，和 `get` 一样 |
+
+例如 `p: Variant` 存 `Vector2`、setter 接收 `int`。`self.p[0] = 3.0` 的属性已静态解析，预读和回写用属性指令，元素仍按 `Variant` 操作；回写失败退出赋值所在函数。若 `d: Variant = self`，`d.p[0] = 3.0` 通过引擎回写，仅退出注册适配函数；这一点与解释器退出调用者不同。
+
+## 5. 所有权
+
+- `"raw"` 读用 `valueOfAddressableExpr` 从已有字段地址复制，写用 `targetOfExpr`，两者都走 `assignVar`。对象槽按“保存旧值 → 赋值 → 仅对借用源增引用 → 释放旧值”处理。
+- 需要销毁的值类型若可能别名，先构造稳定副本，再销毁旧槽并转移副本；不能浅拷贝后又销毁源临时量。Packed 字段存储为 `godot_Variant`，通过 `godot_new_Variant_with_Variant` / `godot_Variant_destroy` 共享和释放持有者。
+- 转换临时量由 `destroyOwnedTemp` 清理。getter 的原始结果在成功和失败路径各释放一次，setter 的转换实参在调用后释放。非 `void` setter 用 `callAssign` 或 `callAssignVtableSlot` 配 `discardRef()`，即使结果不用也必须释放，不能退化成 `callVoid`。
+
+## 6. 回归入口
+
+- `CLoadPropertyInsnGenTest`、`CStorePropertyInsnGenTest`：显式字段与普通调用对照、最近实现、虚表分派、转换与清理、引擎和内建成员校验。
+- `BackendPropertyAccessResolverTest`、`LoadStorePropertyInsnGenEngineInheritanceTest`：最近声明、未知元数据回退、错误的继承链、跨层字段和引擎属性。
+- `CCodegenTest`：默认端不递归、同一方法供多个属性使用时按端注册、重复生成不改写真实绑定。
+- `GdScriptUnitTestCompileRunnerTest.compilesAndValidatesAccessorScripts`：`accessor/` 下的双版脚本，覆盖内部与引擎入口、派生覆盖、占名、容器、引用计数及失败后的控制流。

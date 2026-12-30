@@ -3,9 +3,12 @@ package gd.script.gdcc.frontend.sema.analyzer;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import org.jetbrains.annotations.NotNull;
+
 import static org.junit.jupiter.api.Assertions.*;
+
 import org.junit.jupiter.api.Test;
 
 import dev.superice.gdparser.frontend.ast.*;
@@ -487,6 +490,262 @@ class FrontendCompileCheckAnalyzerTest {
         assertEquals(1, compileDiagnostics.size());
         assertTrue(compileDiagnostics.getFirst().message().contains("Local variable 'value'"));
         assertTrue(compileDiagnostics.getFirst().message().contains("missing a lowering-ready published slot type"));
+    }
+
+    @Test
+    void missingAccessorBindingStillBlocksWhenTheOverrideDiagnosticIsAbsent() throws Exception {
+        var input = prepareCompileCheckInput("missing_accessor.gd", """
+                class_name MissingAccessor
+                extends RefCounted
+                class Base:
+                    func fetch() -> int: return 1
+                    func fetch(n: int) -> int: return n
+                class Child extends Base:
+                    var x: int: get = fetch
+                    func fetch() -> int: return 2
+                """);
+        var data = input.analysisData();
+        var property = findNode(input.unit().ast(), VariableDeclaration.class, v -> v.name().equals("x"));
+        var getter = property.accessors().getFirst();
+        assertNull(data.propertyAccessor(getter));
+        assertEquals(List.of("Accessor override \"fetch\" is ambiguous."),
+                data.diagnostics().asList().stream().map(FrontendDiagnostic::message).toList());
+
+        // A propagation origin by itself is not a blocking diagnostic in a fresh manager.
+        var reports = new DiagnosticManager();
+        data.updateDiagnostics(reports.snapshot());
+        new FrontendCompileCheckAnalyzer().analyze(data, reports);
+        assertEquals(List.of(FrontendDiagnostic.error("sema.compile_check",
+                        "Custom getter for property 'x' is not supported in compile mode",
+                        FrontendDiagnostic.sourcePathText(input.unit().path()), FrontendRange.fromAstRange(getter.range()))),
+                reports.snapshot().asList());
+    }
+
+    @Test
+    void analyzeForCompileAcceptsNamedSetterWithoutInitializer() throws Exception {
+        var compiled = analyzeForCompile("named_setter.gd", """
+                class_name NamedSetter
+                extends Node
+
+                var assigned: int: set = store_value
+                var stored: int = -1
+
+                func store_value(value: int) -> void:
+                    value += 1
+                    stored = value
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void analyzeForCompileAcceptsInlineSetterWithoutInitializer() throws Exception {
+        var compiled = analyzeForCompile("inline_setter.gd", """
+                class_name InlineSetter
+                extends Node
+
+                var hp: int:
+                    set(v):
+                        hp = clampi(v, 0, 100)
+
+                func f():
+                    hp = 999
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void analyzeForCompileAcceptsInlineAccessorsWithShadowingSetterParameter() throws Exception {
+        var compiled = analyzeForCompile("inline_accessors.gd", """
+                class_name InlineAccessors
+                extends Node
+
+                var value: int
+                @export var hp: int = 10:
+                    get:
+                        return hp
+                    set(value):
+                        hp = clampi(value, 0, 100)
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void checksValuePositionCoroutineCallsInsideInlineAccessorsAndNestedLambdas() throws Exception {
+        var source = """
+                class_name AccessorCalls
+                extends Node
+                signal tick
+                func notify_later() -> void:
+                    var ignored = await tick
+                func delayed() -> int:
+                    var ignored = await tick
+                    return 1
+                var x: int:
+                    get:
+                        return delayed()
+                    set(v):
+                        var callback := func() -> int:
+                            return delayed()
+                        x = v
+                @onready var child: Node = $Child:
+                    get:
+                        notify_later()
+                        return child
+                """;
+        var path = "accessor_calls.gd";
+        var shared = analyzeShared(path, source);
+        assertTrue(shared.diagnostics().asList().isEmpty(), shared.diagnostics()::toString);
+        var compiled = analyzeForCompile(path, source);
+        var diagnostics = compiled.diagnostics().asList();
+        assertEquals(2, diagnostics.size(), diagnostics::toString);
+        for (var accessor : findVariable(compiled.unit().ast().statements(), "x").accessors()) {
+            var call = findNode(accessor, CallExpression.class, _ -> true);
+            var range = FrontendRange.fromAstRange(call.range());
+            var error = diagnostics.stream().filter(d -> range.equals(d.range())).findFirst().orElseThrow();
+            assertEquals("sema.compile_check", error.category());
+            assertEquals(FrontendDiagnosticSeverity.ERROR, error.severity());
+            assertTrue(error.message().contains("Function 'delayed' is a coroutine"), error::message);
+        }
+    }
+
+    @Test
+    void analyzeForCompileAcceptsNamedGetterWithOnreadyInitializer() throws Exception {
+        var compiled = analyzeForCompile("named_getter.gd", """
+                class_name NamedGetter
+                extends Node
+
+                @onready var child: Node = $Child: get = read_child
+
+                func read_child() -> Node:
+                    return child
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void reportsOnlyTheSuspendingAccessorWhenItsSignatureMatches() throws Exception {
+        var compiled = analyzeForCompile("suspending_getter.gd", """
+                class_name SuspendingGetter
+                extends RefCounted
+                signal tick
+                var x: int: get = read_x
+                var y: int: get = read_x
+                func read_x() -> int:
+                    var ignored = await tick
+                    return 1
+                """);
+        var method = findNode(compiled.unit().ast(), FunctionDeclaration.class, _ -> true);
+        assertEquals(List.of(FrontendDiagnostic.error("sema.type_check", "Property accessors cannot suspend.",
+                        FrontendDiagnostic.sourcePathText(compiled.unit().path()), FrontendRange.fromAstRange(method.range()))),
+                compiled.diagnostics().asList());
+    }
+
+    @Test
+    void checksSharedNamedAccessorBodiesAtTheirDeclarations() throws Exception {
+        var source = """
+                class_name SharedGetter
+                extends RefCounted
+                signal tick
+                var x: int: get = read_x
+                var y: int: get = read_x
+                func read_x() -> int:
+                    return delayed()
+                func delayed() -> int:
+                    var ignored = await tick
+                    return 1
+                """;
+        var path = "shared_getter.gd";
+        var compiled = analyzeForCompile(path, source);
+        var call = findNode(compiled.unit().ast(), CallExpression.class, _ -> true);
+        var diagnostics = compiled.diagnostics().asList();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        assertEquals("sema.compile_check", diagnostics.getFirst().category());
+        assertEquals(FrontendRange.fromAstRange(call.range()), diagnostics.getFirst().range());
+        assertTrue(diagnostics.getFirst().message().contains("Function 'delayed' is a coroutine"));
+
+        var reports = new DiagnosticManager();
+        var data = new FrontendSemanticAnalyzer().analyze(FrontendModule.singleUnit("replay", compiled.unit()),
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), reports);
+        assertTrue(reports.isEmpty(), () -> reports.snapshot().toString());
+        new FrontendCompileCheckAnalyzer().analyze(data, reports);
+        assertEquals(diagnostics, reports.snapshot().asList());
+    }
+
+    @Test
+    void analyzeForCompileAcceptsStaticInlineSetterSeparatelyFromInitializer() throws Exception {
+        var compiled = analyzeForCompile("static_setter.gd", """
+                class_name StaticSetter
+                extends RefCounted
+
+                static var count: int = 0:
+                    set(v):
+                        count = v
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void analyzeForCompileAcceptsBothStaticNamedAccessorsWithoutInitializer() throws Exception {
+        var compiled = analyzeForCompile("static_named_accessors.gd", """
+                class_name StaticAccessors
+                extends RefCounted
+
+                static var count: int: set = write_count, get = read_count
+
+                static func write_count(v: int) -> void:
+                    count = v
+
+                static func read_count() -> int:
+                    return count
+                """);
+        assertTrue(compiled.diagnostics().asList().isEmpty(), compiled.diagnostics()::toString);
+    }
+
+    @Test
+    void checksValuePositionCoroutineCallsInsideStaticInlineAccessors() throws Exception {
+        var compiled = analyzeForCompile("static_getter_call.gd", """
+                class_name StaticGetterCall
+                extends RefCounted
+                static var tick: Signal
+                static var x: int:
+                    get: return delayed()
+                static func delayed() -> int:
+                    var ignored = await tick
+                    return 1
+                """);
+        var x = findVariable(compiled.unit().ast().statements(), "x");
+        var call = findNode(x.accessors().getFirst(), CallExpression.class, _ -> true);
+        var diagnostics = compiled.diagnostics().asList();
+        assertEquals(1, diagnostics.size(), diagnostics::toString);
+        assertEquals("sema.compile_check", diagnostics.getFirst().category());
+        assertEquals(FrontendRange.fromAstRange(call.range()), diagnostics.getFirst().range());
+        assertTrue(diagnostics.getFirst().message().contains("Function 'delayed' is a coroutine"));
+    }
+
+    @Test
+    void analyzeForCompileAcceptsInlineGetterButIndependentlyChecksInitializer() throws Exception {
+        var compiled = analyzeForCompile("accessor_with_blocked_initializer.gd", """
+                class_name AccessorWithBlockedInitializer
+                extends Node
+
+                var child: Node = $Child:
+                    get:
+                        return child
+                """);
+        var child = findVariable(compiled.unit().ast().statements(), "child");
+        var initializer = assertInstanceOf(GetNodeExpression.class, child.value());
+        var initializerRange = FrontendRange.fromAstRange(initializer.range());
+
+        // A non-onready get-node keeps its shared warning as well as the compile-only blocker.
+        var warnings = diagnosticsByCategory(compiled.diagnostics(), "sema.deferred_expression_resolution");
+        assertEquals(1, warnings.size());
+        assertEquals(FrontendDiagnosticSeverity.WARNING, warnings.getFirst().severity());
+        assertEquals(initializerRange, warnings.getFirst().range());
+        var errors = diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check");
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals(FrontendDiagnosticSeverity.ERROR, errors.getFirst().severity());
+        assertEquals(initializerRange, errors.getFirst().range());
+        assertEquals(warnings.size() + errors.size(), compiled.diagnostics().asList().size());
     }
 
     @Test
@@ -972,7 +1231,7 @@ class FrontendCompileCheckAnalyzerTest {
         var compiled = analyzeForCompile("compile_check_skipped_surface.gd", source);
 
         var compileDiagnostics = diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check");
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         // ARRAY is compile-ready: the match body joins the compile surface, and the nested
         // get-node is published RESOLVED(Node) — proof the body was actually scanned, since the
         // fact only exists for expressions the walker released. The match root itself, the nested
@@ -1017,7 +1276,7 @@ class FrontendCompileCheckAnalyzerTest {
         // The ready match route releases its body onto the compile surface; the get-node inside
         // carries a published RESOLVED(Node) fact, which proves the body was actually scanned and
         // is lowering-ready.
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, getNodeType.status());
@@ -1049,7 +1308,7 @@ class FrontendCompileCheckAnalyzerTest {
         // The generic Variant for route releases its body onto the compile surface; the get-node
         // inside carries a published RESOLVED(Node) fact, which proves the body was actually
         // scanned and is lowering-ready.
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, getNodeType.status());
@@ -1111,7 +1370,7 @@ class FrontendCompileCheckAnalyzerTest {
         // The released range loop body is scanned like any other compile surface; the get-node
         // inside carries a published RESOLVED(Node) fact, which proves the scan reached it and
         // that the fact is lowering-ready.
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, getNodeType.status());
@@ -1130,7 +1389,7 @@ class FrontendCompileCheckAnalyzerTest {
                     for item in values:
                         var copy := item
                 """);
-        var forStatement = findNode(preparedInput.unit().ast(), ForStatement.class, ignored -> true);
+        var forStatement = findNode(preparedInput.unit().ast(), ForStatement.class, _ -> true);
         preparedInput.diagnosticManager().error(
                 "sema.synthetic",
                 "synthetic upstream error owning the for statement anchor",
@@ -1155,7 +1414,7 @@ class FrontendCompileCheckAnalyzerTest {
                     for i in range(3):
                         var copy := i
                 """);
-        var forStatement = findNode(preparedInput.unit().ast(), ForStatement.class, ignored -> true);
+        var forStatement = findNode(preparedInput.unit().ast(), ForStatement.class, _ -> true);
         preparedInput.analysisData().forIterationPlans().remove(forStatement);
 
         var failure = assertThrows(
@@ -1179,7 +1438,7 @@ class FrontendCompileCheckAnalyzerTest {
                 
                 var camera = $Camera3D
                 """);
-        var getNodeExpression = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNodeExpression = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         preparedInput.diagnosticManager().error(
                 "sema.synthetic",
                 "synthetic upstream error",
@@ -1254,7 +1513,7 @@ class FrontendCompileCheckAnalyzerTest {
                 func ping(flag: bool):
                     var failed_arm = missing_identifier if flag else 0
                 """);
-        var conditional = findNode(compiled.unit().ast(), ConditionalExpression.class, ignored -> true);
+        var conditional = findNode(compiled.unit().ast(), ConditionalExpression.class, _ -> true);
         var missingArm = conditional.left();
         var expressionDiagnostics = diagnosticsByCategory(compiled.diagnostics(), "sema.expression_resolution");
 
@@ -1286,7 +1545,7 @@ class FrontendCompileCheckAnalyzerTest {
                 func ping(flag: bool):
                     var void_arm = void_helper() if flag else void_helper()
                 """);
-        var conditional = findNode(compiled.unit().ast(), ConditionalExpression.class, ignored -> true);
+        var conditional = findNode(compiled.unit().ast(), ConditionalExpression.class, _ -> true);
         var unsupportedDiagnostics = diagnosticsByCategory(compiled.diagnostics(), "sema.unsupported_expression_route");
 
         // The void arm itself is RESOLVED(void) without diagnostics; only the conditional root owns
@@ -1323,7 +1582,7 @@ class FrontendCompileCheckAnalyzerTest {
         var copyDeclaration = findVariable(pingFunction.body().statements(), "copy");
         var payloadCopyDeclaration = findVariable(pingFunction.body().statements(), "payload_copy");
         var readValueDeclaration = findVariable(pingFunction.body().statements(), "read_value");
-        var copyIdentifier = assertInstanceOf(dev.superice.gdparser.frontend.ast.IdentifierExpression.class, copyDeclaration.value());
+        var copyIdentifier = assertInstanceOf(IdentifierExpression.class, copyDeclaration.value());
         var payloadStep = findNode(
                 Objects.requireNonNull(payloadCopyDeclaration.value()),
                 AttributePropertyStep.class,
@@ -1380,7 +1639,7 @@ class FrontendCompileCheckAnalyzerTest {
                         FrontendRange.fromAstRange(payloadStep.range()),
                         FrontendRange.fromAstRange(readStep.range())
                 ),
-                compileDiagnostics.stream().map(FrontendDiagnostic::range).collect(java.util.stream.Collectors.toSet())
+                compileDiagnostics.stream().map(FrontendDiagnostic::range).collect(Collectors.toSet())
         );
         assertTrue(compileDiagnostics.stream().anyMatch(diagnostic ->
                 diagnostic.message().contains("synthetic deferred expression")
@@ -1454,7 +1713,7 @@ class FrontendCompileCheckAnalyzerTest {
         var bareCall = findNode(
                 assertInstanceOf(ExpressionStatement.class, pingStaticFunction.body().statements().getFirst()),
                 CallExpression.class,
-                ignored -> true
+                _ -> true
         );
         var publishedBareCall = Objects.requireNonNull(preparedInput.analysisData().resolvedCalls().get(bareCall));
 
@@ -1589,7 +1848,7 @@ class FrontendCompileCheckAnalyzerTest {
                         FrontendRange.fromAstRange(handleStep.range()),
                         FrontendRange.fromAstRange(readStep.range())
                 ),
-                compileDiagnostics.stream().map(FrontendDiagnostic::range).collect(java.util.stream.Collectors.toSet())
+                compileDiagnostics.stream().map(FrontendDiagnostic::range).collect(Collectors.toSet())
         );
         assertTrue(compileDiagnostics.stream().anyMatch(diagnostic ->
                 diagnostic.message().contains("synthetic property initializer expression")
@@ -1661,7 +1920,7 @@ class FrontendCompileCheckAnalyzerTest {
         var copyDeclaration = findVariable(pingFunction.body().statements(), "copy");
         var payloadCopyDeclaration = findVariable(pingFunction.body().statements(), "payload_copy");
         var readValueDeclaration = findVariable(pingFunction.body().statements(), "read_value");
-        var copyIdentifier = assertInstanceOf(dev.superice.gdparser.frontend.ast.IdentifierExpression.class, copyDeclaration.value());
+        var copyIdentifier = assertInstanceOf(IdentifierExpression.class, copyDeclaration.value());
         var payloadStep = findNode(
                 Objects.requireNonNull(payloadCopyDeclaration.value()),
                 AttributePropertyStep.class,
@@ -1719,7 +1978,7 @@ class FrontendCompileCheckAnalyzerTest {
                     return Vector3.ZERO
                 """);
         var zeroFunction = findFunction(preparedInput.unit().ast().statements(), "zero");
-        var returnStatement = assertInstanceOf(dev.superice.gdparser.frontend.ast.ReturnStatement.class,
+        var returnStatement = assertInstanceOf(ReturnStatement.class,
                 zeroFunction.body().statements().getFirst());
         var expression = assertInstanceOf(AttributeExpression.class, returnStatement.value());
         var zeroStep = assertInstanceOf(AttributePropertyStep.class, expression.steps().getFirst());
@@ -1868,7 +2127,7 @@ class FrontendCompileCheckAnalyzerTest {
                     VariableDeclaration.class,
                     candidate -> candidate.name().equals(declarationName)
             );
-            var getNode = findNode(declaration.value(), GetNodeExpression.class, ignored -> true);
+            var getNode = findNode(Objects.requireNonNull(declaration.value()), GetNodeExpression.class, _ -> true);
             var published = preparedInput.analysisData().expressionTypes().get(getNode);
             assertNotNull(published);
             assertEquals(FrontendExpressionTypeStatus.RESOLVED, published.status());
@@ -1943,7 +2202,7 @@ class FrontendCompileCheckAnalyzerTest {
 
         // The ready-time marker releases only the get-node leaf: the bare `payload` sibling
         // element stays silently blocked, and the compile gate still escalates it.
-        var leaf = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var leaf = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var leafPublished = preparedInput.analysisData().expressionTypes().get(leaf);
         assertNotNull(leafPublished);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, leafPublished.status());
@@ -1970,7 +2229,7 @@ class FrontendCompileCheckAnalyzerTest {
         // A duplicated marker still grants the ready-time capability, so the leaf is stable
         // and the compile gate escalates nothing; the duplicate stays owned by the usage
         // analyzer, which is what keeps the property out of lowering.
-        var leaf = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var leaf = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var leafPublished = preparedInput.analysisData().expressionTypes().get(leaf);
         assertNotNull(leafPublished);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, leafPublished.status());
@@ -2549,7 +2808,7 @@ class FrontendCompileCheckAnalyzerTest {
         ), shared.diagnostics()::toString);
         // The lambda body's get-node publishes RESOLVED(Node) — the leading self capture supplies
         // the receiver — which proves the body was actually scanned and is lowering-ready.
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, getNodeType.status());
@@ -2574,7 +2833,7 @@ class FrontendCompileCheckAnalyzerTest {
                 compiled.diagnostics(),
                 "sema.unsupported_expression_route"
         );
-        var lambda = findNode(compiled.unit().ast(), LambdaExpression.class, ignored -> true);
+        var lambda = findNode(compiled.unit().ast(), LambdaExpression.class, _ -> true);
         var lambdaRange = FrontendRange.fromAstRange(lambda.range());
 
         // A property-initializer lambda publishes no plan, so the gate must not release it onto the
@@ -2601,8 +2860,8 @@ class FrontendCompileCheckAnalyzerTest {
         var preparedInput = prepareCompileCheckInput("compile_check_property_init_lambda_get_node.gd", source);
         runCompileCheck(preparedInput);
 
-        var lambda = findNode(preparedInput.unit().ast(), LambdaExpression.class, ignored -> true);
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var lambda = findNode(preparedInput.unit().ast(), LambdaExpression.class, _ -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var lambdaRange = FrontendRange.fromAstRange(lambda.range());
         var getNodeRange = FrontendRange.fromAstRange(getNode.range());
 
@@ -2637,8 +2896,8 @@ class FrontendCompileCheckAnalyzerTest {
         var preparedInput = prepareCompileCheckInput("compile_check_onready_init_lambda_get_node.gd", source);
         runCompileCheck(preparedInput);
 
-        var lambda = findNode(preparedInput.unit().ast(), LambdaExpression.class, ignored -> true);
-        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, ignored -> true);
+        var lambda = findNode(preparedInput.unit().ast(), LambdaExpression.class, _ -> true);
+        var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var lambdaRange = FrontendRange.fromAstRange(lambda.range());
         var getNodeRange = FrontendRange.fromAstRange(getNode.range());
 
@@ -2677,7 +2936,7 @@ class FrontendCompileCheckAnalyzerTest {
                 compiled.diagnostics(),
                 "sema.unsupported_binding_subtree"
         );
-        var lambda = findNode(compiled.unit().ast(), LambdaExpression.class, ignored -> true);
+        var lambda = findNode(compiled.unit().ast(), LambdaExpression.class, _ -> true);
         var lambdaRange = FrontendRange.fromAstRange(lambda.range());
 
         // The gate now considers the accepted-default surface, but this root was rejected by the
@@ -2809,7 +3068,7 @@ class FrontendCompileCheckAnalyzerTest {
         );
     }
 
-        @Test
+    @Test
     void analyzeForCompileKeepsAwaitWrappedFailureDefaultUpstreamOwned() throws Exception {
         var compiled = analyzeForCompile("compile_check_param_default_await_wrap.gd", """
                 class_name CompileCheckParamDefaultAwaitWrap
@@ -2920,7 +3179,7 @@ class FrontendCompileCheckAnalyzerTest {
         var initConstructor = findNode(
                 preparedInput.unit().ast(),
                 ConstructorDeclaration.class,
-                ignored -> true
+                _ -> true
         );
         var defaultLiteral = Objects.requireNonNull(initConstructor.parameters().getFirst().defaultValue());
 
@@ -2977,7 +3236,7 @@ class FrontendCompileCheckAnalyzerTest {
                         [1]:
                             pass
                 """);
-        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, ignored -> true);
+        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, _ -> true);
         preparedInput.diagnosticManager().error(
                 "sema.synthetic",
                 "synthetic upstream error owning the match statement anchor",
@@ -3003,7 +3262,7 @@ class FrontendCompileCheckAnalyzerTest {
                         1:
                             pass
                 """);
-        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, ignored -> true);
+        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, _ -> true);
         preparedInput.analysisData().matchPlans().remove(matchStatement);
 
         runCompileCheck(preparedInput);
@@ -3022,7 +3281,7 @@ class FrontendCompileCheckAnalyzerTest {
                         var bound:
                             pass
                 """);
-        var bind = findNode(preparedInput.unit().ast(), PatternBindingExpression.class, ignored -> true);
+        var bind = findNode(preparedInput.unit().ast(), PatternBindingExpression.class, _ -> true);
         preparedInput.analysisData().slotTypes().remove(bind);
         preparedInput.diagnosticManager().warning(
                 "sema.variable_slot_publication",
@@ -3053,7 +3312,7 @@ class FrontendCompileCheckAnalyzerTest {
                         var bound:
                             pass
                 """);
-        var bind = findNode(preparedInput.unit().ast(), PatternBindingExpression.class, ignored -> true);
+        var bind = findNode(preparedInput.unit().ast(), PatternBindingExpression.class, _ -> true);
         preparedInput.analysisData().slotTypes().remove(bind);
 
         runCompileCheck(preparedInput);
@@ -3704,7 +3963,7 @@ class FrontendCompileCheckAnalyzerTest {
         for (var child : root.getChildren()) {
             try {
                 return findNode(child, nodeType, predicate);
-            } catch (AssertionError ignored) {
+            } catch (AssertionError _) {
             }
         }
         throw new AssertionError("Node not found: " + nodeType.getSimpleName());

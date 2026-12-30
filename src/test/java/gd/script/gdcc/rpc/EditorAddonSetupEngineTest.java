@@ -7,6 +7,8 @@ import com.sun.net.httpserver.HttpServer;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
+import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// Exercises the interpreted setup UI against compiled installation services in an isolated editor.
 @Tag("editor_addon")
 class EditorAddonSetupEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private final Path temporary = Path.of("tmp/test/editor_addon_setup", UUID.randomUUID().toString()).toAbsolutePath();
 
     @Test
@@ -53,12 +57,13 @@ class EditorAddonSetupEngineTest {
         for (var name : List.of("gdcc_dock.gd", "gdcc_setup_dialog.gd", "server_launcher.gd")) {
             Files.copy(Path.of("src/editor_addon/addons/gdcc").resolve(name), addon.resolve(name));
         }
-        var compiled = EditorAddonProjectInstaller.compileClientLibrary(temporary.resolve("build"), TargetPlatform.getNativePlatform());
+        var compiled = EditorAddonProjectInstaller.compileClientLibrary(
+                temporary.resolve("build"), TargetPlatform.getNativePlatform(), TARGET);
         assertTrue(compiled.success(), () -> compiled.diagnostics().toString());
         Files.writeString(temporary.resolve("build/.gdignore"), "");
         EditorAddonProjectInstaller.installExtension(temporary, EditorAddonProjectInstaller.EXTENSION_SUB_DIR,
                 compiled.artifacts(), EditorAddonProjectInstaller.EXTENSION_FILE_NAME,
-                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), true);
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), true, TARGET);
         Files.writeString(temporary.resolve("project.godot"), """
                 config_version=5
                 [application]

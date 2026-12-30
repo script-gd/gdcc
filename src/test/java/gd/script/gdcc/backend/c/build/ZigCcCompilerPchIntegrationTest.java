@@ -6,6 +6,7 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -44,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// `test_project` directory used by the sequential integration tests).
 @Execution(ExecutionMode.CONCURRENT)
 public class ZigCcCompilerPchIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     public void pchReusedAcrossRebuildsAndRebuiltAfterHeaderTamper(@TempDir Path tempDir) throws Exception {
@@ -54,7 +58,7 @@ public class ZigCcCompilerPchIntegrationTest {
         var projectDir = tempDir.resolve("project-a");
         Files.createDirectories(projectDir);
         var cacheRoot = tempDir.resolve("compiler-cache");
-        var projectInfo = new CProjectInfo("testproj", GodotVersion.V451, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("testproj", TARGET, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
 
         var first = buildProject(projectInfo, cacheRoot);
         assertTrue(first.success(), () -> "first build failed:\n" + first.buildLog());
@@ -107,7 +111,7 @@ public class ZigCcCompilerPchIntegrationTest {
         var projectDir = tempDir.resolve("project-a");
         Files.createDirectories(projectDir);
         var cacheRoot = tempDir.resolve("compiler-cache");
-        var projectInfo = new CProjectInfo("testproj", GodotVersion.V451, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("testproj", TARGET, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
 
         var first = buildProject(projectInfo, cacheRoot);
         assertTrue(first.success(), () -> "first build failed:\n" + first.buildLog());
@@ -126,7 +130,7 @@ public class ZigCcCompilerPchIntegrationTest {
                 () -> "self-heal must recover PCH instead of falling back:\n" + healed.buildLog());
         assertEquals(keyDir, singleKeyDir(cacheRoot), "the heal rebuilds into the same key directory");
         assertEquals(originalSize, Files.size(pchFile), "the corrupted pch was rebuilt (zig reproduces the identical entry)");
-        assertFalse(java.util.Arrays.equals(garbage, Files.readAllBytes(pchFile)), "the garbage bytes are gone");
+        assertFalse(Arrays.equals(garbage, Files.readAllBytes(pchFile)), "the garbage bytes are gone");
         assertTrue(Files.isRegularFile(keyDir.resolve(".ready")), "the healed entry is fully published");
     }
 
@@ -139,7 +143,7 @@ public class ZigCcCompilerPchIntegrationTest {
         var projectDir = tempDir.resolve("project-a");
         Files.createDirectories(projectDir);
         var cacheRoot = tempDir.resolve("compiler-cache");
-        var projectInfo = new CProjectInfo("testproj", GodotVersion.V451, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("testproj", TARGET, projectDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
 
         var first = buildProject(projectInfo, cacheRoot);
         assertTrue(first.success(), () -> "first build failed:\n" + first.buildLog());
@@ -186,7 +190,7 @@ public class ZigCcCompilerPchIntegrationTest {
     /// Production-shaped compiler (real launcher, real zig discovery, real version probe) with
     /// only the cache root pinned to the test directory.
     private static @NotNull CCompiler newPchCompiler(@NotNull Path cacheRoot) {
-        return new ZigCcCompiler(CProcessLauncher.processBuilder(), ZigUtil::findZig, null, projectDir -> cacheRoot);
+        return new ZigCcCompiler(CProcessLauncher.processBuilder(), ZigUtil::findZig, null, _ -> cacheRoot);
     }
 
     private static void touchEntryTu(@NotNull Path projectDir) throws IOException {
@@ -225,7 +229,7 @@ public class ZigCcCompilerPchIntegrationTest {
 
                             func _ready() -> void:
                                 print("Test stop.")
-                            """)));
+                            """)), TARGET);
             var runResult = runner.run(true);
             var output = runResult.combinedOutput();
             assertFalse(output.contains("Can't open dynamic library"), () -> "the PCH-built library failed to load:\n" + output);
@@ -263,7 +267,7 @@ public class ZigCcCompilerPchIntegrationTest {
 
     private static @NotNull CCodegen prepareCodegen(@NotNull CProjectInfo projectInfo) throws IOException {
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         codegen.prepare(context, new LirModule(projectInfo.projectName(), List.of()));
         return codegen;

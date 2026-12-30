@@ -341,11 +341,16 @@ subject 无独立「可匹配性」检查；`void` subject 由既有 expression 
 `FrontendCfgGraphBuilder.processMatchStatement`：
 
 1. subject `buildValue` **单次**求值为 temp-backed value。
-2. 每个 section 是 `BranchNode` 测试链：命中进 body，未命中链到下一 section；最后未命中与全部
+2. 每个建图的 section 是 `BranchNode` 测试链：命中进 body，未命中链到下一 section；最后未命中与全部
    body 出口汇合到 `mergeId`。全终止时允许 `mergeId -> TERMINAL_MERGE`；`TERMINAL_MERGE`
    不得作为 `goto` 目标。
-3. `FrontendMatchRegion`（AST identity keyed）：`headerEntryId` / 每 section
+3. `FrontendMatchRegion`（AST identity keyed）：`headerEntryId` / 每个建图的 section 的
    `testEntryId` + `bodyEntryId` / `mergeId`。
+
+同一 section 只生成到第一个顶层 `_` 或 `var` 绑定（含），之前的模式仍按源码顺序短路。
+有 `when` 时 guard 失败仍进入下一 section；无 `when` 时该 section 是兜底，CFG 与
+`region.sections()` 均止于此。语义计划、返回路径检查和编译门仍处理全部源码 section。
+这与静态类型不匹配而折叠测试的情形不同，后者仍保留 section 与 body。
 
 ```
 header (subject once)

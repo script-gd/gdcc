@@ -5,6 +5,7 @@ import dev.superice.gdparser.frontend.ast.ForStatement;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
+import dev.superice.gdparser.frontend.ast.PropertyAccessor;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import gd.script.gdcc.exception.FrontendAnalysisPatchException;
 import gd.script.gdcc.frontend.constant.Evaluation;
@@ -101,7 +102,7 @@ public final class FrontendAnalysisData {
     /// per-owner export-batch discipline does not apply to it.
     private final @NotNull Set<LirFunctionDef> coroutineFunctions;
     /// Monotonic identity set of lambda owners (`LambdaExpression`) whose bodies directly contain
-    /// a real await or await a call to another coroutine (`frontend_await_implementation.md` §8).
+    /// a real await or await a call to another coroutine.
     /// Keyed by AST identity because the synthetic `_lambda_<n>` shell does not exist during sema;
     /// the lowering function-preparation pass bridges each marked owner to its freshly synthesized
     /// shell (`setCoroutine(true)` + `markCoroutineFunction(shell)` — both are required: the former
@@ -121,6 +122,10 @@ public final class FrontendAnalysisData {
     /// same freezable identity map.
     private final @NotNull FreezableIdentityMap<Object, FrontendDeclarationOrigin> declarationOrigins =
             new FreezableIdentityMap<>();
+    private final FrontendAstSideTable<FrontendPropertyAccessorBinding> propertyAccessors = new FrontendAstSideTable<>();
+    private final FrontendAstSideTable<LirFunctionDef> ordinaryParentsOfAccessors = new FrontendAstSideTable<>();
+    private final FrontendAstSideTable<List<FrontendPropertyAccessorBinding>> accessorsByCallable =
+            new FrontendAstSideTable<>();
     /// Compile-time evaluation facts keyed by the `const` declaration AST node. Written by the
     /// class const/enum joint pre-pass (and later by the local-const owner); carries both
     /// `Resolved` payloads and `Rejected` records so downstream owners can tell an invalid
@@ -215,17 +220,17 @@ public final class FrontendAnalysisData {
     }
 
     public void updateModuleSkeleton(@NotNull FrontendModuleSkeleton moduleSkeleton) {
-        requireWritable();
+        checkWritable();
         this.moduleSkeleton = Objects.requireNonNull(moduleSkeleton, "moduleSkeleton must not be null");
     }
 
     public void updateDiagnostics(@NotNull DiagnosticSnapshot diagnostics) {
-        requireWritable();
+        checkWritable();
         this.diagnostics = Objects.requireNonNull(diagnostics, "diagnostics must not be null");
     }
 
     public void updateSourceUnits(@NotNull List<FrontendSourceUnit> sourceUnits) {
-        requireWritable();
+        checkWritable();
         this.sourceUnits = List.copyOf(Objects.requireNonNull(sourceUnits, "sourceUnits must not be null"));
     }
 
@@ -233,7 +238,7 @@ public final class FrontendAnalysisData {
             @NotNull FrontendParseRecovery recovery,
             @NotNull FrontendDiagnostic coveringDiagnostic
     ) {
-        requireWritable();
+        checkWritable();
         claimedParseRecoveries.put(
                 Objects.requireNonNull(recovery, "recovery must not be null"),
                 Objects.requireNonNull(coveringDiagnostic, "coveringDiagnostic must not be null")
@@ -245,7 +250,7 @@ public final class FrontendAnalysisData {
             @NotNull Node primaryAnchor,
             @Nullable FrontendParseRecovery originRecovery
     ) {
-        requireWritable();
+        checkWritable();
         propagatedFailureOrigins.put(node, new FrontendPropagatedFailureOrigin(primaryAnchor, originRecovery));
     }
 
@@ -273,6 +278,9 @@ public final class FrontendAnalysisData {
         lambdaPlans.freeze();
         lambdaIdentities.freeze();
         declarationOrigins.freeze();
+        propertyAccessors.freeze();
+        ordinaryParentsOfAccessors.freeze();
+        accessorsByCallable.freeze();
         constantFacts.freeze();
     }
 
@@ -280,7 +288,7 @@ public final class FrontendAnalysisData {
         return frozen;
     }
 
-    private void requireWritable() {
+    private void checkWritable() {
         if (frozen) {
             throw new IllegalStateException(
                     "This analysis data belongs to a published snapshot generation and is frozen"
@@ -289,17 +297,17 @@ public final class FrontendAnalysisData {
     }
 
     public void updateAnnotationsByAst(@NotNull FrontendAstSideTable<List<FrontendGdAnnotation>> annotationsByAst) {
-        requireWritable();
+        checkWritable();
         replaceSideTableContents(this.annotationsByAst, annotationsByAst, "annotationsByAst");
     }
 
     public void updateScopesByAst(@NotNull FrontendAstSideTable<Scope> scopesByAst) {
-        requireWritable();
+        checkWritable();
         replaceSideTableContents(this.scopesByAst, scopesByAst, "scopesByAst");
     }
 
     public void updateSymbolBindings(@NotNull FrontendAstSideTable<FrontendBinding> symbolBindings) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkSymbolBindings(symbolBindings);
         replaceSideTableContents(this.symbolBindings, symbolBindings, "symbolBindings");
     }
@@ -307,25 +315,25 @@ public final class FrontendAnalysisData {
     /// Replaces the published expression-fact snapshot in place while preserving the stable table
     /// reference. Callers may publish both expression-root facts and attribute-step facts here.
     public void updateExpressionTypes(@NotNull FrontendAstSideTable<FrontendExpressionType> expressionTypes) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkExpressionTypes(expressionTypes);
         replaceSideTableContents(this.expressionTypes, expressionTypes, "expressionTypes");
     }
 
     public void updateResolvedMembers(@NotNull FrontendAstSideTable<FrontendResolvedMember> resolvedMembers) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkResolvedMembers(resolvedMembers);
         replaceSideTableContents(this.resolvedMembers, resolvedMembers, "resolvedMembers");
     }
 
     public void updateResolvedCalls(@NotNull FrontendAstSideTable<FrontendResolvedCall> resolvedCalls) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkResolvedCalls(resolvedCalls);
         replaceSideTableContents(this.resolvedCalls, resolvedCalls, "resolvedCalls");
     }
 
     public void updateSlotTypes(@NotNull FrontendAstSideTable<GdType> slotTypes) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkSlotTypes(slotTypes);
         replaceSideTableContents(
                 this.slotTypes,
@@ -335,19 +343,19 @@ public final class FrontendAnalysisData {
     }
 
     public void updateForIterationPlans(@NotNull FrontendAstSideTable<FrontendForIterationPlan> forIterationPlans) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkForIterationPlans(forIterationPlans);
         replaceSideTableContents(this.forIterationPlans, forIterationPlans, "forIterationPlans");
     }
 
     public void updateMatchPlans(@NotNull FrontendAstSideTable<FrontendMatchPlan> matchPlans) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkMatchPlans(matchPlans);
         replaceSideTableContents(this.matchPlans, matchPlans, "matchPlans");
     }
 
     public void updateTypeTestTargets(@NotNull FrontendAstSideTable<FrontendTypeTestTarget> typeTestTargets) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkTypeTestTargets(typeTestTargets);
         replaceSideTableContents(this.typeTestTargets, typeTestTargets, "typeTestTargets");
     }
@@ -355,13 +363,13 @@ public final class FrontendAnalysisData {
     public void updateContainerLiteralPlans(
             @NotNull FrontendAstSideTable<FrontendContainerLiteralPlan> containerLiteralPlans
     ) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkContainerLiteralPlans(containerLiteralPlans);
         replaceSideTableContents(this.containerLiteralPlans, containerLiteralPlans, "containerLiteralPlans");
     }
 
     public void updateLambdaPlans(@NotNull FrontendAstSideTable<FrontendLambdaPlan> lambdaPlans) {
-        requireWritable();
+        checkWritable();
         FrontendPublishedFactTypeGuard.checkLambdaPlans(lambdaPlans);
         replaceSideTableContents(this.lambdaPlans, lambdaPlans, "lambdaPlans");
     }
@@ -369,7 +377,7 @@ public final class FrontendAnalysisData {
     public void updateLambdaIdentities(
             @NotNull FrontendAstSideTable<FrontendLambdaIdentity> lambdaIdentities
     ) {
-        requireWritable();
+        checkWritable();
         replaceSideTableContents(this.lambdaIdentities, lambdaIdentities, "lambdaIdentities");
     }
 
@@ -378,7 +386,7 @@ public final class FrontendAnalysisData {
     /// Conflict checks and local-slot validation are scoped to this patch. Repeated calls, including
     /// calls from `FrontendPatchTransaction`, do not form an atomic unit and do not roll back earlier patches.
     public void applyPatch(@NotNull FrontendOwnerPatch patch) {
-        requireWritable();
+        checkWritable();
         var checkedPatch = Objects.requireNonNull(patch, "patch must not be null");
         FrontendPublishedFactTypeGuard.checkOwnerPatch(checkedPatch);
         applyPatchFields(
@@ -598,6 +606,39 @@ public final class FrontendAnalysisData {
         return declarationOrigins;
     }
 
+    /// The declared end, never a derived override. Inline shells live here rather than in the
+    /// class method namespace, where source expressions and completions would see them.
+    public @Nullable FrontendPropertyAccessorBinding propertyAccessor(@NotNull PropertyAccessor accessor) {
+        return propertyAccessors.get(accessor);
+    }
+
+    /// All properties implemented by the given source callable, including inherited bindings.
+    public @NotNull List<FrontendPropertyAccessorBinding> accessorsFor(@NotNull Node callableOwner) {
+        var bindings = accessorsByCallable.get(callableOwner);
+        return bindings == null ? List.of() : Collections.unmodifiableList(bindings);
+    }
+
+    /// The nearest overridden instance method, only when this override first serves as an accessor.
+    public @Nullable LirFunctionDef ordinaryParentOfAccessor(@NotNull Node callableOwner) {
+        return ordinaryParentsOfAccessors.get(callableOwner);
+    }
+
+    void recordOrdinaryParentOfAccessor(@NotNull Node callableOwner, @NotNull LirFunctionDef parent) {
+        checkWritable();
+        ordinaryParentsOfAccessors.put(callableOwner, parent);
+    }
+
+    void recordPropertyAccessor(@NotNull FrontendPropertyAccessorBinding binding) {
+        propertyAccessors.put(binding.accessor(), binding);
+        recordAccessorImplementation(binding);
+    }
+
+    void recordAccessorImplementation(@NotNull FrontendPropertyAccessorBinding binding) {
+        checkWritable();
+        var owner = declarationOrigins.get(binding.function()).declarationNode();
+        accessorsByCallable.computeIfAbsent(owner, _ -> new ArrayList<>()).add(binding);
+    }
+
     /// Compile-time evaluation facts keyed by `const` declaration AST identity.
     public @NotNull FrontendAstSideTable<Evaluation> constantFacts() {
         return constantFacts;
@@ -616,7 +657,7 @@ public final class FrontendAnalysisData {
     public void publishRejectedClassConstants(
             @NotNull Map<String, Map<String, FrontendRejectedClassConstant>> collected
     ) {
-        requireWritable();
+        checkWritable();
         Objects.requireNonNull(collected, "collected must not be null");
         var snapshot = new LinkedHashMap<String, Map<String, FrontendRejectedClassConstant>>(collected.size());
         collected.forEach((ownerName, byName) -> snapshot.put(
@@ -634,7 +675,7 @@ public final class FrontendAnalysisData {
     /// Marks a callable as a coroutine. Idempotent and monotonic; returns true when the marking was
     /// newly added so the await fixed-point pass can detect progress.
     public boolean markCoroutineFunction(@NotNull LirFunctionDef functionDef) {
-        requireWritable();
+        checkWritable();
         return coroutineFunctions.add(Objects.requireNonNull(functionDef, "functionDef must not be null"));
     }
 
@@ -648,7 +689,7 @@ public final class FrontendAnalysisData {
     /// Marks a lambda owner as a coroutine by AST identity. Idempotent and monotonic; returns
     /// true when the marking was newly added so the await fixed-point pass can detect progress.
     public boolean markCoroutineLambdaOwner(@NotNull LambdaExpression lambdaExpression) {
-        requireWritable();
+        checkWritable();
         return coroutineLambdaOwners.add(
                 Objects.requireNonNull(lambdaExpression, "lambdaExpression must not be null")
         );
@@ -671,7 +712,7 @@ public final class FrontendAnalysisData {
             @NotNull AwaitExpression awaitExpression,
             @NotNull GdType refinedType
     ) {
-        requireWritable();
+        checkWritable();
         var checkedAwait = Objects.requireNonNull(awaitExpression, "awaitExpression must not be null");
         var checkedType = Objects.requireNonNull(refinedType, "refinedType must not be null");
         var current = expressionTypes.get(checkedAwait);
@@ -692,14 +733,14 @@ public final class FrontendAnalysisData {
     /// Returns a snapshot of all recorded await-call pendings and clears the working list; used by
     /// the post-suite fixed-point pass as the single consumer.
     public @NotNull List<FrontendAwaitCallPending> drainAwaitCallPendings() {
-        requireWritable();
+        checkWritable();
         var drained = List.copyOf(awaitCallPendings);
         awaitCallPendings.clear();
         return drained;
     }
 
     public void addAwaitCallPending(@NotNull FrontendAwaitCallPending pending) {
-        requireWritable();
+        checkWritable();
         awaitCallPendings.add(Objects.requireNonNull(pending, "pending must not be null"));
     }
 
@@ -723,7 +764,7 @@ public final class FrontendAnalysisData {
             @NotNull FrontendLocalSlotTypeUpdate slotTypeUpdate,
             @NotNull ScopeValue updatedValue
     ) {
-        requireWritable();
+        checkWritable();
         var checkedUpdate = Objects.requireNonNull(slotTypeUpdate, "slotTypeUpdate must not be null");
         refreshPublishedBindingPayloads(
                 checkedUpdate.name(),
@@ -743,7 +784,7 @@ public final class FrontendAnalysisData {
             @NotNull GdType expectedType,
             @NotNull ScopeValue updatedValue
     ) {
-        requireWritable();
+        checkWritable();
         var checkedUpdatedValue = Objects.requireNonNull(updatedValue, "updatedValue must not be null");
         if (checkedUpdatedValue.declaration() != declaration) {
             throw patchFailure(

@@ -112,11 +112,15 @@ func check_entries(target: ParameterAssignmentEntries) -> bool:
     if target.received != 8 or sent != 7:
         push_error("Signal handler did not isolate its argument.")
         return false
-    # Only the named setter's parameter is under test, not dispatch via property assignment.
     var value: int = 7
     target.store_value(value)
-    if target.stored != 8 or value != 7:
+    if target.stored != 8 or value != 7 or target.store_calls != 1:
         push_error("Setter function did not isolate its argument.")
+        return false
+    target.stored = 0
+    target.assigned = 7
+    if target.stored != 8 or target.store_calls != 2:
+        push_error("Property assignment did not invoke the named setter exactly once.")
         return false
     return true
 

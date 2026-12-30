@@ -127,6 +127,7 @@ scope phase 当前显式接收 `DiagnosticManager`，但生产实现常态下不
 - `ClassDeclaration`
 - `FunctionDeclaration`
 - `ConstructorDeclaration`
+- `PropertyBlockAccessor`
 - `LambdaExpression`
 - `Block`
 - `IfStatement`
@@ -180,6 +181,7 @@ module/global root（`ClassRegistry`）的 value 命名空间合同（见 `front
 - `ClassDeclaration` -> 独立 `ClassScope`
 - `FunctionDeclaration` -> `CallableScope`
 - `ConstructorDeclaration` -> `CallableScope`
+- 绑定成功的 `PropertyBlockAccessor` -> 各自独立的 `CallableScope`；setter 参数只在该作用域中声明。属性及其初始化器仍在类作用域。
 - `LambdaExpression` -> `CallableScope`
 - callable `body: Block` -> 独立 `BlockScope`
 - 普通独立 `Block` -> `BlockScope`
@@ -192,7 +194,7 @@ module/global root（`ClassRegistry`）的 value 命名空间合同（见 `front
 
 ### 4.3 callable 双层结构
 
-function / constructor / lambda 当前固定采用两层 scope：
+function / constructor / inline accessor / lambda 当前固定采用两层 scope：
 
 - callable 节点本身使用 `CallableScope`
 - executable body block 使用独立 `BlockScope`
@@ -209,6 +211,7 @@ function / constructor / lambda 当前固定采用两层 scope：
 
 - `FUNCTION_DECLARATION`
 - `CONSTRUCTOR_DECLARATION`
+- `PROPERTY_ACCESSOR`
 - `LAMBDA_EXPRESSION`
 
 `BlockScope` 当前稳定带有 `BlockScopeKind`：
@@ -216,6 +219,7 @@ function / constructor / lambda 当前固定采用两层 scope：
 - `BLOCK_STATEMENT`
 - `FUNCTION_BODY`
 - `CONSTRUCTOR_BODY`
+- `PROPERTY_ACCESSOR_BODY`
 - `LAMBDA_BODY`
 - `IF_BODY`
 - `ELIF_BODY`

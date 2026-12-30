@@ -11,6 +11,7 @@ import dev.superice.gdparser.frontend.ast.Expression;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import org.jetbrains.annotations.NotNull;
 
@@ -42,6 +43,7 @@ public final class FrontendLoweringBuildCfgPass implements FrontendLoweringPass 
 
     private void publishStraightLineExecutableGraph(@NotNull FunctionLoweringContext functionContext) {
         if (!(functionContext.sourceOwner() instanceof FunctionDeclaration)
+                && !(functionContext.sourceOwner() instanceof PropertyBlockAccessor)
                 && !(functionContext.sourceOwner() instanceof ConstructorDeclaration)) {
             throw new IllegalStateException(describeContext(functionContext) + " must keep a callable declaration as sourceOwner");
         }
@@ -65,7 +67,7 @@ public final class FrontendLoweringBuildCfgPass implements FrontendLoweringPass 
             throw new IllegalStateException(describeContext(functionContext) + " must expose a Block loweringRoot");
         }
         validateShellOnlyTarget(functionContext);
-        var build = new FrontendCfgGraphBuilder().buildExecutableBody(rootBlock, functionContext.analysisData());
+        var build = new FrontendCfgGraphBuilder().buildExecutableBody(rootBlock, functionContext.analysisData(), functionContext);
         functionContext.publishFrontendCfgGraph(build.graph());
         build.regions().forEach(functionContext::publishFrontendCfgRegion);
         build.forSourceIteratorSlots().forEach(functionContext::publishForSourceIteratorSlot);

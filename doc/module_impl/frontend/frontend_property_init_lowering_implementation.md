@@ -18,6 +18,8 @@
   - `gdcc_ownership_lifecycle_spec.md`
   - `cbodybuilder_implementation.md`
   - `doc/module_impl/backend/onready_class_implementation.md`
+  - `frontend_property_accessor_implementation.md`
+  - `doc/module_impl/backend/load_store_property_implementation.md`
   - 与 property-init helper / constructor-time apply / object return move 直接相关的代码注释
 
 ---
@@ -59,10 +61,12 @@
 
 ### 3.1 Preparation 产物
 
-`FrontendLoweringFunctionPreparationPass` 当前固定发布两类默认 lowering 单元：
+与属性相关的默认 lowering 单元有两类：
 
 - `EXECUTABLE_BODY`
 - `PROPERTY_INIT`
+
+内联访问器体不属于 initializer 子树：每个内联访问器单独发布一个 `EXECUTABLE_BODY` 单元（`sourceOwner` 是访问器，函数为 `_field_getter_<property>` / `_field_setter_<property>`）。
 
 其中 `PROPERTY_INIT` 的稳定合同是：
 
@@ -178,7 +182,7 @@ backend 不再承担以下职责：
 property apply 当前固定为双入口：
 
 - **constructor-time apply（first-write）**：
-  - apply helper 是 direct backing-field route，不是 setter route
+  - apply helper 是 direct backing-field route，不是 setter route；属性声明了自定义 setter（内联或具名）时也一样
   - class constructor 只调用 apply helper，不再内联裸 `self->field = init_helper(self)` 语句
   - 普通 initializer apply body 由 `CCodegen#generatePropertyInitApplyBody(...)` 统一生成；onready 且有源码 initializer 的 property 走 `generatePropertyDefaultApplyBody(...)` 写类型默认值
   - object-valued property apply 通过 `CBodyBuilder#applyPropertyInitializerFirstWrite(...)` 复用统一 ptr-conversion / ownership-consume 语义
@@ -198,6 +202,10 @@ property apply 当前固定为双入口：
 - rhs 为 `OWNED` 时直接 consume，不重复 own
 - rhs 为 `BORROWED` 时由 field retain 新值
 - 该 slot-write 规则对 constructor-time apply 与 ready-time onready overwrite apply 共用；前者仍是 direct backing-field first write，后者必须销毁旧值——两者都不得退化为 setter invocation
+
+static 初始化的默认值与初始化器结果同样直写共享 backing，不调用 setter。
+
+初始化器读取属性时不走直访：已允许的读取（例如 `@onready var n: int = ($Child as HpNode).hp`，或另一个静态属性）照常调用目标属性的 getter。
 
 ### 6.3 init helper return 合同
 

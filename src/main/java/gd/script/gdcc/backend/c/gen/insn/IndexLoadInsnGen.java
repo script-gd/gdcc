@@ -105,6 +105,8 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                         "&" + validFlag.name() +
                         ");"
         );
+        // All variant_get entry points construct the result, including an error String on some invalid reads.
+        retTemp.setInitialized(true);
         bodyBuilder.appendLine("if (!" + validFlag.name() + ") {");
         bodyBuilder.appendLine(
                 "GDCC_PRINT_RUNTIME_ERROR(\"" + insnName +
@@ -123,7 +125,7 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
             selfOperand.tempVar().setInitialized(true);
         }
 
-        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp);
+        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp, keyOperand.tempVar(), selfOperand.tempVar());
         bodyBuilder.destroyTempVar(retTemp);
         if (keyOperand.tempVar() != null) {
             bodyBuilder.destroyTempVar(keyOperand.tempVar());
@@ -153,6 +155,7 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                         "&" + validFlag.name() +
                         ");"
         );
+        retTemp.setInitialized(true);
         bodyBuilder.appendLine("if (!" + validFlag.name() + ") {");
         bodyBuilder.appendLine(
                 "GDCC_PRINT_RUNTIME_ERROR(\"variant_get_named failed: self=$" + selfVar.id() +
@@ -167,7 +170,7 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
             selfOperand.tempVar().setInitialized(true);
         }
 
-        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp);
+        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp, null, selfOperand.tempVar());
         bodyBuilder.destroyTempVar(retTemp);
         if (selfOperand.tempVar() != null) {
             bodyBuilder.destroyTempVar(selfOperand.tempVar());
@@ -197,6 +200,7 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                         "&" + oobFlag.name() +
                         ");"
         );
+        retTemp.setInitialized(true);
         bodyBuilder.appendLine("if (!" + validFlag.name() + ") {");
         bodyBuilder.appendLine(
                 "GDCC_PRINT_RUNTIME_ERROR(\"variant_get_indexed failed: self=$" + selfVar.id() +
@@ -216,14 +220,14 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                 "GDCC_PRINT_RUNTIME_ERROR(\"variant_get_indexed index out of bounds: index=$" +
                         indexVar.id() + "\", __func__, __FILE__, __LINE__);"
         );
-        emitOobReturn(bodyBuilder, retTemp, selfOperand.tempVar());
+        emitInvalidReturn(bodyBuilder, retTemp, null, selfOperand.tempVar());
         bodyBuilder.appendLine("}");
         retTemp.setInitialized(true);
         if (selfOperand.tempVar() != null) {
             selfOperand.tempVar().setInitialized(true);
         }
 
-        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp);
+        emitAssignResultFromVariant(bodyBuilder, resultVar, retTemp, null, selfOperand.tempVar());
         bodyBuilder.destroyTempVar(retTemp);
         if (selfOperand.tempVar() != null) {
             bodyBuilder.destroyTempVar(selfOperand.tempVar());
@@ -232,7 +236,9 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
 
     private void emitAssignResultFromVariant(@NotNull CBodyBuilder bodyBuilder,
                                              @NotNull LirVariable resultVar,
-                                             @NotNull CBodyBuilder.TempVar retTemp) {
+                                             @NotNull CBodyBuilder.TempVar retTemp,
+                                             @Nullable CBodyBuilder.TempVar keyTemp,
+                                             @Nullable CBodyBuilder.TempVar selfTemp) {
         if (resultVar.type() instanceof GdVariantType) {
             bodyBuilder.callAssign(
                     bodyBuilder.targetOfVar(resultVar),
@@ -248,7 +254,8 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                 bodyBuilder.targetOfVar(resultVar),
                 resultVar.type(),
                 retTemp,
-                "index load result target"
+                "index load result target",
+                selfTemp, keyTemp, retTemp
         );
     }
 
@@ -256,24 +263,7 @@ public final class IndexLoadInsnGen implements CInsnGen<IndexingInstruction<Lir>
                                    @NotNull CBodyBuilder.TempVar retTemp,
                                    @Nullable CBodyBuilder.TempVar keyTemp,
                                    @Nullable CBodyBuilder.TempVar selfTemp) {
-        bodyBuilder.assignExpr(retTemp, "godot_new_Variant_nil()", GdVariantType.VARIANT);
-        bodyBuilder.destroyTempVar(retTemp);
-        if (keyTemp != null) {
-            bodyBuilder.destroyTempVar(keyTemp);
-        }
-        if (selfTemp != null) {
-            bodyBuilder.destroyTempVar(selfTemp);
-        }
-        bodyBuilder.returnDefault();
-    }
-
-    private void emitOobReturn(@NotNull CBodyBuilder bodyBuilder,
-                               @NotNull CBodyBuilder.TempVar retTemp,
-                               @Nullable CBodyBuilder.TempVar selfTemp) {
-        bodyBuilder.destroyTempVar(retTemp);
-        if (selfTemp != null) {
-            bodyBuilder.destroyTempVar(selfTemp);
-        }
+        InsnGenSupport.destroyInitializedTemps(bodyBuilder, selfTemp, keyTemp, retTemp);
         bodyBuilder.returnDefault();
     }
 

@@ -37,6 +37,8 @@ public final class EditorAddonProjectInstaller {
     static final String MODULE_ID = "gdcc_for_editor";
     static final String EXTENSION_SUB_DIR = "addons/gdcc";
     static final String EXTENSION_FILE_NAME = "gdcc_for_editor.gdextension";
+    /// Shipped and development addons keep their compatibility baseline independently of the test API.
+    private static final GodotVersion INSTALL_TARGET = GodotVersion.V451;
     private static final Path ADDON_PROJECT_DIR = Path.of("src/editor_addon");
     private static final Path ADDON_SOURCE_DIR = ADDON_PROJECT_DIR.resolve(EXTENSION_SUB_DIR);
     /// Exact text the backend renderer emits; the post-processing rewrite fails fast when the
@@ -85,7 +87,7 @@ public final class EditorAddonProjectInstaller {
         var targetPlatform = TargetPlatform.getNativePlatform();
         System.out.println("Compiling " + ADDON_SOURCE_DIR + "/*.gd3 for the host platform ("
                 + targetPlatform + ") ...");
-        var result = compileClientLibrary(buildDirFor(targetPlatform), targetPlatform);
+        var result = compileClientLibrary(buildDirFor(targetPlatform), targetPlatform, INSTALL_TARGET);
         requireBuildSuccess(result, targetPlatform);
         installExtension(
                 ADDON_PROJECT_DIR, EXTENSION_SUB_DIR, result.artifacts(), EXTENSION_FILE_NAME,
@@ -99,7 +101,7 @@ public final class EditorAddonProjectInstaller {
         var artifactsByPlatform = new LinkedHashMap<TargetPlatform, List<Path>>();
         for (var platform : platforms) {
             System.out.println("Compiling " + ADDON_SOURCE_DIR + "/*.gd3 for " + platform + " ...");
-            var result = compileClientLibrary(buildDirFor(platform), platform);
+            var result = compileClientLibrary(buildDirFor(platform), platform, INSTALL_TARGET);
             requireBuildSuccess(result, platform);
             artifactsByPlatform.put(platform, result.artifacts());
         }
@@ -116,7 +118,7 @@ public final class EditorAddonProjectInstaller {
         for (var platform : DISTRIBUTION_PLATFORMS) {
             System.out.println("Compiling " + ADDON_SOURCE_DIR + "/*.gd3 for " + platform + " (Release) ...");
             var result = compileClientLibrary(
-                    buildDirFor(platform).resolve("release"), platform, COptimizationLevel.RELEASE, true);
+                    buildDirFor(platform).resolve("release"), platform, INSTALL_TARGET, COptimizationLevel.RELEASE, true);
             result.buildLog().lines().findFirst().ifPresent(System.out::println);
             requireBuildSuccess(result, platform);
             artifactsByPlatform.put(platform, result.artifacts());
@@ -214,22 +216,24 @@ public final class EditorAddonProjectInstaller {
     /// cross-class references resolve.
     static CompileResult compileClientLibrary(
             Path projectPath,
-            TargetPlatform targetPlatform
+            TargetPlatform targetPlatform,
+            GodotVersion version
     ) throws IOException {
-        return compileClientLibrary(projectPath, targetPlatform, COptimizationLevel.DEBUG, false);
+        return compileClientLibrary(projectPath, targetPlatform, version, COptimizationLevel.DEBUG, false);
     }
 
     /// Only distribution builds opt into stripping; development installs retain available symbols.
     private static CompileResult compileClientLibrary(
             Path projectPath,
             TargetPlatform targetPlatform,
+            GodotVersion version,
             COptimizationLevel optimizationLevel,
             boolean stripNativeSymbols
     ) throws IOException {
         try (var api = new API()) {
             api.createModule(MODULE_ID, "GDCC Editor Extension");
             api.setCompileOptions(MODULE_ID, new CompileOptions(
-                    GodotVersion.V451, projectPath.toAbsolutePath(),
+                    version, projectPath.toAbsolutePath(),
                     optimizationLevel, targetPlatform,
                     false, CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT,
                     CCompilerKind.JUSTCLANG, stripNativeSymbols));
@@ -268,6 +272,7 @@ public final class EditorAddonProjectInstaller {
     static CompileResult compileFixtureLibrary(
             Path projectPath,
             TargetPlatform targetPlatform,
+            GodotVersion version,
             String moduleId,
             String moduleName,
             List<FixtureSource> sources
@@ -275,7 +280,7 @@ public final class EditorAddonProjectInstaller {
         try (var api = new API()) {
             api.createModule(moduleId, moduleName);
             api.setCompileOptions(moduleId, new CompileOptions(
-                    GodotVersion.V451, projectPath.toAbsolutePath(),
+                    version, projectPath.toAbsolutePath(),
                     COptimizationLevel.DEBUG, targetPlatform,
                     false, CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT, CCompilerKind.ZIG_CC));
             for (var fixture : sources) {
@@ -350,9 +355,23 @@ public final class EditorAddonProjectInstaller {
             List<Path> artifacts,
             String extensionFileName,
             COptimizationLevel optimizationLevel,
-            TargetPlatform targetPlatform
+            TargetPlatform targetPlatform,
+            GodotVersion version
     ) throws IOException {
-        installExtension(projectDir, "", artifacts, extensionFileName, optimizationLevel, targetPlatform, true);
+        installExtension(projectDir, "", artifacts, extensionFileName, optimizationLevel, targetPlatform, true, version);
+    }
+
+    static void installExtension(
+            Path projectDir,
+            String extensionSubDir,
+            List<Path> artifacts,
+            String extensionFileName,
+            COptimizationLevel optimizationLevel,
+            TargetPlatform targetPlatform,
+            boolean writeExtensionList
+    ) throws IOException {
+        installExtension(projectDir, extensionSubDir, artifacts, extensionFileName, optimizationLevel,
+                targetPlatform, writeExtensionList, INSTALL_TARGET);
     }
 
     /// Installs compiled native artifacts as a loadable GDExtension: copies them into `bin/`
@@ -371,7 +390,8 @@ public final class EditorAddonProjectInstaller {
             String extensionFileName,
             COptimizationLevel optimizationLevel,
             TargetPlatform targetPlatform,
-            boolean writeExtensionList
+            boolean writeExtensionList,
+            GodotVersion version
     ) throws IOException {
         var resourcePrefix = "res://" + (extensionSubDir.isEmpty() ? "" : extensionSubDir + "/");
         var extensionDir = projectDir.resolve(extensionSubDir);
@@ -381,7 +401,7 @@ public final class EditorAddonProjectInstaller {
         writeExtensionMetadata(
                 extensionDir.resolve(extensionFileName),
                 GdextensionMetadataFile.render(
-                        resourcePrefix + "bin/" + library.getFileName(), optimizationLevel, targetPlatform, GodotVersion.V451));
+                        resourcePrefix + "bin/" + library.getFileName(), optimizationLevel, targetPlatform, version));
         if (writeExtensionList) {
             writeExtensionListFile(projectDir, resourcePrefix + extensionFileName);
         }
@@ -409,7 +429,7 @@ public final class EditorAddonProjectInstaller {
         }
         writeExtensionMetadata(
                 extensionDir.resolve(extensionFileName),
-                GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, optimizationLevel, GodotVersion.V451));
+                GdextensionMetadataFile.renderMultiPlatform(libraryPathByPlatform, optimizationLevel, INSTALL_TARGET));
         if (writeExtensionList) {
             writeExtensionListFile(projectDir, resourcePrefix + extensionFileName);
         }

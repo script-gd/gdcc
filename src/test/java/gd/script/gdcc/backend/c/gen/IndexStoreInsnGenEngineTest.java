@@ -27,6 +27,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdIntType;
@@ -46,11 +47,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IndexStoreInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     @Test
     @DisplayName("index store ref semantics should read back correctly in real engine")
@@ -65,7 +69,7 @@ class IndexStoreInsnGenEngineTest {
 
         var projectInfo = new CProjectInfo(
                 "index_store_engine_ref_container",
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -75,7 +79,7 @@ class IndexStoreInsnGenEngineTest {
 
         var testClass = newIndexStoreEngineClass();
         var module = new LirModule("index_store_engine_ref_container_module", List.of(testClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -117,7 +121,7 @@ class IndexStoreInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -272,7 +276,7 @@ class IndexStoreInsnGenEngineTest {
     }
 
     private static @NotNull LirBasicBlock entry(@NotNull LirFunctionDef functionDef) {
-        return functionDef.getBasicBlock("entry");
+        return Objects.requireNonNull(functionDef.getBasicBlock("entry"));
     }
 
     private static @NotNull String testScript() {

@@ -4,6 +4,7 @@ import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import gd.script.gdcc.frontend.lowering.FrontendBodyLoweringSupport;
 import gd.script.gdcc.frontend.lowering.FrontendCallMutabilitySupport;
 import gd.script.gdcc.frontend.lowering.FrontendWritableTypeWritebackSupport;
@@ -15,6 +16,7 @@ import gd.script.gdcc.frontend.lowering.cfg.item.CallItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.FrontendWritableRoutePayload;
 import gd.script.gdcc.frontend.lowering.cfg.item.LocalDeclarationItem;
 import gd.script.gdcc.frontend.sema.FrontendBindingKind;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.lir.LirCaptureDef;
 import gd.script.gdcc.util.IdentityHashSet;
 import org.jetbrains.annotations.NotNull;
@@ -54,6 +56,7 @@ public final class FrontendParameterStoragePlan {
             // Allocate in declaration order, not in the order of first write or identity-set iteration.
             var declarations = switch (context.sourceOwner()) {
                 case FunctionDeclaration function -> function.parameters();
+                case PropertyBlockAccessor accessor -> FrontendInlineAccessorSupport.parameters(accessor);
                 case LambdaExpression lambda -> lambda.parameters();
                 default -> List.<Parameter>of();
             };

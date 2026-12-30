@@ -187,6 +187,8 @@ statement-root 协程调用仍写 `GdccCoroState` 结果槽，随后紧跟 `INTE
   caller 标记协程；static 与 instance callee 一视同仁。传播后只有硬类型非协程 call 才发
   `sema.redundant_await`。
 - lambda caller 加入 identity-keyed owner 集合，lowering 时桥接到合成 shell。
+- 内联访问器直接用绑定的函数壳作为 owner。固定点结束后，`FrontendTypeCheckAnalyzer` 对会挂起的内联、具名或覆盖访问器按实际实现各报一次 `sema.type_check`。冗余 `await` 和仅构造异步 lambda 不使访问器成为协程。
+- 当覆盖普通父方法的实现首次用作访问器时，沿用骨架阶段记录的最近父方法。仅普通父方法会挂起、子实现不会挂起时，在子方法上报签名不匹配；已报访问器挂起时不再报此错误。
 
 ### 8.3 compile gate（owner：`FrontendCompileCheckAnalyzer`，category `sema.compile_check`）
 

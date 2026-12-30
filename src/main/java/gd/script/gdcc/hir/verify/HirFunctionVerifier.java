@@ -412,11 +412,11 @@ public final class HirFunctionVerifier {
                 checkSymbol(owner, position);
                 checkSymbol(name, position);
             }
-            case LoadStaticInsn(_, var owner, var name) -> {
+            case LoadStaticInsn(_, var owner, var name, _) -> {
                 checkSymbol(owner, position);
                 checkSymbol(name, position);
             }
-            case StoreStaticInsn(var owner, var name, _) -> {
+            case StoreStaticInsn(var owner, var name, _, _) -> {
                 checkSymbol(owner, position);
                 checkSymbol(name, position);
             }
@@ -442,9 +442,9 @@ public final class HirFunctionVerifier {
                 checkObjectTarget(owner, position + " lambda owner");
                 checkSymbol(target, position + " lambda target");
             }
-            case LoadPropertyInsn(_, var name, _) -> checkSymbol(name, position);
+            case LoadPropertyInsn(_, var name, _, _) -> checkSymbol(name, position);
             case WithPropertyInsn(_, var name, _, _) -> checkSymbol(name, position);
-            case StorePropertyInsn(var name, _, _) -> checkSymbol(name, position);
+            case StorePropertyInsn(var name, _, _, _) -> checkSymbol(name, position);
             case ObjectCastInsn(_, var name, _) -> checkObjectTarget(name, position);
             case BuiltinCastInsn(_, var name, _) -> checkText(name, position, true);
             case IsInstanceOfInsn(_, var name, _) -> checkText(name, position, true);

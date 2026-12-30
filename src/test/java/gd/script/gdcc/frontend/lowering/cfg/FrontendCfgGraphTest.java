@@ -2,6 +2,7 @@ package gd.script.gdcc.frontend.lowering.cfg;
 
 import gd.script.gdcc.frontend.lowering.FrontendSubscriptAccessSupport;
 import gd.script.gdcc.frontend.lowering.cfg.item.AssignmentItem;
+import gd.script.gdcc.frontend.lowering.cfg.item.AwaitItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.BoolConstantItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.CallItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.CompoundAssignmentBinaryOpItem;
@@ -18,15 +19,19 @@ import gd.script.gdcc.frontend.lowering.cfg.item.SubscriptLoadItem;
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
 import dev.superice.gdparser.frontend.ast.AssignmentExpression;
 import dev.superice.gdparser.frontend.ast.AttributePropertyStep;
+import dev.superice.gdparser.frontend.ast.AwaitExpression;
 import dev.superice.gdparser.frontend.ast.CallExpression;
 import dev.superice.gdparser.frontend.ast.DeclarationKind;
 import dev.superice.gdparser.frontend.ast.DictionaryExpression;
 import dev.superice.gdparser.frontend.ast.IdentifierExpression;
+import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PassStatement;
 import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -220,7 +225,7 @@ class FrontendCfgGraphTest {
         var opaqueValue = new OpaqueExprValueItem(expression, List.of("lhs0", "rhs0"), "v0");
         var memberItem = new MemberLoadItem(propertyStep, "payload", "recv0", "v1");
         var staticMemberItem = new MemberLoadItem(propertyStep, "ZERO", null, "v7");
-        var subscriptItem = new SubscriptLoadItem(expression, "items", "recv1", List.of("arg0"), "v2");
+        var subscriptItem = new SubscriptLoadItem(expression, "recv1", List.of("arg0"), "v2");
         var callItem = new CallItem(expression, "build", "recv2", List.of("arg1", "arg2"), "v3", callPayload);
         var discardedVoidCallItem = new CallItem(expression, "print", null, List.of("arg3"), null);
         var boolItem = new BoolConstantItem(expression, true, "v4");
@@ -265,7 +270,6 @@ class FrontendCfgGraphTest {
                 () -> assertEquals("ZERO", staticMemberItem.memberName()),
                 () -> assertEquals(List.of(), staticMemberItem.operandValueIds()),
                 () -> assertSame(expression, subscriptItem.anchor()),
-                () -> assertEquals("items", subscriptItem.memberNameOrNull()),
                 () -> assertEquals(List.of("recv1", "arg0"), subscriptItem.operandValueIds()),
                 () -> assertSame(expression, callItem.anchor()),
                 () -> assertEquals("build", callItem.callableName()),
@@ -426,7 +430,7 @@ class FrontendCfgGraphTest {
 
     @Test
     void constructorAllowsMergeOfMergeAndRejectsDanglingOrNonMergeSources() {
-        // Phase 2 merge-of-merge contract: an inner merge result may be the source of an outer
+        // An inner merge result may be the source of an outer
         // merge even though it was not published locally, but dangling or non-merge global sources
         // must still fail-fast. This guards the narrow merge-of-merge relaxation and keeps the
         // negative cases in constructorRejectsMergeSourceWithoutEarlierProducerInSameSequence red.
@@ -599,6 +603,219 @@ class FrontendCfgGraphTest {
                 () -> assertTrue(exception.getMessage().contains("late0")),
                 () -> assertTrue(exception.getMessage().contains("entry"))
         );
+    }
+
+    @Test
+    void writableRouteNeedsTheFrozenReceiverOnEveryIncomingPath() {
+        var assignment = new AssignmentExpression("=", identifier("target"), identifier("rhs"), SYNTHETIC_RANGE);
+        var payload = new FrontendWritableRoutePayload(
+                assignment,
+                new FrontendWritableRoutePayload.RootDescriptor(
+                        FrontendWritableRoutePayload.RootKind.VALUE_ID, assignment.left(), "base"
+                ),
+                new FrontendWritableRoutePayload.LeafDescriptor(
+                        FrontendWritableRoutePayload.LeafKind.PROPERTY, assignment.left(), "base", List.of(), "value", null
+                ),
+                List.of()
+        );
+        var nodes = new LinkedHashMap<String, FrontendCfgGraph.NodeDef>();
+        var flag = identifier("flag");
+        var condition = new BoolConstantItem(flag, true, "condition");
+        var receiver = new OpaqueExprValueItem(identifier("snapshot"), "base");
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition, receiver), "branch"));
+        nodes.put("branch", new FrontendCfgGraph.BranchNode("branch", flag, "condition", "yes", "no"));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(), "store"));
+        nodes.put("no", new FrontendCfgGraph.SequenceNode("no", List.of(), "store"));
+        nodes.put("store", new FrontendCfgGraph.SequenceNode("store", List.of(
+                new OpaqueExprValueItem(assignment.right(), "rhs"),
+                new AssignmentItem(assignment, List.of("base"), "rhs", null, payload)
+        ), "stop"));
+        nodes.put("stop", new FrontendCfgGraph.StopNode("stop", FrontendCfgGraph.StopKind.RETURN, null));
+        assertEquals("entry", new FrontendCfgGraph("entry", nodes).entryNodeId());
+
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(
+                condition, new DirectSlotAliasValueItem(identifier("live"), "base")
+        ), "branch"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition, receiver), "branch"));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(
+                new CallItem(identifier("mutate"), "mutate", "base", List.of(), null)
+        ), "store"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition), "branch"));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(
+                new OpaqueExprValueItem(identifier("left"), "left"),
+                new MergeValueItem(identifier("leftMerge"), "left", "base")
+        ), "store"));
+        var missing = assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        assertTrue(missing.getMessage().contains("base"));
+        nodes.put("no", new FrontendCfgGraph.SequenceNode("no", List.of(
+                new OpaqueExprValueItem(identifier("right"), "right"),
+                new MergeValueItem(identifier("rightMerge"), "right", "base")
+        ), "store"));
+        assertEquals("entry", new FrontendCfgGraph("entry", nodes).entryNodeId());
+
+        // A write after the first use cannot supply the initial loop iteration.
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition), "store"));
+        nodes.put("store", new FrontendCfgGraph.SequenceNode("store",
+                ((FrontendCfgGraph.SequenceNode) nodes.get("store")).items(), "branch"));
+        nodes.put("branch", new FrontendCfgGraph.BranchNode("branch", flag, "condition", "yes", "stop"));
+        nodes.remove("no");
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+    }
+
+    @Test
+    void writableRouteRejectsClobberedSnapshotsAndIncompleteMergeSources() {
+        var assignment = new AssignmentExpression("=", identifier("target"), identifier("rhs"), SYNTHETIC_RANGE);
+        var payload = new FrontendWritableRoutePayload(
+                assignment,
+                new FrontendWritableRoutePayload.RootDescriptor(
+                        FrontendWritableRoutePayload.RootKind.VALUE_ID, assignment.left(), "base"),
+                new FrontendWritableRoutePayload.LeafDescriptor(
+                        FrontendWritableRoutePayload.LeafKind.PROPERTY, assignment.left(), "base", List.of(), "value", null),
+                List.of()
+        );
+        var store = new AssignmentItem(assignment, List.of("base"), "rhs", null, payload);
+        var nodes = new LinkedHashMap<String, FrontendCfgGraph.NodeDef>();
+        var flag = identifier("flag");
+        var condition = new BoolConstantItem(flag, true, "condition");
+        var receiver = new OpaqueExprValueItem(identifier("snapshot"), "base");
+        var rhs = new OpaqueExprValueItem(assignment.right(), "rhs");
+        var await = new AwaitItem(new AwaitExpression(identifier("state"), SYNTHETIC_RANGE), "base", "result");
+        nodes.put("stop", new FrontendCfgGraph.StopNode("stop", FrontendCfgGraph.StopKind.RETURN, null));
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition, receiver, rhs), "body"));
+        nodes.put("body", new FrontendCfgGraph.SequenceNode("body", List.of(store,
+                new CallItem(identifier("mutate"), "mutate", "base", List.of(), null)), "loop"));
+        nodes.put("loop", new FrontendCfgGraph.BranchNode("loop", flag, "condition", "body", "stop"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+
+        nodes.remove("loop");
+        nodes.put("body", new FrontendCfgGraph.SequenceNode("body", List.of(await, store), "stop"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition, receiver, rhs, await), "body"));
+        nodes.put("body", new FrontendCfgGraph.SequenceNode("body", List.of(store), "stop"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(condition, rhs), "branch"));
+        nodes.put("branch", new FrontendCfgGraph.BranchNode("branch", flag, "condition", "yes", "no"));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(
+                new OpaqueExprValueItem(identifier("left"), "left"),
+                new MergeValueItem(identifier("partial"), "left", "partial")
+        ), "merge"));
+        nodes.put("no", new FrontendCfgGraph.SequenceNode("no", List.of(), "merge"));
+        nodes.put("merge", new FrontendCfgGraph.SequenceNode("merge", List.of(
+                new MergeValueItem(identifier("outer"), "partial", "base")
+        ), "body"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("no", new FrontendCfgGraph.SequenceNode("no", List.of(
+                new OpaqueExprValueItem(identifier("right"), "right"),
+                new MergeValueItem(identifier("partial"), "right", "partial")
+        ), "merge"));
+        assertEquals("entry", new FrontendCfgGraph("entry", nodes).entryNodeId());
+    }
+
+    private static CallItem staticItemsCall(Node field, boolean promoted) {
+        var head = field instanceof IdentifierExpression ? field : identifier("Holder");
+        var payload = new FrontendWritableRoutePayload(
+                field,
+                new FrontendWritableRoutePayload.RootDescriptor(
+                        FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT, head, null),
+                new FrontendWritableRoutePayload.LeafDescriptor(
+                        FrontendWritableRoutePayload.LeafKind.PROPERTY, field, null, List.of(), "items", null),
+                promoted ? List.of(new FrontendWritableRoutePayload.StepDescriptor(
+                        FrontendWritableRoutePayload.StepKind.PROPERTY, field, null, List.of(), "items", null)) : List.of()
+        );
+        return new CallItem(field, "append", "receiver", List.of(), null, payload);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void staticCallsRequireAnAvailableReceiverOnEveryArm(boolean promoted) {
+        var field = new AttributePropertyStep("items", SYNTHETIC_RANGE);
+        var call = staticItemsCall(field, promoted);
+        var nodes = new LinkedHashMap<String, FrontendCfgGraph.NodeDef>();
+        var flag = identifier("flag");
+        var load = new MemberLoadItem(field, "items", null, "receiver");
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(
+                new BoolConstantItem(flag, true, "condition")), "branch"));
+        nodes.put("branch", new FrontendCfgGraph.BranchNode("branch", flag, "condition", "yes", "call"));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(), "call"));
+        nodes.put("call", new FrontendCfgGraph.SequenceNode("call", List.of(call), "stop"));
+        nodes.put("stop", new FrontendCfgGraph.StopNode("stop", FrontendCfgGraph.StopKind.RETURN, null));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(load), "call"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("branch", new FrontendCfgGraph.BranchNode("branch", flag, "condition", "yes", "yes"));
+        assertEquals("entry", new FrontendCfgGraph("entry", nodes).entryNodeId());
+
+        var await = new AwaitItem(new AwaitExpression(identifier("pulse"), SYNTHETIC_RANGE), "receiver", "result");
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(load, await), "call"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("yes", new FrontendCfgGraph.SequenceNode("yes", List.of(
+                new DirectSlotAliasValueItem(identifier("items"), "receiver")), "call"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void staticCallReceiverMustComeFromTheDeclaredProperty(boolean promoted) {
+        var field = new AttributePropertyStep("items", SYNTHETIC_RANGE);
+        var call = staticItemsCall(field, promoted);
+        var nodes = new LinkedHashMap<String, FrontendCfgGraph.NodeDef>();
+        nodes.put("stop", new FrontendCfgGraph.StopNode("stop", FrontendCfgGraph.StopKind.RETURN, null));
+        for (var other : List.of(
+                new MemberLoadItem(field, "other", null, "receiver"),
+                new MemberLoadItem(new AttributePropertyStep("items", SYNTHETIC_RANGE), "items", null, "receiver"),
+                new MemberLoadItem(field, "items", "instance", "receiver"))) {
+            nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(other, call), "stop"));
+            assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        }
+        var bare = identifier("items");
+        nodes.put("call", new FrontendCfgGraph.SequenceNode("call", List.of(staticItemsCall(bare, promoted)), "stop"));
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(
+                new OpaqueExprValueItem(identifier("other"), "receiver")), "call"));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(
+                new OpaqueExprValueItem(bare, "receiver")), "call"));
+        assertEquals("entry", new FrontendCfgGraph("entry", nodes).entryNodeId());
+    }
+
+    @Test
+    void subscriptDescriptorsRejectImplicitNamedContainerReads() {
+        var anchor = identifier("items");
+        var keys = List.of("key");
+        var kind = FrontendSubscriptAccessSupport.AccessKind.INDEXED;
+        assertThrows(IllegalArgumentException.class, () -> new FrontendWritableRoutePayload.LeafDescriptor(
+                FrontendWritableRoutePayload.LeafKind.SUBSCRIPT, anchor, "base", keys, "items", kind));
+        assertThrows(IllegalArgumentException.class, () -> new FrontendWritableRoutePayload.StepDescriptor(
+                FrontendWritableRoutePayload.StepKind.SUBSCRIPT, anchor, "base", keys, "items", kind));
+    }
+
+    @Test
+    void staticReceiverPromotionCannotCommitToAnotherProperty() {
+        var anchor = identifier("items");
+        var payload = new FrontendWritableRoutePayload(
+                anchor,
+                new FrontendWritableRoutePayload.RootDescriptor(
+                        FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT, identifier("Holder"), null
+                ),
+                new FrontendWritableRoutePayload.LeafDescriptor(
+                        FrontendWritableRoutePayload.LeafKind.PROPERTY, anchor, null, List.of(), "items", null
+                ),
+                List.of(new FrontendWritableRoutePayload.StepDescriptor(
+                        FrontendWritableRoutePayload.StepKind.PROPERTY, anchor, null, List.of(), "other", null
+                ))
+        );
+        var nodes = new LinkedHashMap<String, FrontendCfgGraph.NodeDef>();
+        nodes.put("entry", new FrontendCfgGraph.SequenceNode("entry", List.of(
+                new MemberLoadItem(anchor, "items", null, "base"),
+                new CallItem(anchor, "append", "base", List.of(), null, payload)
+        ), "stop"));
+        nodes.put("stop", new FrontendCfgGraph.StopNode("stop", FrontendCfgGraph.StopKind.RETURN, null));
+        var invalid = assertThrows(IllegalArgumentException.class, () -> new FrontendCfgGraph("entry", nodes));
+        assertTrue(invalid.getMessage().contains("static property leaf terminal"));
     }
 
     @Test

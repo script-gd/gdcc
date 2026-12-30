@@ -164,7 +164,7 @@ public final class AwaitInsnGen implements CInsnGen<AwaitInsn> {
             return;
         }
         InsnGenSupport.unpackVariantAssign(
-                bodyBuilder, bodyBuilder.targetOfVar(resultVar), resultVar.type(), outTemp, useSite);
+                bodyBuilder, bodyBuilder.targetOfVar(resultVar), resultVar.type(), outTemp, useSite, outTemp);
     }
 
     /// Cancel-resume poll frozen in ownership spec §3.10: on cancel the helper returned

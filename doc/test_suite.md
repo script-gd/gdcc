@@ -211,21 +211,24 @@ Required:
 
 If these prerequisites are not available, the JUnit wrapper test will be skipped by assumption rather than fail the whole suite.
 
-Native builds can share Zig compiler caches across the per-case `tmp/test` project directories by
-setting `GDCC_SHARED_C_COMPILER_CACHE`, for example `tmp/test/shared-compiler-cache`. The compiler
-creates that directory when it is missing. If the variable is blank, invalid, points to a file, or
-cannot be created, the backend falls back to its default project-local cache selection.
+Gradle's `test` and `benchmark` tasks share native compiler caches and runtime headers across
+cases by default. They use absolute paths under the repository root:
 
-Set `GDCC_SHARED_INCLUDE=tmp/test/shared-include` to share runtime headers and sources across
-cases. The [build system](module_impl/backend/backend_build_system_implementation.md) adds a subdirectory per target.
+- `GDCC_SHARED_C_COMPILER_CACHE` defaults to `tmp/test/shared-compiler-cache`.
+- `GDCC_SHARED_INCLUDE` defaults to `tmp/test/shared-include`. The
+  [build system](module_impl/backend/backend_build_system_implementation.md) adds a subdirectory per target.
+
+Set either variable before starting Gradle to override its directory. Unset or blank values use
+the defaults above. If a chosen directory cannot be created, the backend uses its normal fallback.
 
 ## Godot targets and engines
 
 **Godot 4.8.0 is the current development target.** CI runs only Godot 4.8 and sets
 `GDCC_TEST_GODOT_TARGET=4.8.0`. Run the 4.5.1 compatibility checks locally as needed.
 
-`GODOT_BIN` selects the engine. `GDCC_TEST_GODOT_TARGET` selects the API for the script
-runner and Web export tests. If unset, it still defaults to `4.5.1`; `4.8` is an alias
+`GODOT_BIN` selects the engine. `GDCC_TEST_GODOT_TARGET` selects the API for engine
+tests, including the script runner and Web exports, and for benchmarks. If unset,
+it defaults to `4.8.0`; `4.8` is an alias
 for `4.8.0`. The script runner checks the engine against `compatibility_minimum`.
 This variable does not change the CLI default or tests that explicitly select an API.
 

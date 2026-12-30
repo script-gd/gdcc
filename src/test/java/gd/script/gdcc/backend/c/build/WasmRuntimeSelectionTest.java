@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.justclang.CompileRequest;
 import gd.script.justclang.LinkRequest;
 import gd.script.justclang.OutputKind;
@@ -31,6 +32,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class WasmRuntimeSelectionTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final JustClangSession SESSION = JustClangSession.PROCESS;
     private static final String FIXTURE = """
             class_name WebFixture
@@ -246,7 +249,7 @@ class WasmRuntimeSelectionTest {
         assertTrue(linked.succeeded() && linked.canRunAgain(), linked::diagnostics);
         Files.writeString(directory.resolve("project.godot"), "config_version=5\n");
         Files.writeString(directory.resolve("probe.gdextension"), GdextensionMetadataFile.render(
-                "res://" + library.getFileName(), COptimizationLevel.DEBUG, host, GodotVersion.V451));
+                "res://" + library.getFileName(), COptimizationLevel.DEBUG, host, TARGET));
         Files.writeString(directory.resolve("driver.gd"), """
                 extends SceneTree
                 
@@ -287,7 +290,7 @@ class WasmRuntimeSelectionTest {
     }
 
     private Inputs build(TargetPlatform target, Scenario scenario) throws IOException {
-        var info = new CProjectInfo("web_fixture", GodotVersion.V451, directory, COptimizationLevel.DEBUG, target);
+        var info = new CProjectInfo("web_fixture", TARGET, directory, COptimizationLevel.DEBUG, target);
         return captureInputs(info, prepare(info, scenario));
     }
 

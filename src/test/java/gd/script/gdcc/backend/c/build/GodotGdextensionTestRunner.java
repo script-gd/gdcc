@@ -156,10 +156,6 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     /// artifacts under `bin/` are removed, the GDExtension metadata is regenerated, and `main.tscn`
     /// is replaced with the requested scene graph. The rest of the reusable Godot fixture stays
     /// untouched.
-    public void prepareProject(@NotNull ProjectSetup setup) throws IOException {
-        prepareProject(setup, GodotVersion.V451);
-    }
-
     public void prepareProject(@NotNull ProjectSetup setup, @NotNull GodotVersion version) throws IOException {
         Objects.requireNonNull(setup);
 

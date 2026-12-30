@@ -69,15 +69,20 @@ public final class GdScriptUnitTestCompileRunner {
     }
 
     public GdScriptUnitTestCompileRunner(@NotNull ClassLoader loader) {
-        target = requireTarget(System.getenv("GDCC_TEST_GODOT_TARGET"));
+        target = requireTestTarget();
         this.loader = Objects.requireNonNull(loader);
         parser = new GdScriptParserService();
         loweringPassManager = new FrontendLoweringPassManager();
     }
 
+    /// Engine tests select their compilation API independently of the installed engine and the CLI default.
+    public static @NotNull GodotVersion requireTestTarget() {
+        return requireTarget(System.getenv("GDCC_TEST_GODOT_TARGET"));
+    }
+
     static @NotNull GodotVersion requireTarget(@Nullable String value) {
         if (value == null) {
-            return GodotVersion.V451;
+            return GodotVersion.V480;
         }
         var version = GodotVersion.find(value);
         if (version == null) {

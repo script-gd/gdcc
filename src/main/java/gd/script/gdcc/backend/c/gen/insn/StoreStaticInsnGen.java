@@ -4,6 +4,7 @@ import gd.script.gdcc.backend.c.gen.CBodyBuilder;
 import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.type.GdObjectType;
@@ -38,6 +39,7 @@ public final class StoreStaticInsnGen implements CInsnGen<StoreStaticInsn<Lir>> 
         // Only GDCC script class static properties are writable; engine/builtin/global static
         // members stay read-only and keep the explicit rejection.
         if (!(classRegistry.getClassDef(new GdObjectType(className)) instanceof LirClassDef)) {
+            BackendPropertyAccessResolver.rejectRawStaticAccess(bodyBuilder, insn.mode(), className, staticName);
             throw bodyBuilder.invalidInsn(
                     "Unsupported static store: 'store_static' receiver '" + className
                             + "' is not a GDCC script class; only GDCC static properties are writable"
@@ -60,13 +62,19 @@ public final class StoreStaticInsnGen implements CInsnGen<StoreStaticInsn<Lir>> 
                             + property.getType().getTypeName() + "'"
             );
         }
+        var owner = staticPropertyLookup.ownerClass();
+        var setter = property.getSetterFunc();
+        if (insn.mode() != PropertyAccessMode.RAW && setter != null && !setter.isEmpty()) {
+            var signature = bodyBuilder.helper().propertySetter(owner, property);
+            var value = StorePropertyInsnGen.renderPropertyStoreValue(bodyBuilder, valueVar, property.getType());
+            PropertyAccessorCall.forStatic(bodyBuilder, staticPropertyLookup, signature).write(value);
+            return;
+        }
         // Runtime overwrite of long-lived storage: the unified slot-write path performs
         // release/destroy of the old backing value and retains a BORROWED source, mirroring
         // instance property stores. The backing storage outlives every instance, so no
         // first-write shortcut is allowed here.
-        var backingExpr = bodyBuilder.helper().renderStaticBackingSymbol(
-                staticPropertyLookup.ownerClass().getName(), staticName
-        );
+        var backingExpr = bodyBuilder.helper().renderStaticBackingSymbol(owner.getName(), staticName);
         bodyBuilder.assignVar(
                 bodyBuilder.targetOfExpr(backingExpr, property.getType()),
                 bodyBuilder.valueOfVar(valueVar)

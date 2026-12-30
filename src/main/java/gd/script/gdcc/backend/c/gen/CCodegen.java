@@ -30,6 +30,7 @@ import gd.script.gdcc.insn.LiteralStringInsn;
 import gd.script.gdcc.insn.LiteralStringNameInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.*;
@@ -161,8 +162,8 @@ public class CCodegen implements Codegen {
         if (ctx == null || module == null) {
             throw new IllegalStateException("CCodegen not prepared. Call prepare() before generateDefaultGetterSetter().");
         }
+        helper.beginPropertySynthesis();
         for (var classDef : module.getClassDefs()) {
-            var selfType = new GdObjectType(classDef.getName());
             for (var propertyDef : classDef.getProperties()) {
                 // Static properties stay entirely out of instance member synthesis: no
                 // getter/setter, and no `_field_init_` default helper either. Static default
@@ -179,39 +180,12 @@ public class CCodegen implements Codegen {
                 if (helper.checkOnreadyInitializer(classDef, propertyDef)) {
                     requireOnreadySourceInitFunction(classDef, propertyDef);
                 }
-                if (propertyDef.getGetterFunc() == null) {
-                    var getterName = "_field_getter_" + propertyDef.getName();
-                    propertyDef.setGetterFunc(getterName);
-                    var func = new LirFunctionDef(getterName);
-                    func.setReturnType(propertyDef.getType());
-                    func.addParameter(new LirParameterDef("self", selfType, null, func));
-                    var tmpVar = func.createAndAddTmpVariable(propertyDef.getType());
-                    var bb = new LirBasicBlock("entry");
-                    func.addBasicBlock(bb);
-                    bb.appendNonTerminatorInstruction(LoadPropertyInsn.lir(tmpVar.id(), propertyDef.getName(), "self"));
-                    bb.setTerminator(ReturnInsn.lir(tmpVar.id()));
-                    func.setEntryBlockId("entry");
-                    classDef.addFunction(func);
-                }
-                if (propertyDef.getSetterFunc() == null) {
-                    var setterName = "_field_setter_" + propertyDef.getName();
-                    propertyDef.setSetterFunc(setterName);
-                    var func = new LirFunctionDef(setterName);
-                    func.setReturnType(GdVoidType.VOID);
-                    func.addParameter(new LirParameterDef("self", selfType, null, func));
-                    func.addParameter(new LirParameterDef("value", propertyDef.getType(), null, func));
-
-                    var bb = new LirBasicBlock("entry");
-                    func.addBasicBlock(bb);
-                    bb.appendNonTerminatorInstruction(StorePropertyInsn.lir(propertyDef.getName(), "self", "value"));
-                    bb.setTerminator(ReturnInsn.lir(null));
-                    func.setEntryBlockId("entry");
-                    classDef.addFunction(func);
-                }
+                preparePropertyAccessor(classDef, propertyDef, CPropertyAccessor.Kind.GETTER);
+                preparePropertyAccessor(classDef, propertyDef, CPropertyAccessor.Kind.SETTER);
                 if (propertyDef.getInitFunc() == null) {
                     var initName = "_field_init_" + propertyDef.getName();
                     var func = createPropertyDefaultInitializer(classDef, propertyDef, initName);
-                    classDef.addFunction(func);
+                    helper.addPropertyHelper(classDef, func);
                     // Marker goes last so a mid-build failure cannot publish a synthetic init
                     // name without it; later sessions use it to tell this backfill from source.
                     propertyDef.setBackendSynthesizedInitFunc(initName);
@@ -223,13 +197,62 @@ public class CCodegen implements Codegen {
             for (var onreadyProperty : helper.onreadyPlan().classPlan(classDef.getName()).onreadyInitializers()) {
                 var defaultName = helper.renderOnreadyFieldDefaultFunctionName(onreadyProperty);
                 requireOnreadyDefaultNameUnaliased(classDef, defaultName);
-                if (classDef.getFunctions().stream()
-                        .noneMatch(function -> function.getName().equals(defaultName))) {
-                    classDef.addFunction(createPropertyDefaultInitializer(classDef, onreadyProperty, defaultName));
+                if (helper.functionsNamed(classDef, defaultName).isEmpty()) {
+                    helper.addPropertyHelper(classDef, createPropertyDefaultInitializer(classDef, onreadyProperty, defaultName));
                 } else {
                     requireOnreadyFieldDefaultFunction(classDef, onreadyProperty);
                 }
             }
+        }
+    }
+
+    /// Defaults bypass accessors. Registration adapters deliberately do the opposite: the
+    /// ordinary property instruction dispatches to the real method and a failed conversion
+    /// exits this adapter rather than the engine caller.
+    private void preparePropertyAccessor(@NotNull LirClassDef owner, @NotNull LirPropertyDef property,
+                                         @NotNull CPropertyAccessor.Kind kind) {
+        var getter = kind == CPropertyAccessor.Kind.GETTER;
+        var name = getter ? property.getGetterFunc() : property.getSetterFunc();
+        var mode = PropertyAccessMode.RAW;
+        if (name == null) {
+            name = (getter ? "_field_getter_" : "_field_setter_") + property.getName();
+            if (getter) {
+                property.setGetterFunc(name);
+            } else {
+                property.setSetterFunc(name);
+            }
+        } else {
+            var accessor = getter ? helper.propertyGetter(owner, property) : helper.propertySetter(owner, property);
+            if (!accessor.needsAdapter()) {
+                return;
+            }
+            mode = PropertyAccessMode.DEFAULT;
+            name = accessor.registrationName();
+        }
+
+        var function = new LirFunctionDef(name, "entry");
+        function.setReturnType(getter ? property.getType() : GdVoidType.VOID);
+        function.addParameter(new LirParameterDef("self", new GdObjectType(owner.getName()), null, function));
+        var entry = new LirBasicBlock("entry");
+        if (getter) {
+            var result = function.createAndAddTmpVariable(property.getType());
+            entry.appendInstruction(LoadPropertyInsn.lir(result.id(), property.getName(), "self", mode));
+            entry.appendInstruction(ReturnInsn.lir(result.id()));
+        } else {
+            function.addParameter(new LirParameterDef("value", property.getType(), null, function));
+            entry.appendInstruction(StorePropertyInsn.lir(property.getName(), "self", "value", mode));
+            entry.appendInstruction(ReturnInsn.lir(null));
+        }
+        function.addBasicBlock(entry);
+        // A second generation session sees the prior adapter, including its prepare/finally blocks.
+        var matches = helper.functionsNamed(owner, name);
+        if (matches.isEmpty()) {
+            helper.addPropertyHelper(owner, function);
+        } else if (mode != PropertyAccessMode.DEFAULT || matches.size() != 1
+                || !(matches.getFirst() instanceof LirFunctionDef existing)
+                || !entry.equals(existing.getBasicBlock("entry"))
+                || !CVtablePlanner.checkGdccOverrideSignature(function, existing)) {
+            throw new IllegalStateException("Conflicting property helper " + owner.getName() + "." + name);
         }
     }
 
@@ -299,16 +322,8 @@ public class CCodegen implements Codegen {
     ) {
         var defaultName = helper.renderOnreadyFieldDefaultFunctionName(propertyDef);
         requireOnreadyDefaultNameUnaliased(classDef, defaultName);
-        LirFunctionDef function = null;
-        var count = 0;
-        for (var candidate : classDef.getFunctions()) {
-            if (candidate.getName().equals(defaultName)) {
-                count++;
-                if (function == null) {
-                    function = candidate;
-                }
-            }
-        }
+        var matches = helper.functionsNamed(classDef, defaultName);
+        var count = matches.size();
         if (count == 0) {
             throw new IllegalStateException(
                     "Onready default function '" + classDef.getName() + "." + defaultName
@@ -321,6 +336,7 @@ public class CCodegen implements Codegen {
                             + "' for property '" + propertyDef.getName() + "', but found " + count
             );
         }
+        var function = (LirFunctionDef) matches.getFirst();
         validatePropertyInitFunctionReadyForCodegen(classDef, propertyDef, function);
         return function;
     }
@@ -529,9 +545,7 @@ public class CCodegen implements Codegen {
                     "Property '" + classDef.getName() + "." + propertyDef.getName() + "' does not define initFunc"
             );
         }
-        var matches = classDef.getFunctions().stream()
-                .filter(function -> function.getName().equals(initFuncName))
-                .toList();
+        var matches = helper.functionsNamed(classDef, initFuncName);
         if (matches.isEmpty()) {
             throw new IllegalStateException(
                     "Property init function '"
@@ -555,7 +569,7 @@ public class CCodegen implements Codegen {
                             + matches.size()
             );
         }
-        return matches.getFirst();
+        return (LirFunctionDef) matches.getFirst();
     }
 
     /// Property-init helpers are always internal single-return helpers with the owning-class `self`

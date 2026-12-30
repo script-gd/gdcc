@@ -1,6 +1,7 @@
 package gd.script.gdcc.frontend.sema.analyzer;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import org.jetbrains.annotations.*;
@@ -12,6 +13,7 @@ import gd.script.gdcc.frontend.constant.Evaluation;
 import gd.script.gdcc.frontend.parse.FrontendParseRecovery;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
 import gd.script.gdcc.frontend.scope.BlockScope;
+import gd.script.gdcc.frontend.scope.ClassScope;
 import gd.script.gdcc.frontend.sema.*;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendPropertyInitializerSupport;
 import gd.script.gdcc.lir.LirFunctionDef;
@@ -162,9 +164,7 @@ public class FrontendCompileCheckAnalyzer {
                 || NON_ERROR_BLOCKING_DIAGNOSTIC_CATEGORIES.contains(diagnostic.category());
     }
 
-    /// `frontend_await_implementation.md` §8, aligned with Godot's `must be called with "await"`:
-    /// a coroutine call (instance or static) is only legal as a statement root
-    /// expression (fire-and-forget) or as an await operand.
+    /// A coroutine call is legal only as a statement root (fire-and-forget) or an `await` operand.
     private static @NotNull String valuePositionCoroutineCallCompileBlockedMessage(@NotNull String callableName) {
         return "Function '" + callableName
                 + "' is a coroutine, so it can't be called without 'await' outside a statement root expression";
@@ -310,7 +310,7 @@ public class FrontendCompileCheckAnalyzer {
         private final @NotNull Set<Node> checkedCoroutineCallAnchors = new IdentityHashSet<>();
         private int supportedExecutableBlockDepth;
         /// True only while walking the direct root expression of an `ExpressionStatement`; the first
-        /// walked expression consumes the flag so nested children stay in value position (§3.5).
+        /// walked expression consumes the flag so nested children stay in value position.
         private boolean walkingStatementRootExpression;
 
         /// Capture the shared semantic facts for one source file and prepare a dedicated walker.
@@ -453,10 +453,8 @@ public class FrontendCompileCheckAnalyzer {
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
-        /// Variable declarations participate differently depending on whether they are executable
-        /// locals or supported property initializers. Class-level static properties share the
-        /// regular property-initializer path below; static storage, two-phase initialization and
-        /// access routing are lowering/backend concerns, so no declaration-level gate exists here.
+        /// Accessors need checking even without an initializer, and a rejected accessor must
+        /// not hide errors in the initializer.
         @Override
         public @NotNull FrontendASTTraversalDirective handleVariableDeclaration(
                 @NotNull VariableDeclaration variableDeclaration
@@ -477,6 +475,7 @@ public class FrontendCompileCheckAnalyzer {
                 }
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
+            checkPropertyAccessors(variableDeclaration);
             if (!FrontendPropertyInitializerSupport.isSupportedPropertyInitializer(scopesByAst, variableDeclaration)) {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
@@ -486,6 +485,43 @@ public class FrontendCompileCheckAnalyzer {
                     "property initializer value must not be null"
             ));
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
+        }
+
+        private void checkPropertyAccessors(@NotNull VariableDeclaration property) {
+            var accessors = property.accessors();
+            if (accessors.isEmpty()) {
+                return;
+            }
+            // A recovered declaration can contain a mixture of block and reference accessors.
+            var inline = accessors.stream().allMatch(PropertyBlockAccessor.class::isInstance);
+            var named = accessors.stream().allMatch(PropertyReferenceAccessor.class::isInstance);
+            for (var accessor : accessors) {
+                if (pruneSkippedRoot(accessor)) {
+                    continue;
+                }
+                var binding = analysisData.propertyAccessor(accessor);
+                if (binding == null && isCoveredByPropagatedFailure(accessor)) {
+                    continue;
+                }
+                if (binding != null && scopesByAst.get(property) instanceof ClassScope) {
+                    if (inline && accessor instanceof PropertyBlockAccessor block
+                            && !isNotPublished(block) && !isNotPublished(block.body())) {
+                        walkCallableBody(block, block.body());
+                        continue;
+                    }
+                    // Named functions and their overrides enter the gate at their declarations.
+                    if (named) {
+                        continue;
+                    }
+                }
+                var direction = switch (accessor.kind()) {
+                    case GET -> "getter";
+                    case SET -> "setter";
+                };
+                reportExplicitCompileBlock(accessor,
+                        "Custom " + direction + " for property '" + property.name()
+                                + "' is not supported in compile mode");
+            }
         }
 
         /// `if` contributes its condition and each reachable branch body to compile surface.
@@ -776,11 +812,9 @@ public class FrontendCompileCheckAnalyzer {
             switch (expression) {
                 case LambdaExpression lambdaExpression -> walkLambdaExpression(lambdaExpression);
                 // ConditionalExpression: compile-ready via branch-result merge (value context) and
-                // pure control-flow expansion (condition context); see
-                // frontend_conditional_expression_implementation.md and
-                // frontend_lowering_cfg_pass_implementation.md §5.1/§5.2.
+                // pure control-flow expansion (condition context).
                 // ArrayExpression / DictionaryExpression: compile-ready via ContainerLiteralItem +
-                // construct_container_literal (see frontend_container_literal_implementation.md).
+                // construct_container_literal.
                 // PreloadExpression: compile-ready — sema publishes RESOLVED(Resource) for string
                 // literals and FAILED otherwise, so the generic published-fact scan gates it;
                 // lowering rewrites it to the ResourceLoader singleton call pair.
@@ -1188,7 +1222,7 @@ public class FrontendCompileCheckAnalyzer {
         private void scanMissingSlotType(
                 @NotNull Node declaration,
                 boolean supported,
-                @NotNull java.util.function.Function<FrontendDiagnostic, String> message
+                @NotNull Function<FrontendDiagnostic, String> message
         ) {
             if (!supported || slotTypes.containsKey(declaration)) {
                 return;
@@ -1464,7 +1498,7 @@ public class FrontendCompileCheckAnalyzer {
         }
 
         /// Compose the final compile-only hard-stop message for missing callable-local slot publication.
-        private static @NotNull java.util.function.Function<FrontendDiagnostic, String> slotTypeCompileBlockedMessage(
+        private static @NotNull Function<FrontendDiagnostic, String> slotTypeCompileBlockedMessage(
                 @NotNull VariableDeclaration variableDeclaration
         ) {
             return publicationDiagnostic -> "Local variable '"
@@ -1473,7 +1507,7 @@ public class FrontendCompileCheckAnalyzer {
                     + publicationDiagnostic.message();
         }
 
-        private static @NotNull java.util.function.Function<FrontendDiagnostic, String> slotTypeCompileBlockedMessage(
+        private static @NotNull Function<FrontendDiagnostic, String> slotTypeCompileBlockedMessage(
                 @NotNull PatternBindingExpression patternBinding
         ) {
             return publicationDiagnostic -> "Pattern binding '"

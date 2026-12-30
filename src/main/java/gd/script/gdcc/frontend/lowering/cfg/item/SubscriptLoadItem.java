@@ -1,34 +1,28 @@
 package gd.script.gdcc.frontend.lowering.cfg.item;
 
-import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
-import gd.script.gdcc.util.StringUtil;
 import dev.superice.gdparser.frontend.ast.Node;
+import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/// Subscript/index read placeholder.
+/// A subscript always indexes an already evaluated container. In `obj.p[key]` a separate
+/// member read captures `p` once, so evaluating the key cannot cause a second getter call.
 ///
-/// The item separates the already-materialized base value from the already-materialized index
-/// arguments, preserving source order through `argumentValueIds` while still publishing one explicit
-/// `resultValueId` for downstream control-flow and lowering steps. `memberNameOrNull` is populated
-/// only for `AttributeSubscriptStep`, where the step also carries the property name whose value is
-/// indexed.
+/// @param subscriptAnchor source of the indexing operation
+/// @param baseValueId frozen container, not the owner of the member
+/// @param argumentValueIds index operands in source order
+/// @param resultValueId value published by the read
 public record SubscriptLoadItem(
         @NotNull Node subscriptAnchor,
-        @Nullable String memberNameOrNull,
         @NotNull String baseValueId,
         @NotNull List<String> argumentValueIds,
         @NotNull String resultValueId
 ) implements ValueOpItem {
     public SubscriptLoadItem {
         Objects.requireNonNull(subscriptAnchor, "subscriptAnchor must not be null");
-        memberNameOrNull = memberNameOrNull == null
-                ? null
-                : StringUtil.requireNonBlank(memberNameOrNull, "memberNameOrNull");
         baseValueId = FrontendCfgGraph.validateValueId(baseValueId, "baseValueId");
         argumentValueIds = FrontendCfgItemSupport.copyValueIds(argumentValueIds, "argumentValueIds");
         resultValueId = FrontendCfgGraph.validateValueId(resultValueId, "resultValueId");

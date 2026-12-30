@@ -6,7 +6,7 @@
 ## 文档状态
 
 - 状态：Implemented / Maintained
-- 更新时间：2026-06-27
+- 更新时间：2026-12-30
 - 适用范围：`C backend` 对 `load_static` / `store_static` 的生成与校验
 
 ---
@@ -15,7 +15,7 @@
 
 ### 1.1 `load_static`
 
-`$r = load_static "<class_name>" "<static_name>"`
+`$r = load_static "<class_name>" "<static_name>" ["raw"]`
 
  当前后端支持八类静态读取：
 
@@ -26,8 +26,7 @@
 5. builtin class enum values
 6. engine class integer constants
 7. engine class enum values
-8. GDCC 脚本类 static property（共享 backing 存储读取，沿继承链定位声明 owner；见
-   `frontend_static_var_implementation.md`）
+8. GDCC 脚本类 static property（沿继承链定位声明类，调用 getter 或读取共享 backing，见 §1.3）
 
 engine class constants / enum values 按 `ClassRegistry` 的 inherited static lookup 解析：先查 receiver class
 本身，再沿 `classes[].inherits` 近到远查父类，返回实际声明 owner 后再执行 literal materialization 与诊断。
@@ -41,13 +40,29 @@ superclass edge，因此 builtin constant / enum value 入口保持 direct-only�
 
 ### 1.2 `store_static`
 
-`store_static` 按目标类别分派：
+`store_static "<class_name>" "<static_name>" $value ["raw"]`
 
-- GDCC 脚本类 static property：生成对共享 backing 变量的写入，统一走 slot-write 语义
-  （旧值 release/destroy，BORROWED source retain），backing 存储生命周期长于任意实例，
-  不存在 first-write 捷径
+- GDCC 脚本类 static property：调用 setter 或写入共享 backing，见 §1.3。
 - builtin constants / global enums / global constants / engine class 静态字段等只读或未支持
   目标：继续 fail-fast 抛 `InvalidInsnException`
+
+### 1.3 脚本类静态属性
+
+`ClassRegistry.findStaticPropertyInHierarchy` 从指令给出的起始类沿继承链找到属性声明类。
+读写都先校验槽位与属性声明类型的兼容性，不根据访问器的实际签名放宽校验。
+`"raw"` 只适用于 GDCC 脚本类静态属性，不能用于常量、枚举、单例或实例属性。
+
+- 指令带 `"raw"` 或属性缺少本方向访问器时，直接读写声明类的共享 backing，不按名称猜测方法。
+  读为 BORROWED；写经统一 slot-write 释放旧值、保留借入的源值，没有 first-write 捷径。
+- 否则 `CPropertyAccessor` 解析唯一静态方法，`PropertyAccessorCall` 直调 `Owner_method`，无 `self`、无虚表。
+  读取先接收 getter 的真实返回值，再转为属性类型；写入从属性类型转成 setter 形参类型，
+  显式传值并丢弃非 `void` 结果。转换与清理规则和[实例访问器](load_store_property_implementation.md)一致。
+- 运行时转换失败报错并从执行该指令的当前函数返回默认值。读失败时 getter 已执行一次；
+  写失败时不调用 setter，不更新存储。静态属性不注册到 ClassDB，不生成注册适配器，
+  因此没有引擎 `get` / `set` 的转换入口。
+
+默认值与显式初始化结果直接写入 backing，不经过 setter。访问器内裸名的分方向 `"raw"`、
+限定前缀和静态快照规则见[静态属性](../frontend/frontend_static_var_implementation.md) §4。
 
 ---
 
@@ -61,7 +76,7 @@ superclass edge，因此 builtin constant / enum value 入口保持 direct-only�
     engine-int constant / engine enum / GDCC script static property（沿继承链定位声明 owner））
   - 调用 `CBodyBuilder` 与 `CBuiltinBuilder` 发射代码
 - `StoreStaticInsnGen`：
-  - 对 GDCC 脚本类 static property 生成共享 backing 变量写入（统一 slot-write 语义）
+  - 对 GDCC 脚本类 static property 生成 setter 调用或共享 backing 写入
   - 对只读常量、global enum 与未支持的 engine 静态字段继续抛 `InvalidInsnException`
 
 ### 2.2 注册入口
@@ -177,7 +192,7 @@ superclass edge，因此 builtin constant / enum value 入口保持 direct-only�
 
 ## 5. 错误处理约定
 
-- 所有语义问题统一抛 `InvalidInsnException`
+- 非法指令和不可解析的访问器元数据抛 `InvalidInsnException`，与 §1.3 的运行时转换失败区分
 - 不允许静默降级或“猜测性兜底”
 - 错误文案应满足：
   - 指令位置可定位（依赖 `CBodyBuilder.invalidInsn(...)`）
@@ -202,6 +217,7 @@ superclass edge，因此 builtin constant / enum value 入口保持 direct-only�
 10. `store_static` 分层行为：脚本类 static var 成功写入，只读常量 / 未支持目标失败
 11. builtin constant `type` 元数据解析正确
 12. fixed-provided singleton wrapper 不进入 module-local header，non-provided singleton 才进入
+13. 静态访问器按声明类直调，`"raw"` 或缺端直访存储；非法来源、缺失或歧义的函数目标被拒绝
 
 建议命令（按需 targeted）：
 

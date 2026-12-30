@@ -1,6 +1,6 @@
 # Frontend Static Var Implementation
 
-> Updated: 2026-08-29
+> Updated: 2026-12-30
 >
 > 本文档是脚本类 `static var` 的长期事实源。
 > 只描述当前已实现的语义、合同、边界和测试锚点。
@@ -9,7 +9,7 @@
 ## 文档状态
 
 - 状态：事实源维护中（declaration / initializer / 读写 / 继承共享存储 / 两段式全局初始化 / C backend 闭环已落地）
-- 更新时间：2026-08-29
+- 更新时间：2026-12-30
 - 适用范围：
   - `src/main/java/gd/script/gdcc/frontend/**`
   - `src/main/java/gd/script/gdcc/scope/**`
@@ -18,6 +18,7 @@
   - `src/main/c/codegen/template/**`
   - `src/test/java/gd/script/gdcc/**`
   - `src/test/test_suite/unit_test/script/member/static_var_*.gd`
+  - `src/test/test_suite/unit_test/script/accessor/static_*.gd`
 - 关联文档：
   - `frontend_rules.md`
   - `diagnostic_manager.md`
@@ -62,6 +63,7 @@
 
 - 无 initializer 的类型默认值，以及显式 initializer
 - 类内裸标识符读写（含复合赋值）
+- 内联访问器、绑定到本类 `static func` 的具名访问器；可以只定义一端
 - `ClassName.name` 限定读写（含复合赋值）
 - `self.x` / `obj.x` 实例语法访问：操作声明类共享存储，发 `sema.static_access_via_instance` warning，不阻断编译
 - 子类访问基类 static var 时共享声明类同一份存储，不得按子类复制
@@ -82,13 +84,11 @@
 
 以下内容不属于当前合同：
 
-- static setter / getter（setget）
 - `_static_init()` 用户函数的自动调用
 - `@static_unload`
 - class-level `const`（独立特性，合同见 `frontend_const_implementation.md`）
 - static var 的 GDExtension ClassDB property 注册
 - `@export` / `@onready` 用于 static var
-- 值语义 / `Variant` 载体上 mutating 调用的 write-back 完整路径（当前 fail-fast）
 
 ---
 
@@ -122,6 +122,7 @@
 ### 3.4 Instance receiver 访问
 
 - `self.x` / `obj.x` 命中 static property 时允许访问，操作声明类共享存储，与 Godot 行为一致。
+- 以上要求接收者的静态类型能解析出该属性。经 `Variant` 接收者（`var d: Variant = obj`）或引擎 `get` / `set` 访问时，静态属性不注册 ClassDB，既不到达共享存储，也不调用访问器：`d.count`、`d.count = 1` 打印运行期错误并从当前函数返回默认值；`d.get("count")` 得到 `null`，`d.set("count", 1)` 不生效。Godot 中这些写法会调用访问器。
 - chain binding 在 access anchor 上发 warning：
   - category：`sema.static_access_via_instance`
   - owner：chain binding（与 `sema.member_resolution` / `sema.call_resolution` 同层）
@@ -144,10 +145,22 @@
 
 ### 4.1 读写形态
 
-静态存储读写必须生成：
+静态属性读写必须生成：
 
-- 读：`LoadStaticInsn(startClass, name)`
-- 写：`StoreStaticInsn(startClass, name, value)`
+- 读：`LoadStaticInsn(startClass, name, readMode)`
+- 写：`StoreStaticInsn(startClass, name, value, writeMode)`
+
+内联访问器生成静态 `_field_getter_<name>()` 和 `_field_setter_<name>(value)`，无 `self`；
+具名访问器复用原函数，不另生成入口。缺端由后端直访共享存储，不合成缺省访问器。
+静态内联访问器函数标记为 hidden，不注册到 ClassDB，以免占用子类同名实例访问器的注册名。
+静态函数不能覆盖（子类声明同名静态函数是编译错误），子类继承的属性仍调用声明类的实现。
+
+`FrontendPropertyAccess.forBareName` 按实际绑定到当前函数的属性和方向选择模式：
+getter 内的裸名读取和 setter 内的裸名写入带 `"raw"`，另一方向正常派发。
+同一函数可服务多个属性。嵌套 lambda、初始化器及普通函数不继承此权限。
+`C.x`、`self.x`、`obj.x` 从不带 `"raw"`；在静态访问器里使用 `C.x` 可能递归。
+例如 getter 内 `p.x += 2.0` 预读直接取存储，提交经过 setter；
+setter 内 `p.x = v.x` 预读经过 getter，提交直写存储。
 
 不变量：
 
@@ -160,7 +173,7 @@
 
 - 显式 static initializer 进入 `FunctionLoweringContext.Kind.PROPERTY_INIT`。
 - helper 必须 hidden、static、零参数，不注入 `self`，返回类型等于 property 类型。
-- helper 结果由 module 级两段式全局 static 初始化写回共享 backing，不走实例 constructor-time apply。
+- 默认值物化及 helper 结果都直写共享 backing，不调 setter，不走实例 constructor-time apply。initializer 表达式中读取其他静态属性仍调用其 getter。
 - pre-pass 只建 shell；CFG / body pass 物化真实 helper body、`entryBlockId` 与 `ReturnInsn`。
 
 ### 4.3 Static 容器与 subscript
@@ -176,10 +189,11 @@
   ```
 
 - named-base scratch 必须按已发布的 `containerSourceType` 分配；未类型化 static（`Variant`）保持 Variant 槽。
-- 引用载体按既定规则可在编译期跳过写回；值语义 / `Variant` 载体的 mutating 路径不得静默丢写回。
+- 静态前缀总取快照，即使没有 getter 或读带 `"raw"`。`a[k()]`、`C.a[k()]`、`self.a[k()]`、`h.a[k()]` 都先取静态容器再算键；键改绑 `a` 不改变该次读取的容器。`C.p.x += rhs()` 先读 `p`，再执行右值，最后提交修改后的向量。`C.n += rhs()` 的 `n` 是叶子，先执行右值再读写 `n`。
+- 分量或元素赋值按层判断回写：值类型提交修改后的快照，共享的脚本数组、字典、Packed 数组或对象原位修改，不额外调用 setter。`Variant` 按实际载体判断。
 - type-meta head `ClassName.values[i]`：
   - 头部成员以 `MemberLoadItem(baseValueIdOrNull=null)` 进入，body lowering 发一条 `LoadStaticInsn` 得到容器值
-  - 后续下标按普通 `base[key]` 构造（`memberNameOrNull=null`）
+  - 后续下标按普通 `base[key]` 构造
   - writable route 与裸 `values[i]` 同构：`STATIC_CONTEXT` root + 终端 `PROPERTY` commit step
   - `SubscriptLeaf.baseOrReceiverSlotId` 保持非空，由 `LoadStaticInsn` 结果槽位 backing
   - 常量容器等非静态 type-meta 下标成员继续 fail-fast
@@ -187,13 +201,12 @@
 
 ### 4.4 Static 容器方法调用
 
-- `FrontendCfgGraphBuilder.appendCallReceiverCommitSteps` 对 `STATIC_CONTEXT` root + 无容器槽 `PROPERTY` leaf：
-  - const 调用（`mayMutateReceiver == false`）或引用载体 receiver（原位变更，写回为 no-op）时跳过 leaf promotion；leaf 自身即终端存储边界
-  - 值语义 / `Variant` 载体的 mutating 调用保持 promotion，走既有 fail-fast，而不是静默丢写回
+- `FrontendCfgGraphBuilder.appendCallReceiverCommitSteps` 对 const 调用或共享载体跳过静态属性回写；需要回写的值类型按终端静态步骤提交。
+- 动态方法调用不回写接收者。例如 `items: Variant = []` 上的 `items.append(7)` 和 `C.items.append(9)` 各读取一次属性，均不调用 setter。
 
 ### 4.5 相关 typed 实例 named-subscript
 
-已解析的非 static GDCC 实例容器（`containerSourceType` 非 `Variant`）走 `LoadPropertyInsn` + typed 下标 + 无条件 `StorePropertyInsn` 写回。engine property 与 dynamic 成员保持 Variant named 路由。该合同以 `frontend_complex_writable_target_implementation.md` 为准，不在本文重复。
+非静态属性的下标、动态成员和引擎属性的回写规则见 [复杂写入目标](frontend_complex_writable_target_implementation.md)，不能套用静态快照规则。
 
 ---
 
@@ -241,7 +254,7 @@ static 类保持 module 相对序（本节原本就不保证跨类 initializer �
 static property 必须整体跳过：
 
 - 实例 struct 字段
-- getter / setter / 默认 `_field_init_` 合成
+- 实例默认 getter / setter、注册适配函数及缺省 `_field_init_` 合成
 - constructor-time apply helper
 - destructor 实例字段清理
 - ClassDB property 注册
@@ -250,9 +263,8 @@ static property 必须整体跳过：
 
 ### 5.4 Load / store 与生命周期
 
-- `LoadStaticInsnGen` / `StoreStaticInsnGen` 对 GDCC script class 沿 hierarchy 定位声明 owner，按 `gdcc_static_<owner>_<name>` 读写。
-- load 按 `BORROWED` 存储读处理；需要 retain 的场景与实例 property load 一致。
-- store 走统一 slot-write：旧值 release/destroy，BORROWED source retain。backing 生命周期长于任意实例，没有 first-write 捷径。
+- `LoadStaticInsnGen` / `StoreStaticInsnGen` 按声明类直调该方向的访问器，不传 `self`。转换失败时退出执行该指令的函数，见 [静态指令](../backend/load_static_implementation.md) §1.3。
+- 带 `"raw"` 或缺少该端时才直访 `gdcc_static_<owner>_<name>`。读为 `BORROWED`，需要 retain 的场景与实例字段读一致；写走统一 slot-write：旧值 release/destroy，BORROWED source retain。backing 生命周期长于任意实例，没有 first-write 捷径。
 - OBJECT static 使用与实例 property 相同的 fat-pointer 存储形态。
 - 三条写路径都必须满足 `gdcc_ownership_lifecycle_spec.md`：
   - 默认值首写（zero-init 后直接物化）
@@ -266,7 +278,8 @@ static property 必须整体跳过：
 ## 6. Diagnostic And Compile Gate Contract
 
 - 脚本类 `static var` declaration 不再属于显式 compile blocker。
-- 无 initializer 的 declaration 不产生 compile-surface 节点；有 supported initializer 时走统一 property-initializer 路径：锚定 `VariableDeclaration` 并递归扫描 initializer subtree。
+- initializer 与访问器独立检查。存在 supported initializer 时锚定 `VariableDeclaration` 并递归扫描 initializer subtree；内联块各按函数体检查，具名端只在函数声明处检查函数体。
+- 两端不能混用内联和具名。具名端须绑定本类唯一的静态方法，不能是静态构造函数 `_static_init`、变参方法或 `void` getter。参数、类型和挂起限制与实例访问器相同。
 - initializer 内仍未就绪的 blocker 继续阻断该 subtree，不得被 declaration 放行连带放行。
 - `sema.static_access_via_instance` 是 warning，不属于 compile-only gate。
 - `@export` / `@onready` × static 由 annotation-usage owner 报错，compile-only 不得再包装成 `sema.compile_check`。
@@ -279,14 +292,12 @@ static property 必须整体跳过：
 当前保持 fail-closed 或 deferred：
 
 - `_static_init()` 用户函数的自动调用（Godot 会在 initializer 之后调用；MVP 中它仍是普通 static func）
-- static var setter / getter（setget）
 - `@static_unload`
 - class-level `const`（独立特性，合同见 `frontend_const_implementation.md`）
 - static var 的 ClassDB property 注册
 - 继承链上 static var 与 function / signal 的跨 kind 冲突检查
 - 全模块 C 符号单射命名加固（含 caller helper 命名碰撞）
 - coroutine / lambda helper 符号族纳入 file-scope 冲突检查
-- 值语义 / `Variant` 载体上 static 容器 mutating 调用的完整 write-back
 - property initializer 中访问同类 non-static property / method / signal / `self`
 - 跨类 initializer 的具体执行先后（只保证默认值先于所有 initializer）
 
@@ -333,6 +344,7 @@ static property 必须整体跳过：
 - `src/test/test_suite/unit_test/script/member/static_var_instance_access.gd`
 - `src/test/test_suite/unit_test/script/member/static_var_inheritance.gd`
 - `src/test/test_suite/unit_test/script/member/static_var_destroyable.gd`
+- `src/test/test_suite/unit_test/script/accessor/static_*.gd`：继承及裸名权限、静态初始化、快照顺序、类型转换及失败清理
 
 ---
 
@@ -342,5 +354,4 @@ static property 必须整体跳过：
 - frontend 若把起始类名提前改成声明 owner，会破坏“IR 保留源码 receiver class”合同，并与 engine constant 的 inherited static lookup 形态分叉。
 - `CONSTANT` 与 `PROPERTY` binding kind 选错会把 static var 当只读，或把只读常量当可写。新增 static load 分支必须显式参数化 binding kind。
 - static 容器方法调用不得把 terminal static leaf promotion 成 non-terminal commit step。
-- typed instance named-subscript 写回不得按载体家族省略；那是另一条合同，不能回退污染 static 引用载体的可省略写回规则。
 - 若未来要自动调用 `_static_init()`，必须插在全部 initializer 段之后，且不得破坏当前两段式默认值合同。

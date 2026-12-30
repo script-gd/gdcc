@@ -1,10 +1,12 @@
 package gd.script.gdcc.frontend.lowering.pass.body;
 
+import dev.superice.gdparser.frontend.ast.AssignmentExpression;
 import dev.superice.gdparser.frontend.ast.AttributePropertyStep;
 import dev.superice.gdparser.frontend.ast.AttributeSubscriptStep;
 import gd.script.gdcc.frontend.constant.Evaluation;
 import gd.script.gdcc.frontend.constant.GdConstantValue;
 import gd.script.gdcc.frontend.lowering.FrontendBodyLoweringSupport;
+import gd.script.gdcc.frontend.lowering.FrontendPropertyAccess;
 import gd.script.gdcc.frontend.lowering.FrontendSubscriptAccessSupport;
 import gd.script.gdcc.frontend.lowering.FunctionLoweringContext;
 import gd.script.gdcc.frontend.lowering.cfg.FrontendCfgGraph;
@@ -68,6 +70,7 @@ import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdFloatVectorType;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdIntVectorType;
+import gd.script.gdcc.type.GdPackedArrayType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
@@ -379,11 +382,16 @@ public final class FrontendBodyLoweringSession {
             @NotNull FrontendWritableRoutePayload payload
     ) {
         var actualPayload = Objects.requireNonNull(payload, "payload must not be null");
+        var leaf = materializeWritableLeaf(actualPayload);
+        // An assignment to a static leaf ends at the static store, even through an instance
+        // prefix. A receiver call, in contrast, may still need to commit the mutated value.
+        var staticAssignment = leaf instanceof FrontendWritableRouteSupport.StaticPropertyLeaf
+                && actualPayload.routeAnchor() instanceof AssignmentExpression;
         return new FrontendWritableRouteSupport.FrontendWritableAccessChain(
                 actualPayload.routeAnchor(),
                 materializeWritableRouteRoot(actualPayload.root()),
-                materializeWritableLeaf(actualPayload),
-                truncateAtStaticStorageBoundary(actualPayload)
+                leaf,
+                staticAssignment ? List.of() : truncateAtStaticStorageBoundary(actualPayload)
         );
     }
 
@@ -397,8 +405,7 @@ public final class FrontendBodyLoweringSession {
     /// exist on object classes, and an outer static property's stored reference never changes when
     /// an inner element/container is mutated). Dropping them is semantically neutral (receiver/key
     /// expressions were still evaluated in CFG order for side effects) and keeps the remaining
-    /// static step terminal, as `StaticPropertyCommitStep` and `StaticContainerSubscriptCommitStep`
-    /// require.
+    /// static property step terminal.
     private @NotNull List<FrontendWritableRouteSupport.FrontendWritableCommitStep> truncateAtStaticStorageBoundary(
             @NotNull FrontendWritableRoutePayload payload
     ) {
@@ -409,8 +416,7 @@ public final class FrontendBodyLoweringSession {
         // terminal, so everything before it is dropped.
         var staticBoundaryIndex = -1;
         for (var index = 0; index < commitSteps.size(); index++) {
-            if (commitSteps.get(index) instanceof FrontendWritableRouteSupport.StaticPropertyCommitStep
-                    || commitSteps.get(index) instanceof FrontendWritableRouteSupport.StaticContainerSubscriptCommitStep) {
+            if (commitSteps.get(index) instanceof FrontendWritableRouteSupport.StaticPropertyCommitStep) {
                 staticBoundaryIndex = index;
             }
         }
@@ -482,36 +488,23 @@ public final class FrontendBodyLoweringSession {
                     yield new FrontendWritableRouteSupport.StaticPropertyLeaf(
                             requireStaticWritableReceiverName(root, leaf.anchor()),
                             propertyName,
-                            leafType
+                            leafType,
+                            propertyAccess(root, leaf.anchor())
                     );
                 }
                 yield new FrontendWritableRouteSupport.InstancePropertyLeaf(
                         resolveWritableContainerSlot(root, leaf.containerValueIdOrNull()),
                         propertyName,
-                        leafType
+                        leafType,
+                        propertyAccess(root, leaf.anchor())
                 );
             }
             case SUBSCRIPT -> {
                 var keyValueId = leaf.operandValueIds().getFirst();
                 var receiverType = requireWritableContainerType(root, leaf.containerValueIdOrNull());
-                // Container provenance lives on the leaf anchor (the subscript step), not the
-                // route anchor: assignment payloads re-anchor the route to the whole assignment
-                // expression via `withRouteAnchor`.
-                var containerFacts = resolveSubscriptContainerFacts(
-                        leaf.memberNameOrNull(),
-                        receiverType,
-                        leaf.anchor()
-                );
                 yield new FrontendWritableRouteSupport.SubscriptLeaf(
                         resolveWritableContainerSlot(root, leaf.containerValueIdOrNull()),
-                        receiverType,
-                        leaf.memberNameOrNull(),
-                        slotIdForValue(keyValueId),
-                        requireValueType(keyValueId),
-                        leafType,
-                        containerFacts.containerSourceType(),
-                        containerFacts.staticOwnerNameOrNull(),
-                        containerFacts.typedInstanceContainer()
+                        receiverType, slotIdForValue(keyValueId), requireValueType(keyValueId), leafType
                 );
             }
         };
@@ -534,67 +527,47 @@ public final class FrontendBodyLoweringSession {
             }
             case PROPERTY -> {
                 var propertyName = Objects.requireNonNull(step.memberNameOrNull(), "PROPERTY step must publish memberNameOrNull");
+                if (step.anchor() instanceof AttributeSubscriptStep) {
+                    var member = findSubscriptContainerMemberOrNull(step.anchor());
+                    if (FrontendSubscriptAccessSupport.usesVariantNamedContainer(member)) {
+                        // Both dynamic receivers and typed engine containers use named
+                        // Variant instructions. Only the latter can identify a detached copy.
+                        var enginePacked = member != null && member.ownerKind() == ScopeOwnerKind.ENGINE
+                                && member.resultType() instanceof GdPackedArrayType packed ? packed : null;
+                        yield new FrontendWritableRouteSupport.DynamicPropertyCommitStep(
+                                resolveWritableContainerSlot(root, step.containerValueIdOrNull()),
+                                requireWritableContainerType(root, step.containerValueIdOrNull()),
+                                propertyName, enginePacked
+                        );
+                    }
+                }
                 var dynamicMember = dynamicWritableMemberOrNull(step.anchor(), "reverse-commit property step");
                 if (dynamicMember != null) {
                     yield new FrontendWritableRouteSupport.DynamicPropertyCommitStep(
                             resolveWritableContainerSlot(root, step.containerValueIdOrNull()),
                             requireWritableContainerType(root, step.containerValueIdOrNull()),
-                            dynamicMember.memberName()
+                            dynamicMember.memberName(), null
                     );
                 }
                 if (isStaticWritablePropertyRoute(root, step.anchor())) {
                     yield new FrontendWritableRouteSupport.StaticPropertyCommitStep(
                             requireStaticWritableReceiverName(root, step.anchor()),
-                            propertyName
+                            propertyName,
+                            propertyAccess(root, step.anchor())
                     );
                 }
                 yield new FrontendWritableRouteSupport.InstancePropertyCommitStep(
                         resolveWritableContainerSlot(root, step.containerValueIdOrNull()),
                         propertyName,
-                        isEngineOwnedWritablePropertyStep(step.anchor())
+                        isEngineOwnedWritablePropertyStep(step.anchor()),
+                        propertyAccess(root, step.anchor())
                 );
             }
             case SUBSCRIPT -> {
                 var keyValueId = step.operandValueIds().getFirst();
-                // A named subscript step whose container is a static property (`obj.values[i]`
-                // with static `values`) commits back to shared class storage, not the instance
-                // receiver; chain binding publishes the container member on the subscript anchor.
-                var containerMember = step.memberNameOrNull() != null
-                        ? findSubscriptContainerMemberOrNull(step.anchor())
-                        : null;
-                if (containerMember != null && isStaticResolvedPropertyMember(containerMember)) {
-                    yield new FrontendWritableRouteSupport.StaticContainerSubscriptCommitStep(
-                            requireStaticReceiverName(containerMember.receiverType()),
-                            Objects.requireNonNull(step.memberNameOrNull(), "memberNameOrNull must not be null"),
-                            Objects.requireNonNull(
-                                    containerMember.resultType(),
-                                    "RESOLVED container property member must publish resultType"
-                            ),
-                            slotIdForValue(keyValueId),
-                            requireValueType(keyValueId)
-                    );
-                }
-                // Resolved non-static GDCC instance container (`obj.items[i]` with typed `items`)
-                // commits back through `StorePropertyInsn` with the published container type,
-                // mirroring the bare `items[i]` route; engine/dynamic containers keep the Variant
-                // named route below.
-                if (containerMember != null
-                        && FrontendSubscriptAccessSupport.isResolvedTypedInstanceContainerMember(containerMember)) {
-                    yield new FrontendWritableRouteSupport.InstanceContainerSubscriptCommitStep(
-                            resolveWritableContainerSlot(root, step.containerValueIdOrNull()),
-                            Objects.requireNonNull(step.memberNameOrNull(), "memberNameOrNull must not be null"),
-                            Objects.requireNonNull(
-                                    containerMember.resultType(),
-                                    "RESOLVED container property member must publish resultType"
-                            ),
-                            slotIdForValue(keyValueId),
-                            requireValueType(keyValueId)
-                    );
-                }
                 yield new FrontendWritableRouteSupport.SubscriptCommitStep(
                         resolveWritableContainerSlot(root, step.containerValueIdOrNull()),
                         requireWritableContainerType(root, step.containerValueIdOrNull()),
-                        step.memberNameOrNull(),
                         slotIdForValue(keyValueId),
                         requireValueType(keyValueId)
                 );
@@ -689,28 +662,32 @@ public final class FrontendBodyLoweringSession {
                 yield resolvedMember.receiverKind() == FrontendReceiverKind.TYPE_META
                         || isStaticResolvedPropertyMember(resolvedMember);
             }
-            // Type-meta head subscript routes (`ClassName.values[i]`) encode the static container
-            // property as a PROPERTY leaf/commit step anchored at the subscript step; chain binding
-            // publishes the container member on that anchor (receiverKind TYPE_META).
             case AttributeSubscriptStep _ -> {
                 var containerMember = findSubscriptContainerMemberOrNull(propertyAnchor);
-                yield containerMember != null
-                        && containerMember.receiverKind() == FrontendReceiverKind.TYPE_META
-                        && isStaticResolvedPropertyMember(containerMember);
+                yield containerMember != null && isStaticResolvedPropertyMember(containerMember);
             }
             default -> root.kind() == FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT
                     && root.anchor() == propertyAnchor;
         };
     }
 
-    /// Positive identification of engine-owned instance properties for the packed mutating-call
-    /// writeback removal: the engine getter returns a detached copy, so a mutating-call route must
-    /// not persist the mutated carrier back. Identification is intentionally one-sided — a script
-    /// property (`LirPropertyDef`) is never marked engine-owned, because wrongly skipping that
-    /// writeback would drop the retained script-property store contract. The other direction is a
-    /// known-divergence risk rather than harmless: an engine property that escapes both checks
-    /// keeps its writeback and would wrongly persist the mutation, so new anchor shapes must be
-    /// classified here explicitly instead of relying on the default.
+    /// A class-qualified property shares STATIC_CONTEXT with a bare name, but only the
+    /// bare identifier is itself the root. Likewise the root of `other.x` is just `other`.
+    private @NotNull FrontendPropertyAccess propertyAccess(
+            @NotNull FrontendWritableRoutePayload.RootDescriptor root,
+            @NotNull Node propertyAnchor
+    ) {
+        if ((root.kind() == FrontendWritableRoutePayload.RootKind.SELF_CONTEXT
+                || root.kind() == FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT)
+                && root.anchor() == propertyAnchor && propertyAnchor instanceof IdentifierExpression identifier) {
+            return FrontendPropertyAccess.forBareName(functionContext, requireBinding(identifier));
+        }
+        return FrontendPropertyAccess.DEFAULT;
+    }
+
+    /// Only an assignment to a known engine property must persist the detached Packed copy.
+    /// Script properties share the array instead; storing an old snapshot could undo an RHS rebind.
+    /// Named subscript anchors retain the engine type on their Variant commit step.
     private boolean isEngineOwnedWritablePropertyStep(@NotNull Node propertyAnchor) {
         return switch (Objects.requireNonNull(propertyAnchor, "propertyAnchor must not be null")) {
             case AttributePropertyStep _ -> {
@@ -753,47 +730,6 @@ public final class FrontendBodyLoweringSession {
             return null;
         }
         return resolvedMember;
-    }
-
-    /// Frozen container facts for `SubscriptLeaf` construction. `containerSourceType` always
-    /// records the compile-time-known container type: the base type for plain subscripts, the
-    /// published container property type for resolved named containers (instance or static), or
-    /// Variant for runtime-dynamic named containers. `staticOwnerNameOrNull` is set only when the
-    /// named container is a static property, redirecting the named-base scratch/writeback to the
-    /// start class's shared static storage. `typedInstanceContainer` is set only when the named
-    /// container is a resolved non-static GDCC instance property with a concrete declared type,
-    /// selecting the typed `LoadPropertyInsn`/`StorePropertyInsn` named route instead of the
-    /// Variant named route (engine properties and dynamic members stay Variant).
-    record SubscriptContainerFacts(
-            @NotNull GdType containerSourceType,
-            @Nullable String staticOwnerNameOrNull,
-            boolean typedInstanceContainer
-    ) {
-    }
-
-    @NotNull SubscriptContainerFacts resolveSubscriptContainerFacts(
-            @Nullable String memberNameOrNull,
-            @NotNull GdType receiverType,
-            @NotNull Node subscriptAnchor
-    ) {
-        Objects.requireNonNull(receiverType, "receiverType must not be null");
-        if (memberNameOrNull == null) {
-            return new SubscriptContainerFacts(receiverType, null, false);
-        }
-        var containerMember = findSubscriptContainerMemberOrNull(subscriptAnchor);
-        if (containerMember == null) {
-            return new SubscriptContainerFacts(GdVariantType.VARIANT, null, false);
-        }
-        return new SubscriptContainerFacts(
-                Objects.requireNonNull(
-                        containerMember.resultType(),
-                        "RESOLVED container property member must publish resultType"
-                ),
-                isStaticResolvedPropertyMember(containerMember)
-                        ? requireStaticReceiverName(containerMember.receiverType())
-                        : null,
-                FrontendSubscriptAccessSupport.isResolvedTypedInstanceContainerMember(containerMember)
-        );
     }
 
     private @NotNull String requireStaticWritableReceiverName(
@@ -1401,11 +1337,9 @@ public final class FrontendBodyLoweringSession {
             @NotNull String sourceKeySlotId,
             @NotNull GdType sourceKeyType,
             @NotNull GdType receiverType,
-            @Nullable String memberNameOrNull,
             @NotNull String boundaryUse
     ) {
-        var effectiveReceiverType = memberNameOrNull == null ? receiverType : GdVariantType.VARIANT;
-        if (effectiveReceiverType instanceof GdContainerType containerType) {
+        if (receiverType instanceof GdContainerType containerType) {
             var materializedSlotId = materializeFrontendBoundaryValue(
                     block,
                     sourceKeySlotId,
@@ -1416,13 +1350,13 @@ public final class FrontendBodyLoweringSession {
             return new MaterializedSubscriptKey(
                     materializedSlotId,
                     containerType.getKeyType(),
-                    FrontendSubscriptAccessSupport.determineAccessKind(effectiveReceiverType, containerType.getKeyType())
+                    FrontendSubscriptAccessSupport.determineAccessKind(receiverType, containerType.getKeyType())
             );
         }
         return new MaterializedSubscriptKey(
                 sourceKeySlotId,
                 sourceKeyType,
-                FrontendSubscriptAccessSupport.determineAccessKind(effectiveReceiverType, sourceKeyType)
+                FrontendSubscriptAccessSupport.determineAccessKind(receiverType, sourceKeyType)
         );
     }
 

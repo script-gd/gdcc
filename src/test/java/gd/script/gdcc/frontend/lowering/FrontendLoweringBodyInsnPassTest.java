@@ -71,6 +71,7 @@ import gd.script.gdcc.insn.CallMethodInsn;
 import gd.script.gdcc.insn.CallStaticMethodInsn;
 import gd.script.gdcc.insn.ConstructBuiltinInsn;
 import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
+import gd.script.gdcc.insn.ConstructLambdaInsn;
 import gd.script.gdcc.insn.ConstructObjectInsn;
 import gd.script.gdcc.insn.ConstructCallableInsn;
 import gd.script.gdcc.insn.ConstructSignalInsn;
@@ -93,6 +94,7 @@ import gd.script.gdcc.insn.LiteralStringNameInsn;
 import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
 import gd.script.gdcc.insn.PackVariantInsn;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.insn.StoreStaticInsn;
@@ -174,10 +176,319 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
+import static gd.script.gdcc.insn.PropertyAccessMode.DEFAULT;
+import static gd.script.gdcc.insn.PropertyAccessMode.RAW;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FrontendLoweringBodyInsnPassTest {
     private static final @NotNull Range SYNTHETIC_RANGE = new Range(0, 0, new Point(0, 0), new Point(0, 0));
+
+    @Test
+    void inlineAccessIsDirectionalAndDoesNotSpreadToPeersOrLambdas() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name AccessorModes
+                extends RefCounted
+
+                var other: AccessorModes
+                var x: int = 1:
+                    get:
+                        x += 1
+                        self.x += 2
+                        var read: Callable = func() -> int: return x
+                        var me: AccessorModes = self
+                        return x + me.x + other.x
+                    set(v):
+                        v += 1
+                        x = v
+                        x += v
+                        var write: Callable = func() -> void: x = v
+                        other.x = v
+                        var me: AccessorModes = self
+                        me.x = v
+                func helper() -> int:
+                    x += 1
+                    return x
+                """);
+        var kind = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        var getter = requireContext(functions, kind, "AccessorModes", "_field_getter_x");
+        var setter = requireContext(functions, kind, "AccessorModes", "_field_setter_x");
+        var helper = requireContext(functions, kind, "AccessorModes", "helper");
+        var lambda = FunctionLoweringContext.Kind.LAMBDA_BODY;
+        var read = requireContext(functions, lambda, "AccessorModes", "_lambda_0");
+        var write = requireContext(functions, lambda, "AccessorModes", "_lambda_1");
+        assertPropertyModes(getter, "x", List.of(RAW, DEFAULT, RAW, DEFAULT, DEFAULT), List.of(DEFAULT, DEFAULT));
+        assertPropertyModes(setter, "x", List.of(DEFAULT), List.of(RAW, RAW, DEFAULT, DEFAULT));
+        assertPropertyModes(helper, "x", List.of(DEFAULT, DEFAULT), List.of(DEFAULT));
+        assertPropertyModes(read, "x", List.of(DEFAULT), List.of());
+        assertPropertyModes(write, "x", List.of(), List.of(DEFAULT));
+
+        var local = requireParameterCopies(setter, "v").get("v");
+        var closure = requireOnlyInstruction(setter.targetFunction(), ConstructLambdaInsn.class, ConstructLambdaInsn.class::cast);
+        assertTrue(closure.captures().contains(new LirSlot(local)));
+        assertNotNull(write.targetFunction().getCapture(local));
+        assertNull(write.targetFunction().getCapture("v"));
+    }
+
+    @Test
+    void staticAccessorModesFollowTheBareIdentifierAndDirectionAcrossCommits() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name StaticModes
+                extends RefCounted
+                static var p: Vector2:
+                    get:
+                        p.x += 2.0
+                        StaticModes.p.x += 1.0
+                        return p
+                    set(v):
+                        p.y = v.y if v.x > 0.0 else 0.0
+                        StaticModes.p.x = v.x
+                static var x: int: get = fetch, set = put
+                static var y: int: get = fetch, set = put
+                static var z: int
+                static func fetch() -> int:
+                    var read: Callable = func() -> int: return x
+                    x += 1
+                    return x + y + z + StaticModes.x
+                static func put(v: int) -> void:
+                    var write: Callable = func() -> void: x = v
+                    x += v
+                    y = v
+                    z = v
+                    StaticModes.x = v
+                """, """
+                class_name StaticChild
+                extends StaticModes
+                func change(other: StaticModes) -> void:
+                    x += 1
+                    StaticChild.x += 1
+                    self.x += 1
+                    other.x += 1
+                """);
+        var body = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        var owner = "StaticModes";
+        assertStaticModes(requireContext(functions, body, owner, "_field_getter_p"), "p",
+                List.of(RAW, DEFAULT, RAW), List.of(DEFAULT, DEFAULT));
+        assertStaticModes(requireContext(functions, body, owner, "_field_setter_p"), "p",
+                List.of(DEFAULT, DEFAULT), List.of(RAW, DEFAULT));
+        var fetch = requireContext(functions, body, owner, "fetch");
+        var put = requireContext(functions, body, owner, "put");
+        assertStaticModes(fetch, "x", List.of(RAW, RAW, DEFAULT), List.of(DEFAULT));
+        assertStaticModes(put, "x", List.of(DEFAULT), List.of(RAW, DEFAULT));
+        assertStaticModes(fetch, "y", List.of(RAW), List.of());
+        assertStaticModes(put, "y", List.of(), List.of(RAW));
+        assertStaticModes(fetch, "z", List.of(DEFAULT), List.of());
+        assertStaticModes(put, "z", List.of(), List.of(DEFAULT));
+        var lambda = FunctionLoweringContext.Kind.LAMBDA_BODY;
+        assertStaticModes(requireContext(functions, lambda, owner, "_lambda_0"), "x", List.of(DEFAULT), List.of());
+        assertStaticModes(requireContext(functions, lambda, owner, "_lambda_1"), "x", List.of(), List.of(DEFAULT));
+        var defaults = List.of(DEFAULT, DEFAULT, DEFAULT, DEFAULT);
+        assertStaticModes(requireContext(functions, body, "StaticChild", "change"), "x", defaults, defaults);
+    }
+
+    @Test
+    void staticGetterSnapshotsItsRawContainerBeforeAKeyRebindsIt() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name StaticSnapshot
+                extends RefCounted
+                static var data: Array[int] = [1]:
+                    get:
+                        var previous: int = data[key()]
+                        return [previous]
+                static func key() -> int:
+                    data = [2]
+                    return 0
+                """);
+        var getter = requireContext(functions, FunctionLoweringContext.Kind.EXECUTABLE_BODY,
+                "StaticSnapshot", "_field_getter_data").targetFunction();
+        var events = allInstructions(getter).stream().map(instruction -> switch (instruction) {
+            case LoadStaticInsn<Lir> read -> read.staticName() + ":" + read.mode();
+            case CallStaticMethodInsn<Lir> call -> call.methodName();
+            default -> null;
+        }).filter(Objects::nonNull).toList();
+        assertEquals(List.of("data:" + RAW, "key"), events);
+    }
+
+    private static void assertStaticModes(
+            FunctionLoweringContext context, String property, List<PropertyAccessMode> reads, List<PropertyAccessMode> writes
+    ) {
+        var actualReads = new ArrayList<PropertyAccessMode>();
+        var actualWrites = new ArrayList<PropertyAccessMode>();
+        for (var instruction : allInstructions(context.targetFunction())) {
+            if (instruction instanceof LoadStaticInsn<?> load && property.equals(load.staticName())) {
+                actualReads.add(load.mode());
+            } else if (instruction instanceof StoreStaticInsn<?> store && property.equals(store.staticName())) {
+                actualWrites.add(store.mode());
+            }
+        }
+        var location = context.targetFunction().getName() + ": " + property;
+        assertEquals(reads, actualReads, location + " reads");
+        assertEquals(writes, actualWrites, location + " writes");
+    }
+
+    @Test
+    void resolvedVariantPropertiesKeepTheirAccessModesAcrossIndexedWrites() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name VariantModes
+                extends RefCounted
+                var p: Variant:
+                    get:
+                        p[0] = 1.0
+                        return p
+                    set(v):
+                        p[0] = v
+                func read(other: VariantModes) -> Variant: return other.p[0]
+                func write(other: VariantModes) -> void: other.p[0] += 2.0
+                func nested() -> void: self.p["position"].x = 3.0
+                func mutate() -> void: self.p[0].append(7)
+                func dynamic(other: Variant) -> void: other.p[0] = 3.0
+                """);
+        var kind = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        var getter = requireContext(functions, kind, "VariantModes", "_field_getter_p");
+        var setter = requireContext(functions, kind, "VariantModes", "_field_setter_p");
+        assertPropertyModes(getter, "p", List.of(RAW, RAW), List.of(DEFAULT));
+        assertPropertyModes(setter, "p", List.of(DEFAULT), List.of(RAW));
+        for (var name : List.of("read", "mutate", "write", "nested")) {
+            var function = requireContext(functions, kind, "VariantModes", name);
+            var writesBack = name.equals("write") || name.equals("nested");
+            assertPropertyModes(function, "p", List.of(DEFAULT), writesBack ? List.of(DEFAULT) : List.of());
+            if (name.equals("write")) {
+                var instructions = allInstructions(function.targetFunction());
+                assertEquals(1, instructions.stream().filter(VariantGetIndexedInsn.class::isInstance).count());
+                assertEquals(1, instructions.stream().filter(VariantSetIndexedInsn.class::isInstance).count());
+            }
+        }
+        var dynamic = requireContext(functions, kind, "VariantModes", "dynamic");
+        assertPropertyModes(dynamic, "p", List.of(), List.of());
+        var instructions = allInstructions(dynamic.targetFunction());
+        assertEquals(1, instructions.stream().filter(VariantGetNamedInsn.class::isInstance).count());
+        assertEquals(1, instructions.stream().filter(VariantSetNamedInsn.class::isInstance).count());
+    }
+
+    @Test
+    void sharedNamedAccessorsAndOverridesUseEachDeclaringProperty() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name AccessorChild
+                extends AccessorBase
+                func fetch() -> int: return x + y + z
+                func put(v: int) -> void:
+                    x = v
+                    y = v
+                    z = v
+                """, """
+                class_name AccessorBase
+                extends RefCounted
+                var x: int: get = fetch, set = put
+                var y: int: get = fetch, set = put
+                var z: int
+                func fetch() -> int: return x + y + z
+                func put(v: int) -> void:
+                    x = v
+                    y = v
+                    z = v
+                """);
+        for (var owner : List.of("AccessorBase", "AccessorChild")) {
+            var getter = requireContext(functions, FunctionLoweringContext.Kind.EXECUTABLE_BODY, owner, "fetch");
+            var setter = requireContext(functions, FunctionLoweringContext.Kind.EXECUTABLE_BODY, owner, "put");
+            for (var name : List.of("x", "y", "z")) {
+                var mode = name.equals("z") ? DEFAULT : RAW;
+                assertPropertyModes(getter, name, List.of(mode), List.of());
+                assertPropertyModes(setter, name, List.of(), List.of(mode));
+            }
+        }
+    }
+
+    @Test
+    void onlyTheBareRootUsesRawWhenWritingComponentsAndRefreshingLiveStorage() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name ComponentModes
+                extends RefCounted
+                var other: ComponentModes
+                var p: Vector2:
+                    get:
+                        p.x = 1.0
+                        return p
+                    set(v):
+                        p.y = v.y
+                        self.p.x = v.x
+                        other.p.y = v.y
+                var bounds: Rect2:
+                    set(v):
+                        bounds.position.x = v.position.x
+                var t: Transform3D:
+                    get:
+                        t.origin.x += 2.0
+                        return t
+                    set(v):
+                        t.origin.x = v.origin.x
+                """);
+        var kind = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        var getPoint = requireContext(functions, kind, "ComponentModes", "_field_getter_p");
+        var setPoint = requireContext(functions, kind, "ComponentModes", "_field_setter_p");
+        assertPropertyModes(getPoint, "p", List.of(RAW, RAW), List.of(DEFAULT));
+        assertPropertyModes(getPoint, "x", List.of(), List.of(DEFAULT));
+        assertPropertyModes(setPoint, "p", List.of(DEFAULT, DEFAULT, DEFAULT), List.of(RAW, DEFAULT, DEFAULT));
+        var setBounds = requireContext(functions, kind, "ComponentModes", "_field_setter_bounds");
+        assertRootAccessModes(setBounds, "bounds", DEFAULT, RAW);
+        var getter = requireContext(functions, kind, "ComponentModes", "_field_getter_t");
+        var setter = requireContext(functions, kind, "ComponentModes", "_field_setter_t");
+        assertRootAccessModes(getter, "t", RAW, DEFAULT);
+        assertPropertyModes(getter, "origin", List.of(DEFAULT), List.of(DEFAULT));
+        assertPropertyModes(getter, "x", List.of(DEFAULT), List.of(DEFAULT));
+        assertPropertyModes(setter, "t", List.of(DEFAULT), List.of(RAW));
+    }
+
+    @Test
+    void bareArrayGetterReadsStorageForKeysAndCallsButNeverRebindsTheSharedArray() throws Exception {
+        var functions = FrontendAccessorLoweringFixture.lower("""
+                class_name ArrayModes
+                extends RefCounted
+                var items: Array[int]:
+                    get:
+                        items[0] += 1
+                        items.append(items.size())
+                        return items
+                    set(v):
+                        items[0] = 3
+                        items = v
+                """);
+        var kind = FunctionLoweringContext.Kind.EXECUTABLE_BODY;
+        var getter = requireContext(functions, kind, "ArrayModes", "_field_getter_items");
+        var setter = requireContext(functions, kind, "ArrayModes", "_field_setter_items");
+        assertPropertyModes(getter, "items", List.of(RAW, RAW, RAW, RAW), List.of());
+        assertPropertyModes(setter, "items", List.of(DEFAULT), List.of(RAW));
+        assertEquals(1, countInstructions(allInstructions(getter.targetFunction()), VariantSetIndexedInsn.class));
+        assertEquals(1, countInstructions(allInstructions(setter.targetFunction()), VariantSetIndexedInsn.class));
+    }
+
+    private static void assertRootAccessModes(
+            FunctionLoweringContext context, String property, PropertyAccessMode read, PropertyAccessMode write
+    ) {
+        var instructions = allInstructions(context.targetFunction());
+        assertEquals(Set.of(read), instructions.stream()
+                .filter(i -> i instanceof LoadPropertyInsn<?> load && property.equals(load.propertyName()))
+                .map(i -> ((LoadPropertyInsn<?>) i).mode())
+                .collect(Collectors.toSet()), property + " reads");
+        assertEquals(List.of(write), instructions.stream()
+                .filter(i -> i instanceof StorePropertyInsn<?> store && property.equals(store.propertyName()))
+                .map(i -> ((StorePropertyInsn<?>) i).mode()).toList(), property + " writes");
+    }
+
+    private static void assertPropertyModes(
+            FunctionLoweringContext context, String property, List<PropertyAccessMode> reads, List<PropertyAccessMode> writes
+    ) {
+        var actualReads = new ArrayList<PropertyAccessMode>();
+        var actualWrites = new ArrayList<PropertyAccessMode>();
+        for (var instruction : allInstructions(context.targetFunction())) {
+            if (instruction instanceof LoadPropertyInsn<?> load && property.equals(load.propertyName())) {
+                actualReads.add(load.mode());
+            } else if (instruction instanceof StorePropertyInsn<?> store && property.equals(store.propertyName())) {
+                actualWrites.add(store.mode());
+            }
+        }
+        var location = context.owningClass().getName() + "." + context.targetFunction().getName() + ": " + property;
+        assertEquals(reads, actualReads, location + " reads");
+        assertEquals(writes, actualWrites, location + " writes");
+    }
 
     @Test
     void copiesWritableParametersOnce() throws Exception {
@@ -229,6 +540,69 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
+    void bareRootIsRefreshedOnlyWhenTheElementActuallyCommits() throws Exception {
+        var prepared = prepareContext("live_element_commit.gd", """
+                class_name LiveElementCommit
+                extends RefCounted
+                var items: Array
+                func replace() -> float:
+                    items = [Vector2(7, 8)]
+                    return 2.0
+                func change() -> void:
+                    items[0].x = replace()
+                """, Map.of("LiveElementCommit", "RuntimeLiveElementCommit"), true);
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        var function = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeLiveElementCommit", "change").targetFunction();
+        var source = requireSingleGoIfBlock(function);
+        var branch = assertLirType(GoIfInsn.class, source.getTerminator(), insn -> (GoIfInsn<Lir>) insn);
+        var apply = requireBlock(function, LirEdge.labelOf(branch.yes()));
+        var skip = requireBlock(function, LirEdge.labelOf(branch.no()));
+        var before = requireOnlyBlockInstruction(source, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        var read = requireOnlyBlockInstruction(source, VariantGetIndexedInsn.class, insn -> (VariantGetIndexedInsn<Lir>) insn);
+        var after = requireOnlyBlockInstruction(apply, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        var write = requireOnlyBlockInstruction(apply, VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+        assertEquals("items", before.propertyName());
+        assertEquals("items", after.propertyName());
+        assertEquals(LirInstructionOps.resultId(before), LirSlot.useId(read.variant()));
+        assertEquals(LirInstructionOps.resultId(after), LirSlot.useId(write.variant()));
+        assertNotEquals(requireResultId(before), LirInstructionOps.resultId(after));
+        assertEquals(LirSlot.useId(read.index()), LirSlot.useId(write.index()));
+        assertEquals(LirInstructionOps.resultId(read), LirSlot.useId(write.value()));
+        assertTrue(skip.getNonTerminatorInstructions().stream().noneMatch(LoadPropertyInsn.class::isInstance));
+        assertEquals(gotoTarget(apply), gotoTarget(skip));
+    }
+
+    @Test
+    void namedDictionaryReadConvertsTheKeyBeforeTheKeyedLookup() throws Exception {
+        var prepared = prepareContext("named_dictionary_read.gd", """
+                class_name NamedDictionaryRead
+                extends RefCounted
+                var table: Dictionary[float, int]
+                func read(h: NamedDictionaryRead, k: int) -> int:
+                    return h.table[k]
+                """, Map.of("NamedDictionaryRead", "RuntimeNamedDictionaryRead"), true);
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        var function = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeNamedDictionaryRead", "read").targetFunction();
+        var instructions = allInstructions(function);
+        var table = requireOnlyInstruction(function, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        var cast = requireOnlyInstruction(function, CallIntrinsicInsn.class, insn -> (CallIntrinsicInsn<Lir>) insn);
+        var lookup = requireOnlyInstruction(function, VariantGetKeyedInsn.class, insn -> (VariantGetKeyedInsn<Lir>) insn);
+        var sources = assignSourcesByTarget(instructions);
+        assertEquals("h", sources.get(LirSlot.useId(table.object())));
+        assertEquals("table", table.propertyName());
+        assertEquals("k", sources.get(onlyVariableOperandId(cast.args())));
+        assertEquals("c_int_to_float", cast.intrinsicName());
+        assertEquals(GdFloatType.FLOAT, requireIntrinsicResultType(function, cast));
+        assertEquals(LirInstructionOps.resultId(cast), LirSlot.useId(lookup.key()));
+        assertEquals(LirInstructionOps.resultId(table), LirSlot.useId(lookup.keyedVariant()));
+        assertEquals(LirInstructionOps.resultId(lookup), LirSlot.useId(requireOnlyReturnInsn(function).returnValue()));
+    }
+
+    @Test
     void routesNestedParameterWritesWithoutRepeatingKeyOrValue() throws Exception {
         var prepared = prepareContext("parameter_fields.gd", """
                 class_name ParameterFields
@@ -264,8 +638,8 @@ class FrontendLoweringBodyInsnPassTest {
         assertEquals(copies.get("indexed"), LirSlot.useId(set.variant()));
         assertEquals(LirInstructionOps.resultId(key), LirSlot.useId(set.index()));
         assertEquals(LirInstructionOps.resultId(value), LirSlot.useId(set.value()));
-        assertTrue(instructionIndex(instructions, key) < instructionIndex(instructions, value));
-        assertTrue(instructionIndex(instructions, value) < instructionIndex(instructions, set));
+        assertTrue(instructionIndex(instructions, value) < instructionIndex(instructions, key));
+        assertTrue(instructionIndex(instructions, key) < instructionIndex(instructions, set));
     }
 
     @Test
@@ -347,13 +721,13 @@ class FrontendLoweringBodyInsnPassTest {
         assertEquals(1, aliasInstructions.stream().filter(insn -> aliasSlot.equals(LirInstructionOps.resultId(insn))).count());
         assertFalse(assignSourcesByTarget(aliasInstructions).containsValue(aliasSlot));
 
-        assertParameterSnapshotGate(snapshot.targetFunction(), requireParameterCopies(snapshot, "p").get("p"),
+        assertSnapshotReceiver(snapshot.targetFunction(), requireParameterCopies(snapshot, "p").get("p"),
                 requireCallNamed(snapshot.targetFunction(), "next_item"));
         var frame = suspended.targetFunction();
         assertTrue(frame.isCoroutine());
         assertTrue(frame.getVariableById("p").ref());
         assertEquals(suspended.requireFrontendCfgGraph().entryNodeId(), frame.getEntryBlockId());
-        assertParameterSnapshotGate(frame, "p", requireCallNamed(frame, "next_item"));
+        assertSnapshotReceiver(frame, "p", requireCallNamed(frame, "next_item"));
 
         var awaiting = awaitArgument.targetFunction();
         assertTrue(awaiting.isCoroutine());
@@ -361,10 +735,10 @@ class FrontendLoweringBodyInsnPassTest {
         assertEquals(awaitArgument.requireFrontendCfgGraph().entryNodeId(), awaiting.getEntryBlockId());
         var await = requireOnlyInstruction(awaiting, AwaitInsn.class, AwaitInsn.class::cast);
         assertEquals(LirInstructionOps.resultId(await), onlyVariableOperandId(requireCallNamed(awaiting, "append").args()));
-        assertParameterSnapshotGate(awaiting, "p", await);
+        assertSnapshotReceiver(awaiting, "p", await);
     }
 
-    private static void assertParameterSnapshotGate(
+    private static void assertSnapshotReceiver(
             @NotNull LirFunctionDef function, @NotNull String slot, @NotNull LirInstruction<Lir> argument
     ) {
         var instructions = allInstructions(function);
@@ -375,19 +749,16 @@ class FrontendLoweringBodyInsnPassTest {
         assertEquals(List.of(AssignInsn.lir(snapshot, slot)), reads);
         assertTrue(instructionIndex(instructions, reads.getFirst()) < instructionIndex(instructions, argument));
         assertTrue(instructionIndex(instructions, argument) < instructionIndex(instructions, call));
-        var gate = requireOnlyInstruction(function, CallGlobalInsn.class, insn -> (CallGlobalInsn<Lir>) insn);
-        assertEquals("gdcc_variant_requires_writeback", gate.functionName());
-        assertEquals(snapshot, onlyVariableOperandId(gate.args()));
-        assertTrue(instructionIndex(instructions, call) < instructionIndex(instructions, gate));
-        var branch = requireOnlyInstruction(function, GoIfInsn.class, insn -> (GoIfInsn<Lir>) insn);
-        assertEquals(LirInstructionOps.resultId(gate), LirSlot.useId(branch.condition()));
-        var apply = requireBlock(function, LirEdge.labelOf(branch.yes()));
-        var skip = requireBlock(function, LirEdge.labelOf(branch.no()));
-        var commit = AssignInsn.lir(slot, snapshot);
-        assertEquals(List.of(commit), apply.getNonTerminatorInstructions());
-        assertEquals(1, instructions.stream().filter(commit::equals).count());
-        assertTrue(skip.getNonTerminatorInstructions().isEmpty());
-        assertEquals(gotoTarget(apply), gotoTarget(skip));
+        assertFalse(instructions.contains(AssignInsn.lir(slot, snapshot)));
+        assertNoReceiverWriteback(instructions);
+    }
+
+    private static void assertNoReceiverWriteback(@NotNull List<LirInstruction<Lir>> instructions) {
+        assertTrue(instructions.stream().noneMatch(i -> i instanceof CallGlobalInsn<?> call
+                && call.functionName().equals("gdcc_variant_requires_writeback")));
+        assertEquals(0, countInstructions(instructions, GoIfInsn.class));
+        assertEquals(0, countInstructions(instructions, StorePropertyInsn.class));
+        assertEquals(0, countInstructions(instructions, StoreStaticInsn.class));
     }
 
     private static @NotNull Map<String, String> requireParameterCopies(
@@ -1025,11 +1396,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
     }
 
-    /// Attribute-subscript on a static container property (`obj.values[i]`) must lower through
-    /// static storage: the named base is a `LoadStaticInsn` temp and writeback is a
-    /// `StoreStaticInsn`; no Variant named-member instruction may remain. The typed instance
-    /// container contrast (`self.instance_list[i]`) lowers through `LoadPropertyInsn` with the
-    /// same typed indexed access and always writes back through `StorePropertyInsn`.
+    /// The receiver call still runs, but the shared static container is never rebound.
     @Test
     void runLowersStaticContainerSubscriptThroughStaticStorageRoute() throws Exception {
         var diagnostics = new DiagnosticManager();
@@ -1128,14 +1495,10 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(readInstructions.stream()
                                 .noneMatch(VariantGetNamedInsn.class::isInstance),
                         "static container read must not use VariantGetNamedInsn"),
-                // write: attribute leaf writes LoadStatic -> indexed/keyed store -> StoreStatic.
-                // The bare `table["k"]` form routes writeback through a terminal static commit
-                // step, which is compile-time skipped for reference carriers (Dictionary/Array
-                // mutate in place) exactly like the instance bare route.
                 () -> assertEquals(2, writeInstructions.stream()
                         .filter(LoadStaticInsn.class::isInstance)
                         .count(), writeDump),
-                () -> assertEquals(1, writeInstructions.stream()
+                () -> assertEquals(0, writeInstructions.stream()
                         .filter(StoreStaticInsn.class::isInstance)
                         .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.staticName().equals("values"))
@@ -1152,12 +1515,10 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(writeInstructions.stream()
                                 .noneMatch(VariantSetNamedInsn.class::isInstance),
                         "static container write must not use VariantSetNamedInsn"),
-                // compound assignment on a call-result receiver: side-effect call preserved,
-                // read+write both go through static storage (attribute leaf always writes back).
-                () -> assertEquals(2, compoundInstructions.stream()
+                () -> assertEquals(1, compoundInstructions.stream()
                         .filter(LoadStaticInsn.class::isInstance)
                         .count(), compoundDump),
-                () -> assertEquals(1, compoundInstructions.stream()
+                () -> assertEquals(0, compoundInstructions.stream()
                         .filter(StoreStaticInsn.class::isInstance)
                         .count(), compoundDump),
                 () -> assertTrue(compoundInstructions.stream()
@@ -1168,9 +1529,6 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(compoundInstructions.stream()
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof VariantSetNamedInsn<Lir>)),
-                // typed instance container contrast: the named base is a `LoadPropertyInsn` temp
-                // with typed indexed access on both read and write; the single write commits back
-                // through one `StorePropertyInsn`, and no Variant named-member instruction may remain.
                 () -> assertTrue(contrastInstructions.stream()
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof VariantSetNamedInsn<Lir>
@@ -1186,13 +1544,11 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, contrastInstructions.stream()
                         .filter(VariantGetIndexedInsn.class::isInstance)
                         .count()),
-                () -> assertEquals(1, contrastInstructions.stream()
+                () -> assertEquals(0, contrastInstructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("instance_list"))
                         .count()),
-                // typed static container: LoadStatic -> KEYED store -> StoreStatic, with a
-                // converted float key and no Variant named instructions.
                 () -> assertEquals(1, typedInstructions.stream()
                         .filter(LoadStaticInsn.class::isInstance)
                         .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
@@ -1202,7 +1558,7 @@ class FrontendLoweringBodyInsnPassTest {
                                 .filter(VariantSetKeyedInsn.class::isInstance)
                                 .count(),
                         () -> typedInstructions.stream().map(Object::toString).collect(Collectors.joining("\n"))),
-                () -> assertEquals(1, typedInstructions.stream()
+                () -> assertEquals(0, typedInstructions.stream()
                         .filter(StoreStaticInsn.class::isInstance)
                         .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.staticName().equals("typed_table"))
@@ -1412,13 +1768,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
     }
 
-    /// Attribute-subscript on a resolved non-static GDCC instance container (`obj.items[i]` with
-    /// typed `items`) lowers through the typed property route: the named base is a
-    /// `LoadPropertyInsn` temp subscripted with the published container type (typed key conversion
-    /// included), and every write commits the whole container back through `StorePropertyInsn`
-    /// unconditionally — the typed route never elides the writeback based on the carrier family.
-    /// No Variant named-member instruction may remain; dynamic/engine containers keep the Variant
-    /// named route (anchored by the dedicated dynamic-route tests).
+    /// Typed container loads keep their key conversions without storing a shared container back.
     @Test
     void runLowersTypedInstanceContainerSubscriptThroughPropertyRoute() throws Exception {
         var prepared = prepareContext(
@@ -1500,8 +1850,6 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(readInstructions.stream()
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof PackVariantInsn<Lir>)),
-                // Write: property load + indexed store + unconditional StorePropertyInsn commit;
-                // the typed route never elides the writeback based on the carrier family.
                 () -> assertEquals(1, writeInstructions.stream()
                         .filter(LoadPropertyInsn.class::isInstance)
                         .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
@@ -1510,7 +1858,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, writeInstructions.stream()
                         .filter(VariantSetIndexedInsn.class::isInstance)
                         .count()),
-                () -> assertEquals(1, writeInstructions.stream()
+                () -> assertEquals(0, writeInstructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("items"))
@@ -1519,9 +1867,7 @@ class FrontendLoweringBodyInsnPassTest {
                         .noneMatch(instruction -> instruction instanceof VariantSetNamedInsn<Lir>
                                 || instruction instanceof VariantSetInsn<Lir>
                                 || instruction instanceof PackVariantInsn<Lir>)),
-                // Compound: read and write each reload the container through the property route,
-                // and the single mutation commits back through one StorePropertyInsn.
-                () -> assertEquals(2, compoundInstructions.stream()
+                () -> assertEquals(1, compoundInstructions.stream()
                         .filter(LoadPropertyInsn.class::isInstance)
                         .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("items"))
@@ -1532,7 +1878,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, compoundInstructions.stream()
                         .filter(VariantSetIndexedInsn.class::isInstance)
                         .count()),
-                () -> assertEquals(1, compoundInstructions.stream()
+                () -> assertEquals(0, compoundInstructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("items"))
@@ -1540,9 +1886,6 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertTrue(compoundInstructions.stream()
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof VariantSetNamedInsn<Lir>)),
-                // Typed dictionary: the int key converts to the float key type (c_int_to_float) and
-                // the mutation is KEYED, with no generic Variant set and no named route; the whole
-                // container commits back through StorePropertyInsn.
                 () -> assertEquals(1, keyedInstructions.stream()
                         .filter(CallIntrinsicInsn.class::isInstance)
                         .map(typedInstruction -> (CallIntrinsicInsn<Lir>) typedInstruction)
@@ -1556,7 +1899,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, keyedInstructions.stream()
                         .filter(VariantSetKeyedInsn.class::isInstance)
                         .count()),
-                () -> assertEquals(1, keyedInstructions.stream()
+                () -> assertEquals(0, keyedInstructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("table"))
@@ -1565,8 +1908,6 @@ class FrontendLoweringBodyInsnPassTest {
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof VariantSetNamedInsn<Lir>
                                 || instruction instanceof VariantSetInsn<Lir>)),
-                // Packed*Array follows the same unconditional writeback shape: property load,
-                // indexed store, StorePropertyInsn commit.
                 () -> assertEquals(1, packedInstructions.stream()
                         .filter(LoadPropertyInsn.class::isInstance)
                         .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
@@ -1575,7 +1916,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, packedInstructions.stream()
                         .filter(VariantSetIndexedInsn.class::isInstance)
                         .count()),
-                () -> assertEquals(1, packedInstructions.stream()
+                () -> assertEquals(0, packedInstructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("payloads"))
@@ -1587,9 +1928,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
     }
 
-    /// A deep chain (`obj.vectors[i].x = v`) commits the mutated value-semantic element back into
-    /// the typed instance container through the reverse-commit `LoadPropertyInsn` + typed store
-    /// shape, and the whole container then writes back through `StorePropertyInsn` unconditionally.
+    /// A Vector2 element needs a commit even though the owning Array does not.
     @Test
     void runCommitsTypedInstanceContainerThroughPropertyRouteInDeepChain() throws Exception {
         var prepared = prepareContext(
@@ -1627,9 +1966,7 @@ class FrontendLoweringBodyInsnPassTest {
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("x"))
                         .count()),
-                // Element read + reverse commit each reload the typed container through the
-                // property route; the mutated element commits back through one indexed store.
-                () -> assertEquals(2, instructions.stream()
+                () -> assertEquals(1, instructions.stream()
                         .filter(LoadPropertyInsn.class::isInstance)
                         .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("vectors"))
@@ -1640,18 +1977,67 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, instructions.stream()
                         .filter(VariantSetIndexedInsn.class::isInstance)
                         .count()),
-                // The whole container always commits back through one property store, and no
-                // Variant named-member instruction may remain anywhere in the chain.
                 () -> assertTrue(instructions.stream()
                         .noneMatch(instruction -> instruction instanceof VariantGetNamedInsn<Lir>
                                 || instruction instanceof VariantSetNamedInsn<Lir>
                                 || instruction instanceof PackVariantInsn<Lir>)),
-                () -> assertEquals(1, instructions.stream()
+                () -> assertEquals(0, instructions.stream()
                         .filter(StorePropertyInsn.class::isInstance)
                         .map(typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.propertyName().equals("vectors"))
                         .count())
         );
+    }
+
+    @Test
+    void typeMetaValuePrefixCommitsToStaticStorage() throws Exception {
+        var prepared = prepareContext("static_prefix.gd", """
+                class_name StaticPrefix
+                extends RefCounted
+                class C:
+                    static var p: Vector2
+                class IntegerC:
+                    static var p: Vector2i
+                func change() -> void:
+                    C.p.x += 2.0
+                func change_int() -> void:
+                    IntegerC.p.x += 2""", Map.of("StaticPrefix", "RuntimeStaticPrefix"), true);
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+        for (var name : List.of("change", "change_int")) {
+            var function = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                    FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeStaticPrefix", name).targetFunction();
+            var load = requireOnlyInstruction(function, LoadStaticInsn.class, insn -> (LoadStaticInsn<Lir>) insn);
+            var store = requireOnlyInstruction(function, StoreStaticInsn.class, insn -> (StoreStaticInsn<Lir>) insn);
+            assertEquals("p", load.staticName());
+            assertEquals(load.className(), store.className());
+            assertEquals("p", store.staticName());
+            assertEquals(LirInstructionOps.resultId(load), LirSlot.useId(store.value()));
+        }
+    }
+
+    @Test
+    void staticVariantReceiverCallsUseEachLoadedValueWithoutStoringItBack() throws Exception {
+        var prepared = prepareContext("static_variant_receiver.gd", """
+                class_name StaticVariantReceiver
+                extends RefCounted
+                static var v: Variant = []
+                func change() -> void:
+                    StaticVariantReceiver.v.append(7)
+                    v.append(9)
+                """, Map.of("StaticVariantReceiver", "RuntimeStaticVariantReceiver"), true);
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+        var function = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeStaticVariantReceiver", "change").targetFunction();
+        var instructions = allInstructions(function);
+        var loads = instructions.stream().filter(LoadStaticInsn.class::isInstance).toList();
+        var calls = instructions.stream().filter(CallMethodInsn.class::isInstance)
+                .map(i -> (CallMethodInsn<Lir>) i).toList();
+        assertEquals(2, loads.size());
+        assertEquals(List.of("append", "append"), calls.stream().map(CallMethodInsn::methodName).toList());
+        for (var i = 0; i < calls.size(); i++) {
+            assertEquals(LirInstructionOps.resultId(loads.get(i)), LirSlot.useId(calls.get(i).object()));
+        }
+        assertNoReceiverWriteback(instructions);
     }
 
     /// Direct type-meta property writes (`Worker.shared = v`, `Worker.shared += v`) lower through the
@@ -1867,9 +2253,7 @@ class FrontendLoweringBodyInsnPassTest {
     /// from `LoadStaticInsn` (never the Variant named route) and the element mutation is a plain
     /// instance property store. Because a reference element is mutated in place, the terminal
     /// static container writeback is compile-time skipped — identical to the instance route
-    /// skipping `StorePropertyInsn` for reference carriers. The applied path of
-    /// `StaticContainerSubscriptCommitStep` (value-semantic carriers) is anchored by direct unit
-    /// tests in `FrontendWritableRouteSupportTest`.
+    /// skipping `StorePropertyInsn` for reference carriers.
     @Test
     void runSkipsStaticContainerWritebackForReferenceElementMutations() throws Exception {
         var diagnostics = new DiagnosticManager();
@@ -1940,7 +2324,7 @@ class FrontendLoweringBodyInsnPassTest {
     /// keeps an instance `child` commit step outside the static container boundary. The session
     /// truncates those outer steps (no instance owner was mutated; receiver/key expressions were
     /// still evaluated for side effects), so the static commit stays terminal instead of failing
-    /// fast. The value-semantic `Vector2` element forces the writeback to actually apply.
+    /// fast. Only the Vector2 element is stored back.
     @Test
     void runTruncatesOuterInstanceStepsAtStaticContainerBoundary() throws Exception {
         var diagnostics = new DiagnosticManager();
@@ -1981,14 +2365,11 @@ class FrontendLoweringBodyInsnPassTest {
         var nestedDump = instructions.stream().map(Object::toString).collect(Collectors.joining("\n"));
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors()),
-                // One static load for the element read, one for the reverse-commit writeback.
-                () -> assertEquals(2, instructions.stream()
+                () -> assertEquals(1, instructions.stream()
                         .filter(LoadStaticInsn.class::isInstance)
                         .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.staticName().equals("vectors"))
                         .count(), nestedDump),
-                // Both static scratches must carry the declared container type (`Array[Vector2]`),
-                // never Variant, or the backend static load/store assignability checks reject them.
                 () -> assertTrue(instructions.stream()
                                 .filter(LoadStaticInsn.class::isInstance)
                                 .map(typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction)
@@ -2000,7 +2381,7 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(1, instructions.stream()
                         .filter(VariantSetIndexedInsn.class::isInstance)
                         .count(), nestedDump),
-                () -> assertEquals(1, instructions.stream()
+                () -> assertEquals(0, instructions.stream()
                         .filter(StoreStaticInsn.class::isInstance)
                         .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.staticName().equals("vectors"))
@@ -2061,7 +2442,7 @@ class FrontendLoweringBodyInsnPassTest {
         var dump = instructions.stream().map(Object::toString).collect(Collectors.joining("\n"));
         assertAll(
                 () -> assertFalse(diagnostics.hasErrors()),
-                () -> assertEquals(1, instructions.stream()
+                () -> assertEquals(0, instructions.stream()
                         .filter(StoreStaticInsn.class::isInstance)
                         .map(typedInstruction -> (StoreStaticInsn<Lir>) typedInstruction)
                         .filter(instruction -> instruction.staticName().equals("vectors"))
@@ -2428,7 +2809,7 @@ class FrontendLoweringBodyInsnPassTest {
                 "RuntimeBodyInsnIdentifierSelfBindingValue",
                 "ping"
         );
-        var rootBlock = assertInstanceOf(dev.superice.gdparser.frontend.ast.Block.class, pingContext.loweringRoot());
+        var rootBlock = assertInstanceOf(Block.class, pingContext.loweringRoot());
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var value = assertInstanceOf(IdentifierExpression.class, returnStatement.value());
         rewriteBindingKindToSelf(pingContext.analysisData().symbolBindings(), value);
@@ -2469,7 +2850,7 @@ class FrontendLoweringBodyInsnPassTest {
                 "RuntimeBodyInsnSingletonMissingRegistryMetadata",
                 "ping"
         );
-        var rootBlock = assertInstanceOf(dev.superice.gdparser.frontend.ast.Block.class, pingContext.loweringRoot());
+        var rootBlock = assertInstanceOf(Block.class, pingContext.loweringRoot());
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var value = assertInstanceOf(IdentifierExpression.class, returnStatement.value());
         var originalBinding = pingContext.analysisData().symbolBindings().get(value);
@@ -2527,7 +2908,7 @@ class FrontendLoweringBodyInsnPassTest {
                 "RuntimeBodyInsnIdentifierSelfBindingReceiver",
                 "ping"
         );
-        var rootBlock = assertInstanceOf(dev.superice.gdparser.frontend.ast.Block.class, pingContext.loweringRoot());
+        var rootBlock = assertInstanceOf(Block.class, pingContext.loweringRoot());
         var statement = assertInstanceOf(ExpressionStatement.class, rootBlock.statements().getFirst());
         var expression = assertInstanceOf(AttributeExpression.class, statement.expression());
         var receiver = assertInstanceOf(IdentifierExpression.class, expression.base());
@@ -3167,8 +3548,8 @@ class FrontendLoweringBodyInsnPassTest {
                 "RuntimeBodyInsnCompilerOnlyCondition",
                 "branch_on_int"
         );
-        var root = assertInstanceOf(dev.superice.gdparser.frontend.ast.Block.class, functionContext.loweringRoot());
-        var ifStatement = assertInstanceOf(dev.superice.gdparser.frontend.ast.IfStatement.class, root.statements().getFirst());
+        var root = assertInstanceOf(Block.class, functionContext.loweringRoot());
+        var ifStatement = assertInstanceOf(IfStatement.class, root.statements().getFirst());
         functionContext.analysisData().expressionTypes().put(
                 ifStatement.condition(),
                 FrontendExpressionType.resolved(GdccForRangeIterType.FOR_RANGE_ITER)
@@ -5378,7 +5759,7 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
-    void runEmitsRuntimeGatedDirectSlotWritebackForDynamicVariantReceiver() throws Exception {
+    void runKeepsDynamicDirectSlotSnapshotWithoutWriteback() throws Exception {
         var prepared = prepareContext(
                 "body_insn_dynamic_variant_direct_slot_writeback.gd",
                 """
@@ -5409,67 +5790,12 @@ class FrontendLoweringBodyInsnPassTest {
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
         var function = pingContext.targetFunction();
-        var instructions = allInstructions(function);
-        var appendCall = instructions.stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .filter(insn -> insn.methodName().equals("append"))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing append CallMethodInsn"));
-        var gateCalls = instructions.stream()
-                .filter(CallGlobalInsn.class::isInstance)
-                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
-                .filter(insn -> insn.functionName().equals("gdcc_variant_requires_writeback"))
-                .toList();
-        var gateBranches = instructions.stream()
-                .filter(GoIfInsn.class::isInstance)
-                .map(typedInstruction -> (GoIfInsn<Lir>) typedInstruction)
-                .toList();
-        var writebackAssigns = instructions.stream()
-                .filter(AssignInsn.class::isInstance)
-                .map(AssignInsn.class::cast)
-                .filter(insn -> LirInstructionOps.resultId(insn).equals("payload") && LirSlot.useId(insn.source()).equals(LirSlot.useId(appendCall.object())))
-                .toList();
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertTrue(LirSlot.useId(appendCall.object()).startsWith("cfg_tmp_")),
-                () -> assertEquals(1, gateCalls.size()),
-                () -> assertEquals(LirSlot.useId(appendCall.object()), onlyVariableOperandId(gateCalls.getFirst().args())),
-                () -> assertEquals(1, gateBranches.size()),
-                () -> assertEquals(LirInstructionOps.resultId(gateCalls.getFirst()), LirSlot.useId(gateBranches.getFirst().condition())),
-                () -> assertEquals(1, writebackAssigns.size())
-        );
-        var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranches.getFirst().yes()));
-        var applyAssign = assertInstanceOf(AssignInsn.class, applyBlock.getNonTerminatorInstructions().getFirst());
-        var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipBlock = requireBlock(function, LirEdge.labelOf(gateBranches.getFirst().no()));
-        var skipGoto = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipWritebackAssigns = skipBlock.getNonTerminatorInstructions().stream()
-                .filter(AssignInsn.class::isInstance)
-                .map(AssignInsn.class::cast)
-                .filter(insn -> LirInstructionOps.resultId(insn).equals("payload"))
-                .toList();
-        // The continuation must keep threading the rest of the sequence after the gate; follow
-        // the goto chain from the continuation until the block that owns the return terminator.
-        var returnBlock = requireBlock(function, LirEdge.labelOf(applyGoto.target()));
-        while (returnBlock.getTerminator() instanceof GotoInsn(var target)) {
-            returnBlock = requireBlock(function, LirEdge.labelOf(target));
-        }
-        assertInstanceOf(ReturnInsn.class, returnBlock.getTerminator());
-        assertAll(
-                () -> assertEquals("payload", LirInstructionOps.resultId(applyAssign)),
-                () -> assertEquals(LirSlot.useId(appendCall.object()), LirSlot.useId(applyAssign.source())),
-                // The runtime skip branch must stay writeback-free (shared carriers mutate the
-                // snapshot's underlying data in place), and both branches must rejoin on one
-                // continuation block that keeps lowering the rest of the sequence.
-                () -> assertEquals(0, skipWritebackAssigns.size()),
-                () -> assertEquals(LirEdge.labelOf(applyGoto.target()), LirEdge.labelOf(skipGoto.target()))
-        );
+        assertFalse(prepared.diagnostics().hasErrors());
+        assertSnapshotReceiver(function, "payload", requireCallNamed(function, "helper"));
     }
 
     @Test
-    void runWritesBackPropertyBackedValueSemanticReceiverAfterResolvedMutatingCall() throws Exception {
+    void runSkipsPackedPropertyWritebackAfterResolvedMutatingCall() throws Exception {
         var prepared = prepareContext(
                 "body_insn_property_mutating_call.gd",
                 """
@@ -5500,7 +5826,6 @@ class FrontendLoweringBodyInsnPassTest {
         var propertyLoad = requireOnlyInstruction(pingContext.targetFunction(), LoadPropertyInsn.class, typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
         var unpackInsn = requireOnlyInstruction(pingContext.targetFunction(), UnpackVariantInsn.class, typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction);
         var callInsn = requireOnlyInstruction(pingContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
-        var propertyStore = requireOnlyInstruction(pingContext.targetFunction(), StorePropertyInsn.class, typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
@@ -5509,18 +5834,14 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(LirInstructionOps.resultId(propertyLoad), LirSlot.useId(callInsn.object())),
                 () -> assertNotNull(LirInstructionOps.resultId(callInsn)),
                 () -> assertEquals(LirInstructionOps.resultId(unpackInsn), onlyVariableOperandId(callInsn.args())),
-                () -> assertEquals("payloads", propertyStore.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(propertyStore.object())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(propertyStore.value())),
                 () -> assertTrue(instructionIndex(instructions, propertyLoad) < instructionIndex(instructions, unpackInsn)),
                 () -> assertTrue(instructionIndex(instructions, unpackInsn) < instructionIndex(instructions, callInsn)),
-                () -> assertTrue(instructionIndex(instructions, callInsn) < instructionIndex(instructions, propertyStore))
+                () -> assertEquals(0, countInstructions(instructions, StorePropertyInsn.class))
         );
     }
 
-    /// 7a: a mutating call on a builtin engine property must not write the packed carrier back
-    /// — the getter returns a detached copy and the interpreter does not persist the mutation. The
-    /// explicit reassignment store (7b) is a separate leaf write and must stay.
+    /// Engine Packed getters expose a detached copy. Mutating the copy must not add a second
+    /// property store after an explicit assignment.
     @Test
     void runSkipsWritebackForBuiltinEnginePropertyPackedReceiverMutatingCall() throws Exception {
         var prepared = prepareContext(
@@ -5576,9 +5897,8 @@ class FrontendLoweringBodyInsnPassTest {
         );
     }
 
-    /// Counterpart of the 7a writeback removal: subscript assignment on the same builtin
-    /// engine property persists in the interpreter (read-modify-write), so the assignment route
-    /// must keep the named-base writeback even though the mutating-call route drops it.
+    /// Typed engine Packed properties preserve assignment writeback for detached copies,
+    /// unlike receiver method calls or accesses through a Variant.
     @Test
     void runKeepsBuiltinEnginePropertySubscriptWritebackOnAssignmentRoute() throws Exception {
         var prepared = prepareContext(
@@ -5632,7 +5952,43 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
-    void runWritesBackNestedMutatingCallIntoSharedDictionaryElementWithoutOuterPropertyStore() throws Exception {
+    void dynamicEngineContainerUsesTheRuntimeGateAfterOneReadAndOneElementStore() throws Exception {
+        var prepared = prepareContext("dynamic_engine_container.gd", """
+                class_name DynamicEngineContainer
+                extends RefCounted
+
+                func write(poly: Polygon2D) -> void:
+                    var d: Variant = poly
+                    d.polygon[0] = Vector2(5, 6)
+                """, Map.of("DynamicEngineContainer", "RuntimeDynamicEngineContainer"), true);
+        var function = requireContext(prepared.context().requireFunctionLoweringContexts(),
+                FunctionLoweringContext.Kind.EXECUTABLE_BODY, "RuntimeDynamicEngineContainer", "write").targetFunction();
+        new FrontendLoweringBodyInsnPass().run(prepared.context());
+        assertFalse(prepared.diagnostics().hasErrors(), () -> prepared.diagnostics().snapshot().toString());
+        var instructions = allInstructions(function);
+        var reads = variantGetNamedInsnsForName(instructions, "polygon");
+        var stores = variantSetNamedInsnsForName(instructions, "polygon");
+        var element = requireOnlyInstruction(function, VariantSetIndexedInsn.class, insn -> (VariantSetIndexedInsn<Lir>) insn);
+        var gate = requireOnlyInstruction(function, CallGlobalInsn.class, insn -> (CallGlobalInsn<Lir>) insn);
+        var branch = requireOnlyInstruction(function, GoIfInsn.class, insn -> (GoIfInsn<Lir>) insn);
+        assertEquals(1, reads.size());
+        assertEquals(1, stores.size());
+        var carrier = LirInstructionOps.resultId(reads.getFirst());
+        assertEquals(carrier, LirSlot.useId(element.variant()));
+        assertEquals(carrier, onlyVariableOperandId(gate.args()));
+        assertEquals(carrier, LirSlot.useId(stores.getFirst().value()));
+        assertEquals("gdcc_variant_requires_writeback", gate.functionName());
+        assertEquals(LirInstructionOps.resultId(gate), LirSlot.useId(branch.condition()));
+        assertTrue(instructionIndex(instructions, element) < instructionIndex(instructions, gate));
+        var apply = requireBlock(function, LirEdge.labelOf(branch.yes()));
+        var skip = requireBlock(function, LirEdge.labelOf(branch.no()));
+        assertTrue(apply.getNonTerminatorInstructions().contains(stores.getFirst()));
+        assertTrue(skip.getNonTerminatorInstructions().isEmpty());
+        assertEquals(gotoTarget(apply), gotoTarget(skip));
+    }
+
+    @Test
+    void runSkipsBothPackedElementAndDictionaryWritebackAfterMutatingCall() throws Exception {
         var prepared = prepareContext(
                 "body_insn_nested_mutating_call.gd",
                 """
@@ -5663,7 +6019,6 @@ class FrontendLoweringBodyInsnPassTest {
         var propertyLoad = requireOnlyInstruction(pingContext.targetFunction(), LoadPropertyInsn.class, typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction);
         var indexedLoad = requireOnlyInstruction(pingContext.targetFunction(), VariantGetIndexedInsn.class, typedInstruction -> (VariantGetIndexedInsn<Lir>) typedInstruction);
         var callInsn = requireOnlyInstruction(pingContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
-        var indexedStore = requireOnlyInstruction(pingContext.targetFunction(), VariantSetIndexedInsn.class, typedInstruction -> (VariantSetIndexedInsn<Lir>) typedInstruction);
 
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
@@ -5671,17 +6026,15 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(LirInstructionOps.resultId(propertyLoad), LirSlot.useId(indexedLoad.variant())),
                 () -> assertEquals(LirInstructionOps.resultId(indexedLoad), LirSlot.useId(callInsn.object())),
                 () -> assertEquals("push_back", callInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(propertyLoad), LirSlot.useId(indexedStore.variant())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(indexedStore.value())),
                 () -> assertEquals(0, storeValueIdsForProperty(instructions, "payloads").size()),
                 () -> assertTrue(instructionIndex(instructions, propertyLoad) < instructionIndex(instructions, indexedLoad)),
                 () -> assertTrue(instructionIndex(instructions, indexedLoad) < instructionIndex(instructions, callInsn)),
-                () -> assertTrue(instructionIndex(instructions, callInsn) < instructionIndex(instructions, indexedStore))
+                () -> assertEquals(0, countInstructions(instructions, VariantSetIndexedInsn.class))
         );
     }
 
     @Test
-    void runReusesMaterializedSubscriptKeyForWritableRouteWriteback() throws Exception {
+    void runMaterializesFloatKeyOnceForPackedElementMutation() throws Exception {
         var prepared = prepareContext(
                 "body_insn_materialized_subscript_writeback.gd",
                 """
@@ -5719,11 +6072,7 @@ class FrontendLoweringBodyInsnPassTest {
                 .map(typedInstruction -> (VariantGetKeyedInsn<Lir>) typedInstruction)
                 .toList();
         var callInsn = requireOnlyInstruction(pingContext.targetFunction(), CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
-        var keyedStore = requireOnlyInstruction(pingContext.targetFunction(), VariantSetKeyedInsn.class, typedInstruction -> (VariantSetKeyedInsn<Lir>) typedInstruction);
-        var writebackCastInsn = castInsns.stream()
-                .filter(insn -> LirInstructionOps.resultId(insn) != null && LirInstructionOps.resultId(insn).equals(LirSlot.useId(keyedStore.key())))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Expected writeback key to come from c_int_to_float"));
+        var cast = castInsns.getFirst();
         var receiverKeyedLoad = keyedLoads.stream()
                 .filter(insn -> LirInstructionOps.resultId(insn) != null && LirInstructionOps.resultId(insn).equals(LirSlot.useId(callInsn.object())))
                 .findFirst()
@@ -5732,29 +6081,25 @@ class FrontendLoweringBodyInsnPassTest {
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals("payloads", propertyLoad.propertyName()),
-                () -> assertEquals(2, castInsns.size()),
+                () -> assertEquals(1, castInsns.size()),
                 () -> assertTrue(castInsns.stream().allMatch(insn -> insn.intrinsicName().equals("c_int_to_float"))),
                 () -> assertEquals(1, keyedLoads.size()),
-                () -> assertEquals("c_int_to_float", writebackCastInsn.intrinsicName()),
-                () -> assertEquals(GdFloatType.FLOAT, requireIntrinsicResultType(pingContext.targetFunction(), writebackCastInsn)),
+                () -> assertEquals("c_int_to_float", cast.intrinsicName()),
+                () -> assertEquals(GdFloatType.FLOAT, requireIntrinsicResultType(pingContext.targetFunction(), cast)),
                 () -> assertEquals(GdIntType.INT, requireVariableType(
                         pingContext.targetFunction(),
-                        onlyVariableOperandId(writebackCastInsn.args())
+                        onlyVariableOperandId(cast.args())
                 )),
                 () -> assertEquals(LirInstructionOps.resultId(propertyLoad), LirSlot.useId(receiverKeyedLoad.keyedVariant())),
-                () -> assertEquals(LirSlot.useId(keyedLoads.getFirst().key()), LirSlot.useId(receiverKeyedLoad.key())),
+                () -> assertEquals(LirInstructionOps.resultId(cast), LirSlot.useId(receiverKeyedLoad.key())),
                 () -> assertEquals(LirInstructionOps.resultId(receiverKeyedLoad), LirSlot.useId(callInsn.object())),
                 () -> assertEquals("push_back", callInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(propertyLoad), LirSlot.useId(keyedStore.keyedVariant())),
-                () -> assertEquals(LirInstructionOps.resultId(writebackCastInsn), LirSlot.useId(keyedStore.key())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(keyedStore.value())),
                 () -> assertEquals(0, storeValueIdsForProperty(instructions, "payloads").size()),
                 () -> assertEquals(0, countInstructions(instructions, VariantGetInsn.class)),
                 () -> assertEquals(0, countInstructions(instructions, VariantSetInsn.class)),
                 () -> assertTrue(instructionIndex(instructions, propertyLoad) < instructionIndex(instructions, receiverKeyedLoad)),
                 () -> assertTrue(instructionIndex(instructions, receiverKeyedLoad) < instructionIndex(instructions, callInsn)),
-                () -> assertTrue(instructionIndex(instructions, writebackCastInsn) < instructionIndex(instructions, keyedStore)),
-                () -> assertTrue(instructionIndex(instructions, callInsn) < instructionIndex(instructions, keyedStore))
+                () -> assertEquals(0, countInstructions(instructions, VariantSetKeyedInsn.class))
         );
     }
 
@@ -6096,7 +6441,7 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
-    void runEmitsRuntimeGatedPropertyWritebackForDynamicReceiverAndThreadsContinuationBlock() throws Exception {
+    void runReadsDynamicPropertyAgainAfterCallWithoutWriteback() throws Exception {
         var prepared = prepareContext(
                 "body_insn_dynamic_property_mutating_call.gd",
                 """
@@ -6126,69 +6471,19 @@ class FrontendLoweringBodyInsnPassTest {
 
         var function = pingContext.targetFunction();
         var instructions = allInstructions(function);
-        var entryBlock = requireBlock(function, "seq_0");
-        var entryLoads = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(LoadPropertyInsn.class::isInstance)
-                .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var entryCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .toList();
-        var gateCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallGlobalInsn.class::isInstance)
-                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
-                .toList();
-        var gateBranch = assertLirType(GoIfInsn.class, entryBlock.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
-        var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranch.yes()));
-        var skipBlock = requireBlock(function, LirEdge.labelOf(gateBranch.no()));
-        var applyStore = assertLirType(StorePropertyInsn.class, applyBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipGoto = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var continuationBlock = requireBlock(function, LirEdge.labelOf(applyGoto.target()));
-        var continuationLoads = continuationBlock.getNonTerminatorInstructions().stream()
-                .filter(LoadPropertyInsn.class::isInstance)
-                .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var sequenceGoto = assertLirType(GotoInsn.class, continuationBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var stopBlock = requireBlock(function, LirEdge.labelOf(sequenceGoto.target()));
-        var returnInsn = assertLirType(ReturnInsn.class, stopBlock.getTerminator(), typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
-        var entryLoad = entryLoads.getFirst();
-        var callInsn = entryCalls.getFirst();
-        var gateCallInsn = gateCalls.getFirst();
-        var continuationLoad = continuationLoads.getFirst();
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals(1, entryLoads.size()),
-                () -> assertEquals(1, entryCalls.size()),
-                () -> assertEquals(1, gateCalls.size()),
-                () -> assertEquals("payloads", entryLoad.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(entryLoad.object())),
-                () -> assertEquals("push_back", callInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(entryLoad), LirSlot.useId(callInsn.object())),
-                () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), onlyVariableOperandId(gateCallInsn.args())),
-                () -> assertEquals(LirInstructionOps.resultId(gateCallInsn), LirSlot.useId(gateBranch.condition())),
-                () -> assertEquals("payloads", applyStore.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(applyStore.object())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(applyStore.value())),
-                () -> assertEquals(LirEdge.labelOf(applyGoto.target()), LirEdge.labelOf(skipGoto.target())),
-                () -> assertEquals(1, continuationLoads.size()),
-                () -> assertEquals("payloads", continuationLoad.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(continuationLoad.object())),
-                () -> assertEquals(LirInstructionOps.resultId(continuationLoad), LirSlot.useId(returnInsn.returnValue())),
-                () -> assertEquals(1, countInstructions(instructions, CallGlobalInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, GoIfInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, StorePropertyInsn.class)),
-                () -> assertTrue(instructionIndex(instructions, callInsn) < instructionIndex(instructions, gateCallInsn)),
-                () -> assertTrue(instructionIndex(instructions, gateCallInsn) < instructionIndex(instructions, applyStore)),
-                () -> assertTrue(instructionIndex(instructions, applyStore) < instructionIndex(instructions, continuationLoad))
-        );
+        var loads = instructions.stream().filter(LoadPropertyInsn.class::isInstance)
+                .map(i -> (LoadPropertyInsn<Lir>) i).toList();
+        var call = requireCallNamed(function, "push_back");
+        assertFalse(prepared.diagnostics().hasErrors());
+        assertEquals(List.of("payloads", "payloads"), loads.stream().map(LoadPropertyInsn::propertyName).toList());
+        assertEquals(LirInstructionOps.resultId(loads.getFirst()), LirSlot.useId(call.object()));
+        assertTrue(instructionIndex(instructions, call) < instructionIndex(instructions, loads.getLast()));
+        assertEquals(LirInstructionOps.resultId(loads.getLast()), LirSlot.useId(requireOnlyReturnInsn(function).returnValue()));
+        assertNoReceiverWriteback(instructions);
     }
 
     @Test
-    void runStillEmitsRuntimeGatedWritebackForDynamicConstLikePropertyReceiver() throws Exception {
+    void runUnpacksDynamicPropertyCallResultWithoutReceiverWriteback() throws Exception {
         var prepared = prepareContext(
                 "body_insn_dynamic_const_like_property_call.gd",
                 """
@@ -6217,67 +6512,19 @@ class FrontendLoweringBodyInsnPassTest {
 
         var function = pingContext.targetFunction();
         var instructions = allInstructions(function);
-        var entryBlock = requireBlock(function, "seq_0");
-        var entryLoads = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(LoadPropertyInsn.class::isInstance)
-                .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var entryCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .toList();
-        var gateCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallGlobalInsn.class::isInstance)
-                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
-                .toList();
-        var gateBranch = assertLirType(GoIfInsn.class, entryBlock.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
-        var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranch.yes()));
-        var skipBlock = requireBlock(function, LirEdge.labelOf(gateBranch.no()));
-        var applyStore = assertLirType(StorePropertyInsn.class, applyBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipGoto = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var continuationBlock = requireBlock(function, LirEdge.labelOf(applyGoto.target()));
-        var continuationGoto = assertLirType(GotoInsn.class, continuationBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var stopBlock = requireBlock(function, LirEdge.labelOf(continuationGoto.target()));
-        var stopUnpacks = stopBlock.getNonTerminatorInstructions().stream()
-                .filter(UnpackVariantInsn.class::isInstance)
-                .map(typedInstruction -> (UnpackVariantInsn<Lir>) typedInstruction)
-                .toList();
-        var returnInsn = assertLirType(ReturnInsn.class, stopBlock.getTerminator(), typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
-        var entryLoad = entryLoads.getFirst();
-        var callInsn = entryCalls.getFirst();
-        var gateCallInsn = gateCalls.getFirst();
-        var unpackInsn = stopUnpacks.getFirst();
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals(1, entryLoads.size()),
-                () -> assertEquals(1, entryCalls.size()),
-                () -> assertEquals(1, gateCalls.size()),
-                () -> assertEquals("payloads", entryLoad.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(entryLoad.object())),
-                () -> assertEquals("size", callInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(entryLoad), LirSlot.useId(callInsn.object())),
-                () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), onlyVariableOperandId(gateCallInsn.args())),
-                () -> assertEquals(LirInstructionOps.resultId(gateCallInsn), LirSlot.useId(gateBranch.condition())),
-                () -> assertEquals("payloads", applyStore.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(applyStore.object())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(applyStore.value())),
-                () -> assertEquals(LirEdge.labelOf(applyGoto.target()), LirEdge.labelOf(skipGoto.target())),
-                () -> assertEquals(1, stopUnpacks.size()),
-                () -> assertEquals(LirInstructionOps.resultId(callInsn), LirSlot.useId(unpackInsn.variant())),
-                () -> assertEquals(LirInstructionOps.resultId(unpackInsn), LirSlot.useId(returnInsn.returnValue())),
-                () -> assertEquals(1, countInstructions(instructions, CallGlobalInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, GoIfInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, StorePropertyInsn.class)),
-                () -> assertTrue(instructionIndex(instructions, callInsn) < instructionIndex(instructions, gateCallInsn)),
-                () -> assertTrue(instructionIndex(instructions, gateCallInsn) < instructionIndex(instructions, applyStore))
-        );
+        var load = requireOnlyInstruction(function, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        var call = requireCallNamed(function, "size");
+        var unpack = requireOnlyInstruction(function, UnpackVariantInsn.class, insn -> (UnpackVariantInsn<Lir>) insn);
+        assertFalse(prepared.diagnostics().hasErrors());
+        assertEquals("payloads", load.propertyName());
+        assertEquals(LirInstructionOps.resultId(load), LirSlot.useId(call.object()));
+        assertEquals(LirInstructionOps.resultId(call), LirSlot.useId(unpack.variant()));
+        assertEquals(LirInstructionOps.resultId(unpack), LirSlot.useId(requireOnlyReturnInsn(function).returnValue()));
+        assertNoReceiverWriteback(instructions);
     }
 
     @Test
-    void runEmitsRuntimeGatedWritebackForExplicitVariantPropertyOnObjectReceiver() throws Exception {
+    void runKeepsExplicitVariantPropertyCallOnItsSnapshotWithoutWriteback() throws Exception {
         var prepared = prepareContext(
                 "body_insn_object_variant_property_mutating_call.gd",
                 """
@@ -6307,53 +6554,17 @@ class FrontendLoweringBodyInsnPassTest {
         var function = pingContext.targetFunction();
         var instructions = allInstructions(function);
         var assignSources = assignSourcesByTarget(instructions);
-        var entryBlock = requireBlock(function, "seq_0");
-        var entryLoads = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(LoadPropertyInsn.class::isInstance)
-                .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var entryCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .toList();
-        var gateCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallGlobalInsn.class::isInstance)
-                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
-                .toList();
-        var gateBranch = assertLirType(GoIfInsn.class, entryBlock.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
-        var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranch.yes()));
-        var skipBlock = requireBlock(function, LirEdge.labelOf(gateBranch.no()));
-        var applyStore = assertLirType(StorePropertyInsn.class, applyBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipGoto = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var entryLoad = entryLoads.getFirst();
-        var callInsn = entryCalls.getFirst();
-        var gateCallInsn = gateCalls.getFirst();
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals(1, entryLoads.size()),
-                () -> assertEquals(1, entryCalls.size()),
-                () -> assertEquals(1, gateCalls.size()),
-                () -> assertEquals("payloads", entryLoad.propertyName()),
-                () -> assertTrue(LirSlot.useId(entryLoad.object()).startsWith("cfg_tmp_"), LirSlot.useId(entryLoad.object())),
-                () -> assertEquals("box", assignSources.get(LirSlot.useId(entryLoad.object()))),
-                () -> assertTrue(function.getVariables().containsKey(LirSlot.useId(entryLoad.object()))),
-                () -> assertNotEquals("box", LirSlot.useId(entryLoad.object())),
-                () -> assertEquals("push_back", callInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(entryLoad), LirSlot.useId(callInsn.object())),
-                () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), onlyVariableOperandId(gateCallInsn.args())),
-                () -> assertEquals(LirInstructionOps.resultId(gateCallInsn), LirSlot.useId(gateBranch.condition())),
-                () -> assertEquals("payloads", applyStore.propertyName()),
-                () -> assertEquals("box", LirSlot.useId(applyStore.object())),
-                () -> assertEquals(LirSlot.useId(callInsn.object()), LirSlot.useId(applyStore.value())),
-                () -> assertEquals(LirEdge.labelOf(applyGoto.target()), LirEdge.labelOf(skipGoto.target()))
-        );
+        var load = requireOnlyInstruction(function, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        var call = requireCallNamed(function, "push_back");
+        assertFalse(prepared.diagnostics().hasErrors());
+        assertEquals("payloads", load.propertyName());
+        assertEquals("box", assignSources.get(LirSlot.useId(load.object())));
+        assertEquals(LirInstructionOps.resultId(load), LirSlot.useId(call.object()));
+        assertNoReceiverWriteback(instructions);
     }
 
     @Test
-    void runThreadsDynamicKeyMutatingCallContinuationIntoOuterSubscriptRoute() throws Exception {
+    void runUsesDynamicCallResultAsKeyWithoutWritingBackEitherReceiver() throws Exception {
         var prepared = prepareContext(
                 "body_insn_dynamic_key_mutating_call.gd",
                 """
@@ -6383,98 +6594,21 @@ class FrontendLoweringBodyInsnPassTest {
 
         var function = pingContext.targetFunction();
         var instructions = allInstructions(function);
-        var entryBlock = requireBlock(function, "seq_0");
-        var entryLoads = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(LoadPropertyInsn.class::isInstance)
-                .map(typedInstruction -> (LoadPropertyInsn<Lir>) typedInstruction)
-                .toList();
-        var entryCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .toList();
-        var gateCalls = entryBlock.getNonTerminatorInstructions().stream()
-                .filter(CallGlobalInsn.class::isInstance)
-                .map(typedInstruction -> (CallGlobalInsn<Lir>) typedInstruction)
-                .toList();
-        var gateBranch = assertLirType(GoIfInsn.class, entryBlock.getTerminator(), typedInstruction -> (GoIfInsn<Lir>) typedInstruction);
-        var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranch.yes()));
-        var skipBlock = requireBlock(function, LirEdge.labelOf(gateBranch.no()));
-        var applyStore = assertLirType(StorePropertyInsn.class, applyBlock.getNonTerminatorInstructions().getFirst(), typedInstruction -> (StorePropertyInsn<Lir>) typedInstruction);
-        var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var skipGoto = assertLirType(GotoInsn.class, skipBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var continuationBlock = requireBlock(function, LirEdge.labelOf(applyGoto.target()));
-        var continuationGets = continuationBlock.getNonTerminatorInstructions().stream()
-                .filter(VariantGetInsn.class::isInstance)
-                .map(typedInstruction -> (VariantGetInsn<Lir>) typedInstruction)
-                .toList();
-        var continuationCalls = continuationBlock.getNonTerminatorInstructions().stream()
-                .filter(CallMethodInsn.class::isInstance)
-                .map(typedInstruction -> (CallMethodInsn<Lir>) typedInstruction)
-                .toList();
-        var continuationStores = continuationBlock.getNonTerminatorInstructions().stream()
-                .filter(VariantSetInsn.class::isInstance)
-                .map(typedInstruction -> (VariantSetInsn<Lir>) typedInstruction)
-                .toList();
-        var continuationGoto = assertLirType(GotoInsn.class, continuationBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
-        var stopBlock = requireBlock(function, LirEdge.labelOf(continuationGoto.target()));
-        var returnInsn = assertLirType(ReturnInsn.class, stopBlock.getTerminator(), typedInstruction -> (ReturnInsn<Lir>) typedInstruction);
-        var payloadsLoad = entryLoads.stream()
-                .filter(instruction -> instruction.propertyName().equals("payloads"))
-                .findFirst()
-                .orElseThrow();
-        var keysLoad = entryLoads.stream()
-                .filter(instruction -> instruction.propertyName().equals("keys"))
-                .findFirst()
-                .orElseThrow();
-        var innerCallInsn = entryCalls.getFirst();
-        var gateCallInsn = gateCalls.getFirst();
-        var outerGetInsn = continuationGets.getFirst();
-        var outerCallInsn = continuationCalls.getFirst();
-        var outerStoreInsn = continuationStores.getFirst();
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals(2, entryLoads.size()),
-                () -> assertEquals(1, entryCalls.size()),
-                () -> assertEquals(1, gateCalls.size()),
-                () -> assertEquals("payloads", payloadsLoad.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(payloadsLoad.object())),
-                () -> assertEquals("keys", keysLoad.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(keysLoad.object())),
-                () -> assertEquals("push_back", innerCallInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(keysLoad), LirSlot.useId(innerCallInsn.object())),
-                () -> assertEquals("gdcc_variant_requires_writeback", gateCallInsn.functionName()),
-                () -> assertEquals(LirSlot.useId(innerCallInsn.object()), onlyVariableOperandId(gateCallInsn.args())),
-                () -> assertEquals(LirInstructionOps.resultId(gateCallInsn), LirSlot.useId(gateBranch.condition())),
-                () -> assertEquals("keys", applyStore.propertyName()),
-                () -> assertEquals("self", LirSlot.useId(applyStore.object())),
-                () -> assertEquals(LirSlot.useId(innerCallInsn.object()), LirSlot.useId(applyStore.value())),
-                () -> assertEquals(LirEdge.labelOf(applyGoto.target()), LirEdge.labelOf(skipGoto.target())),
-                () -> assertEquals(1, continuationGets.size()),
-                () -> assertEquals(LirInstructionOps.resultId(payloadsLoad), LirSlot.useId(outerGetInsn.variant())),
-                () -> assertEquals(LirInstructionOps.resultId(innerCallInsn), LirSlot.useId(outerGetInsn.key())),
-                () -> assertEquals(1, continuationCalls.size()),
-                () -> assertEquals("push_back", outerCallInsn.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(outerGetInsn), LirSlot.useId(outerCallInsn.object())),
-                () -> assertEquals(1, continuationStores.size()),
-                () -> assertEquals(LirInstructionOps.resultId(payloadsLoad), LirSlot.useId(outerStoreInsn.variant())),
-                () -> assertEquals(LirInstructionOps.resultId(innerCallInsn), LirSlot.useId(outerStoreInsn.key())),
-                () -> assertEquals(LirSlot.useId(outerCallInsn.object()), LirSlot.useId(outerStoreInsn.value())),
-                () -> assertNull(LirSlot.useId(returnInsn.returnValue())),
-                () -> assertEquals(1, countInstructions(instructions, CallGlobalInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, GoIfInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, StorePropertyInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, VariantGetInsn.class)),
-                () -> assertEquals(1, countInstructions(instructions, VariantSetInsn.class)),
-                () -> assertEquals(0, storeValueIdsForProperty(instructions, "payloads").size()),
-                () -> assertTrue(instructionIndex(instructions, payloadsLoad) < instructionIndex(instructions, keysLoad)),
-                () -> assertTrue(instructionIndex(instructions, keysLoad) < instructionIndex(instructions, innerCallInsn)),
-                () -> assertTrue(instructionIndex(instructions, innerCallInsn) < instructionIndex(instructions, gateCallInsn)),
-                () -> assertTrue(instructionIndex(instructions, gateCallInsn) < instructionIndex(instructions, applyStore)),
-                () -> assertTrue(instructionIndex(instructions, applyStore) < instructionIndex(instructions, outerGetInsn)),
-                () -> assertTrue(instructionIndex(instructions, outerGetInsn) < instructionIndex(instructions, outerCallInsn)),
-                () -> assertTrue(instructionIndex(instructions, outerCallInsn) < instructionIndex(instructions, outerStoreInsn))
-        );
+        var loads = instructions.stream().filter(LoadPropertyInsn.class::isInstance)
+                .map(i -> (LoadPropertyInsn<Lir>) i).toList();
+        var calls = instructions.stream().filter(CallMethodInsn.class::isInstance)
+                .map(i -> (CallMethodInsn<Lir>) i).toList();
+        var lookup = requireOnlyInstruction(function, VariantGetInsn.class, insn -> (VariantGetInsn<Lir>) insn);
+        assertFalse(prepared.diagnostics().hasErrors());
+        assertEquals(List.of("keys", "payloads"), loads.stream().map(LoadPropertyInsn::propertyName).toList());
+        assertEquals(List.of("push_back", "push_back"), calls.stream().map(CallMethodInsn::methodName).toList());
+        assertEquals(LirInstructionOps.resultId(loads.getFirst()), LirSlot.useId(calls.getFirst().object()));
+        assertTrue(instructionIndex(instructions, calls.getFirst()) < instructionIndex(instructions, loads.getLast()));
+        assertEquals(LirInstructionOps.resultId(loads.getLast()), LirSlot.useId(lookup.variant()));
+        assertEquals(LirInstructionOps.resultId(calls.getFirst()), LirSlot.useId(lookup.key()));
+        assertEquals(LirInstructionOps.resultId(lookup), LirSlot.useId(calls.getLast().object()));
+        assertEquals(0, countInstructions(instructions, VariantSetInsn.class));
+        assertNoReceiverWriteback(instructions);
     }
 
     @Test
@@ -9235,10 +9369,10 @@ class FrontendLoweringBodyInsnPassTest {
                 "write_path"
         );
         var graph = writePathContext.requireFrontendCfgGraph();
-        var payloadsLoad = requireSingleSequenceItem(graph, SubscriptLoadItem.class);
-        assertEquals("payloads", payloadsLoad.memberNameOrNull());
+        var payloadsLoad = requireSingleSequenceItem(graph, MemberLoadItem.class);
+        assertEquals("payloads", payloadsLoad.memberName());
         var assignmentItem = requireAssignmentItemForLeafMember(graph, "value");
-        var hostValueId = payloadsLoad.baseValueId();
+        var hostValueId = Objects.requireNonNull(payloadsLoad.baseValueIdOrNull());
         var hostProducer = requireValueProducerByResultId(graph, hostValueId);
         var objectType = new GdObjectType("MissingWorker");
         replaceParameterType(writePathContext, "host", objectType);
@@ -9279,6 +9413,12 @@ class FrontendLoweringBodyInsnPassTest {
         var applyBlock = requireBlock(function, LirEdge.labelOf(gateBranch.yes()));
         var applyGoto = assertLirType(GotoInsn.class, applyBlock.getTerminator(), typedInstruction -> (GotoInsn<Lir>) typedInstruction);
         var continuationBlock = requireBlock(function, LirEdge.labelOf(applyGoto.target()));
+        var outerGate = assertLirType(GoIfInsn.class, continuationBlock.getTerminator(), insn -> (GoIfInsn<Lir>) insn);
+        var outerApply = requireBlock(function, LirEdge.labelOf(outerGate.yes()));
+        var outerSkip = requireBlock(function, LirEdge.labelOf(outerGate.no()));
+        var ownerGateCall = continuationBlock.getNonTerminatorInstructions().stream()
+                .filter(CallGlobalInsn.class::isInstance).map(insn -> (CallGlobalInsn<Lir>) insn)
+                .findFirst().orElseThrow();
 
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
@@ -9286,24 +9426,26 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(2, packInsns.size()),
                 () -> assertEquals(1, hostPrefixPackResults.size()),
                 () -> assertEquals(1, hostSlotPackResults.size()),
-                () -> assertEquals(2, payloadsGets.size()),
+                () -> assertEquals(1, payloadsGets.size()),
                 () -> assertEquals(1, payloadsSets.size()),
                 () -> assertEquals(1, valueSets.size()),
                 () -> assertEquals(1, indexedStores.size()),
                 () -> assertTrue(payloadsGets.stream()
                         .anyMatch(get -> LirSlot.useId(get.namedVariant()).equals(hostPrefixPackResults.getFirst()))),
-                () -> assertTrue(payloadsGets.stream()
-                        .anyMatch(get -> LirSlot.useId(get.namedVariant()).equals(hostSlotPackResults.getFirst()))),
                 () -> assertEquals(hostSlotPackResults.getFirst(), LirSlot.useId(payloadsSets.getFirst().namedVariant())),
                 () -> assertEquals(LirSlot.useId(payloadsSets.getFirst().value()), LirSlot.useId(indexedStores.getFirst().variant())),
                 () -> assertEquals(LirSlot.useId(valueSets.getFirst().namedVariant()), LirSlot.useId(indexedStores.getFirst().value())),
                 () -> assertEquals(1, gateCalls.size()),
                 () -> assertEquals("gdcc_variant_requires_writeback", gateCalls.getFirst().functionName()),
                 () -> assertEquals(LirSlot.useId(valueSets.getFirst().namedVariant()), onlyVariableOperandId(gateCalls.getFirst().args())),
-                () -> assertTrue(applyBlock.getNonTerminatorInstructions().stream()
-                        .anyMatch(payloadsSets.getFirst()::equals)),
-                () -> assertTrue(continuationBlock.getNonTerminatorInstructions().stream()
-                        .noneMatch(payloadsSets.getFirst()::equals)),
+                () -> assertEquals(2, countInstructions(instructions, GoIfInsn.class)),
+                () -> assertTrue(applyBlock.getNonTerminatorInstructions().contains(indexedStores.getFirst())),
+                () -> assertEquals(LirInstructionOps.resultId(payloadsGets.getFirst()), onlyVariableOperandId(ownerGateCall.args())),
+                () -> assertEquals("gdcc_variant_requires_writeback", ownerGateCall.functionName()),
+                () -> assertEquals(LirInstructionOps.resultId(ownerGateCall), LirSlot.useId(outerGate.condition())),
+                () -> assertTrue(outerApply.getNonTerminatorInstructions().contains(payloadsSets.getFirst())),
+                () -> assertTrue(outerSkip.getNonTerminatorInstructions().isEmpty()),
+                () -> assertEquals(gotoTarget(outerApply), gotoTarget(outerSkip)),
                 () -> assertEquals(0, countInstructions(instructions, LoadPropertyInsn.class)),
                 () -> assertEquals(0, countInstructions(instructions, StorePropertyInsn.class))
         );
@@ -13110,7 +13252,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
         var functionDecl = assertInstanceOf(FunctionDeclaration.class, pingContext.sourceOwner());
         var forStatement = assertInstanceOf(ForStatement.class, functionDecl.body().statements().get(1));
-        var breakIf = assertInstanceOf(IfStatement.class, forStatement.body().statements().get(0));
+        var breakIf = assertInstanceOf(IfStatement.class, forStatement.body().statements().getFirst());
         var continueIf = assertInstanceOf(IfStatement.class, forStatement.body().statements().get(1));
         var forRegion = assertInstanceOf(FrontendForRegion.class, pingContext.requireFrontendCfgRegion(forStatement));
         var breakIfRegion = assertInstanceOf(FrontendIfRegion.class, pingContext.requireFrontendCfgRegion(breakIf));
@@ -13177,7 +13319,7 @@ class FrontendLoweringBodyInsnPassTest {
         );
         var functionDecl = assertInstanceOf(FunctionDeclaration.class, pingContext.sourceOwner());
         var whileStatement = assertInstanceOf(WhileStatement.class, functionDecl.body().statements().getFirst());
-        var breakIf = assertInstanceOf(IfStatement.class, whileStatement.body().statements().get(0));
+        var breakIf = assertInstanceOf(IfStatement.class, whileStatement.body().statements().getFirst());
         var continueIf = assertInstanceOf(IfStatement.class, whileStatement.body().statements().get(1));
         var whileRegion = assertInstanceOf(
                 FrontendWhileRegion.class,
@@ -13252,7 +13394,7 @@ class FrontendLoweringBodyInsnPassTest {
         var functionDecl = assertInstanceOf(FunctionDeclaration.class, pingContext.sourceOwner());
         var outerWhile = assertInstanceOf(WhileStatement.class, functionDecl.body().statements().get(1));
         var innerFor = assertInstanceOf(ForStatement.class, outerWhile.body().statements().getFirst());
-        var forBreakIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().get(0));
+        var forBreakIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().getFirst());
         var forContinueIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().get(1));
         var whileBreakIf = assertInstanceOf(IfStatement.class, outerWhile.body().statements().get(1));
         var whileRegion = assertInstanceOf(
@@ -13295,6 +13437,90 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(whileRegion.exitId(), LirEdge.labelOf(whileBreakGoto.target())),
                 () -> assertNotEquals(forRegion.exitId(), LirEdge.labelOf(whileBreakGoto.target()))
         );
+    }
+
+    @Test
+    void typedFallthroughStopsBeforeBodyLoweringWithASingleDiagnostic() throws Exception {
+        var module = parseModule(List.of(new SourceFixture("missing_return.gd", """
+                class_name MissingReturn
+                extends RefCounted
+
+                func ping() -> int:
+                    pass
+                """)), Map.of());
+        var diagnostics = new DiagnosticManager();
+        assertNull(new FrontendLoweringPassManager().lower(module,
+                new ClassRegistry(ExtensionApiLoader.loadDefault()), diagnostics));
+        var errors = diagnostics.snapshot().asList();
+        assertEquals(1, errors.size(), errors::toString);
+        assertEquals("sema.type_check", errors.getFirst().category());
+        assertEquals("Not all code paths return a value.", errors.getFirst().message());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0, _", "_, 0", "_"})
+    void lowersTypedMatchThroughTheFirstUnguardedCatchAll(String patterns) throws Exception {
+        var ping = lowerSourcePingFunction("match_returns.gd", "MatchReturns", """
+                class_name MatchReturns
+                extends RefCounted
+
+                func ping(n: int) -> int:
+                    match n:
+                        _ when n < 0:
+                            return 1
+                        %s:
+                            return 2
+                        7:
+                            return 3
+                """.formatted(patterns));
+        var instructions = allInstructions(ping.targetFunction());
+        assertEquals(2, countInstructions(instructions, ReturnInsn.class));
+        for (var instruction : instructions) {
+            if (instruction instanceof ReturnInsn<Lir>(var returnValue)) {
+                assertNotNull(returnValue);
+            }
+        }
+    }
+
+    @Test
+    void lowersLambdaBodyWithoutACreationSiteAfterMatchCatchAll() throws Exception {
+        var ping = lowerSourcePingFunction("match_dead_lambda.gd", "DeadLambda", """
+                class_name DeadLambda
+                extends RefCounted
+
+                func ping(n: int) -> int:
+                    match n:
+                        _:
+                            return 1
+                        7:
+                            var cb := func() -> int:
+                                return n
+                            return 2
+                """);
+        assertEquals(1, ping.analysisData().lambdaPlans().size());
+        assertEquals(0, countInstructions(allInstructions(ping.targetFunction()), ConstructLambdaInsn.class));
+        assertNotNull(requireOnlyReturnInsn(ping.targetFunction()).returnValue());
+    }
+
+    @Test
+    void keepsCoroutineFlagWhenOnlyAwaitIsAfterMatchCatchAll() throws Exception {
+        var ping = lowerSourcePingFunction("match_dead_await.gd", "DeadAwait", """
+                class_name DeadAwait
+                extends RefCounted
+
+                signal tick
+
+                func ping(n: int) -> int:
+                    match n:
+                        var bound:
+                            return bound
+                        7:
+                            await tick
+                            return 2
+                """);
+        assertTrue(ping.targetFunction().isCoroutine());
+        assertEquals(0, countInstructions(allInstructions(ping.targetFunction()), AwaitInsn.class));
+        assertNotNull(requireOnlyReturnInsn(ping.targetFunction()).returnValue());
     }
 
     @Test

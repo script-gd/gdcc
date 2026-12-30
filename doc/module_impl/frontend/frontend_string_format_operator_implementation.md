@@ -252,7 +252,7 @@ Godot `String::sprintf` 负责：
 - 修饰符：`+`、零填充、精度、`-` 左对齐、`*` 动态 padding / precision
 - `%%` 转义为字面 `%`
 - 多占位符按 Array 顺序传参；单值右操作数在 runtime 内部包装为单元素 Array
-- 参数数量或类型不匹配：返回错误描述串并继续执行，不是编译期错误
+- 参数数量或类型不匹配不是编译期错误。静态 builtin evaluator 返回错误描述串并继续执行；`Variant` 路径的 `godot_variant_evaluate` 会置 `valid = false`，此时销毁含错误描述串的原结果，报告运算失败并返回当前函数默认值。
 
 Godot 4.5 参数不足时的代表结果串：
 

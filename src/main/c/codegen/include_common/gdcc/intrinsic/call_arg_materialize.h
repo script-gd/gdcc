@@ -3,10 +3,8 @@
 
 #include <godot_binding.h>
 
-/// Wrapper-only inbound constructors for call_func arguments whose accepted Variant payload
-/// runtime type differs from the published method metadata.
-/// The generated wrapper must run its runtime type gate first; these helpers materialize the
-/// already-accepted payload and do not set r_error themselves.
+/// Wrappers and property accessors validate the runtime tag before calling these constructors.
+/// They materialize an accepted payload and do not set r_error themselves.
 static inline godot_StringName gdcc_new_StringName_from_call_arg_variant(
     GDExtensionVariantPtr value,
     GDExtensionVariantType type

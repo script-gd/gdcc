@@ -6,6 +6,7 @@ import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendAstSideTable;
 import gd.script.gdcc.frontend.sema.FrontendModuleSkeleton;
 import gd.script.gdcc.frontend.sema.FrontendSourceClassRelation;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.scope.BlockScope;
 import gd.script.gdcc.frontend.scope.BlockScopeKind;
 import gd.script.gdcc.frontend.scope.CallableScope;
@@ -31,14 +32,13 @@ import java.util.Objects;
 
 /// Scope analysis worker that sits between skeleton publication and future binder/body passes.
 ///
-/// It builds the lexical scope graph documented in
-/// `scope_analyzer_implementation.md`:
+/// It builds the lexical scope graph:
 /// - top-level script `ClassScope` per `SourceFile`
 /// - nested `ClassDeclaration` -> `ClassScope` boundaries driven by source-local skeleton relations
 /// - immediate inner-class type-meta publication on each class boundary
 /// - named-enum `GDCC_ENUM` type-meta publication on each class boundary, mirroring the facts the
 ///   skeleton enum pre-pass registered on the temporary declared-type scaffold
-/// - callable `CallableScope` for functions, constructors, and lambdas
+/// - callable `CallableScope` for functions, constructors, inline accessors, and lambdas
 /// - dedicated callable-body `BlockScope`
 /// - dedicated control-flow `BlockScope`s for `if` / `elif` / `else`, `while`, `for`, and
 ///   `match` branches
@@ -74,13 +74,7 @@ public class FrontendScopeAnalyzer {
         analysisData.diagnostics();
 
         var scopesByAst = new FrontendAstSideTable<Scope>();
-        new ScopeBuildingHandler(
-                classRegistry,
-                moduleSkeleton,
-                analysisData.skippedSubtreeRoots(),
-                scopesByAst,
-                analysisData.rejectedClassConstants()
-        ).walk();
+        new ScopeBuildingHandler(classRegistry, moduleSkeleton, analysisData, scopesByAst).walk();
         analysisData.updateScopesByAst(scopesByAst);
     }
 
@@ -101,6 +95,7 @@ public class FrontendScopeAnalyzer {
     /// - skipped on purpose because this analyzer only publishes lexical-scope facts.
     private static final class ScopeBuildingHandler implements ASTNodeHandler {
         private final @NotNull ClassRegistry classRegistry;
+        private final @NotNull FrontendAnalysisData analysisData;
         private final @NotNull FrontendAstSideTable<Boolean> skippedSubtreeRoots;
         private final @NotNull FrontendAstSideTable<Scope> scopesByAst;
         private final @NotNull Map<String, Map<String, FrontendRejectedClassConstant>> rejectedClassConstants;
@@ -114,20 +109,14 @@ public class FrontendScopeAnalyzer {
         private ScopeBuildingHandler(
                 @NotNull ClassRegistry classRegistry,
                 @NotNull FrontendModuleSkeleton moduleSkeleton,
-                @NotNull FrontendAstSideTable<Boolean> skippedSubtreeRoots,
-                @NotNull FrontendAstSideTable<Scope> scopesByAst,
-                @NotNull Map<String, Map<String, FrontendRejectedClassConstant>> rejectedClassConstants
+                @NotNull FrontendAnalysisData analysisData,
+                @NotNull FrontendAstSideTable<Scope> scopesByAst
         ) {
             this.classRegistry = Objects.requireNonNull(classRegistry, "classRegistry");
-            this.skippedSubtreeRoots = Objects.requireNonNull(
-                    skippedSubtreeRoots,
-                    "skippedSubtreeRoots"
-            );
+            this.analysisData = analysisData;
+            this.skippedSubtreeRoots = analysisData.skippedSubtreeRoots();
             this.scopesByAst = Objects.requireNonNull(scopesByAst, "scopesByAst");
-            this.rejectedClassConstants = Objects.requireNonNull(
-                    rejectedClassConstants,
-                    "rejectedClassConstants"
-            );
+            this.rejectedClassConstants = analysisData.rejectedClassConstants();
             sourceFilesInOrder = indexClassDefsByAstOwner(
                     Objects.requireNonNull(moduleSkeleton, "moduleSkeleton")
             );
@@ -193,6 +182,18 @@ public class FrontendScopeAnalyzer {
                     new CallableScope(currentScope(), CallableScopeKind.FUNCTION_DECLARATION),
                     BlockScopeKind.FUNCTION_BODY
             );
+            return FrontendASTTraversalDirective.SKIP_CHILDREN;
+        }
+
+        @Override
+        public @NotNull FrontendASTTraversalDirective handlePropertyBlockAccessor(
+                @NotNull PropertyBlockAccessor accessor
+        ) {
+            if (!isSkippedSubtreeRoot(accessor) && analysisData.propertyAccessor(accessor) != null) {
+                visitCallableBoundary(accessor, FrontendInlineAccessorSupport.parameters(accessor), null, accessor.body(),
+                        new CallableScope(currentScope(), CallableScopeKind.PROPERTY_ACCESSOR),
+                        BlockScopeKind.PROPERTY_ACCESSOR_BODY);
+            }
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 

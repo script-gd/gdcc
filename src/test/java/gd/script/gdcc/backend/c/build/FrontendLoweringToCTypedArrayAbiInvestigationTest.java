@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void lowerFrontendTypedArrayOutwardMetadataPublishesArrayTypeHintAfterPhaseB() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -39,7 +42,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 Map.of("TypedArrayMetadataProbe", "RuntimeTypedArrayMetadataProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -49,7 +52,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_array_metadata_probe",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -88,7 +91,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 Map.of("TypedArrayMethodAbiProbe", "RuntimeTypedArrayMethodAbiProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -98,7 +101,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_array_method_abi_probe",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -126,7 +129,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayMethodExactProbeScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -162,7 +165,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 Map.of("TypedArrayPropertyAbiProbe", "RuntimeTypedArrayPropertyAbiProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -172,7 +175,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_array_property_abi_probe",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -211,7 +214,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyExactProbeScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

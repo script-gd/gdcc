@@ -9,7 +9,9 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AssignInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
 import gd.script.gdcc.lir.LirClassDef;
@@ -24,14 +26,19 @@ import gd.script.gdcc.type.GdColorType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdFloatVectorType;
+import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdStringType;
+import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -40,11 +47,91 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CLoadPropertyInsnGenTest {
+    @Test
+    void validatesVirtualGetterPayloadAndDestroysItOnBothPaths() throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType("AccessMid"), GdIntType.INT,
+                LoadPropertyInsn.lir("result", "score", "obj"), GdIntType.INT, GdVariantType.VARIANT,
+                GdIntType.INT, GdVoidType.VOID);
+        var call = body.indexOf("->m_read_score(");
+        var check = body.indexOf("godot_variant_get_type(", call);
+        var fail = body.indexOf("GDCC_PRINT_RUNTIME_ERROR(", check);
+        var exit = body.indexOf("goto __finally__", fail);
+        var unbox = body.indexOf("godot_new_int_with_Variant(", check);
+        assertTrue(call >= 0 && check > call && fail > check && exit > fail && unbox > check, body);
+        assertTrue(body.substring(fail, exit).contains("godot_Variant_destroy("), body);
+        assertEquals(2, body.substring(check).lines().filter(line -> line.contains("godot_Variant_destroy(")).count(),
+                body);
+        assertEquals(call, body.lastIndexOf("->m_read_score("), body);
+    }
+
+    @Test
+    void rejectsMissingNamedGetterFunction() {
+        var ex = assertThrows(InvalidInsnException.class, () -> PropertyAccessFixtures.generateAccess(
+                new GdObjectType("AccessRoot"), GdIntType.INT, LoadPropertyInsn.lir("result", "missing", "obj")));
+        assertTrue(ex.getMessage().contains("missing_get"), ex.getMessage());
+    }
+
+    @Test
+    void ordinaryReadsInsideGetterStillCallTheGetter() {
+        var owner = new LirClassDef("Worker", "RefCounted");
+        owner.addProperty(new LirPropertyDef("score", GdIntType.INT, false, null, "read_score", null, Map.of()));
+        var getter = new LirFunctionDef("read_score", "entry");
+        getter.setReturnType(GdIntType.INT);
+        var type = new GdObjectType("Worker");
+        getter.addParameter(new LirParameterDef("self", type, null, getter));
+        getter.createAndAddVariable("alias", type);
+        getter.createAndAddVariable("result", GdIntType.INT);
+        var entry = new LirBasicBlock("entry");
+        entry.appendInstruction(AssignInsn.lir("alias", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("result", "score", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("result", "score", "alias"));
+        entry.appendInstruction(ReturnInsn.lir("result"));
+        getter.addBasicBlock(entry);
+        owner.addFunction(getter);
+        var codegen = new CCodegen();
+        var api = new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        codegen.prepare(newContext(api, List.of(owner)), new LirModule("access", List.of(owner)));
+
+        var body = codegen.generateFuncBody(owner, getter);
+        assertEquals(2, body.lines().filter(line -> line.contains("Worker_read_score(")).count(), body);
+        assertFalse(body.contains("->score"), body);
+    }
+
+    @Test
+    void getterUsesIntroducerSlotAfterReceiverGuard() throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType("AccessMid"), GdIntType.INT,
+                LoadPropertyInsn.lir("result", "score", "obj"));
+        var guard = body.indexOf("gdcc_object_is_null_raw_and_id(");
+        var dispatch = body.indexOf("AccessRoot_class_vtable(");
+        assertTrue(guard >= 0 && guard < dispatch, body);
+        assertTrue(body.contains("->m_read_score("), body);
+        assertFalse(body.contains("AccessMid_read_score("), body);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AccessLeaf, AccessLeaf", "AccessChild, AccessLeaf", "AccessSibling, AccessRoot"})
+    void getterDirectlyCallsNearestImplementation(String receiver, String owner) throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType(receiver), GdIntType.INT,
+                LoadPropertyInsn.lir("result", "score", "obj"));
+        assertTrue(body.contains(owner + "_read_score("), body);
+        assertFalse(body.contains("_class_vtable("), body);
+    }
+
+    @ParameterizedTest
+    @MethodSource("gd.script.gdcc.backend.c.gen.PropertyAccessFixtures#invalidRawMembers")
+    void rawRejectsNonInstanceReads(GdType receiver, String name, GdType type) {
+        var failure = assertThrows(InvalidInsnException.class, () -> PropertyAccessFixtures.generateAccess(receiver, type,
+                LoadPropertyInsn.lir("result", name, "obj", PropertyAccessMode.RAW)));
+        assertTrue(failure.getMessage().contains("raw requires a GDCC instance property"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(receiver.getTypeName() + "." + name), failure.getMessage());
+    }
+
     @Test
     @DisplayName("GDCC getter should stage a stable carrier from backing field address when overwriting target inside getter")
     void gdccGetterUsesFieldAccessInsideGetter() {
@@ -58,7 +145,7 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdStringType.STRING);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "self", PropertyAccessMode.RAW));
         entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
@@ -74,7 +161,7 @@ public class CLoadPropertyInsnGenTest {
         var body = codegen.generateFuncBody(gdccClass, func);
         var compact = body.replaceAll("\\s+", "");
         var copy = Pattern.compile("godot_String([A-Za-z_][A-Za-z0-9_]*)="
-                + "godot_new_String_with_String\\(&\\(gdcc_MyClass_fat_ptr_live_ptr\\(\\$self\\)->value\\)\\);")
+                        + "godot_new_String_with_String\\(&\\(gdcc_MyClass_fat_ptr_live_ptr\\(\\$self\\)->value\\)\\);")
                 .matcher(compact);
         assertTrue(copy.find(), body);
         var carrier = copy.group(1);
@@ -101,7 +188,7 @@ public class CLoadPropertyInsnGenTest {
         func.createAndAddVariable("tmp", GdVariantType.VARIANT);
 
         var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "payload", "self"));
+        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "payload", "self", PropertyAccessMode.RAW));
         entry.appendInstruction(ReturnInsn.lir("tmp"));
         func.addBasicBlock(entry);
         func.setEntryBlockId("entry");
@@ -1140,7 +1227,7 @@ public class CLoadPropertyInsnGenTest {
         for (var gdccClass : gdccClasses) {
             classRegistry.addGdccClass(gdccClass);
         }
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         return new CodegenContext(projectInfo, classRegistry);
     }

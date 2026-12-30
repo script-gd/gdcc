@@ -18,6 +18,7 @@ import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PatternBindingExpression;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
@@ -33,6 +34,7 @@ import gd.script.gdcc.frontend.sema.FrontendInterfaceSurface;
 import gd.script.gdcc.frontend.sema.FrontendMatchSupport;
 import gd.script.gdcc.frontend.sema.FrontendSuiteEntryRoots;
 import gd.script.gdcc.frontend.sema.FrontendTypedLexicalBaseline;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.Scope;
 import gd.script.gdcc.scope.ScopeValueKind;
@@ -259,6 +261,11 @@ public class FrontendInterfacePhase {
                 // must never enter this channel.
                 if (variableDeclaration.kind() == DeclarationKind.VAR) {
                     recordPropertyInitializer(variableDeclaration);
+                    for (var accessor : variableDeclaration.accessors()) {
+                        if (accessor instanceof PropertyBlockAccessor block) {
+                            recordCallable(block, FrontendInlineAccessorSupport.parameters(block), block.body());
+                        }
+                    }
                 }
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }

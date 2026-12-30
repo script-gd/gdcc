@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
 
 import gd.script.gdcc.backend.c.build.GodotEditorHotReloadTestSession;
 import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
+import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,6 +43,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// editor's own filesystem scan — not by the test. Missing tools (launcher, dist jar, TinyCC
 /// bundle, `GODOT_BIN`) only skip the affected case; they never declare the flow verified.
 class ProjectCompileEndToEndTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path PROJECT_ROOT = Path.of("").toAbsolutePath().normalize();
     private static final Path LAUNCHER_BINARY = PROJECT_ROOT.resolve("build/launcher/zig/bin/linux-x86_64/gdcc");
     private static final Path DIST_LIBS_DIR = PROJECT_ROOT.resolve("build/libs");
@@ -131,7 +135,7 @@ class ProjectCompileEndToEndTest {
                 if err == OK:
                     _check(str(cfg.get_value("configuration", "entry_symbol")) == "gdextension_entry",
                             "entry_symbol")
-                    _check(str(cfg.get_value("configuration", "compatibility_minimum")) == "4.5",
+                    _check(str(cfg.get_value("configuration", "compatibility_minimum")) == "%%MINIMUM%%",
                             "compatibility_minimum")
                     _check(cfg.get_value("configuration", "reloadable") == true, "reloadable")
                     _check(cfg.get_value("configuration", "gdcc_managed") == true, "gdcc_managed")
@@ -217,7 +221,7 @@ class ProjectCompileEndToEndTest {
 
         var parsed = GodotConfigFile.parse(Files.readString(descriptor), descriptor.toString());
         assertEquals("gdextension_entry", configurationString(parsed, "entry_symbol"));
-        assertEquals("4.5", configurationString(parsed, "compatibility_minimum"));
+        assertEquals(TARGET.compatibilityMinimum, configurationString(parsed, "compatibility_minimum"));
         assertEquals("true", rawConfigurationValue(parsed, "reloadable"));
         assertEquals("true", rawConfigurationValue(parsed, "gdcc_managed"));
         var librariesEntry = parsed.findEntry("libraries", "linux.x86_64");
@@ -260,7 +264,8 @@ class ProjectCompileEndToEndTest {
         var expectedLib = requirePublishedLibraryName(game);
         Files.writeString(
                 game.resolve("driver.gd"),
-                DRIVER_GD.replace("%%EXPECTED_LIB%%", expectedLib),
+                DRIVER_GD.replace("%%EXPECTED_LIB%%", expectedLib)
+                        .replace("%%MINIMUM%%", TARGET.compatibilityMinimum),
                 StandardCharsets.UTF_8);
         var godotHome = Files.createDirectories(tempDir.resolve("godot-home"));
 
@@ -374,7 +379,7 @@ class ProjectCompileEndToEndTest {
         environment.put("HOME", Files.createDirectories(stage.resolve("home")).toString());
         environment.put("JAVA_HOME", System.getProperty("java.home"));
         environment.put("PATH", "/usr/bin:/bin");
-        var command = new ArrayList<>(List.of(stage.resolve("gdcc").toString()));
+        var command = new ArrayList<>(List.of(stage.resolve("gdcc").toString(), "--gde", TARGET.version));
         command.addAll(List.of(options));
         command.add(game.resolve("project.godot").toString());
         command.add(game.resolve("src/extra.gd").toString());

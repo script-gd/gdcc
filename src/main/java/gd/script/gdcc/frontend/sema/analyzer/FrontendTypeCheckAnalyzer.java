@@ -3,6 +3,7 @@ package gd.script.gdcc.frontend.sema.analyzer;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnostic;
 import gd.script.gdcc.frontend.diagnostic.FrontendDiagnosticSeverity;
+import gd.script.gdcc.frontend.diagnostic.FrontendPoint;
 import gd.script.gdcc.frontend.diagnostic.FrontendRange;
 import gd.script.gdcc.frontend.parse.FrontendParseRecovery;
 import gd.script.gdcc.frontend.scope.BlockScope;
@@ -19,9 +20,12 @@ import gd.script.gdcc.frontend.sema.FrontendForLoopSupport;
 import gd.script.gdcc.frontend.sema.FrontendMatchPlan;
 import gd.script.gdcc.frontend.sema.FrontendMatchPatternPlan;
 import gd.script.gdcc.frontend.sema.FrontendMatchPatternRoute;
+import gd.script.gdcc.frontend.sema.FrontendMatchSectionPlan;
 import gd.script.gdcc.frontend.sema.FrontendMatchSupport;
 import gd.script.gdcc.frontend.sema.FrontendIterableSemantics;
+import gd.script.gdcc.frontend.sema.FrontendPropertyAccessorBinding;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendCallableReturnTypeSupport;
+import gd.script.gdcc.frontend.sema.analyzer.support.FrontendInlineAccessorSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendPropertyInitializerSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendAssignmentSemanticSupport;
 import gd.script.gdcc.frontend.sema.analyzer.support.FrontendChainReductionFacade;
@@ -45,6 +49,11 @@ import dev.superice.gdparser.frontend.ast.ASTNodeHandler;
 import dev.superice.gdparser.frontend.ast.ASTWalker;
 import dev.superice.gdparser.frontend.ast.ArrayExpression;
 import dev.superice.gdparser.frontend.ast.AssertStatement;
+import dev.superice.gdparser.frontend.ast.AssignmentExpression;
+import dev.superice.gdparser.frontend.ast.AttributeCallStep;
+import dev.superice.gdparser.frontend.ast.AttributeExpression;
+import dev.superice.gdparser.frontend.ast.AttributePropertyStep;
+import dev.superice.gdparser.frontend.ast.AttributeSubscriptStep;
 import dev.superice.gdparser.frontend.ast.Block;
 import dev.superice.gdparser.frontend.ast.CastExpression;
 import dev.superice.gdparser.frontend.ast.ClassDeclaration;
@@ -62,9 +71,13 @@ import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyAccessor;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
+import dev.superice.gdparser.frontend.ast.SelfExpression;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
+import dev.superice.gdparser.frontend.ast.SubscriptExpression;
 import dev.superice.gdparser.frontend.ast.TypeRef;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.ast.WhileStatement;
@@ -72,6 +85,7 @@ import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -733,12 +747,7 @@ public class FrontendTypeCheckAnalyzer {
             Objects.requireNonNull(context, "context must not be null");
         }
 
-        /// Type-check intentionally delegates the full typed-boundary matrix to the shared helper.
-        /// See `doc/module_impl/frontend/frontend_implicit_conversion_matrix.md` for the single
-        /// compatibility source of truth and
-        /// `doc/module_impl/frontend/frontend_lowering_(un)pack_implementation.md` for the matching
-        /// consumer/materialization contract; do not reintroduce local
-        /// `Variant`/`Nil`/scalar special cases here.
+        /// Keep assignment checks consistent with lowering by using the shared conversion matrix.
         public boolean checkAssignmentCompatible(
                 @NotNull GdType slotType,
                 @NotNull GdType valueType
@@ -1209,6 +1218,8 @@ public class FrontendTypeCheckAnalyzer {
         private int supportedExecutableBlockDepth;
         private @Nullable ClassDef currentClass;
         private @Nullable GdType currentCallableReturnSlot;
+        private List<FrontendPropertyAccessorBinding> currentAccessors = List.of();
+        private boolean suppressMissingReturn;
         private boolean currentInitializer;
         private @NotNull ResolveRestriction currentRestriction = ResolveRestriction.unrestricted();
         private boolean currentStaticContext;
@@ -1357,17 +1368,24 @@ public class FrontendTypeCheckAnalyzer {
         public @NotNull FrontendASTTraversalDirective handleVariableDeclaration(
                 @NotNull VariableDeclaration variableDeclaration
         ) {
-            scanNestedLambdaBodies(variableDeclaration.value());
+            scanCallableExpression(variableDeclaration.value());
             if (supportedExecutableBlockDepth > 0) {
                 if (isOrdinaryLocalInitializer(variableDeclaration)) {
                     visitOrdinaryLocalInitializer(callbackAccess(), variableDeclaration);
                 }
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
-            if (!FrontendPropertyInitializerSupport.isSupportedPropertyInitializer(scopesByAst, variableDeclaration)) {
-                return FrontendASTTraversalDirective.SKIP_CHILDREN;
+            if (FrontendPropertyInitializerSupport.isSupportedPropertyInitializer(scopesByAst, variableDeclaration)) {
+                walkPropertyInitializer(variableDeclaration);
             }
-            walkPropertyInitializer(variableDeclaration);
+            for (var accessor : variableDeclaration.accessors()) {
+                if (accessor instanceof PropertyBlockAccessor block && !isNotPublished(block)) {
+                    var function = FrontendInlineAccessorSupport.requireBinding(analysisData, block).function();
+                    walkCallableBody(block, block.body(), function.getReturnType(),
+                            function.isStatic() ? ResolveRestriction.staticContext() : ResolveRestriction.instanceContext(),
+                            function.isStatic());
+                }
+            }
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1377,7 +1395,12 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitReturnStatement(callbackAccess(), returnStatement);
-            scanNestedLambdaBodies(returnStatement.value());
+            if (returnStatement.value() == null && !(currentCallableReturnSlot instanceof GdVariantType)) {
+                // For a required value the statement already owns the more precise diagnostic,
+                // even when it appears in a loop or in just one branch of an incomplete if.
+                suppressMissingReturn = true;
+            }
+            scanCallableExpression(returnStatement.value());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1391,8 +1414,8 @@ public class FrontendTypeCheckAnalyzer {
             if (assertStatement.message() != null) {
                 visitAssertMessageExpression(access, assertStatement.message());
             }
-            scanNestedLambdaBodies(assertStatement.condition());
-            scanNestedLambdaBodies(assertStatement.message());
+            scanCallableExpression(assertStatement.condition());
+            scanCallableExpression(assertStatement.message());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1404,7 +1427,7 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitNestedCastExpressions(callbackAccess(), expressionStatement.expression());
-            scanNestedLambdaBodies(expressionStatement.expression());
+            scanCallableExpression(expressionStatement.expression());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1414,13 +1437,15 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitConditionExpression(callbackAccess(), ifStatement.condition(), ifStatement);
-            scanNestedLambdaBodies(ifStatement.condition());
-            walkSupportedExecutableBlock(ifStatement.body());
+            scanCallableExpression(ifStatement.condition());
+            walkSupportedExecutableBlock(ifStatement, ifStatement.body());
             for (var elifClause : ifStatement.elifClauses()) {
-                astWalker.walk(elifClause);
+                if (!skipDamagedRoot(elifClause)) {
+                    astWalker.walk(elifClause);
+                }
             }
             if (ifStatement.elseBody() != null) {
-                walkSupportedExecutableBlock(ifStatement.elseBody());
+                walkSupportedExecutableBlock(ifStatement, ifStatement.elseBody());
             }
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
@@ -1431,8 +1456,8 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitConditionExpression(callbackAccess(), elifClause.condition(), elifClause);
-            scanNestedLambdaBodies(elifClause.condition());
-            walkSupportedExecutableBlock(elifClause.body());
+            scanCallableExpression(elifClause.condition());
+            walkSupportedExecutableBlock(elifClause, elifClause.body());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1442,8 +1467,8 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitConditionExpression(callbackAccess(), whileStatement.condition(), whileStatement);
-            scanNestedLambdaBodies(whileStatement.condition());
-            walkSupportedExecutableBlock(whileStatement.body());
+            scanCallableExpression(whileStatement.condition());
+            walkSupportedExecutableBlock(whileStatement, whileStatement.body());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
@@ -1457,12 +1482,12 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitForHeader(callbackAccess(), forStatement);
-            scanNestedLambdaBodies(forStatement.iterable());
-            walkSupportedExecutableBlock(forStatement.body());
+            scanCallableExpression(forStatement.iterable());
+            walkSupportedExecutableBlock(forStatement, forStatement.body());
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
-        /// Recorded lambdas re-enter here from `scanNestedLambdaBodies`: the body already resolved
+        /// Recorded lambdas re-enter here from `scanCallableExpression`: the body already resolved
         /// through its nested suite, so type-check walks it as an independent callable island that
         /// inherits the enclosing callable's restriction/static context. The return
         /// slot is the declared return type published on the `FrontendLambdaPlan`, so a
@@ -1493,25 +1518,30 @@ public class FrontendTypeCheckAnalyzer {
                 return FrontendASTTraversalDirective.SKIP_CHILDREN;
             }
             visitMatchStatement(callbackAccess(), matchStatement);
-            scanNestedLambdaBodies(matchStatement.value());
+            scanCallableExpression(matchStatement.value());
             for (var section : matchStatement.sections()) {
-                if (analysisData.skippedSubtreeRoots().containsKey(section)) {
+                if (skipDamagedRoot(section)) {
                     continue;
                 }
                 for (var pattern : section.patterns()) {
-                    scanNestedLambdaBodies(pattern);
+                    scanCallableExpression(pattern);
                 }
-                scanNestedLambdaBodies(section.guard());
-                walkSupportedExecutableBlock(section.body());
+                scanCallableExpression(section.guard());
+                walkSupportedExecutableBlock(section, section.body());
             }
             return FrontendASTTraversalDirective.SKIP_CHILDREN;
         }
 
-        /// Lambda bodies are separate suite-entry roots that the statement walk never reaches, so
-        /// nested lambdas must be re-entered explicitly from the expression trees carrying them —
-        /// mirroring the loop-control analyzer's callable-boundary scan. The scan stops at each
-        /// lambda node; `handleLambdaExpression` decides whether its body has published facts.
-        private void scanNestedLambdaBodies(@Nullable Node node) {
+        private enum AccessPosition {VALUE, TARGET, TARGET_PREFIX}
+
+        private void scanCallableExpression(@Nullable Node node) {
+            scanCallableExpression(node, AccessPosition.VALUE);
+        }
+
+        /// The statement walker does not descend into expressions. Re-enter recorded lambda
+        /// bodies as their own callable, and preserve assignment position only along the target
+        /// chain. Indices, call receivers, arguments and the right operand are ordinary reads.
+        private void scanCallableExpression(@Nullable Node node, @NotNull AccessPosition position) {
             if (node == null) {
                 return;
             }
@@ -1519,13 +1549,67 @@ public class FrontendTypeCheckAnalyzer {
                 astWalker.walk(lambdaExpression);
                 return;
             }
-            for (var child : node.getChildren()) {
-                if (child instanceof LambdaExpression lambdaExpression) {
-                    astWalker.walk(lambdaExpression);
-                    continue;
+            var inAccessor = !currentAccessors.isEmpty();
+            switch (node) {
+                case AssignmentExpression(_, var left, var right, _) when inAccessor -> {
+                    scanCallableExpression(left, AccessPosition.TARGET);
+                    scanCallableExpression(right);
                 }
-                scanNestedLambdaBodies(child);
+                case SubscriptExpression(
+                        var base, var arguments, _
+                ) when inAccessor && position != AccessPosition.VALUE -> {
+                    scanCallableExpression(base, AccessPosition.TARGET_PREFIX);
+                    arguments.forEach(this::scanCallableExpression);
+                }
+                case AttributeExpression attribute when inAccessor -> {
+                    var read = position == AccessPosition.VALUE
+                            || attribute.steps().stream().anyMatch(AttributeCallStep.class::isInstance);
+                    checkSelfAccess(attribute, read ? AccessPosition.VALUE : position);
+                    scanCallableExpression(attribute.base(), read ? AccessPosition.VALUE : AccessPosition.TARGET_PREFIX);
+                    attribute.steps().forEach(this::scanCallableExpression);
+                }
+                default -> {
+                    for (var child : node.getChildren()) {
+                        scanCallableExpression(child);
+                    }
+                }
             }
+        }
+
+        private void checkSelfAccess(@NotNull AttributeExpression attribute, @NotNull AccessPosition position) {
+            if (currentStaticContext || !(attribute.base() instanceof SelfExpression(
+                    var selfRange
+            )) || attribute.steps().isEmpty()) {
+                return;
+            }
+            var head = attribute.steps().getFirst();
+            // A compound assignment counts as a write here, not also a getter read.
+            // A deeper target may read and write back the property without violating either rule.
+            var directWrite = position == AccessPosition.TARGET && attribute.steps().size() == 1
+                    && head instanceof AttributePropertyStep;
+            if (!directWrite && position != AccessPosition.VALUE) {
+                return;
+            }
+            if (!(head instanceof AttributePropertyStep || head instanceof AttributeSubscriptStep)) {
+                return;
+            }
+            var member = analysisData.resolvedMembers().get(head);
+            var kind = directWrite ? PropertyAccessor.Kind.SET : PropertyAccessor.Kind.GET;
+            if (member == null || currentAccessors.stream().noneMatch(binding ->
+                    binding.accessor().kind() == kind && binding.property() == member.declarationSite())) {
+                return;
+            }
+            // A subscript step's range includes "[index]"; only underline the property prefix.
+            // Both parser offsets and columns count UTF-8 bytes.
+            var name = member.memberName();
+            var width = name.getBytes(StandardCharsets.UTF_8).length;
+            var start = head.range().startPoint();
+            var range = new FrontendRange(selfRange.startByte(), head.range().startByte() + width,
+                    FrontendPoint.fromAstPoint(selfRange.startPoint()),
+                    new FrontendPoint(start.row() + 1, start.column() + width + 1));
+            diagnosticManager.error(TYPE_CHECK_CATEGORY,
+                    "Must use '%s' instead of 'self.%s' in %s.".formatted(name, name, directWrite ? "setter" : "getter"),
+                    sourcePath, range);
         }
 
         private void walkClassContainer(@NotNull Node classOwner, @NotNull List<Statement> statements) {
@@ -1563,11 +1647,15 @@ public class FrontendTypeCheckAnalyzer {
             var previousRestriction = currentRestriction;
             var previousStaticContext = currentStaticContext;
             var previousCallableReturnSlot = currentCallableReturnSlot;
+            var previousSuppressMissingReturn = suppressMissingReturn;
+            var previousAccessors = currentAccessors;
             var previousInitializer = currentInitializer;
             var previousPropertyInitializerContext = currentPropertyInitializerContext;
             currentRestriction = Objects.requireNonNull(restriction, "restriction must not be null");
             currentStaticContext = staticContext;
             currentCallableReturnSlot = Objects.requireNonNull(returnSlot, "returnSlot must not be null");
+            suppressMissingReturn = false;
+            currentAccessors = analysisData.accessorsFor(callableOwner);
             currentInitializer = callableOwner instanceof ConstructorDeclaration
                     || (callableOwner instanceof FunctionDeclaration function
                     && ("_init".equals(function.name()) || "_static_init".equals(function.name())));
@@ -1579,14 +1667,80 @@ public class FrontendTypeCheckAnalyzer {
                         && !functionDeclaration.name().trim().equals("_init")) {
                     visitParameterDefaults(callbackAccess(), functionDeclaration);
                 }
-                walkSupportedExecutableBlock(body);
+                walkSupportedExecutableBlock(callableOwner, body);
+                // The fixed point has settled, but lowering has not yet stamped the LIR flag.
+                // A shared accessor is one implementation, regardless of how many properties use it.
+                if (!currentAccessors.isEmpty()) {
+                    var implementation = currentAccessors.getFirst().function();
+                    var parent = analysisData.ordinaryParentOfAccessor(callableOwner);
+                    var coroutines = analysisData.coroutineFunctions();
+                    if (coroutines.contains(implementation)) {
+                        diagnosticManager.error(TYPE_CHECK_CATEGORY, "Property accessors cannot suspend.",
+                                sourcePath, FrontendRange.fromAstRange(callableOwner.range()));
+                    } else if (parent != null && coroutines.contains(parent)) {
+                        diagnosticManager.error(TYPE_CHECK_CATEGORY,
+                                "Accessor override \"%s\" must match the parent signature.".formatted(implementation.getName()),
+                                sourcePath, FrontendRange.fromAstRange(callableOwner.range()));
+                    }
+                }
+                if (!suppressMissingReturn && requiresReturn(callableOwner, returnSlot) && !blockReturns(body)) {
+                    diagnosticManager.error(TYPE_CHECK_CATEGORY, "Not all code paths return a value.",
+                            sourcePath, FrontendRange.fromAstRange(callableOwner.range()));
+                }
             } finally {
                 currentPropertyInitializerContext = previousPropertyInitializerContext;
                 currentInitializer = previousInitializer;
+                currentAccessors = previousAccessors;
+                suppressMissingReturn = previousSuppressMissingReturn;
                 currentCallableReturnSlot = previousCallableReturnSlot;
                 currentStaticContext = previousStaticContext;
                 currentRestriction = previousRestriction;
             }
+        }
+
+        /// A weak return slot and an explicit Variant annotation share a skeleton type. Only
+        /// explicitly typed accessors require a complete path for that slot.
+        private boolean requiresReturn(@NotNull Node owner, @NotNull GdType slot) {
+            if (!(slot instanceof GdVariantType)) {
+                return !(slot instanceof GdVoidType);
+            }
+            if (currentAccessors.isEmpty()) {
+                return false;
+            }
+            var annotation = switch (owner) {
+                case FunctionDeclaration function -> function.returnType();
+                case PropertyBlockAccessor block when block.kind() == PropertyAccessor.Kind.GET -> {
+                    var property = currentAccessors.getFirst().property();
+                    yield ((VariableDeclaration) analysisData.declarationOrigins().get(property).declarationNode()).type();
+                }
+                default -> null;
+            };
+            return annotation != null && "Variant".equals(annotation.sourceText().trim());
+        }
+
+        /// This is a source-structure rule, not CFG reachability: loops never prove a return,
+        /// and even a match section after a catch-all must return. Nested lambdas are checked
+        /// independently when their own callable context is active.
+        private boolean blockReturns(@NotNull Block block) {
+            for (var statement : block.statements()) {
+                var returns = switch (statement) {
+                    case ReturnStatement _ -> true;
+                    case IfStatement branch -> branch.elseBody() != null
+                            && blockReturns(branch.body())
+                            && branch.elifClauses().stream().allMatch(clause -> blockReturns(clause.body()))
+                            && blockReturns(branch.elseBody());
+                    case MatchStatement match -> {
+                        var sections = requirePublishedMatchPlan(analysisData, match).sections();
+                        yield sections.stream().anyMatch(FrontendMatchSectionPlan::isUnconditionalCatchAll)
+                                && sections.stream().allMatch(section -> blockReturns(section.section().body()));
+                    }
+                    default -> false;
+                };
+                if (returns) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void walkPropertyInitializer(@NotNull VariableDeclaration variableDeclaration) {
@@ -1611,11 +1765,20 @@ public class FrontendTypeCheckAnalyzer {
             }
         }
 
+        private boolean skipDamagedRoot(@NotNull Node root) {
+            if (!analysisData.skippedSubtreeRoots().containsKey(root)) {
+                return false;
+            }
+            // Recovery may have discarded a returning branch or an entire statement.
+            suppressMissingReturn = true;
+            return true;
+        }
+
         private void walkStatements(@NotNull List<Statement> statements) {
             for (var statement : statements) {
                 // Skipped-subtree contract: parser-damaged statements carry no published facts, so
                 // this diagnostics-only walk must skip them instead of failing on missing types.
-                if (analysisData.skippedSubtreeRoots().containsKey(statement)) {
+                if (skipDamagedRoot(statement)) {
                     continue;
                 }
                 astWalker.walk(statement);
@@ -1632,9 +1795,16 @@ public class FrontendTypeCheckAnalyzer {
             }
         }
 
-        private void walkSupportedExecutableBlock(@Nullable Block block) {
+        private void walkSupportedExecutableBlock(@NotNull Node owner, @Nullable Block block) {
             if (isNotPublished(block)) {
                 return;
+            }
+            // Missing indentation leaves a published empty block. Recovery belongs to the
+            // header (the same IfStatement owns both branches), not a skipped statement.
+            if (block.statements().isEmpty() && analysisData.parseRecoveriesByOwner()
+                    .getOrDefault(owner, List.of()).stream().anyMatch(recovery ->
+                            "suite.body".equals(recovery.facet()) && FrontendErrorSubtreeAnalyzer.isNonExemptError(recovery))) {
+                suppressMissingReturn = true;
             }
             supportedExecutableBlockDepth++;
             try {

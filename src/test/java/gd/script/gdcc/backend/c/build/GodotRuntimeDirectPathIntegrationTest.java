@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 ///
 /// Environment-aware: skips through JUnit assumptions when Zig or `GODOT_BIN` is missing.
 public class GodotRuntimeDirectPathIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path BUILD_DIR = Path.of("tmp/test/runtime_direct_path/build").toAbsolutePath();
 
     @Test
@@ -67,7 +70,7 @@ public class GodotRuntimeDirectPathIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(directPathTestScript())
-        ));
+        ), TARGET);
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
@@ -162,7 +165,7 @@ public class GodotRuntimeDirectPathIntegrationTest {
         var module = new FrontendModule(moduleName, units, topLevelCanonicalNameMap);
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
@@ -170,7 +173,7 @@ public class GodotRuntimeDirectPathIntegrationTest {
         Files.createDirectories(buildDir);
         var projectInfo = new CProjectInfo(
                 moduleName,
-                GodotVersion.V451,
+                TARGET,
                 buildDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()

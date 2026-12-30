@@ -326,6 +326,8 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
                         ", &" + validFlag.name() +
                         ");"
         );
+        // Godot constructs the result before evaluation. Even an invalid operation can return an owned error String.
+        resultVariant.setInitialized(true);
         bodyBuilder.appendLine("if (!" + validFlag.name() + ") {");
         bodyBuilder.appendLine(
                 "GDCC_PRINT_RUNTIME_ERROR(\"godot_variant_evaluate failed for operator '" + op.name() +
@@ -333,7 +335,7 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
         );
         emitVariantEvaluateFailureReturn(bodyBuilder, resultVariant, leftOperand, rightOperand);
         bodyBuilder.appendLine("}");
-        resultVariant.setInitialized(true);
+        restoreEvaluateTemps(resultVariant, leftOperand, rightOperand);
 
         if (resultVar.type() instanceof GdVariantType) {
             // Variant slot write must avoid "copy temp -> plain assignment -> destroy temp".
@@ -359,7 +361,8 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
                     bodyBuilder.targetOfVar(resultVar),
                     resultVar.type(),
                     resultVariant,
-                    "variant_evaluate result target"
+                    "variant_evaluate result target",
+                    leftOperand.tempVar(), rightOperand.tempVar(), resultVariant
             );
         }
 
@@ -390,6 +393,21 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
                 resultVariant
         );
         bodyBuilder.appendLine("}");
+        restoreEvaluateTemps(resultVariant, leftOperand, rightOperand);
+    }
+
+    /// Emitting cleanup clears the builder's initialization flags, but the guard's
+    /// fallthrough still owns the evaluated result and any packed operands.
+    private static void restoreEvaluateTemps(@NotNull CBodyBuilder.TempVar resultVariant,
+                                             @NotNull InsnGenSupport.VariantOperand leftOperand,
+                                             @NotNull InsnGenSupport.VariantOperand rightOperand) {
+        resultVariant.setInitialized(true);
+        if (leftOperand.tempVar() != null) {
+            leftOperand.tempVar().setInitialized(true);
+        }
+        if (rightOperand.tempVar() != null) {
+            rightOperand.tempVar().setInitialized(true);
+        }
     }
 
     private @NotNull String renderVariantUnpackTypeCheckExpr(@NotNull CBodyBuilder bodyBuilder,
@@ -416,7 +434,6 @@ public final class OperatorInsnGen implements CInsnGen<LirInstruction<Lir>> {
                                                   @NotNull CBodyBuilder.TempVar resultVariant,
                                                   @NotNull InsnGenSupport.VariantOperand leftOperand,
                                                   @NotNull InsnGenSupport.VariantOperand rightOperand) {
-        bodyBuilder.assignExpr(resultVariant, "godot_new_Variant_nil()", GdVariantType.VARIANT);
         bodyBuilder.destroyTempVar(resultVariant);
         if (rightOperand.tempVar() != null) {
             bodyBuilder.destroyTempVar(rightOperand.tempVar());

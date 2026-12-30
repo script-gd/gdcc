@@ -717,12 +717,26 @@ $<result_id> = await $<operand_id>
 
 ### Load/Store Instructions
 
+The optional trailing string `"raw"` selects backing storage instead of an accessor.
+Use it only on GDCC script properties: instance properties for `load_property` /
+`store_property`, static properties for `load_static` / `store_static`. Engine
+properties, built-in members, dynamic receivers, singletons, constants and enums
+cannot be accessed this way. The token is quoted and case-sensitive.
+
+Without `"raw"`, a GDCC instance access calls the getter or setter, including a
+synthesized default accessor. A static access uses the corresponding accessor
+when present, otherwise the static storage. **Hand-written LIR migration:**
+to read or write the field itself inside its accessor, add `"raw"` explicitly,
+e.g. `$n = load_property "count" $self "raw"` or `store_property "count" $self $n "raw"`.
+The enclosing function and `$self` no longer imply a storage access; omitting the
+operand can call the same accessor recursively.
+
 #### load_property
 
 Loads a property from an Object by property name.
 
 ```
-$<result_id> = load_property "<property_name>" $<object_id>
+$<result_id> = load_property "<property_name>" $<object_id> ["raw"]
 ```
 
 #### store_property
@@ -730,7 +744,7 @@ $<result_id> = load_property "<property_name>" $<object_id>
 Stores a value to a property in an Object by property name.
 
 ```
-store_property "<property_name>" $<object_id> $<value_id>
+store_property "<property_name>" $<object_id> $<value_id> ["raw"]
 ```
 
 #### load_static
@@ -738,7 +752,7 @@ store_property "<property_name>" $<object_id> $<value_id>
 Loads a static variable/property by name.
 
 ```
-$<result_id> = load_static "<class_name>" "<static_name>"
+$<result_id> = load_static "<class_name>" "<static_name>" ["raw"]
 ```
 
 `<class_name>` may be `@GlobalScope` for top-level Godot global constants and
@@ -751,7 +765,7 @@ use ordinary `call_method`.
 Stores a value to a static variable/property by name.
 
 ```
-store_static "<class_name>" "<static_name>" $<value_id>
+store_static "<class_name>" "<static_name>" $<value_id> ["raw"]
 ```
 
 ### Misc Instructions

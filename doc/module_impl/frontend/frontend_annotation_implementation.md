@@ -35,7 +35,7 @@
 - 当前不支持（保留 side-table 事实并走既有边界）：
     - `@export_category` / `@export_group` / `@export_subgroup`：需要 LIR 表达分组条目与 property 的相对顺序并接入 ClassDB group 注册 API，属较大变更。
     - `@export_storage`、`@export_custom`、`@export_tool_button`：依赖 usage flag 自由组合 / Callable property / `@tool` 完整编辑器语义。
-    - `@rpc` lowering、函数参数 / setter/getter / match pattern 上的注解（gdparser AST 当前不承载这些挂载点）。
+    - `@rpc` lowering、函数参数 / setter/getter 声明本身 / match pattern 上的注解（gdparser AST 当前不承载这些挂载点）。
     - `@warning_ignore_start` / `@warning_ignore_restore`：collector 直接忽略；其余 `@warning_ignore` 按未知注解 retention。
 
 ## 3. 架构与集成位置
@@ -52,6 +52,7 @@
     - 其余注解（`abstract`、`warning_ignore`、未知注解）挂到紧随的 statement，但不关闭 preamble——`@abstract` / `@warning_ignore` 之后的 `@tool` 仍合法。
     - `CommentStatement` 与 preamble 开放期内的字符串字面量 `ExpressionStatement`（docstring，任意 statement list 的前导位置均生效，含 class body；preamble 关闭后的字符串表达式是普通 statement）是透明 trivia：不触发 flush、不关闭 preamble。
     - list 末尾仍 pending 的注解：preamble 开放且为 script-scoped（`tool` / `icon`）→ 挂到 list owner（合法顶层 `@tool` 的路径之一）；否则锚定到其自身 `AnnotationStatement`，作为 placement 诊断的稳定锚点，skeleton 不会当成 member 注解消费。同批中 member-target 注解会在 list-end flush 内关闭 preamble（`@export` 之后且无后续 statement 的 `@tool` 因此自锚定并报错）。
+- 内联 getter / setter 体分别作为独立 statement list 收集注解。usage analyzer 只进入已发布作用域的访问器体，局部声明沿用函数体内的位置校验，和属性初始化器分开处理。
 - 被丢弃的属性访问器套件可把注解保留在 `VariableDeclaration.recoveryAnnotations()` 中。这些恢复投影不参加正常的 statement-list 挂载，不发布 metadata；它们被标记为跳过，但 usage analyzer 可专门读取以处理诊断归属（§4.3）。
 - skeleton build 先运行 collector 再创建 class shell，shell 创建时注解事实已可读。
 

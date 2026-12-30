@@ -23,6 +23,8 @@ import dev.superice.gdparser.frontend.ast.*;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.lang.reflect.Modifier;
 import java.util.List;
@@ -33,7 +35,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -42,6 +43,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendScopeAnalyzerTest {
     private static final Range SYNTHETIC_RANGE = new Range(0, 1, new Point(0, 0), new Point(0, 1));
+
+    @Test
+    void separatesPropertyInitializerGetterAndSetterScopes() throws Exception {
+        var analyzed = analyze("""
+                class_name PropertyScopes
+                extends Node
+                @onready var child: Node = $Child:
+                    get:
+                        return child
+                    set(incoming):
+                        child = incoming
+                """);
+        var property = findStatement(analyzed.unit().ast().statements(), VariableDeclaration.class, _ -> true);
+        var scopes = analyzed.analysisData().scopesByAst();
+        var owner = assertInstanceOf(ClassScope.class, scopes.get(property));
+        assertSame(owner, scopes.get(property.value()));
+        var getter = assertInstanceOf(PropertyBlockAccessor.class, property.accessors().getFirst());
+        var setter = assertInstanceOf(PropertyBlockAccessor.class, property.accessors().getLast());
+        for (var accessor : List.of(getter, setter)) {
+            var callable = assertInstanceOf(CallableScope.class, scopes.get(accessor));
+            assertSame(owner, callable.getParentScope());
+            var block = assertInstanceOf(BlockScope.class, scopes.get(accessor.body()));
+            assertSame(callable, block.getParentScope());
+        }
+        assertNotSame(scopes.get(getter), scopes.get(setter));
+        assertSame(scopes.get(setter), scopes.get(setter.parameter()));
+        assertTrue(analyzed.analysisData().diagnostics().asList().isEmpty());
+    }
 
     @Test
     void analyzeRejectsAnalysisDataWithoutPublishedModuleSkeletonBoundary() throws Exception {
@@ -186,7 +215,7 @@ class FrontendScopeAnalyzerTest {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
         var unit = parserService.parseUnit(
-                java.nio.file.Path.of("tmp", "constructor_scope_probe.gd"),
+                Path.of("tmp", "constructor_scope_probe.gd"),
                 """
                         class_name ConstructorScopeProbe
                         extends Node
@@ -432,7 +461,7 @@ class FrontendScopeAnalyzerTest {
         var functionBody = new Block(List.of(nestedBlock), SYNTHETIC_RANGE);
         var function = new FunctionDeclaration("ping", List.of(), null, false, functionBody, SYNTHETIC_RANGE);
         var sourceFile = new SourceFile(List.of(function), SYNTHETIC_RANGE);
-        var unit = new FrontendSourceUnit(java.nio.file.Path.of("tmp", "synthetic_block_scope.gd"), "", sourceFile);
+        var unit = new FrontendSourceUnit(Path.of("tmp", "synthetic_block_scope.gd"), "", sourceFile);
 
         var boundaryDiagnostics = new DiagnosticSnapshot(List.of());
         var analysisData = FrontendAnalysisData.bootstrap();
@@ -743,7 +772,7 @@ class FrontendScopeAnalyzerTest {
         var pingBody = new Block(List.of(new PassStatement(SYNTHETIC_RANGE)), SYNTHETIC_RANGE);
         var pingFunction = new FunctionDeclaration("ping", List.of(), null, false, pingBody, SYNTHETIC_RANGE);
         var sourceFile = new SourceFile(List.of(innerClass, pingFunction), SYNTHETIC_RANGE);
-        var unit = new FrontendSourceUnit(java.nio.file.Path.of("tmp", "synthetic_missing_inner_relation.gd"), "", sourceFile);
+        var unit = new FrontendSourceUnit(Path.of("tmp", "synthetic_missing_inner_relation.gd"), "", sourceFile);
 
         var boundaryDiagnostics = new DiagnosticSnapshot(List.of());
         var analysisData = FrontendAnalysisData.bootstrap();
@@ -851,7 +880,7 @@ class FrontendScopeAnalyzerTest {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
         var firstUnit = parserService.parseUnit(
-                java.nio.file.Path.of("tmp", "multi_unit_missing_deep_a.gd"),
+                Path.of("tmp", "multi_unit_missing_deep_a.gd"),
                 """
                         class_name MultiUnitNestedA
                         extends Node
@@ -872,7 +901,7 @@ class FrontendScopeAnalyzerTest {
                 diagnostics
         );
         var secondUnit = parserService.parseUnit(
-                java.nio.file.Path.of("tmp", "multi_unit_missing_deep_b.gd"),
+                Path.of("tmp", "multi_unit_missing_deep_b.gd"),
                 """
                         class_name MultiUnitNestedB
                         extends Node
@@ -922,7 +951,7 @@ class FrontendScopeAnalyzerTest {
                                         "MultiUnitNestedB",
                                         "MultiUnitNestedB",
                                         new FrontendSuperClassRef("Node", "Node"),
-                                        new gd.script.gdcc.lir.LirClassDef("MultiUnitNestedB", "Node"),
+                                        new LirClassDef("MultiUnitNestedB", "Node"),
                                         List.of(new FrontendInnerClassRelation(
                                                 secondSourceFile,
                                                 secondInner,
@@ -1018,7 +1047,7 @@ class FrontendScopeAnalyzerTest {
     void semanticAnalyzerPublishesSkeletonBoundaryBeforeScopePhaseAndRefreshesDiagnosticsAfterIt() throws Exception {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
-        var unit = parserService.parseUnit(java.nio.file.Path.of("tmp", "scope_phase_probe.gd"), """
+        var unit = parserService.parseUnit(Path.of("tmp", "scope_phase_probe.gd"), """
                 class_name ScopePhaseProbe
                 extends Node
                 
@@ -1062,7 +1091,7 @@ class FrontendScopeAnalyzerTest {
     ) throws Exception {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
-        var unit = parserService.parseUnit(java.nio.file.Path.of("tmp", "frontend_scope_analyzer_test.gd"), source, diagnostics);
+        var unit = parserService.parseUnit(Path.of("tmp", "frontend_scope_analyzer_test.gd"), source, diagnostics);
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         var analyzer = new FrontendSemanticAnalyzer();
         var analysisData = analyzer.analyze(
@@ -1084,7 +1113,7 @@ class FrontendScopeAnalyzerTest {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
         var unit = parserService.parseUnit(
-                java.nio.file.Path.of("tmp", "frontend_scope_analyzer_isolation_test.gd"),
+                Path.of("tmp", "frontend_scope_analyzer_isolation_test.gd"),
                 source,
                 diagnostics
         );
@@ -1126,10 +1155,10 @@ class FrontendScopeAnalyzerTest {
     private AnalyzedModule analyzeModule(@NotNull List<ModuleSource> sources) throws Exception {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();
-        var units = new java.util.ArrayList<FrontendSourceUnit>(sources.size());
+        var units = new ArrayList<FrontendSourceUnit>(sources.size());
         for (var source : sources) {
             units.add(parserService.parseUnit(
-                    java.nio.file.Path.of("tmp", source.fileName()),
+                    Path.of("tmp", source.fileName()),
                     source.source(),
                     diagnostics
             ));

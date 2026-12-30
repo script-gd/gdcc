@@ -21,6 +21,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirParameterDef;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdBoolType;
 import gd.script.gdcc.type.GdFloatType;
@@ -42,13 +43,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class COperatorInsnGenEngineTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     @DisplayName("operator insns should run E1/E2/E4/E5/E6/E7 and string/vector/matrix in real engine")
     void operatorInsnsShouldRunCoreEngineScenariosInRealGodot() throws IOException, InterruptedException {
@@ -88,9 +93,12 @@ class COperatorInsnGenEngineTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(runtimeScript())
-        ));
+        ), TARGET);
+        var metadata = Files.readString(runner.descriptorPath());
+        assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + TARGET.compatibilityMinimum + "\"")),
+                () -> "Wrong compatibility minimum for " + TARGET.version + ":\n" + metadata);
 
-        var runResult = runner.run(true);
+        var runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -103,6 +111,8 @@ class COperatorInsnGenEngineTest {
                 "E5 variant->bool unpack check passed.",
                 "E5 variant->concrete unpack check passed.",
                 "E6 runtime fail-path check passed.",
+                "Variant unpack lifetime check passed.",
+                "Variant error lifetime check passed.",
                 "E7 lifecycle stress check passed.",
                 "string concat check passed.",
                 "string compare check passed.",
@@ -111,11 +121,13 @@ class COperatorInsnGenEngineTest {
         )) {
             assertTrue(combinedOutput.contains(marker), "Missing marker '" + marker + "'.\nOutput:\n" + combinedOutput);
         }
-        assertTrue(
-                combinedOutput.contains("godot_variant_evaluate failed for operator 'DIVIDE'"),
-                "Runtime fail-path should print evaluator failure.\nOutput:\n" + combinedOutput
-        );
-        assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
+        var expectedFailure = "godot_variant_evaluate failed for operator 'DIVIDE'";
+        var expectedUnpackError = "variant_evaluate type check failed for operator 'ADD': expected int";
+        assertEquals(1, combinedOutput.lines().filter(line -> line.contains(expectedFailure)).count(), combinedOutput);
+        var failures = combinedOutput.lines().filter(line -> line.contains("check failed")).toList();
+        assertEquals(1, failures.size(), combinedOutput);
+        assertTrue(failures.getFirst().contains(expectedUnpackError), combinedOutput);
+        assertFalse(combinedOutput.contains("ObjectDB"), combinedOutput);
     }
 
     @Test
@@ -205,7 +217,7 @@ class COperatorInsnGenEngineTest {
                                                       @NotNull LirClassDef operatorClass) throws IOException {
         var projectInfo = new CProjectInfo(
                 projectName,
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -214,7 +226,7 @@ class COperatorInsnGenEngineTest {
         builder.initProject(projectInfo);
 
         var module = new LirModule(projectName + "_module", List.of(operatorClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -226,7 +238,7 @@ class COperatorInsnGenEngineTest {
                                                      @NotNull LirClassDef operatorClass) throws IOException {
         var projectInfo = new CProjectInfo(
                 projectName,
-                GodotVersion.V451,
+                TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -237,7 +249,7 @@ class COperatorInsnGenEngineTest {
         builder.initProject(projectInfo);
 
         var module = new LirModule(projectName + "_module", List.of(operatorClass));
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)), module);
 
@@ -351,6 +363,12 @@ class COperatorInsnGenEngineTest {
                 GodotOperator.ADD,
                 false
         ));
+        // The same successful evaluation can either pass or fail the result slot's type check.
+        var arrayType = new GdArrayType(GdVariantType.VARIANT);
+        clazz.addFunction(newBinaryMethod("add_array", arrayType, selfType,
+                "left", GdVariantType.VARIANT, "right", arrayType, GodotOperator.ADD));
+        clazz.addFunction(newBinaryMethod("add_array_to_int", GdIntType.INT, selfType,
+                "left", GdVariantType.VARIANT, "right", arrayType, GodotOperator.ADD));
         clazz.addFunction(newPackedVariantBinaryMethod(
                 "variant_concat_to_string_unpack",
                 GdStringType.STRING,
@@ -373,17 +391,10 @@ class COperatorInsnGenEngineTest {
                 GodotOperator.ADD,
                 false
         ));
-        clazz.addFunction(newPackedVariantBinaryMethod(
-                "variant_divide_to_variant",
-                GdVariantType.VARIANT,
-                selfType,
-                "left",
-                GdStringType.STRING,
-                "right",
-                GdStringType.STRING,
-                GodotOperator.DIVIDE,
-                true
-        ));
+        clazz.addFunction(newBinaryMethod("variant_divide_to_variant", GdVariantType.VARIANT, selfType,
+                "left", GdVariantType.VARIANT, "right", GdVariantType.VARIANT, GodotOperator.DIVIDE));
+        clazz.addFunction(newBinaryMethod("variant_modulo", GdVariantType.VARIANT, selfType,
+                "left", GdVariantType.VARIANT, "right", GdVariantType.VARIANT, GodotOperator.MODULE));
         clazz.addFunction(newPackedVariantBinaryMethod(
                 "variant_concat_to_variant",
                 GdVariantType.VARIANT,
@@ -600,7 +611,7 @@ class COperatorInsnGenEngineTest {
     }
 
     private static @NotNull LirBasicBlock entry(@NotNull LirFunctionDef functionDef) {
-        return functionDef.getBasicBlock("entry");
+        return Objects.requireNonNull(functionDef.getBasicBlock("entry"));
     }
 
     private static @NotNull InvalidInsnException extractInvalidInsnCause(@NotNull Throwable throwable) {
@@ -633,6 +644,8 @@ class COperatorInsnGenEngineTest {
                     _check_e5_variant_to_bool_unpack(target)
                     _check_e5_variant_to_concrete_unpack(target)
                     _check_e6_runtime_fail_path(target)
+                    _check_unpack_lifetime(target)
+                    _check_error_lifetime(target)
                     _check_e7_lifecycle_stress(target)
                     _check_string_ops(target)
                     _check_vector_ops(target)
@@ -660,6 +673,8 @@ class COperatorInsnGenEngineTest {
                     cond = cond and bool(target.call("nil_eq_local_obj_null"))
                     cond = cond and not bool(target.call("nil_eq_obj", a))
                     cond = cond and not bool(target.call("nil_eq_int", 42))
+                    a.free()
+                    b.free()
                     if cond:
                         print("E2 object/nil compare check passed.")
                     else:
@@ -715,6 +730,57 @@ class COperatorInsnGenEngineTest {
                     else:
                         push_error("E6 runtime fail-path check failed.")
                 
+                func _check_unpack_lifetime(target: Node) -> void:
+                    var item := RefCounted.new()
+                    var before := item.get_reference_count()
+                    var matched := _check_array_result(target, item, false)
+                    var after_success := item.get_reference_count()
+                    var rejected := _check_array_result(target, item, true)
+                    if matched and rejected and after_success == before and item.get_reference_count() == before:
+                        print("Variant unpack lifetime check passed.")
+                    else:
+                        push_error("Variant unpack lifetime check failed.")
+
+                # Drop both caller-side arrays before reading the element's reference count.
+                func _check_array_result(target: Node, item: RefCounted, reject: bool) -> bool:
+                    if reject:
+                        return target.call("add_array_to_int", [], [item]) == 0
+                    return target.call("add_array", [], [item]) == [item]
+
+                func _check_error_lifetime(target: Node) -> void:
+                    if OS.get_static_memory_usage() <= 0:
+                        push_error("Static memory accounting unavailable.")
+                        return
+                    # Exclude error logging and warm both paths before measuring live engine allocations.
+                    var report_errors := Engine.print_error_messages
+                    Engine.print_error_messages = false
+                    var valid := _evaluate(target, 2, [1, 2])
+                    var rejected := _evaluate(target, 0, [1])
+                    var growth := []
+                    for round_index in 4:
+                        var control := _batch_growth(target, 2, [1, 2])
+                        var failed := _batch_growth(target, 0, [1])
+                        if round_index > 0:
+                            growth.append(control)
+                            growth.append(failed)
+                    Engine.print_error_messages = report_errors
+                    print("Variant memory deltas (success, failure): ", growth)
+                    if valid == [5, 0, "1:2"] and rejected == [null, null, null] and growth.max() <= 0:
+                        print("Variant error lifetime check passed.")
+                    else:
+                        push_error("Variant error lifetime check failed: %s, %s" % [valid, rejected])
+
+                func _batch_growth(target: Node, divisor: int, args: Array) -> int:
+                    var start := OS.get_static_memory_usage()
+                    for _i in 32:
+                        _evaluate(target, divisor, args)
+                    return OS.get_static_memory_usage() - start
+
+                func _evaluate(target: Node, divisor: int, args: Array) -> Array:
+                    return [target.call("variant_divide_to_variant", 10, divisor),
+                            target.call("variant_modulo", 10, divisor),
+                            target.call("variant_modulo", "%s:%s", args)]
+
                 func _check_e7_lifecycle_stress(target: Node) -> void:
                     var ok = true
                     for _i in range(2000):

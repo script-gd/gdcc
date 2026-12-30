@@ -21,6 +21,7 @@ import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StoreStaticInsn;
 import gd.script.gdcc.lir.*;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.*;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CProjectBuilderIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
 
     private static boolean isZigUnavailable() {
         return ZigUtil.findZig() == null;
@@ -54,12 +57,12 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/c_build_static_var");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("staticvarproj", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("staticvarproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
 
         var workerClass = new LirClassDef("GDStaticWorker", "RefCounted");
@@ -121,12 +124,12 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/c_build_onready_chain");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("onreadychainproj", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("onreadychainproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
 
         var a = new LirClassDef("OnChainA", "Node");
@@ -158,12 +161,12 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/c_build_onready_lookup");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("onreadylookupproj", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("onreadylookupproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
 
         // Root 1 carries a vtable (probe introduced here, overridden in both children);
@@ -218,12 +221,12 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/c_build_flag_named_props");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("flagpropsproj", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("flagpropsproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
 
         var plain = new LirClassDef("PlainFlagProps", "Node");
@@ -282,14 +285,14 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/c_build");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("intproj", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("intproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
 
         builder.initProject(projectInfo);
         assertTrue(Files.isDirectory(builder.resolveIncludeRoot(tempDir, projectInfo.godotVersion())));
 
         var codegen = new CCodegen();
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var ctx = new CodegenContext(projectInfo, new ClassRegistry(api));
         var rotatingCameraClass = new LirClassDef("GDRotatingCamera3D", "Camera3D");
         var selfType = new GdObjectType("GDRotatingCamera3D");
@@ -393,7 +396,7 @@ public class CProjectBuilderIntegrationTest {
                         Map.of("pitch_degree", "45.0")
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScriptContent)
-        ));
+        ), TARGET);
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
@@ -419,11 +422,11 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/for_range_iter_runtime");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("for_range_iter_runtime", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("for_range_iter_runtime", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         var probeClass = new LirClassDef("GDForRangeIterProbe", "Node");
         probeClass.setSourceFile("for_range_iter_probe.gd");
@@ -485,7 +488,7 @@ public class CProjectBuilderIntegrationTest {
                             else:
                                 push_error("Zero-step range iterator check failed.")
                         """)
-        ));
+        ), TARGET);
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
@@ -503,11 +506,11 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/for_range_iter_boundary");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("for_range_iter_boundary", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("for_range_iter_boundary", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         var probeClass = new LirClassDef("GDForRangeBoundaryProbe", "Node");
         probeClass.setSourceFile("for_range_boundary_probe.gd");
@@ -579,7 +582,7 @@ public class CProjectBuilderIntegrationTest {
                                     positive_forward, negative_reverse,
                                     equal_bounds_pos, equal_bounds_neg])
                         """)
-        ));
+        ), TARGET);
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
@@ -597,11 +600,11 @@ public class CProjectBuilderIntegrationTest {
         var tempDir = Path.of("tmp/test/for_range_iter_full_loop");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("for_range_iter_full_loop", GodotVersion.V451, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("for_range_iter_full_loop", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
-        var api = ExtensionApiLoader.loadVersion(GodotVersion.V451);
+        var api = ExtensionApiLoader.loadVersion(TARGET);
         var context = new CodegenContext(projectInfo, new ClassRegistry(api));
         var probeClass = new LirClassDef("GDForRangeFullLoopProbe", "Node");
         probeClass.setSourceFile("for_range_full_loop_probe.gd");
@@ -704,7 +707,7 @@ public class CProjectBuilderIntegrationTest {
                                 push_error("Full loop check failed: fwd=%d bwd=%d s2=%d ep=%d en=%d ez=%d" % [
                                     forward_sum, backward_sum, step2_sum, empty_pos, empty_neg, empty_zero_step])
                         """)
-        ));
+        ), TARGET);
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 

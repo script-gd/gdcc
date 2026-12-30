@@ -303,6 +303,10 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
   - 该 category 只负责 override header 合同，不会把函数 subtree 提前标记为 skipped；后续 body analyzers 仍继续消费该函数体
 - `sema.type_check`
   - type-check analyzer 对 ordinary local / class property / return typed contract 不兼容发出的 error
+  - 返回槽既非 `void` 也非 `Variant` 的函数、内联 getter 或已记录 lambda，以及源码明确标注返回 `Variant` 的访问器若缺少返回路径，在该 callable 上报 `Not all code paths return a value.`；已有裸 `return` 错误、语句根受损或解析恢复留下缺失的空语句块时不再补报。判定见 [return contract](frontend_type_check_analyzer_implementation.md#35-return-contract)。
+  - 实例 getter 值读取本属性或实例 setter 直接赋值本属性时，显式 `self.x` 前缀报 `Must use 'x' instead of 'self.x' in getter.` 或对应的 `setter` 错误。静态上下文只保留原有的 `self` 不可用诊断。
+  - 协程固定点后，在各会挂起的访问器实现上报 `Property accessors cannot suspend.`；内联块、具名方法和覆盖方法各按实际实现计，同一方法服务多个属性只报一次。
+  - 首次将覆盖普通父方法的实现用作访问器时，若最近父实现会挂起、子实现不会挂起，在子方法上报一次 `Accessor override "..." must match the parent signature.`。父或子已因访问器挂起报错时，不叠加此诊断。
   - type-check analyzer 对静态已知不可迭代 hard type 发出的 `Unable to iterate on value of type "X"` error；锚定 iterable expression，不阻断 for body 遍历
   - type-check analyzer 对 match 形状校验发出的 error：bind 与多 pattern 互斥、字典 pattern key 非常量（Godot 原文 `Expression in dictionary pattern key must be a constant.`）；锚定违规 section / key 节点，其余合法 section 继续发布 facts
   - `Variant`、`Object` 与静态未知 iterable 保持 runtime-open；已有 upstream 不稳定 typed fact 时不重复包装
@@ -319,6 +323,7 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 - `sema.compile_check`
   - compile-only `FrontendCompileCheckAnalyzer` 对进入 lowering 前仍不可编译的 surface 发出的最终 error
   - 同时覆盖：
+    - 实例和静态属性均放行全内联或全具名的自定义端。内联块及其 lambda 按函数体检查；具名函数在声明处检查。已绑定的具名端即使需要签名转换或实例属性注册适配也不额外阻断。混写或缺失有效绑定时，按访问器节点分别拒绝；已有同范围 `sema.class_skeleton` 错误时不重复报，初始化器自身的诊断保持独立。详见[编译门](frontend_compile_check_analyzer_implementation.md) §3.2。
     - 按 route-aware policy 处理的 `ForStatement`；`GetNodeExpression`、`assert`、`PreloadExpression`、`ArrayExpression` / `DictionaryExpression`、`TypeTestExpression`、`CastExpression`、`ConditionalExpression` 与已记录 `LambdaExpression` 不属于无条件显式封口列表（表达式级显式封口当前为空；GetNode 函数体、已记录 lambda 与合法 `@onready` initializer 路径已闭环，剩余非 `@onready` property-init DEFERRED 边界经 generic published-fact scan 升级）
     - compile surface 上 `expressionTypes()` / `resolvedMembers()` / `resolvedCalls()` 中仍残留的 `BLOCKED` / `DEFERRED` / `FAILED` / `UNSUPPORTED`
     - feature-specific RESOLVED blocker：当前仅 Dictionary 实例 method-reference（`METHOD && BUILTIN && GdDictionaryType`）与 builtin type-meta static method-reference（`STATIC_METHOD && ownerKind == BUILTIN`）。signal 值读取、`.emit`、`.connect`/`.disconnect`、Object/self `METHOD`、非 Dictionary builtin 实例、GDCC/engine 静态与 bare utility 值读取已放行。bare blocker 按 published `symbolBindings().kind()` 定位，必须排除 `CallExpression.callee()`。详见 `frontend_signal_support.md` 与 `frontend_compile_check_analyzer_implementation.md` §4.2。
@@ -393,6 +398,10 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
 - skeleton 会把 annotation side-table 写入共享 `FrontendAnalysisData`
 - builder 不会创造或重复导入第二份 parse diagnostics
 - GDCC signal 若与 inherited engine/native signal 同名，skeleton 发 `sema.class_skeleton` 并跳过该 `SignalStatement`；inherited GDCC signal 的 nearest-child shadow 仍合法
+- `FrontendPropertyAccessorBinder` 在全模块成员填完后检查具名访问器。非本类、同名多候选、变参、参数个数、静态性、void getter 和类型不兼容在该访问器上报 `sema.class_skeleton` ERROR。Variant 属性的两端不匹配锚定 getter。保留属性及原函数的分析，不为损坏声明中残留的引用另报查找错误。
+  - 静态属性引用 `_static_init` 作为 getter 或 setter 时，报 `Static constructor "_static_init" cannot be used as a property accessor.`；不影响父子类各自声明静态构造函数的占名豁免。
+  - 覆盖继承来的访问器时，同一派生类的同名实例方法必须唯一，多个候选在第二个声明处报一次 `Accessor override "..." is ambiguous.`。最近声明同名实例方法的父类有多个候选时，在子方法上报一次同样的错误；引用该方法的各访问器记录此错误来源，编译门不再逐端补报。两种歧义都不登记绑定，不按签名挑选候选。无关的普通方法重载不变。
+  - 派生方法本身是访问器或覆盖了访问器时，都必须匹配最近的父实现（即使它是普通方法）的变参标志、参数个数与类型、返回类型，且不得移除默认值。错误锚定派生方法。挂起标志由 `sema.type_check` 在协程固定点后检查。静态覆盖沿用成员冲突诊断。
 - `FrontendMemberCollisionCheck` 在成员填充结束后报告用户类的 ClassDB 名字冲突（`sema.class_skeleton` ERROR，两个目标相同）。诊断锚定子类声明，同类冲突锚定方法，消息含双方类名及成员种类。不同于引擎信号覆盖，这些声明仍发布并继续分析；实例方法覆写、GDCC 信号之间同名、父子分别声明静态 `_static_init` 不报错。
 - 4.8.0 目标下，同一检查沿继承链找到实际占名的引擎声明。方法与引擎属性、信号、常量、枚举或枚举值重名给出 `sema.class_skeleton` WARNING，说明按名称调用的限制；与引擎非虚方法重名、实例属性或信号占用引擎名字均为 ERROR。引擎虚方法不占名，覆写签名仍由 `sema.virtual_override` 负责。4.5.1 目标不增加这些诊断。
 - 类体（含 inner class 体）内的枚举由 skeleton 枚举预 pass 处理。名称冲突（成员重名、组名/匿名成员名与同类成员冲突、枚举间冲突）发 `sema.class_skeleton`；空枚举与成员初值无法求成 int（含语法合法的非 int 字面量）发 `sema.enum_declaration`。求值失败锚定成员，空枚举与名字冲突锚定声明；失败枚不发布常量行或 type-meta
@@ -415,7 +424,7 @@ deferred / unsupported diagnostics 一律通过 `DiagnosticManager` 发布。
     - await coroutine analyzer 完成协程传播及 `sema.redundant_await` 检查
     - 调用 `FrontendAnnotationUsageAnalyzer.analyze(...)` 对 retained annotation 的合法挂载位置、staticness、参数结构与类型兼容发出 `sema.annotation_usage`
     - 调用 `FrontendVirtualOverrideAnalyzer.analyze(...)` 对 engine virtual override 签名发出 `sema.virtual_override`
-    - 调用 `FrontendTypeCheckAnalyzer.analyze(...)` 对 ordinary local / class property / return typed contract 发出 `sema.type_check`，并对 property hint 发出 `sema.type_hint`；经 `scanNestedLambdaBodies` 显式 re-entry 遍历已 record lambda 的 body（plan 存在性为闸门，继承 enclosing callable 的 restriction/static context）
+    - 调用 `FrontendTypeCheckAnalyzer.analyze(...)` 对 ordinary local / class property / return typed contract 及访问器体发出 `sema.type_check`，并对 property hint 发出 `sema.type_hint`；经 `scanCallableExpression` 遍历已记录 lambda 的 body（plan 存在性为闸门，继承 enclosing callable 的 restriction/static context）
     - 调用 `FrontendLoopControlFlowAnalyzer.analyze(...)`，没有活跃覆盖时对非法 `break` / `continue` 发出 `sema.loop_control_flow`
     - 每个 phase 结束后都再次 `updateDiagnostics(...)`，把阶段边界快照刷新到最新 shared manager 状态
     - 共享分析收尾补回未覆盖的 parser ERROR，再发布最终 diagnostics

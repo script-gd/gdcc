@@ -52,6 +52,9 @@ public final class CGenHelper {
     private final @NotNull OperatorResolver operatorResolver = new OperatorResolver();
     // Wrapper emission follows declaration order, not JVM-specific type hash iteration.
     private final @NotNull Set<BindingData> bindingDataSet = new LinkedHashSet<>();
+    private final Map<PropertyDef, CPropertyAccessor> getters = new IdentityHashMap<>();
+    private final Map<PropertyDef, CPropertyAccessor> setters = new IdentityHashMap<>();
+    private final Map<ClassDef, Map<String, List<FunctionDef>>> propertyFunctions = new IdentityHashMap<>();
     /// The authoritative module class list, borrowed — not copied: read once while the plan
     /// captures it (production forces the capture during prepare, standalone helpers on first
     /// onready query); never re-read once the plan exists.
@@ -1359,7 +1362,7 @@ public final class CGenHelper {
         };
     }
 
-    /// Render the inbound `call_func` runtime gate for one non-Variant wrapper argument.
+    /// Runtime payload gate shared by non-Variant wrapper arguments and property conversions.
     ///
     /// The wrapper keeps exact runtime checks by default. Any non-exact inbound rule must stay
     /// aligned with the frontend ordinary-boundary matrix and must be paired with wrapper-local
@@ -1401,12 +1404,8 @@ public final class CGenHelper {
         }
     }
 
-    /// Render the inbound `call_func` local materialization expression for one wrapper argument.
-    ///
-    /// This is deliberately separate from `renderUnpackFunctionName(...)`: only
-    /// Godot-to-GDExtension method calls get wrapper-local inbound widening for selected typed params.
-    /// The generated wrapper is responsible for running the runtime gate before evaluating this
-    /// expression; wrapper-only helpers are materializers, not validators.
+    /// Materialize a previously checked inbound Variant, including the allowed widening cases.
+    /// Ordinary assignment unpacking does not use the checked call boundary.
     ///
     /// @param typeExpr cached runtime type expression from the preceding wrapper gate. When this is null, the
     ///                 generated expression repeats `godot_variant_get_type(...)` against `variantPtrExpr`.
@@ -2078,6 +2077,45 @@ public final class CGenHelper {
     }
 
     // ==== Engine binding entries ====
+
+    /// A module can be generated again after synthesis changed its function lists.
+    void beginPropertySynthesis() {
+        propertyFunctions.clear();
+        getters.clear();
+        setters.clear();
+    }
+
+    /// Keep overloads distinct: a name is ambiguous only if an accessor refers to it.
+    /// Standalone instruction generation also needs the index, without a synthesis pass.
+    private @NotNull Map<String, List<FunctionDef>> propertyFunctions(@NotNull ClassDef owner) {
+        return propertyFunctions.computeIfAbsent(owner, key -> {
+            var byName = new HashMap<String, List<FunctionDef>>();
+            for (var function : key.getFunctions()) {
+                byName.computeIfAbsent(function.getName(), _ -> new ArrayList<>(1)).add(function);
+            }
+            return byName;
+        });
+    }
+
+    @NotNull List<FunctionDef> functionsNamed(@NotNull ClassDef owner, @NotNull String name) {
+        return propertyFunctions(owner).getOrDefault(name, List.of());
+    }
+
+    void addPropertyHelper(@NotNull LirClassDef owner, @NotNull LirFunctionDef function) {
+        var byName = propertyFunctions(owner);
+        owner.addFunction(function);
+        byName.computeIfAbsent(function.getName(), _ -> new ArrayList<>(1)).add(function);
+    }
+
+    public @NotNull CPropertyAccessor propertyGetter(@NotNull ClassDef owner, @NotNull PropertyDef property) {
+        return getters.computeIfAbsent(property, key ->
+                CPropertyAccessor.resolve(this, owner, key, CPropertyAccessor.Kind.GETTER));
+    }
+
+    public @NotNull CPropertyAccessor propertySetter(@NotNull ClassDef owner, @NotNull PropertyDef property) {
+        return setters.computeIfAbsent(property, key ->
+                CPropertyAccessor.resolve(this, owner, key, CPropertyAccessor.Kind.SETTER));
+    }
 
     public boolean needsBoundEntry(@NotNull ClassDef owner, @NotNull FunctionDef function) {
         // Constructors are not ClassDB methods, but several native extension classes have a virtual _init.

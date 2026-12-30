@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// consume stmt) as the exact-engine and vararg dynamic-call return paths. Each consumer must leave
 /// exactly one owning reference where expected and release the producer's temporary reference.
 public class ObjectReturnConsumptionLeakIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void objectReturnConsumptionPathsShouldNotLeakInGodot() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -79,7 +82,7 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
                 Map.of("ObjectReturnLeakSmoke", "RuntimeObjectReturnLeakSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -89,7 +92,7 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "object_return_consumption_leak",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -110,7 +113,7 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

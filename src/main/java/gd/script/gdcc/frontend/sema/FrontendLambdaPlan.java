@@ -4,8 +4,10 @@ import dev.superice.gdparser.frontend.ast.ConstructorDeclaration;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import gd.script.gdcc.type.GdType;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
@@ -23,16 +25,17 @@ import java.util.Objects;
 ///                                  (`resolveTypeOrVariant` semantics); consumed identically by
 ///                                  type-check (return slot) and lowering (shell return type) so the
 ///                                  two cannot drift
-/// @param enclosingCallable        nearest non-lambda callable AST (`FunctionDeclaration` /
-///                                  `ConstructorDeclaration`); identity, not a reconstructed node
+/// @param enclosingCallable        nearest non-lambda callable AST, including inline accessors;
+///                                  identity, not a reconstructed node
 /// @param owningClassCanonicalName canonical name of the owning `LirClassDef`
 /// @param identityOrdinal          source pre-order sequence number of this lambda within its
-///                                  outermost named function body (assigned by
+///                                  enclosing non-lambda callable (assigned by
 ///                                  `FrontendLambdaIdentityAnalyzer`, isomorphic to the lowering
 ///                                  pass's lambda discovery traversal)
 /// @param callSiteContext          normalized call-site context descriptor (never null; the
 ///                                  `stmt(...)` fallback always applies — NULL contexts exist only
 ///                                  for backend-synthesized standalone Callable identities)
+/// @param enclosingAccessorName    shell name only for an inline accessor; its AST has no property name
 public record FrontendLambdaPlan(
         @NotNull LambdaExpression lambda,
         @NotNull String syntheticName,
@@ -41,8 +44,17 @@ public record FrontendLambdaPlan(
         @NotNull Node enclosingCallable,
         @NotNull String owningClassCanonicalName,
         int identityOrdinal,
-        @NotNull String callSiteContext
+        @NotNull String callSiteContext,
+        @Nullable String enclosingAccessorName
 ) {
+    public FrontendLambdaPlan(@NotNull LambdaExpression lambda, @NotNull String syntheticName,
+                              @NotNull FrontendLambdaCapturePlan capturePlan, @NotNull GdType returnType,
+                              @NotNull Node enclosingCallable, @NotNull String owningClassCanonicalName,
+                              int identityOrdinal, @NotNull String callSiteContext) {
+        this(lambda, syntheticName, capturePlan, returnType, enclosingCallable, owningClassCanonicalName,
+                identityOrdinal, callSiteContext, null);
+    }
+
     public FrontendLambdaPlan {
         Objects.requireNonNull(lambda, "lambda must not be null");
         Objects.requireNonNull(syntheticName, "syntheticName must not be null");
@@ -52,6 +64,10 @@ public record FrontendLambdaPlan(
         Objects.requireNonNull(capturePlan, "capturePlan must not be null");
         Objects.requireNonNull(returnType, "returnType must not be null");
         Objects.requireNonNull(enclosingCallable, "enclosingCallable must not be null");
+        if (enclosingCallable instanceof PropertyBlockAccessor
+                && (enclosingAccessorName == null || enclosingAccessorName.isBlank())) {
+            throw new IllegalArgumentException("Inline accessor lambdas require the enclosing shell name");
+        }
         Objects.requireNonNull(owningClassCanonicalName, "owningClassCanonicalName must not be null");
         if (owningClassCanonicalName.isBlank()) {
             throw new IllegalArgumentException("owningClassCanonicalName must not be blank");
@@ -77,7 +93,8 @@ public record FrontendLambdaPlan(
     /// `<Class>::<enclosingFunc>#<ordinal>`.
     /// `<Class>` is the canonical owning-class name (module-unique, so no file name is
     /// needed); `<enclosingFunc>` is the outermost NAMED callable (`enclosingCallable` is
-    /// already normalized to it, with constructors rendered as `_init`); `ordinal` is the
+    /// already normalized to it, with constructors rendered as `_init` and inline accessors
+    /// by the name of their detached shell); `ordinal` is the
     /// deterministic source pre-order sequence number within that function body. Body edits,
     /// non-lambda line shifts and whole-function moves keep the key stable; only a lambda
     /// inserted/removed before this one inside the same function shifts the number (the
@@ -86,10 +103,10 @@ public record FrontendLambdaPlan(
         var enclosingName = switch (enclosingCallable) {
             case FunctionDeclaration functionDeclaration -> functionDeclaration.name();
             case ConstructorDeclaration _ -> "_init";
+            case PropertyBlockAccessor _ -> enclosingAccessorName;
             default -> throw new IllegalStateException(
                     "Lambda '" + syntheticName + "' has an unexpected enclosing callable node: "
                             + enclosingCallable.getClass().getSimpleName()
-                            + " (expected FunctionDeclaration or ConstructorDeclaration)"
             );
         };
         return owningClassCanonicalName + "::" + enclosingName + "#" + identityOrdinal;
@@ -104,6 +121,7 @@ public record FrontendLambdaPlan(
                 && FrontendLambdaCapturePlan.samePlan(first.capturePlan(), second.capturePlan())
                 && FrontendAnalysisData.sameType(first.returnType(), second.returnType())
                 && first.enclosingCallable() == second.enclosingCallable()
+                && Objects.equals(first.enclosingAccessorName(), second.enclosingAccessorName())
                 && first.owningClassCanonicalName().equals(second.owningClassCanonicalName())
                 && first.identityOrdinal() == second.identityOrdinal()
                 && first.callSiteContext().equals(second.callSiteContext());

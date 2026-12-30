@@ -117,6 +117,7 @@ public enum FrontendBodySemanticSupportPolicy {
             case BLOCK_STATEMENT,
                  FUNCTION_BODY,
                  CONSTRUCTOR_BODY,
+                 PROPERTY_ACCESSOR_BODY,
                  IF_BODY,
                  ELIF_BODY,
                  ELSE_BODY,
@@ -129,7 +130,7 @@ public enum FrontendBodySemanticSupportPolicy {
 
     /// Maps a callable scope kind to its explicit structural body policy.
     ///
-    /// Function, constructor, and lambda callables own executable bodies. As with block scopes, the exhaustive
+    /// Functions, constructors, inline accessors, and lambdas own executable bodies. The exhaustive
     /// switch prevents new callable kinds from receiving support by default.
     ///
     /// `LAMBDA_EXPRESSION` publishes lexical inventory. Unrecorded lambdas stay fail-closed at the
@@ -142,7 +143,7 @@ public enum FrontendBodySemanticSupportPolicy {
             @NotNull CallableScopeKind kind
     ) {
         return switch (Objects.requireNonNull(kind, "kind")) {
-            case FUNCTION_DECLARATION, CONSTRUCTOR_DECLARATION, LAMBDA_EXPRESSION -> EXECUTABLE_BODY;
+            case FUNCTION_DECLARATION, CONSTRUCTOR_DECLARATION, PROPERTY_ACCESSOR, LAMBDA_EXPRESSION -> EXECUTABLE_BODY;
         };
     }
 }

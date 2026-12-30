@@ -14,7 +14,7 @@
     - `src/main/java/gd/script/gdcc/api/**`
     - `src/main/java/gd/script/gdcc/rpc/**`（方法名与请求 schema 不变；`analyze.run` 响应
       增加 `moduleGeneration`/`snapshotVersion`，并发行为按 §2.3.3 合同）
-    - 外部依赖：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.0`，见 §3。
+    - 外部依赖：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.2`，见 §3。
 - 关联文档：
     - `doc/module_impl/common_rules.md`
     - `doc/module_impl/frontend/frontend_rules.md`
@@ -430,7 +430,7 @@ typeText, signatureText)`，不携带任何内部对象。参数策略：负偏�
 7. **suite 起始位置**：光标前最后一个已结束的显著 token 必须是冒号（不计 EOF、换行和
    缩进 token），从冒号末端到光标只能在同一逻辑行。未续行时只允许空格/tab；完整显式
    LF/CRLF 续行后才允许跨空行或完整注释行，不得借用光标后的 LF 拼成 CRLF。快照以冒号
-   起点查最近的 function、constructor 或 lambda，并核对参数/返回类型结束和 body 起点，
+   起点查最近的 function、constructor、内联属性访问器或 lambda，并核对参数/返回类型结束和 body 起点，
    确认冒号确实引入该 body（被 parser 丢弃的重复参数里的 lambda 冒号不得误归给外层）。
    callable 不得在 skipped 子树中；lambda 必须有已发布的 `lambdaPlans()`，只有结构 scope
    不够。优先用 body scope、缺失时用 callable scope，以冒号起点为声明顺序枢轴枚举名字
@@ -451,7 +451,7 @@ typeText, signatureText)`，不携带任何内部对象。参数策略：负偏�
    receiver 没有快照事实时不猜类型。
 3. **共享 facade 与 AST 冻结**：解析状态按调用隔离，GDCC 可以共享 facade；AST record
    冻结子节点集合，支撑 §2.1 的快照不可变合同。
-4. **纯 Java 依赖**：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.0` 不含 Tree-sitter
+4. **纯 Java 依赖**：JitPack 的 `com.github.SuperIceCN:gdparser:0.8.2` 不含 Tree-sitter
    运行库、旧 CST adapter/mapper 或旧五分类补全入口，JPMS 模块 `gdparser` 不再要求
    `tree.sitter`。`frontend.cst.CstIssueKind` 仍是 AST 兼容枚举，不表示依赖 CST
    解析器。分析与补全均未引入增量解析；§2.3 的发布与并发合同不变。

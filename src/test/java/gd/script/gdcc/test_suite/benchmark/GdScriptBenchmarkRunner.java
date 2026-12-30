@@ -23,6 +23,7 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.util.ResourceExtractor;
 import org.jetbrains.annotations.NotNull;
@@ -69,6 +70,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// - Godot emits one machine-readable line per measured sample.
 /// - Java merges the results for each backend, target architecture and optimization level.
 public final class GdScriptBenchmarkRunner {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     public static final String SCRIPT_RESOURCE_ROOT = "benchmark/script";
     public static final String INTERPRETER_RESOURCE_ROOT = "benchmark/interpreter";
     public static final String MEASUREMENT_RESOURCE_ROOT = "benchmark/measurement";
@@ -218,7 +221,7 @@ public final class GdScriptBenchmarkRunner {
         var runtimeProjectDir = prepareRuntimeProjectDirectory(scriptResourcePath);
         var runner = new GodotGdextensionTestRunner(runtimeProjectDir);
         var projectPrepareStart = System.nanoTime();
-        runner.prepareProject(buildResult.projectSetup());
+        runner.prepareProject(buildResult.projectSetup(), TARGET);
         var projectPrepareDuration = elapsedSince(projectPrepareStart);
 
         var runResult = runner.run(runOptions);
@@ -446,7 +449,7 @@ public final class GdScriptBenchmarkRunner {
         assertTrue(parseDiagnostics.isEmpty(), () -> "Unexpected parse diagnostics for " + sourcePath + ": " + parseDiagnostics.snapshot());
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = loweringPassManager.lower(new FrontendModule(moduleName, List.of(unit), Map.of()), classRegistry, diagnostics);
         assertNotNull(lowered, () -> "Lowering returned null for " + sourcePath + " with diagnostics: " + diagnostics.snapshot());
         assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics for " + sourcePath + ": " + diagnostics.snapshot());
@@ -485,7 +488,7 @@ public final class GdScriptBenchmarkRunner {
         var projectInfoStart = System.nanoTime();
         var projectInfo = new CProjectInfo(
                 caseName,
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 OPTIMIZATION,
                 targetPlatform,
@@ -1068,7 +1071,7 @@ public final class GdScriptBenchmarkRunner {
                 System.getProperty("os.arch"),
                 System.getProperty("java.version"),
                 godotBinary == null ? null : godotBinary.toAbsolutePath().toString().replace('\\', '/'),
-                GodotVersion.V451.version,
+                TARGET.version,
                 zig == null ? null : zig.toAbsolutePath().toString().replace('\\', '/'),
                 TargetPlatform.getNativePlatform().name(),
                 OPTIMIZATION.name()

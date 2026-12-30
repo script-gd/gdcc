@@ -19,6 +19,7 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
@@ -32,6 +33,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// End-to-end anchors for discarded void-return call contracts beyond the former Array-only probe.
 /// This keeps the runtime-visible surface aligned across frontend lowering, LIR, backend build, and Godot execution.
 public class FrontendVoidReturnCallIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void discardedVoidReturnCallEdgesBuildNativeLibraryAndRunInGodot() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -96,7 +100,7 @@ public class FrontendVoidReturnCallIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_void_return_call_edges_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -119,7 +123,7 @@ public class FrontendVoidReturnCallIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(voidReturnCallEdgeTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -189,7 +193,7 @@ public class FrontendVoidReturnCallIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_static_void_return_type_meta_head",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -278,7 +282,7 @@ public class FrontendVoidReturnCallIntegrationTest {
     private static void assertNoEmittedVoidResultSlots(@NotNull LirFunctionDef function) {
         var voidResultIds = allInstructions(function).stream()
                 .map(LirInstructionOps::resultId)
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .filter(resultId -> {
                     var variable = function.getVariableById(resultId);
                     return variable != null && variable.type() instanceof GdVoidType;
@@ -299,7 +303,7 @@ public class FrontendVoidReturnCallIntegrationTest {
         assertTrue(parseDiagnostics.isEmpty(), () -> "Unexpected parse diagnostics: " + parseDiagnostics.snapshot());
 
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var module = new FrontendModule(moduleName, List.of(unit), topLevelCanonicalNameMap);
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 

@@ -219,6 +219,17 @@ public final class CBodyBuilder {
         return this;
     }
 
+    /// Only use for a temporary that took ownership through assignVar or callAssign.
+    /// Ordinary object temporaries (for example vtable receiver views) are borrowed.
+    public void destroyOwnedTemp(@NotNull TempVar temp) {
+        if (temp.initialized() && temp.type() instanceof GdObjectType object) {
+            emitReleaseObject(temp.name(), object);
+            temp.setInitialized(false);
+        } else {
+            destroyTempVar(temp);
+        }
+    }
+
     /// Initializes an uninitialized temp variable without old-value destroy/own-release semantics.
     /// This is used for first-write initialization where assign/callAssign lifecycle hooks are not desired.
     public @NotNull CBodyBuilder initTempVar(@NotNull TempVar temp, @NotNull ValueRef value) {

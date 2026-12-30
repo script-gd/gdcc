@@ -5,6 +5,7 @@ import gd.script.gdcc.backend.c.gen.CInsnGen;
 import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.insn.Phase.Lir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirVariable;
 import gd.script.gdcc.type.GdIntType;
@@ -49,42 +50,33 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Li
         }
 
         // Validate property existence/writability and assignment compatibility first.
-        var objectLookup = validatePropertyWrite(bodyBuilder, objectVar.type(), valueVar.type(), insn.propertyName());
+        var objectLookup = validatePropertyWrite(bodyBuilder, objectVar.type(), valueVar.type(), insn);
 
-        if (objectVar.type() instanceof GdObjectType ownerObjectType) {
+        if (objectVar.type() instanceof GdObjectType) {
             if (objectLookup != null) {
-                var receiverValue = BackendPropertyAccessResolver.renderOwnerReceiverValue(
-                        bodyBuilder,
-                        objectVar,
-                        objectLookup,
-                        "STORE_PROPERTY"
-                );
                 switch (objectLookup.ownerDispatchMode()) {
                     case GDCC -> {
-                        var ownerClassName = objectLookup.ownerClass().getName();
-                        if (isStoringInsideSetterSelf(bodyBuilder, objectVar, objectLookup)) {
-                            var liveOwner = BackendPropertyAccessResolver.renderGdccLiveOwnerPointerExpr(
-                                    bodyBuilder,
-                                    objectVar,
-                                    ownerObjectType
-                            );
-                            var fieldTarget = bodyBuilder.targetOfExpr(
-                                    liveOwner + "->" + insn.propertyName(),
-                                    objectLookup.property().getType()
-                            );
+                        if (insn.mode() == PropertyAccessMode.RAW) {
+                            var field = BackendPropertyAccessResolver.renderGdccFieldExpr(
+                                    bodyBuilder, objectVar, objectLookup, "STORE_PROPERTY");
+                            var fieldTarget = bodyBuilder.targetOfExpr(field, objectLookup.property().getType());
                             bodyBuilder.assignVar(fieldTarget, bodyBuilder.valueOfVar(valueVar));
                             break;
                         }
                         var setterName = objectLookup.property().getSetterFunc();
                         if (setterName == null || setterName.isEmpty()) {
                             throw bodyBuilder.invalidInsn("Property '" + insn.propertyName() + "' in class " +
-                                    ownerClassName + " has no setter");
+                                    objectLookup.ownerClass().getName() + " has no setter");
                         }
-                        var setterCall = ownerClassName + "_" + setterName;
-                        bodyBuilder.callVoid(setterCall,
-                                List.of(receiverValue, renderPropertyStoreValue(bodyBuilder, valueVar, objectLookup.property().getType())));
+                        var setter = bodyBuilder.helper().propertySetter(objectLookup.ownerClass(), objectLookup.property());
+                        var dispatch = BackendPropertyAccessResolver.resolveGdccAccessor(
+                                bodyBuilder, objectVar, objectLookup, setter.name(), "STORE_PROPERTY");
+                        var value = renderPropertyStoreValue(bodyBuilder, valueVar, objectLookup.property().getType());
+                        new PropertyAccessorCall(bodyBuilder, objectLookup.property(), setter, dispatch).write(value);
                     }
                     case ENGINE -> {
+                        var receiverValue = BackendPropertyAccessResolver.renderOwnerReceiverValue(
+                                bodyBuilder, objectVar, objectLookup, "STORE_PROPERTY");
                         var accessor = BackendPropertyAccessResolver.resolveEnginePropertyWriteAccessor(
                                 bodyBuilder,
                                 objectLookup,
@@ -124,15 +116,12 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Li
     private @Nullable BackendPropertyAccessResolver.ObjectPropertyLookup validatePropertyWrite(@NotNull CBodyBuilder bodyBuilder,
                                                                                                @NotNull GdType objectType,
                                                                                                @NotNull GdType valueType,
-                                                                                               @NotNull String propertyName) {
+                                                                                               @NotNull StorePropertyInsn<Lir> insn) {
         var registry = bodyBuilder.classRegistry();
-        if (objectType instanceof GdObjectType gdObjectType) {
-            var lookup = BackendPropertyAccessResolver.resolveObjectProperty(
-                    bodyBuilder,
-                    gdObjectType,
-                    propertyName,
-                    "STORE_PROPERTY"
-            );
+        var propertyName = insn.propertyName();
+        var lookup = BackendPropertyAccessResolver.resolveInstanceOwner(
+                bodyBuilder, objectType, propertyName, insn.mode(), "STORE_PROPERTY");
+        if (objectType instanceof GdObjectType) {
             if (lookup == null) {
                 // Unknown object types are written through godot_Object_set and resolved at runtime.
                 return null;
@@ -151,13 +140,13 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Li
             return lookup;
         }
 
-        var lookup = BackendPropertyAccessResolver.resolveBuiltinProperty(bodyBuilder, objectType, propertyName);
-        var builtinClass = lookup.builtinClass();
-        if (!lookup.property().isWritable()) {
+        var builtin = BackendPropertyAccessResolver.resolveBuiltinProperty(bodyBuilder, objectType, propertyName);
+        var builtinClass = builtin.builtinClass();
+        if (!builtin.property().isWritable()) {
             throw bodyBuilder.invalidInsn("Property '" + propertyName + "' in builtin class " +
                     builtinClass.getName() + " is not writable");
         }
-        var propertyType = lookup.property().getType();
+        var propertyType = builtin.property().getType();
         if (!registry.checkAssignable(valueType, propertyType)) {
             throw bodyBuilder.invalidInsn("Value type " + valueType.getTypeName() +
                     " is not assignable to property '" + propertyName +
@@ -166,7 +155,7 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Li
         return null;
     }
 
-    private static @NotNull CBodyBuilder.ValueRef renderPropertyStoreValue(
+    static @NotNull CBodyBuilder.ValueRef renderPropertyStoreValue(
             @NotNull CBodyBuilder bodyBuilder,
             @NotNull LirVariable valueVar,
             @NotNull GdType propertyType
@@ -177,36 +166,6 @@ public final class StorePropertyInsnGen implements CInsnGen<StorePropertyInsn<Li
             return bodyBuilder.valueOfCastedVar(valueVar, propertyObjType);
         }
         return bodyBuilder.valueOfVar(valueVar);
-    }
-
-    private boolean isStoringInsideSetterSelf(@NotNull CBodyBuilder bodyBuilder,
-                                              @NotNull LirVariable objectVar,
-                                              @NotNull BackendPropertyAccessResolver.ObjectPropertyLookup lookup) {
-        var func = bodyBuilder.func();
-        if (func.isAbstract() || func.isStatic() || func.isLambda() || func.isVararg()) {
-            return false;
-        }
-        // Setter has two parameters: self, value.
-        if (func.getParameterCount() != 2) {
-            return false;
-        }
-        var ownerClassName = lookup.ownerClass().getName();
-        if (!ownerClassName.equals(bodyBuilder.clazz().getName())) {
-            return false;
-        }
-        var registry = bodyBuilder.classRegistry();
-        var objectType = objectVar.type();
-        if (objectType instanceof GdObjectType gdObjectType) {
-            if (!gdObjectType.checkGdccType(registry)) {
-                return false;
-            }
-            if (!gdObjectType.getTypeName().equals(ownerClassName)) {
-                return false;
-            }
-            var setter = lookup.property().getSetterFunc();
-            return setter != null && setter.equals(func.getName());
-        }
-        return false;
     }
 
 }

@@ -2,8 +2,10 @@ package gd.script.gdcc.frontend.lowering.cfg;
 
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.frontend.lowering.FrontendCallMutabilitySupport;
+import gd.script.gdcc.frontend.lowering.FrontendPropertyAccess;
 import gd.script.gdcc.frontend.lowering.FrontendSubscriptAccessSupport;
 import gd.script.gdcc.frontend.lowering.FrontendWritableTypeWritebackSupport;
+import gd.script.gdcc.frontend.lowering.FunctionLoweringContext;
 import gd.script.gdcc.frontend.lowering.cfg.item.AssertItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.AssignmentItem;
 import gd.script.gdcc.frontend.lowering.cfg.item.AwaitItem;
@@ -54,6 +56,7 @@ import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendAstSideTable;
 import gd.script.gdcc.frontend.sema.FrontendBinding;
 import gd.script.gdcc.frontend.sema.FrontendBindingKind;
+import gd.script.gdcc.frontend.sema.FrontendCallResolutionKind;
 import gd.script.gdcc.frontend.sema.FrontendCallResolutionStatus;
 import gd.script.gdcc.frontend.sema.FrontendContainerLiteralPlan;
 import gd.script.gdcc.frontend.sema.FrontendExpressionTypeStatus;
@@ -121,6 +124,7 @@ import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.insn.StandaloneCallableKind;
+import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.GdScriptEnumConstant;
 import gd.script.gdcc.scope.GdScriptEnumGroup;
 import gd.script.gdcc.scope.PropertyDef;
@@ -165,6 +169,7 @@ import java.util.Set;
 /// - condition-context ternaries expand as pure control flow and never produce a merge value
 public final class FrontendCfgGraphBuilder {
     private @Nullable FrontendAnalysisData analysisData;
+    private @Nullable FunctionLoweringContext functionContext;
     private @Nullable LinkedHashMap<String, FrontendCfgGraph.NodeDef> nodes;
     private @Nullable FrontendAstSideTable<FrontendCfgRegion> regions;
     private @Nullable FrontendAstSideTable<FrontendForSourceIteratorSlot> forSourceIteratorSlots;
@@ -187,8 +192,19 @@ public final class FrontendCfgGraphBuilder {
             @NotNull Block rootBlock,
             @NotNull FrontendAnalysisData analysisData
     ) {
+        return buildExecutableBody(rootBlock, analysisData, null);
+    }
+
+    public @NotNull ExecutableBodyBuild buildExecutableBody(
+            @NotNull Block rootBlock,
+            @NotNull FrontendAnalysisData analysisData,
+            @Nullable FunctionLoweringContext context
+    ) {
         Objects.requireNonNull(rootBlock, "rootBlock must not be null");
-        initializeBuildState(analysisData);
+        if (context != null && (context.loweringRoot() != rootBlock || context.analysisData() != analysisData)) {
+            throw new IllegalArgumentException("Executable CFG must use its own callable body and analysis snapshot");
+        }
+        initializeBuildState(analysisData, context);
 
         var fallthroughStopId = publishStopNode(FrontendCfgGraph.StopKind.RETURN, null);
         var rootBuild = buildBlock(rootBlock, fallthroughStopId);
@@ -214,7 +230,7 @@ public final class FrontendCfgGraphBuilder {
             @NotNull FrontendAnalysisData analysisData
     ) {
         Objects.requireNonNull(rootExpression, "rootExpression must not be null");
-        initializeBuildState(analysisData);
+        initializeBuildState(analysisData, null);
 
         var rootBuild = buildValue(new BuildCursor(new OpenSequence(nextSequenceId())), rootExpression, null);
         var returnStopId = publishStopNode(FrontendCfgGraph.StopKind.RETURN, rootBuild.resultValueId());
@@ -658,9 +674,17 @@ public final class FrontendCfgGraphBuilder {
 
         var mergeSequence = new OpenSequence(nextSequenceId());
         var sectionBodies = new ArrayList<BlockBuild>();
+        var missReachable = true;
         for (var sectionPlan : plan.sections()) {
             sectionBodies.add(buildBlock(sectionPlan.section().body(), mergeSequence.id()));
+            if (sectionPlan.isUnconditionalCatchAll()) {
+                // All published nodes are validated and lowered, even unreachable ones. A dead
+                // suffix could target a merge sequence that a fully returning match never emits.
+                missReachable = false;
+                break;
+            }
         }
+        var sections = plan.sections().subList(0, sectionBodies.size());
 
         var headerCursor = new BuildCursor(new OpenSequence(nextSequenceId()));
         var subjectBuild = buildValue(headerCursor, matchStatement.value(), null);
@@ -669,17 +693,17 @@ public final class FrontendCfgGraphBuilder {
         var subjectFamily = FrontendMatchSupport.typeFamilyOrNull(subjectType);
         var workingCursor = subjectBuild.cursor();
         String subjectTypeValueId = null;
-        if (needsSubjectTypeId(plan, subjectFamily)) {
+        if (needsSubjectTypeId(sections, subjectFamily)) {
             var typeBuild = emitGetVariantType(workingCursor, matchStatement, subjectValueId);
             workingCursor = typeBuild.cursor();
             subjectTypeValueId = typeBuild.resultValueId();
         }
 
-        var sectionAnchors = new FrontendMatchSectionAnchors[plan.sections().size()];
+        var sectionAnchors = new FrontendMatchSectionAnchors[sections.size()];
         var nextMissId = mergeSequence.id();
         var anyBodyFallsThrough = false;
-        for (var index = plan.sections().size() - 1; index >= 0; index--) {
-            var sectionPlan = plan.sections().get(index);
+        for (var index = sections.size() - 1; index >= 0; index--) {
+            var sectionPlan = sections.get(index);
             var bodyBuild = sectionBodies.get(index);
             anyBodyFallsThrough = anyBodyFallsThrough || bodyBuild.fallsThrough();
             var sectionBuild = buildMatchSection(
@@ -697,16 +721,13 @@ public final class FrontendCfgGraphBuilder {
             nextMissId = sectionBuild.testEntryId();
         }
 
-        var firstTestEntryId = plan.sections().isEmpty() ? mergeSequence.id() : sectionAnchors[0].testEntryId();
         publishSequenceNode(
                 workingCursor.currentSequence().id(),
                 workingCursor.currentSequence().items(),
-                firstTestEntryId
+                nextMissId
         );
         var headerEntryId = workingCursor.entryId();
 
-        var missReachable = plan.sections().isEmpty()
-                || !isUnconditionalCatchAll(plan.sections().getLast());
         var fallsThrough = anyBodyFallsThrough || missReachable;
         var mergeId = fallsThrough
                 ? mergeSequence.id()
@@ -740,7 +761,8 @@ public final class FrontendCfgGraphBuilder {
         // nested slots so the still-built but unreachable body can read them, while only the
         // emitted test fragments commit the matching `MatchBindItem`s.
         var topLevelSlots = new ArrayList<FrontendMatchBindSlot>();
-        for (var patternPlan : sectionPlan.patterns()) {
+        var patterns = sectionPlan.reachablePatterns();
+        for (var patternPlan : patterns) {
             for (var binding : patternPlan.bindings()) {
                 var slot = allocateMatchBindSlot(sectionPlan.section(), binding.declaration());
                 if (binding.topLevel()) {
@@ -775,7 +797,6 @@ public final class FrontendCfgGraphBuilder {
 
         var nextPatternMissId = nextMissId;
         var testEntryId = hitTargetId;
-        var patterns = sectionPlan.patterns();
         for (var index = patterns.size() - 1; index >= 0; index--) {
             var patternPlan = patterns.get(index);
             testEntryId = buildMatchPatternTest(
@@ -1678,14 +1699,14 @@ public final class FrontendCfgGraphBuilder {
     }
 
     private boolean needsSubjectTypeId(
-            @NotNull FrontendMatchPlan plan,
+            @NotNull List<FrontendMatchSectionPlan> sections,
             @Nullable GdExtensionTypeEnum subjectFamily
     ) {
         if (subjectFamily != null) {
             return false;
         }
-        for (var sectionPlan : plan.sections()) {
-            for (var patternPlan : sectionPlan.patterns()) {
+        for (var sectionPlan : sections) {
+            for (var patternPlan : sectionPlan.reachablePatterns()) {
                 if (patternPlan.route() == FrontendMatchPatternRoute.LITERAL
                         && isNullLiteral(patternPlan.patternNode())) {
                     continue;
@@ -1699,14 +1720,6 @@ public final class FrontendCfgGraphBuilder {
             }
         }
         return false;
-    }
-
-    private static boolean isUnconditionalCatchAll(@NotNull FrontendMatchSectionPlan sectionPlan) {
-        if (sectionPlan.hasGuard() || sectionPlan.patterns().size() != 1) {
-            return false;
-        }
-        var route = sectionPlan.patterns().getFirst().route();
-        return route == FrontendMatchPatternRoute.WILDCARD || route == FrontendMatchPatternRoute.BINDING;
     }
 
     private static boolean isNullLiteral(@NotNull Expression expression) {
@@ -2275,7 +2288,7 @@ public final class FrontendCfgGraphBuilder {
         // must not re-resolve members. Chain tails and call/subscript continuations keep the
         // group load so body lowering can materialize the Dictionary value.
         if (steps.size() >= 2
-                && steps.get(0) instanceof AttributePropertyStep groupStep
+                && steps.getFirst() instanceof AttributePropertyStep groupStep
                 && isResolvedScriptEnumGroupMember(groupStep)
                 && steps.get(1) instanceof AttributePropertyStep memberStep
                 && isResolvedScriptEnumConstantMember(memberStep)) {
@@ -2307,6 +2320,7 @@ public final class FrontendCfgGraphBuilder {
         return switch (firstStep) {
             case AttributePropertyStep firstPropertyStep -> buildTypeMetaHeadMemberStep(
                     cursor,
+                    attributeExpression.base(),
                     firstPropertyStep,
                     preferredResultValueId
             );
@@ -2365,68 +2379,16 @@ public final class FrontendCfgGraphBuilder {
             var resultValueId = chooseResultValueId(preferredResultValueId);
             argumentsBuild.cursor().currentSequence().items().add(new SubscriptLoadItem(
                     attributeSubscriptStep,
-                    null,
                     groupValueId,
                     argumentsBuild.valueIds(),
                     resultValueId
             ));
             return new ValueBuild(argumentsBuild.cursor(), attributeSubscriptStep, resultValueId, null);
         }
-        var containerMember = requireTypeMetaStaticContainerMember(attributeSubscriptStep);
-        var containerValueId = nextValueId();
-        cursor.currentSequence().items().add(new MemberLoadItem(
-                attributeSubscriptStep,
-                containerMember.memberName(),
-                null,
-                containerValueId
-        ));
-        var containerBuild = new ValueBuild(
-                cursor,
-                attributeSubscriptStep,
-                containerValueId,
-                new FrontendWritableRoutePayload(
-                        attributeSubscriptStep,
-                        new FrontendWritableRoutePayload.RootDescriptor(
-                                FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT,
-                                headBase,
-                                null
-                        ),
-                        new FrontendWritableRoutePayload.LeafDescriptor(
-                                FrontendWritableRoutePayload.LeafKind.PROPERTY,
-                                attributeSubscriptStep,
-                                null,
-                                List.of(),
-                                containerMember.memberName(),
-                                null
-                        ),
-                        List.of()
-                )
-        );
-        var argumentsBuild = buildArgumentValues(cursor, attributeSubscriptStep.arguments());
-        var resultValueId = chooseResultValueId(preferredResultValueId);
-        argumentsBuild.cursor().currentSequence().items().add(new SubscriptLoadItem(
-                attributeSubscriptStep,
-                null,
-                containerValueId,
-                argumentsBuild.valueIds(),
-                resultValueId
-        ));
-        return new ValueBuild(
-                argumentsBuild.cursor(),
-                attributeSubscriptStep,
-                resultValueId,
-                appendSubscriptWritableRoute(
-                        containerBuild,
-                        attributeSubscriptStep,
-                        argumentsBuild.valueIds(),
-                        determineWritableSubscriptAccessKind(
-                                attributeSubscriptStep,
-                                requireTypeMetaStaticContainerType(containerMember),
-                                requireWritableRouteAnchorType(attributeSubscriptStep.arguments().getFirst())
-                        ),
-                        null
-                )
-        );
+        var container = buildStaticContainer(cursor, headBase, attributeSubscriptStep);
+        var keys = buildArgumentValues(cursor, attributeSubscriptStep.arguments());
+        return emitSubscriptValue(container, keys, attributeSubscriptStep,
+                attributeSubscriptStep.arguments().getFirst(), preferredResultValueId);
     }
 
     /// The type-meta head subscript surface is deliberately scoped to static container properties:
@@ -2460,17 +2422,9 @@ public final class FrontendCfgGraphBuilder {
         return publishedMember;
     }
 
-    private static @NotNull GdType requireTypeMetaStaticContainerType(
-            @NotNull FrontendResolvedMember containerMember
-    ) {
-        return Objects.requireNonNull(
-                containerMember.resultType(),
-                "RESOLVED static container property member must publish resultType"
-        );
-    }
-
     private @NotNull ValueBuild buildTypeMetaHeadMemberStep(
             @NotNull BuildCursor cursor,
+            @NotNull Expression head,
             @NotNull AttributePropertyStep attributePropertyStep,
             @Nullable String preferredResultValueId
     ) {
@@ -2503,6 +2457,12 @@ public final class FrontendCfgGraphBuilder {
                 null,
                 resultValueId
         ));
+        if (publishedMember.bindingKind() == FrontendBindingKind.PROPERTY
+                && publishedMember.ownerKind() == ScopeOwnerKind.GDCC
+                && publishedMember.declarationSite() instanceof PropertyDef property && property.isStatic()) {
+            return new ValueBuild(cursor, attributePropertyStep, resultValueId,
+                    staticPropertyRoute(head, attributePropertyStep, publishedMember.memberName()));
+        }
         return valueRootBuild(cursor, attributePropertyStep, resultValueId);
     }
 
@@ -2558,38 +2518,40 @@ public final class FrontendCfgGraphBuilder {
         return valueRootBuild(argumentsBuild.cursor(), callExpression, resultValueId);
     }
 
-    /// Plain subscripts first materialize their base and arguments, then commit one explicit indexed
-    /// read item that consumes those operand ids.
+    /// A call in the key can replace a bare field. Read that field after the key;
+    /// other bases preserve their ordinary expression evaluation order.
     private @NotNull ValueBuild buildPlainSubscriptValue(
             @NotNull BuildCursor cursor,
-            @NotNull SubscriptExpression subscriptExpression,
+            @NotNull SubscriptExpression subscript,
             @Nullable String preferredResultValueId
     ) {
-        var baseBuild = buildValue(cursor, subscriptExpression.base(), null);
-        var argumentsBuild = buildArgumentValues(baseBuild.cursor(), subscriptExpression.arguments());
-        var resultValueId = chooseResultValueId(preferredResultValueId);
-        argumentsBuild.cursor().currentSequence().items().add(new SubscriptLoadItem(
-                subscriptExpression,
-                null,
-                baseBuild.resultValueId(),
-                argumentsBuild.valueIds(),
-                resultValueId
+        var base = subscript.base();
+        ValueBuild container;
+        ValueListBuild keys;
+        if (barePropertyAccess(base).liveField()) {
+            keys = buildArgumentValues(cursor, subscript.arguments());
+            container = buildValue(keys.cursor(), base, null);
+        } else {
+            container = buildValue(cursor, base, null);
+            keys = buildArgumentValues(container.cursor(), subscript.arguments());
+        }
+        return emitSubscriptValue(container, keys, subscript, subscript.arguments().getFirst(), preferredResultValueId);
+    }
+
+    private @NotNull ValueBuild emitSubscriptValue(
+            @NotNull ValueBuild container,
+            @NotNull ValueListBuild keys,
+            @NotNull Node step,
+            @NotNull Expression key,
+            @Nullable String preferredResultValueId
+    ) {
+        var result = chooseResultValueId(preferredResultValueId);
+        keys.cursor().currentSequence().items().add(new SubscriptLoadItem(
+                step, container.resultValueId(), keys.valueIds(), result
         ));
-        return new ValueBuild(
-                argumentsBuild.cursor(),
-                subscriptExpression,
-                resultValueId,
-                appendSubscriptWritableRoute(
-                        baseBuild,
-                        subscriptExpression,
-                        argumentsBuild.valueIds(),
-                        determineWritableSubscriptAccessKind(
-                                subscriptExpression,
-                                requireWritableRouteAnchorType(subscriptExpression.base()),
-                                requireWritableRouteAnchorType(subscriptExpression.arguments().getFirst())
-                        )
-                )
-        );
+        var kind = determineWritableSubscriptAccessKind(step, container.valueAnchor(), requireWritableRouteAnchorType(key));
+        return new ValueBuild(keys.cursor(), step, result,
+                appendSubscriptWritableRoute(container, step, keys.valueIds(), kind));
     }
 
     /// Cast expressions keep the same “operand first, then one result item” shape as type tests.
@@ -3062,110 +3024,130 @@ public final class FrontendCfgGraphBuilder {
         return conditionBuild;
     }
 
-    /// Plain assignment preserves target evaluation before RHS evaluation.
-    ///
-    /// Compound assignment uses a separate read-modify-write path so `AssignmentItem` can stay the
-    /// minimal "final store commit" node.
+    /// Freeze intermediate receivers before the RHS, but not the final key or current leaf value.
+    /// Defer a bare root read only when [FrontendPropertyAccess#liveAssignmentRoot()] is true:
+    /// bypassing a getter alone does not rule out a setter that needs the original snapshot.
     private @NotNull BuildCursor buildAssignmentCommit(
             @NotNull BuildCursor cursor,
-            @NotNull AssignmentExpression assignmentExpression
+            @NotNull AssignmentExpression assignment
     ) {
-        if (isCompoundAssignmentOperator(assignmentExpression)) {
-            return buildCompoundAssignmentCommit(cursor, assignmentExpression);
+        var left = assignment.left();
+        var prefix = buildAssignmentPrefix(cursor, left);
+        var rhsCursor = prefix == null ? cursor : prefix.cursor();
+        // A direct field RHS denotes its storage until the store or binary op consumes it.
+        // An expression containing the field (even x + 0) still runs before the final key.
+        var rhs = isLiveFieldRhs(assignment.right()) ? null : buildValue(rhsCursor, assignment.right(), null);
+        var target = finishAssignmentTarget(rhs == null ? rhsCursor : rhs.cursor(), left, prefix);
+        var current = isCompoundAssignmentOperator(assignment)
+                ? buildCompoundAssignmentCurrentTargetValue(target.cursor(), left, target.valueIds()) : null;
+        var resultCursor = current == null ? target.cursor() : current.cursor();
+        if (rhs == null) {
+            rhs = buildValue(resultCursor, assignment.right(), null);
+            resultCursor = rhs.cursor();
         }
-        var targetOperandsBuild = buildAssignmentTargetOperands(cursor, assignmentExpression.left());
-        var rhsBuild = buildValue(targetOperandsBuild.cursor(), assignmentExpression.right(), null);
-        rhsBuild.cursor().currentSequence().items().add(new AssignmentItem(
-                assignmentExpression,
-                targetOperandsBuild.valueIds(),
-                rhsBuild.resultValueId(),
-                null,
-                targetOperandsBuild.writableRoutePayload().withRouteAnchor(assignmentExpression)
+        var valueId = rhs.resultValueId();
+        if (current != null) {
+            valueId = nextValueId();
+            resultCursor.currentSequence().items().add(new CompoundAssignmentBinaryOpItem(
+                    assignment, requireCompoundBinaryOperatorLexeme(assignment),
+                    current.resultValueId(), rhs.resultValueId(), valueId
+            ));
+        }
+        resultCursor.currentSequence().items().add(new AssignmentItem(
+                assignment, target.valueIds(), valueId, null, target.writableRoutePayload().withRouteAnchor(assignment)
         ));
-        return rhsBuild.cursor();
+        return resultCursor;
     }
 
-    /// Compound assignment must freeze read-modify-write explicitly instead of pretending the target
-    /// can be rebuilt from source later.
-    ///
-    /// The source-order contract is:
-    /// 1. freeze target receiver/index operands once
-    /// 2. read the current target value from those frozen operands
-    /// 3. evaluate the RHS
-    /// 4. publish one explicit compound-op value item
-    /// 5. commit the computed result through the ordinary assignment store route
-    private @NotNull BuildCursor buildCompoundAssignmentCommit(
-            @NotNull BuildCursor cursor,
-            @NotNull AssignmentExpression assignmentExpression
-    ) {
-        var binaryOperatorLexeme = requireCompoundBinaryOperatorLexeme(assignmentExpression);
-        var targetOperandsBuild = buildAssignmentTargetOperands(cursor, assignmentExpression.left());
-        var currentTargetValueBuild = buildCompoundAssignmentCurrentTargetValue(
-                targetOperandsBuild.cursor(),
-                assignmentExpression.left(),
-                targetOperandsBuild.valueIds()
-        );
-        var rhsBuild = buildValue(currentTargetValueBuild.cursor(), assignmentExpression.right(), null);
-        var compoundResultValueId = nextValueId();
-        rhsBuild.cursor().currentSequence().items().add(new CompoundAssignmentBinaryOpItem(
-                assignmentExpression,
-                binaryOperatorLexeme,
-                currentTargetValueBuild.resultValueId(),
-                rhsBuild.resultValueId(),
-                compoundResultValueId
-        ));
-        rhsBuild.cursor().currentSequence().items().add(new AssignmentItem(
-                assignmentExpression,
-                targetOperandsBuild.valueIds(),
-                compoundResultValueId,
-                null,
-                targetOperandsBuild.writableRoutePayload().withRouteAnchor(assignmentExpression)
-        ));
-        return rhsBuild.cursor();
+    private boolean isLiveFieldRhs(@NotNull Expression expression) {
+        if (expression instanceof AttributeExpression attribute && attribute.base() instanceof SelfExpression
+                && attribute.steps().size() == 1 && attribute.steps().getFirst() instanceof AttributePropertyStep step) {
+            var member = requireLoweringReadyMember(step);
+            return member.bindingKind() == FrontendBindingKind.PROPERTY
+                    && member.declarationSite() instanceof LirPropertyDef property
+                    && !property.isStatic() && property.getGetterFunc() == null;
+        }
+        return barePropertyAccess(expression).liveField();
     }
 
-    /// Builds the already-evaluated operands required to commit one assignment target.
-    ///
-    /// The target AST itself remains on `AssignmentItem`, but any child expressions with real
-    /// evaluation order, such as chain prefixes or subscript arguments, are materialized here so
-    /// later lowering does not need to recurse back into the target subtree to discover them.
-    ///
-    /// Every currently supported assignment target must also publish one writable-route payload here.
-    /// Body lowering no longer has an AST-replay fallback for final stores.
-    private @NotNull AssignmentTargetBuild buildAssignmentTargetOperands(
-            @NotNull BuildCursor cursor,
-            @NotNull Expression targetExpression
-    ) {
-        return switch (targetExpression) {
-            case IdentifierExpression identifierExpression -> new AssignmentTargetBuild(
-                    cursor,
-                    List.of(),
-                    requireIdentifierWritableRoute(identifierExpression)
-            );
-            case AttributeExpression attributeExpression -> buildAttributeTargetOperands(cursor, attributeExpression);
-            case SubscriptExpression subscriptExpression -> {
-                var operands = new ArrayList<String>(1 + subscriptExpression.arguments().size());
-                var baseBuild = buildAssignmentTargetValue(cursor, subscriptExpression.base());
-                operands.add(baseBuild.resultValueId());
-                var argumentsBuild = buildArgumentValues(baseBuild.cursor(), subscriptExpression.arguments());
-                operands.addAll(argumentsBuild.valueIds());
-                yield new AssignmentTargetBuild(
-                        argumentsBuild.cursor(),
-                        List.copyOf(operands),
-                        appendSubscriptWritableRoute(
-                                baseBuild,
-                                subscriptExpression,
-                                argumentsBuild.valueIds(),
-                                determineWritableSubscriptAccessKind(
-                                        subscriptExpression,
-                                        requireWritableRouteAnchorType(subscriptExpression.base()),
-                                        requireWritableRouteAnchorType(subscriptExpression.arguments().getFirst())
-                                )
-                        ).withRouteAnchor(subscriptExpression)
-                );
+    private @NotNull FrontendPropertyAccess barePropertyAccess(@NotNull Expression base) {
+        if (!(base instanceof IdentifierExpression identifier)) {
+            return FrontendPropertyAccess.DEFAULT;
+        }
+        return FrontendPropertyAccess.forBareName(functionContext, requirePublishedBinding(identifier));
+    }
+
+    private @Nullable ValueBuild buildAssignmentPrefix(@NotNull BuildCursor cursor, @NotNull Expression left) {
+        return switch (left) {
+            case IdentifierExpression _ -> null;
+            case SubscriptExpression subscript -> barePropertyAccess(subscript.base()).liveAssignmentRoot()
+                    ? null : buildAssignmentTargetValue(cursor, subscript.base());
+            case AttributeExpression attribute -> {
+                var steps = attribute.steps();
+                var last = steps.getLast();
+                if (steps.size() == 1) {
+                    if (isTypeMetaHeadAttributeExpression(attribute)) {
+                        yield last instanceof AttributeSubscriptStep subscript
+                                ? buildStaticContainer(cursor, attribute.base(), subscript) : null;
+                    }
+                    if (last instanceof AttributePropertyStep && barePropertyAccess(attribute.base()).liveAssignmentRoot()) {
+                        yield null;
+                    }
+                }
+                var receiver = buildAssignmentAttributePrefix(cursor, attribute, steps.size() - 1);
+                yield last instanceof AttributeSubscriptStep subscript
+                        ? buildNamedContainer(receiver.cursor(), receiver, subscript) : receiver;
             }
-            default -> throw unsupportedReachableAssignmentTarget(targetExpression);
+            default -> throw unsupportedReachableAssignmentTarget(left);
         };
+    }
+
+    private @NotNull AssignmentTargetBuild finishAssignmentTarget(
+            @NotNull BuildCursor cursor,
+            @NotNull Expression left,
+            @Nullable ValueBuild prefix
+    ) {
+        return switch (left) {
+            case IdentifierExpression identifier -> new AssignmentTargetBuild(
+                    cursor, List.of(), requireIdentifierWritableRoute(identifier)
+            );
+            case SubscriptExpression subscript -> {
+                var keys = buildArgumentValues(cursor, subscript.arguments());
+                var base = prefix == null ? buildAssignmentTargetValue(keys.cursor(), subscript.base()) : prefix;
+                yield finishSubscriptTarget(keys, base, subscript, subscript.arguments().getFirst());
+            }
+            case AttributeExpression attribute -> switch (attribute.steps().getLast()) {
+                case AttributePropertyStep property -> {
+                    if (attribute.steps().size() == 1 && isTypeMetaHeadAttributeExpression(attribute)) {
+                        var member = requireLoweringReadyMember(property);
+                        yield new AssignmentTargetBuild(cursor, List.of(),
+                                staticPropertyRoute(attribute.base(), property, member.memberName()));
+                    }
+                    var receiver = prefix == null ? buildAssignmentTargetValue(cursor, attribute.base()) : prefix;
+                    yield new AssignmentTargetBuild(cursor, List.of(receiver.resultValueId()),
+                            appendPropertyWritableRoute(receiver, property, property.name()));
+                }
+                case AttributeSubscriptStep subscript -> finishSubscriptTarget(
+                        buildArgumentValues(cursor, subscript.arguments()), Objects.requireNonNull(prefix),
+                        subscript, subscript.arguments().getFirst()
+                );
+                default -> throw unsupportedReachableAssignmentTarget(left);
+            };
+            default -> throw unsupportedReachableAssignmentTarget(left);
+        };
+    }
+
+    private @NotNull AssignmentTargetBuild finishSubscriptTarget(
+            @NotNull ValueListBuild keys,
+            @NotNull ValueBuild base,
+            @NotNull Node anchor,
+            @NotNull Expression key
+    ) {
+        var kind = determineWritableSubscriptAccessKind(
+                anchor, base.valueAnchor(), requireWritableRouteAnchorType(key)
+        );
+        return new AssignmentTargetBuild(keys.cursor(), List.of(base.resultValueId(), keys.valueIds().getFirst()),
+                appendSubscriptWritableRoute(base, anchor, keys.valueIds(), kind));
     }
 
     /// Compound assignment reuses the already-frozen assignment-target operands to read the current
@@ -3193,175 +3175,44 @@ public final class FrontendCfgGraphBuilder {
         };
     }
 
-    /// Attribute assignment targets lower every prefix step as an ordinary read/call/subscript chain,
-    /// then stop before the final writable slot.
-    ///
-    /// For example:
-    /// - `obj.payload = rhs` publishes only the receiver value for `obj`
-    /// - `obj.items[i] = rhs` publishes the receiver value for `obj` plus the index operand ids
-    /// - `obj.a().items[i] = rhs` first builds `obj.a()` as explicit prefix value-ops, then exports
-    ///   the final target receiver/index operands
-    private @NotNull AssignmentTargetBuild buildAttributeTargetOperands(
-            @NotNull BuildCursor cursor,
-            @NotNull AttributeExpression attributeExpression
+    private @NotNull FrontendWritableRoutePayload staticPropertyRoute(
+            @NotNull Expression head,
+            @NotNull Node property,
+            @NotNull String name
     ) {
-        if (attributeExpression.steps().isEmpty()) {
-            throw new IllegalStateException("AttributeExpression assignment target must contain at least one step");
-        }
-
-        // Type-meta heads (`Worker.shared = v`, `Worker.values[i] = v`) never materialize the head
-        // identifier as a runtime value; the target route must start from the published type-meta
-        // fact directly instead of walking an opaque base value.
-        ValueBuild currentBuild;
-        int firstPrefixStepIndex;
-        if (isTypeMetaHeadAttributeExpression(attributeExpression)) {
-            var firstStep = attributeExpression.steps().getFirst();
-            if (attributeExpression.steps().size() == 1) {
-                return buildTypeMetaHeadSingleStepTargetOperands(cursor, attributeExpression, firstStep);
-            }
-            currentBuild = buildTypeMetaHeadFirstStepValue(cursor, attributeExpression, firstStep, null);
-            firstPrefixStepIndex = 1;
-        } else {
-            currentBuild = buildAssignmentTargetValue(cursor, attributeExpression.base());
-            firstPrefixStepIndex = 0;
-        }
-        for (var stepIndex = firstPrefixStepIndex; stepIndex + 1 < attributeExpression.steps().size(); stepIndex++) {
-            currentBuild = applyAttributeStep(currentBuild, attributeExpression.steps().get(stepIndex), null);
-        }
-
-        var finalStep = attributeExpression.steps().getLast();
-        return switch (finalStep) {
-            case AttributePropertyStep attributePropertyStep -> new AssignmentTargetBuild(
-                    currentBuild.cursor(),
-                    List.of(currentBuild.resultValueId()),
-                    appendPropertyWritableRoute(
-                            currentBuild,
-                            attributePropertyStep,
-                            attributePropertyStep.name()
-                    ).withRouteAnchor(attributeExpression)
-            );
-            case AttributeSubscriptStep attributeSubscriptStep -> {
-                var operands = new ArrayList<String>(1 + attributeSubscriptStep.arguments().size());
-                operands.add(currentBuild.resultValueId());
-                var argumentsBuild = buildArgumentValues(currentBuild.cursor(), attributeSubscriptStep.arguments());
-                operands.addAll(argumentsBuild.valueIds());
-                yield new AssignmentTargetBuild(
-                        argumentsBuild.cursor(),
-                        List.copyOf(operands),
-                        appendSubscriptWritableRoute(
-                                currentBuild,
-                                attributeSubscriptStep,
-                                argumentsBuild.valueIds(),
-                                determineWritableSubscriptAccessKind(
-                                        attributeSubscriptStep,
-                                        requireWritableRouteAnchorType(currentBuild.valueAnchor()),
-                                        requireWritableRouteAnchorType(attributeSubscriptStep.arguments().getFirst())
-                                )
-                        ).withRouteAnchor(attributeExpression)
-                );
-            }
-            default -> throw new IllegalStateException(
-                    "Assignment target step '"
-                            + finalStep.getClass().getSimpleName()
-                            + "' is not supported by the current frontend CFG contract"
-            );
-        };
+        return new FrontendWritableRoutePayload(
+                property,
+                new FrontendWritableRoutePayload.RootDescriptor(
+                        FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT, head, null
+                ),
+                new FrontendWritableRoutePayload.LeafDescriptor(
+                        FrontendWritableRoutePayload.LeafKind.PROPERTY, property, null, List.of(), name, null
+                ),
+                List.of()
+        );
     }
 
-    /// Single-step type-meta assignment targets (`Worker.shared = v`, `Worker.values[i] = v`) carry
-    /// no runtime receiver operand: the `STATIC_CONTEXT` root plus the published type-meta member
-    /// fact already identify the shared static storage, and body lowering resolves the declaring
-    /// owner through the hierarchy exactly like a `ClassName.name` load.
-    ///
-    /// - property form: the `PROPERTY` leaf stays terminal (no commit steps), matching the bare
-    ///   `shared = v` identifier route
-    /// - subscript form: the container enters as one `MemberLoadItem(..., null, ...)` (lowered to
-    ///   `LoadStaticInsn`), the subscript leaf is a plain base[key] route on that container value,
-    ///   and the promoted terminal `PROPERTY` commit step anchored at the subscript step writes the
-    ///   container back through `StoreStaticInsn` when the carrier requires it
-    private @NotNull AssignmentTargetBuild buildTypeMetaHeadSingleStepTargetOperands(
+    private @NotNull ValueBuild buildStaticContainer(
             @NotNull BuildCursor cursor,
-            @NotNull AttributeExpression attributeExpression,
-            @NotNull AttributeStep firstStep
+            @NotNull Expression head,
+            @NotNull AttributeSubscriptStep step
     ) {
-        return switch (firstStep) {
-            case AttributePropertyStep attributePropertyStep -> {
-                var publishedMember = requireLoweringReadyMember(attributePropertyStep);
-                yield new AssignmentTargetBuild(
-                        cursor,
-                        List.of(),
-                        new FrontendWritableRoutePayload(
-                                attributeExpression,
-                                new FrontendWritableRoutePayload.RootDescriptor(
-                                        FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT,
-                                        attributeExpression.base(),
-                                        null
-                                ),
-                                new FrontendWritableRoutePayload.LeafDescriptor(
-                                        FrontendWritableRoutePayload.LeafKind.PROPERTY,
-                                        attributePropertyStep,
-                                        null,
-                                        List.of(),
-                                        publishedMember.memberName(),
-                                        null
-                                ),
-                                List.of()
-                        ).withRouteAnchor(attributeExpression)
-                );
-            }
-            case AttributeSubscriptStep attributeSubscriptStep -> {
-                var containerMember = requireTypeMetaStaticContainerMember(attributeSubscriptStep);
-                var containerValueId = nextValueId();
-                cursor.currentSequence().items().add(new MemberLoadItem(
-                        attributeSubscriptStep,
-                        containerMember.memberName(),
-                        null,
-                        containerValueId
-                ));
-                var argumentsBuild = buildArgumentValues(cursor, attributeSubscriptStep.arguments());
-                requireSingleWritableRouteKey(attributeSubscriptStep, argumentsBuild.valueIds());
-                var operands = new ArrayList<String>(1 + argumentsBuild.valueIds().size());
-                operands.add(containerValueId);
-                operands.addAll(argumentsBuild.valueIds());
-                yield new AssignmentTargetBuild(
-                        argumentsBuild.cursor(),
-                        List.copyOf(operands),
-                        new FrontendWritableRoutePayload(
-                                attributeExpression,
-                                new FrontendWritableRoutePayload.RootDescriptor(
-                                        FrontendWritableRoutePayload.RootKind.STATIC_CONTEXT,
-                                        attributeExpression.base(),
-                                        null
-                                ),
-                                new FrontendWritableRoutePayload.LeafDescriptor(
-                                        FrontendWritableRoutePayload.LeafKind.SUBSCRIPT,
-                                        attributeSubscriptStep,
-                                        containerValueId,
-                                        List.copyOf(argumentsBuild.valueIds()),
-                                        null,
-                                        determineWritableSubscriptAccessKind(
-                                                attributeSubscriptStep,
-                                                requireTypeMetaStaticContainerType(containerMember),
-                                                requireWritableRouteAnchorType(attributeSubscriptStep.arguments().getFirst())
-                                        )
-                                ),
-                                List.of(new FrontendWritableRoutePayload.StepDescriptor(
-                                        FrontendWritableRoutePayload.StepKind.PROPERTY,
-                                        attributeSubscriptStep,
-                                        null,
-                                        List.of(),
-                                        containerMember.memberName(),
-                                        null
-                                ))
-                        ).withRouteAnchor(attributeExpression)
-                );
-            }
-            default -> throw new IllegalStateException(
-                    "Type-meta assignment target step '"
-                            + firstStep.getClass().getSimpleName()
-                            + "' is not supported by the current frontend CFG contract"
-            );
-        };
+        var member = requireTypeMetaStaticContainerMember(step);
+        var valueId = nextValueId();
+        cursor.currentSequence().items().add(new MemberLoadItem(step, member.memberName(), null, valueId));
+        return new ValueBuild(cursor, step, valueId, staticPropertyRoute(head, step, member.memberName()));
+    }
+
+    /// The parser folds the member and index into a single step. Keep the member as
+    /// its own value so both the element read and any reverse store use the same object.
+    private @NotNull ValueBuild buildNamedContainer(
+            @NotNull BuildCursor cursor,
+            @NotNull ValueBuild receiver,
+            @NotNull AttributeSubscriptStep step
+    ) {
+        var valueId = nextValueId();
+        cursor.currentSequence().items().add(new MemberLoadItem(step, step.name(), receiver.resultValueId(), valueId));
+        return new ValueBuild(cursor, step, valueId, appendPropertyWritableRoute(receiver, step, step.name()));
     }
 
     /// Attribute compound-assignment reads reuse the frozen final receiver/index operands instead of
@@ -3376,9 +3227,8 @@ public final class FrontendCfgGraphBuilder {
             throw new IllegalStateException("AttributeExpression compound target must contain at least one step");
         }
         var finalStep = attributeExpression.steps().getLast();
-        // A single-step type-meta target (`Worker.shared += v` / `Worker.values[i] += v`) freezes no
-        // runtime receiver operand: the current-value read must load the shared static storage
-        // directly instead of consuming a frozen receiver value id.
+        // A type-qualified property has no runtime receiver. Its indexed form instead
+        // consumes the container read before the RHS.
         var typeMetaSingleStepTarget = attributeExpression.steps().size() == 1
                 && isTypeMetaHeadAttributeExpression(attributeExpression);
         return switch (finalStep) {
@@ -3409,9 +3259,6 @@ public final class FrontendCfgGraphBuilder {
                 var resultValueId = nextValueId();
                 cursor.currentSequence().items().add(new SubscriptLoadItem(
                         attributeSubscriptStep,
-                        // The type-meta head form loaded the container itself as the frozen first
-                        // operand, so the compound read is a plain base[key] subscript on it.
-                        typeMetaSingleStepTarget ? null : attributeSubscriptStep.name(),
                         receiverValueId,
                         requireFrozenTargetTrailingOperands(frozenTargetOperandValueIds, attributeExpression),
                         resultValueId
@@ -3439,7 +3286,6 @@ public final class FrontendCfgGraphBuilder {
         var resultValueId = nextValueId();
         cursor.currentSequence().items().add(new SubscriptLoadItem(
                 subscriptExpression,
-                null,
                 receiverValueId,
                 requireFrozenTargetTrailingOperands(frozenTargetOperandValueIds, subscriptExpression),
                 resultValueId
@@ -3459,67 +3305,44 @@ public final class FrontendCfgGraphBuilder {
             @NotNull BuildCursor cursor,
             @NotNull Expression expression
     ) {
-        if (hasLoweringReadyExpressionType(expression)) {
-            return buildValue(cursor, expression, null);
-        }
         return switch (expression) {
+            case AttributeExpression attribute ->
+                    buildAssignmentAttributePrefix(cursor, attribute, attribute.steps().size());
+            case SubscriptExpression subscript -> {
+                var container = buildAssignmentPrefix(cursor, subscript);
+                var keys = buildArgumentValues(container == null ? cursor : container.cursor(), subscript.arguments());
+                if (container == null) {
+                    container = buildAssignmentTargetValue(keys.cursor(), subscript.base());
+                }
+                yield emitSubscriptValue(container, keys, subscript, subscript.arguments().getFirst(), null);
+            }
             case IdentifierExpression _, SelfExpression _ -> emitOpaqueValue(cursor, expression, List.of(), null);
-            case AttributeExpression attributeExpression ->
-                    buildAssignmentTargetAttributeValue(cursor, attributeExpression);
-            case SubscriptExpression subscriptExpression ->
-                    buildAssignmentTargetSubscriptValue(cursor, subscriptExpression);
-            case CallExpression callExpression -> buildBareCallValue(cursor, callExpression, null);
-            default -> throw new IllegalStateException(
-                    "Assignment target value "
-                            + expression.getClass().getSimpleName()
-                            + " is missing a lowering-ready expression fact"
-            );
+            case CallExpression call when !hasLoweringReadyExpressionType(expression) ->
+                    buildBareCallValue(cursor, call, null);
+            default -> buildValue(cursor, expression, null);
         };
     }
 
-    private @NotNull ValueBuild buildAssignmentTargetAttributeValue(
+    private @NotNull ValueBuild buildAssignmentAttributePrefix(
             @NotNull BuildCursor cursor,
-            @NotNull AttributeExpression attributeExpression
+            @NotNull AttributeExpression attribute,
+            int end
     ) {
-        if (attributeExpression.steps().isEmpty()) {
-            throw new IllegalStateException("AttributeExpression target value must contain at least one step");
+        var steps = attribute.steps();
+        var typeMeta = isTypeMetaHeadAttributeExpression(attribute);
+        var receiver = typeMeta
+                ? buildTypeMetaHeadFirstStepValue(cursor, attribute, steps.getFirst(), null)
+                : buildAssignmentTargetValue(cursor, attribute.base());
+        for (var i = typeMeta ? 1 : 0; i < end; i++) {
+            if (steps.get(i) instanceof AttributeSubscriptStep subscript) {
+                var container = buildNamedContainer(receiver.cursor(), receiver, subscript);
+                var keys = buildArgumentValues(container.cursor(), subscript.arguments());
+                receiver = emitSubscriptValue(container, keys, subscript, subscript.arguments().getFirst(), null);
+            } else {
+                receiver = applyAttributeStep(receiver, steps.get(i), null);
+            }
         }
-        var currentBuild = buildAssignmentTargetValue(cursor, attributeExpression.base());
-        for (var step : attributeExpression.steps()) {
-            currentBuild = applyAttributeStep(currentBuild, step, null);
-        }
-        return currentBuild;
-    }
-
-    private @NotNull ValueBuild buildAssignmentTargetSubscriptValue(
-            @NotNull BuildCursor cursor,
-            @NotNull SubscriptExpression subscriptExpression
-    ) {
-        var baseBuild = buildAssignmentTargetValue(cursor, subscriptExpression.base());
-        var argumentsBuild = buildArgumentValues(baseBuild.cursor(), subscriptExpression.arguments());
-        var resultValueId = chooseResultValueId(null);
-        argumentsBuild.cursor().currentSequence().items().add(new SubscriptLoadItem(
-                subscriptExpression,
-                null,
-                baseBuild.resultValueId(),
-                argumentsBuild.valueIds(),
-                resultValueId
-        ));
-        return new ValueBuild(
-                argumentsBuild.cursor(),
-                subscriptExpression,
-                resultValueId,
-                appendSubscriptWritableRoute(
-                        baseBuild,
-                        subscriptExpression,
-                        argumentsBuild.valueIds(),
-                        determineWritableSubscriptAccessKind(
-                                subscriptExpression,
-                                requireWritableRouteAnchorType(subscriptExpression.base()),
-                                requireWritableRouteAnchorType(subscriptExpression.arguments().getFirst())
-                        )
-                )
-        );
+        return receiver;
     }
 
     /// Applies one attribute-chain step to the current receiver value and returns the produced value id.
@@ -3598,12 +3421,6 @@ public final class FrontendCfgGraphBuilder {
                         receiverBuild.resultValueId(),
                         argumentsBuild.valueIds(),
                         resultValueId,
-                        // Mutating call receivers reuse the current receiver leaf as the call object and
-                        // therefore need the promoted leaf to appear in reverseCommitSteps. Without this,
-                        // property/subscript receivers would carry provenance but no actual post-call
-                        // writeback plan. Static property receivers stay terminal (see
-                        // appendCallReceiverCommitSteps). A direct-slot snapshot may also need a
-                        // terminal step to commit the mutated temp to writable storage.
                         new FrontendWritableRoutePayload(
                                 attributeCallStep,
                                 receiverRoute.root(),
@@ -3617,31 +3434,23 @@ public final class FrontendCfgGraphBuilder {
                 ));
                 yield valueRootBuild(argumentsBuild.cursor(), attributeCallStep, resultValueId);
             }
-            case AttributeSubscriptStep attributeSubscriptStep -> {
-                var argumentsBuild = buildArgumentValues(receiverBuild.cursor(), attributeSubscriptStep.arguments());
-                var resultValueId = chooseResultValueId(preferredResultValueId);
-                argumentsBuild.cursor().currentSequence().items().add(new SubscriptLoadItem(
-                        attributeSubscriptStep,
-                        attributeSubscriptStep.name(),
-                        receiverBuild.resultValueId(),
-                        argumentsBuild.valueIds(),
-                        resultValueId
-                ));
-                yield new ValueBuild(
-                        argumentsBuild.cursor(),
-                        attributeSubscriptStep,
-                        resultValueId,
-                        appendSubscriptWritableRoute(
-                                receiverBuild,
-                                attributeSubscriptStep,
-                                argumentsBuild.valueIds(),
-                                determineWritableSubscriptAccessKind(
-                                        attributeSubscriptStep,
-                                        requireWritableRouteAnchorType(receiverBuild.valueAnchor()),
-                                        requireWritableRouteAnchorType(attributeSubscriptStep.arguments().getFirst())
-                                )
-                        )
-                );
+            case AttributeSubscriptStep subscript -> {
+                // A key may rebind static storage. Instance syntax must freeze a resolved
+                // static just like a type-qualified read, even if it has no getter.
+                var member = requireAnalysisData().resolvedMembers().get(subscript);
+                ValueBuild container;
+                ValueListBuild keys;
+                if (member != null && member.status() == FrontendMemberResolutionStatus.RESOLVED
+                        && member.bindingKind() == FrontendBindingKind.PROPERTY
+                        && member.declarationSite() instanceof LirPropertyDef property
+                        && (property.isStatic() || property.getGetterFunc() != null)) {
+                    container = buildNamedContainer(receiverBuild.cursor(), receiverBuild, subscript);
+                    keys = buildArgumentValues(container.cursor(), subscript.arguments());
+                } else {
+                    keys = buildArgumentValues(receiverBuild.cursor(), subscript.arguments());
+                    container = buildNamedContainer(keys.cursor(), receiverBuild, subscript);
+                }
+                yield emitSubscriptValue(container, keys, subscript, subscript.arguments().getFirst(), preferredResultValueId);
             }
             default -> throw new IllegalStateException(
                     "Unsupported attribute step in frontend CFG builder: " + step.getClass().getSimpleName()
@@ -4072,28 +3881,6 @@ public final class FrontendCfgGraphBuilder {
             @NotNull List<String> keyValueIds,
             @NotNull FrontendSubscriptAccessSupport.AccessKind accessKind
     ) {
-        return appendSubscriptWritableRoute(
-                receiverBuild,
-                subscriptAnchor,
-                keyValueIds,
-                accessKind,
-                subscriptAnchor instanceof AttributeSubscriptStep attributeSubscriptStep
-                        ? attributeSubscriptStep.name()
-                        : null
-        );
-    }
-
-    /// `memberNameOrNull` is explicit because one anchor shape does not imply one route shape:
-    /// ordinary attribute-subscripts (`receiver.member[key]`) keep the member name for the named
-    /// route, while a type-meta head subscript (`Worker.values[i]`) re-anchors the static container
-    /// member on the same step yet must lower the subscript itself as a plain base[key] route.
-    private @NotNull FrontendWritableRoutePayload appendSubscriptWritableRoute(
-            @NotNull ValueBuild receiverBuild,
-            @NotNull Node subscriptAnchor,
-            @NotNull List<String> keyValueIds,
-            @NotNull FrontendSubscriptAccessSupport.AccessKind accessKind,
-            @Nullable String memberNameOrNull
-    ) {
         var baseRoute = routePayloadOrValueRoot(receiverBuild);
         requireSingleWritableRouteKey(subscriptAnchor, keyValueIds);
         return new FrontendWritableRoutePayload(
@@ -4104,7 +3891,7 @@ public final class FrontendCfgGraphBuilder {
                         subscriptAnchor,
                         useImplicitRootContainer(baseRoute) ? null : receiverBuild.resultValueId(),
                         List.copyOf(keyValueIds),
-                        memberNameOrNull,
+                        null,
                         Objects.requireNonNull(accessKind, "accessKind must not be null")
                 ),
                 appendPromotedLeaf(baseRoute)
@@ -4128,28 +3915,9 @@ public final class FrontendCfgGraphBuilder {
         return List.copyOf(steps);
     }
 
-    /// Reverse-commit steps for a method call whose receiver is a bare static property. The static
-    /// property leaf is already the terminal storage boundary (a static route has no runtime
-    /// container slot), so it must never be promoted into a non-terminal commit step whenever the
-    /// promoted step could only ever produce a no-op write-back: either the call is provably
-    /// const (`mayMutateReceiver == false`, so body lowering skips the reverse commit entirely),
-    /// or the receiver carrier is identity-shared with the static storage (`Array`/`Dictionary`/
-    /// objects/primitives, and Variant-backed `Packed*Array`) mutated in place through the loaded
-    /// value. Mutating calls on remaining value-semantic or unknown (`Variant`) carriers keep the
-    /// promotion so the static-terminal contract fails fast instead of silently dropping a
-    /// required write-back.
-    ///
-    /// A bare direct-slot receiver (ordinary local/parameter) that could not publish its
-    /// live-slot alias stays on the ordinary temp snapshot surface: the call then mutates one
-    /// `cfg_tmp_*` copy instead of the source slot. Value-semantic carriers other than
-    /// `Packed*Array` (`String`, ...) would otherwise lose the mutation to copy-on-write detach,
-    /// so the route must append one terminal `DIRECT_SLOT` commit step that writes the mutated
-    /// temp back into the root slot after the call. Packed receivers skip the step: their snapshot
-    /// temp is a Variant holder copy sharing the source slot's array identity, so the mutation is
-    /// already visible and the write-back would be a redundant self-assign. Alias-published
-    /// receivers already mutate the source slot in place and must keep the step list unchanged (a
-    /// self-assign writeback would be a destroy-then-copy hazard). For `Variant` snapshots the
-    /// runtime gate decides whether the actual receiver needs this writeback.
+    /// A call consumes the receiver value directly. Only an exact mutating call can require a
+    /// terminal commit of that value; an alias already targets the source slot, and a Packed
+    /// snapshot shares the source array's identity.
     ///
     /// Legal arguments cannot rebind the caller's receiver slot: assignment is not an argument
     /// expression, closures capture by value, and neither reentry nor suspension exposes this
@@ -4160,6 +3928,11 @@ public final class FrontendCfgGraphBuilder {
             @NotNull FrontendResolvedCall publishedCall,
             boolean receiverAliasPublished
     ) {
+        // Dynamic methods can change shared contents but not replace their receiver. Even an
+        // outer commit could invoke a setter or undo a rebind performed by an argument.
+        if (publishedCall.callKind() == FrontendCallResolutionKind.DYNAMIC_FALLBACK) {
+            return List.of();
+        }
         var receiverType = publishedCall.receiverType();
         if (!receiverAliasPublished
                 && FrontendCallMutabilitySupport.mayMutateReceiver(publishedCall)
@@ -4235,44 +4008,21 @@ public final class FrontendCfgGraphBuilder {
         };
     }
 
-    /// Freezes the writable-route subscript access family using the key type that body lowering will
-    /// eventually materialize.
-    ///
-    /// Usage:
-    /// - call this while publishing a writable subscript route into `FrontendWritableRoutePayload`
-    /// - pass the receiver type and the original key expression type known at CFG build time
-    ///
-    /// Examples:
-    /// - `Array[T]` with a `Variant` key freezes as `INDEXED`, because body lowering will unpack the
-    ///   key to the container's `int` index type
-    /// - `Dictionary[float, V]` with an `int` key freezes as `KEYED`, because body lowering will cast
-    ///   the key to the dictionary's `float` key type
-    /// - attribute-subscript steps use a `Variant` effective receiver because the named base is
-    ///   materialized from runtime `receiver.member` before the subscript is applied — except
-    ///   static container properties, whose named base is loaded from shared static storage, and
-    ///   resolved non-static GDCC instance container properties, whose named base is loaded through
-    ///   `LoadPropertyInsn`; both keep the published container type (body lowering consumes the same
-    ///   provenance through `SubscriptLeaf.containerSourceType` / `staticOwnerNameOrNull` /
-    ///   `typedInstanceContainer`)
+    /// Freeze the access family after any typed key conversion. Attribute subscript
+    /// anchors describe the element in expressionTypes, not the owner being indexed.
     private @NotNull FrontendSubscriptAccessSupport.AccessKind determineWritableSubscriptAccessKind(
             @NotNull Node subscriptAnchor,
-            @NotNull GdType receiverType,
+            @NotNull Node receiver,
             @NotNull GdType keyType
     ) {
-        var effectiveReceiverType = receiverType;
+        GdType effectiveReceiverType;
         if (subscriptAnchor instanceof AttributeSubscriptStep) {
             var containerMember = requireAnalysisData().resolvedMembers().get(subscriptAnchor);
-            var staticContainer = containerMember != null
-                    && containerMember.status() == FrontendMemberResolutionStatus.RESOLVED
-                    && containerMember.bindingKind() == FrontendBindingKind.PROPERTY
-                    && containerMember.declarationSite() instanceof PropertyDef propertyDef
-                    && propertyDef.isStatic();
-            var typedContainerType = containerMember != null
-                    && (staticContainer
-                    || FrontendSubscriptAccessSupport.isResolvedTypedInstanceContainerMember(containerMember))
-                    ? containerMember.resultType()
-                    : null;
-            effectiveReceiverType = typedContainerType != null ? typedContainerType : GdVariantType.VARIANT;
+            effectiveReceiverType = FrontendSubscriptAccessSupport.usesVariantNamedContainer(containerMember)
+                    ? GdVariantType.VARIANT
+                    : Objects.requireNonNull(containerMember.resultType(), "Missing container type");
+        } else {
+            effectiveReceiverType = requireWritableRouteAnchorType(receiver);
         }
         var materializedKeyType = effectiveReceiverType instanceof GdContainerType containerType
                 ? containerType.getKeyType()
@@ -5028,8 +4778,8 @@ public final class FrontendCfgGraphBuilder {
     /// Cross-table validation for the match build artifact.
     ///
     /// Bind slots are keyed by `PatternBindingExpression` and must not leak into the ordinary
-    /// `LocalDeclarationItem` surface. Every published `FrontendMatchRegion` must have a matching
-    /// section-count. Top-level bind items live at the section body entry; nested destructuring
+    /// `LocalDeclarationItem` surface. Every published section needs live test and body anchors.
+    /// Top-level bind items live at the section body entry; nested destructuring
     /// bind items live inside the pattern test fragment that fetches their element.
     private static void validateMatchArtifacts(
             @NotNull FrontendCfgGraph graph,
@@ -5467,8 +5217,9 @@ public final class FrontendCfgGraphBuilder {
         }
     }
 
-    private void initializeBuildState(@NotNull FrontendAnalysisData analysisData) {
+    private void initializeBuildState(@NotNull FrontendAnalysisData analysisData, @Nullable FunctionLoweringContext context) {
         this.analysisData = Objects.requireNonNull(analysisData, "analysisData must not be null");
+        this.functionContext = context;
         nodes = new LinkedHashMap<>();
         regions = new FrontendAstSideTable<>();
         forSourceIteratorSlots = new FrontendAstSideTable<>();

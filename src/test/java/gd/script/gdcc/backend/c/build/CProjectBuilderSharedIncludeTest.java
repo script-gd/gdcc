@@ -10,8 +10,10 @@ import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,6 +30,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CProjectBuilderSharedIncludeTest {
     private static final Path STALE_VENDOR_RUNTIME_SOURCE = Path.of("gdextension-lite", "gdextension-lite-one.c");
+
+    @Test
+    void packagedHeadersBuildWithoutSharedIncludesOrCache(@TempDir Path tempDir) throws IOException {
+        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found");
+        // An old header or PCH in a persistent shared directory can hide missing packaged files.
+        var project = Files.createDirectory(tempDir.resolve("project"));
+        var info = new CProjectInfo("probe", GdScriptUnitTestCompileRunner.requireTestTarget(), project,
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var compiler = new ZigCcCompiler(CProcessLauncher.processBuilder(), ZigUtil::findZig, null,
+                dir -> CCompilerCacheRoot.resolve(dir, Map.of()));
+        var result = isolatedBuilder(compiler).buildProject(info, prepareCodegenWithFunction(info));
+
+        assertTrue(result.success(), result::buildLog);
+        assertTrue(Files.isDirectory(project.resolve("include")));
+        assertTrue(Files.isDirectory(project.resolve("compiler-cache")));
+    }
 
     @Test
     public void initProjectSyncsSharedIncludeAndSkipsProjectInclude(@TempDir Path tempDir) throws IOException {

@@ -30,6 +30,7 @@ import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyBlockAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
@@ -48,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -1858,7 +1860,7 @@ class FrontendVariableAnalyzerTest {
         var aliasParameter = pingFunction.parameters().getLast();
         var pingScope = assertInstanceOf(CallableScope.class, phaseInput.analysisData().scopesByAst().get(pingFunction));
         var bodyScope = assertInstanceOf(BlockScope.class, phaseInput.analysisData().scopesByAst().get(pingFunction.body()));
-        phaseInput.analysisData().scopesByAst().put(aliasParameter, bodyScope);
+        phaseInput.analysisData().scopesByAst().put(aliasParameter, Objects.requireNonNull(bodyScope));
         var diagnosticsBefore = phaseInput.diagnostics().snapshot();
 
         new FrontendVariableAnalyzer().analyze(phaseInput.analysisData(), phaseInput.diagnostics());
@@ -1899,7 +1901,7 @@ class FrontendVariableAnalyzerTest {
         );
         var pingScope = assertInstanceOf(CallableScope.class, phaseInput.analysisData().scopesByAst().get(pingFunction));
         var pingBodyScope = assertInstanceOf(BlockScope.class, phaseInput.analysisData().scopesByAst().get(pingFunction.body()));
-        phaseInput.analysisData().scopesByAst().put(aliasLocal, pingScope);
+        phaseInput.analysisData().scopesByAst().put(aliasLocal, Objects.requireNonNull(pingScope));
         var diagnosticsBefore = phaseInput.diagnostics().snapshot();
 
         new FrontendVariableAnalyzer().analyze(phaseInput.analysisData(), phaseInput.diagnostics());
@@ -2079,6 +2081,35 @@ class FrontendVariableAnalyzerTest {
         );
     }
 
+    @Test
+    void bindsInlineSetterParameterWithPropertyTypeAndWithoutLeakingIntoGetter() throws Exception {
+        var input = publishedPhaseInput("accessor_inventory.gd", """
+                class_name AccessorInventory
+                extends RefCounted
+                var value: String
+                var x: int:
+                    set(value):
+                        var copy: int = value
+                        x = copy
+                    get:
+                        return x
+                """);
+        new FrontendVariableAnalyzer().analyze(input.analysisData(), input.diagnostics());
+        var x = findStatement(input.unit().ast().statements(), VariableDeclaration.class, v -> v.name().equals("x"));
+        var setter = assertInstanceOf(PropertyBlockAccessor.class, x.accessors().getFirst());
+        var getter = assertInstanceOf(PropertyBlockAccessor.class, x.accessors().getLast());
+        var scopes = input.analysisData().scopesByAst();
+        var setterScope = assertInstanceOf(CallableScope.class, scopes.get(setter));
+        var value = setterScope.resolveValueHere("value");
+        assertNotNull(value);
+        assertSame(setter.parameter(), value.declaration());
+        assertEquals(GdIntType.INT, value.type());
+        assertNotNull(scopes.get(setter.body()).resolveValueHere("copy"));
+        assertNull(scopes.get(getter).resolveValueHere("value"));
+        assertNull(scopes.get(getter.body()).resolveValueHere("copy"));
+        assertTrue(input.diagnostics().isEmpty(), () -> input.diagnostics().snapshot().toString());
+    }
+
     private static @NotNull Parameter renamedParameter(@NotNull Parameter parameter, @NotNull String name) {
         return new Parameter(name, parameter.type(), parameter.defaultValue(), parameter.variadic(), parameter.range());
     }
@@ -2147,7 +2178,7 @@ class FrontendVariableAnalyzerTest {
                 .orElseThrow(() -> new AssertionError("Diagnostic not found for range: " + range));
     }
 
-    private static @NotNull String formatRange(@NotNull dev.superice.gdparser.frontend.ast.Node node) {
+    private static @NotNull String formatRange(@NotNull Node node) {
         var range = FrontendRange.fromAstRange(node.range());
         assertNotNull(range);
         return "%d:%d-%d:%d".formatted(

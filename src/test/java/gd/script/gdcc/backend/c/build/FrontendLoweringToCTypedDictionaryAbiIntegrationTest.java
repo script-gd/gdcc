@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void lowerFrontendTypedDictionaryMethodAbiAcceptsExactAndRejectsPlainDictionaryAtRuntime() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -39,7 +42,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryMethodAbiSmoke", "RuntimeTypedDictionaryMethodAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -49,7 +52,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_method_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -86,7 +89,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryMethodPlainGuardTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -133,7 +136,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryMethodAbiSmoke", "RuntimeTypedDictionaryMethodAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -143,7 +146,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_method_abi_wrong_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -177,7 +180,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryMethodWrongTypedGuardTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -220,7 +223,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryScalarMethodAbiSmoke", "RuntimeTypedDictionaryScalarMethodAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -230,7 +233,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_scalar_method_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -261,7 +264,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryScalarMethodAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -304,7 +307,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryScalarMethodNoTouchProbe", "RuntimeTypedDictionaryScalarMethodNoTouchProbe")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -314,7 +317,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_scalar_method_no_touch_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -335,7 +338,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryScalarMethodNoTouchTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -366,7 +369,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryReturnAbiSmoke", "RuntimeTypedDictionaryReturnAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -376,7 +379,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_return_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -405,7 +408,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryReturnAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -448,7 +451,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -458,7 +461,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_property_abi_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -487,7 +490,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyAbiTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -530,7 +533,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -540,7 +543,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_property_plain_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -574,7 +577,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyPlainGuardTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
@@ -617,7 +620,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -627,7 +630,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "frontend_typed_dictionary_property_wrong_runtime",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -661,7 +664,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyWrongTypedGuardTestScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

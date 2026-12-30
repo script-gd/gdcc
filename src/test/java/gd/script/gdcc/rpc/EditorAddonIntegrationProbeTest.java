@@ -11,6 +11,7 @@ import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// `src/test/resources/editor_addon_probe/` so they never ship with the plugin.
 @Tag("editor_addon")
 class EditorAddonIntegrationProbeTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     private static final Path PROBE_SOURCE_DIR = Path.of("src/test/resources/editor_addon_probe");
     private static final String MODULE_ID = "gdcc_editor_probe";
     private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_probe/default");
@@ -234,7 +237,7 @@ class EditorAddonIntegrationProbeTest {
                 """);
         EditorAddonProjectInstaller.installExtension(
                 projectDir, compileResult.artifacts(), EXTENSION_FILE_NAME,
-                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), TARGET);
         Files.writeString(projectDir.resolve("probe_driver.gd"), DRIVER_SCRIPT);
 
         var output = runGodotDriver(godotBinary, projectDir);
@@ -250,7 +253,7 @@ class EditorAddonIntegrationProbeTest {
         try (var api = new API()) {
             api.createModule(MODULE_ID, "Editor Addon Probe");
             api.setCompileOptions(MODULE_ID, new CompileOptions(
-                    GodotVersion.V451, projectPath.toAbsolutePath(),
+                    TARGET, projectPath.toAbsolutePath(),
                     COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(),
                     false, CompileOptions.DEFAULT_OUTPUT_MOUNT_ROOT));
             for (var file : listProbeFiles()) {

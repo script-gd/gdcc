@@ -9,6 +9,7 @@ import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// freed — for RefCounted ids (ObjectDB reference bit set) it proved unreliable in this harness and
 /// produced flaky false positives. Reachable-refcount assertions are the stable signal here.
 public class ObjectOwnershipCornerCaseIntegrationTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @Test
     void objectOwnershipCornerCasesShouldStayBalancedInGodot() throws Exception {
         if (ZigUtil.findZig() == null) {
@@ -130,7 +133,7 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
                 )
         );
         var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451));
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
         var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
         assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
@@ -140,7 +143,7 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
         Files.createDirectories(projectDir);
         var projectInfo = new CProjectInfo(
                 "object_ownership_corner_case",
-                GodotVersion.V451,
+                TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
                 TargetPlatform.getNativePlatform()
@@ -161,7 +164,7 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
                         Map.of()
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
-        ));
+        ), TARGET);
 
         var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();

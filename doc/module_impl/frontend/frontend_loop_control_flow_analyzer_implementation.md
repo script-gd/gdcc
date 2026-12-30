@@ -95,7 +95,7 @@
 
 - `while` 与 `for` 都视为 loop boundary
   - `for` body 已进入 shared semantic；loop-control legality 仍是独立 diagnostics-only source fact，不读取 iterator type、iteration route 或 compile readiness
-- `function` / `constructor` / `lambda` 视为新的 callable boundary
+- `function` / `constructor` / 内联 getter 或 setter / `lambda` 视为新的 callable boundary
   - 外层 loop 不得跨 callable 泄漏到内层 callable
 - `if` / `elif` / `else` / `match` / 普通 block 不重置 loop depth
   - 原因：这些结构共享同一个 loop control 域

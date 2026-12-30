@@ -562,7 +562,10 @@ public final class FrontendBodyLoweringSupport {
         // the container, so the member fact is the only correct type source.
         if (anchor instanceof AttributeSubscriptStep) {
             var containerMember = analysisData.resolvedMembers().get(anchor);
-            if (containerMember == null || containerMember.resultType() == null) {
+            if (FrontendSubscriptAccessSupport.usesVariantNamedContainer(containerMember)) {
+                return GdVariantType.VARIANT;
+            }
+            if (containerMember.resultType() == null) {
                 throw new IllegalStateException(
                         "Missing published container member result type for " + describeMemberAnchor(anchor)
                 );
@@ -833,9 +836,7 @@ public final class FrontendBodyLoweringSupport {
             @NotNull SubscriptLoadItem subscriptLoadItem,
             @NotNull SequencedMap<String, CfgValueMaterialization> resolvedMaterializations
     ) {
-        var receiverType = subscriptLoadItem.memberNameOrNull() == null
-                ? requireResolvedValueType(resolvedMaterializations, subscriptLoadItem.baseValueId())
-                : GdVariantType.VARIANT;
+        var receiverType = requireResolvedValueType(resolvedMaterializations, subscriptLoadItem.baseValueId());
         var argumentTypes = subscriptLoadItem.argumentValueIds().stream()
                 .map(valueId -> requireResolvedValueType(resolvedMaterializations, valueId))
                 .toList();

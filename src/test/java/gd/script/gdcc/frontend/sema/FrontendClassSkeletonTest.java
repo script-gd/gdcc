@@ -2,7 +2,9 @@ package gd.script.gdcc.frontend.sema;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -13,13 +15,18 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.superice.gdparser.frontend.ast.AnnotationStatement;
 import dev.superice.gdparser.frontend.ast.AssertStatement;
 import dev.superice.gdparser.frontend.ast.BinaryExpression;
 import dev.superice.gdparser.frontend.ast.Block;
+import dev.superice.gdparser.frontend.ast.CallExpression;
 import dev.superice.gdparser.frontend.ast.ClassDeclaration;
 import dev.superice.gdparser.frontend.ast.ElifClause;
 import dev.superice.gdparser.frontend.ast.ErrorExpression;
@@ -32,6 +39,7 @@ import dev.superice.gdparser.frontend.ast.MatchSection;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.Parameter;
+import dev.superice.gdparser.frontend.ast.PropertyAccessor;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SignalStatement;
 import dev.superice.gdparser.frontend.ast.SourceFile;
@@ -84,7 +92,7 @@ class FrontendClassSkeletonTest {
         var module = new FrontendModule(
                 "test_module",
                 List.of(mappedUnit, plainUnit),
-                java.util.Map.of("MappedCandidate", "MappedRuntimeCandidate")
+                Map.of("MappedCandidate", "MappedRuntimeCandidate")
         );
 
         var result = builder.build(module, registry, diagnostics, analysisData);
@@ -246,10 +254,10 @@ class FrontendClassSkeletonTest {
         var innerADeclaration = findStatement(unit.ast().statements(), ClassDeclaration.class, declaration -> declaration.name().equals("InnerA"));
         var deepDeclaration = findStatement(innerADeclaration.body().statements(), ClassDeclaration.class, declaration -> declaration.name().equals("Deep"));
         var innerBDeclaration = findStatement(unit.ast().statements(), ClassDeclaration.class, declaration -> declaration.name().equals("InnerB"));
-        assertSame(innerADeclaration, relation.innerClassRelations().get(0).declaration());
+        assertSame(innerADeclaration, relation.innerClassRelations().getFirst().declaration());
         assertSame(deepDeclaration, relation.innerClassRelations().get(1).declaration());
         assertSame(innerBDeclaration, relation.innerClassRelations().get(2).declaration());
-        assertSame(unit.ast(), relation.innerClassRelations().get(0).lexicalOwner());
+        assertSame(unit.ast(), relation.innerClassRelations().getFirst().lexicalOwner());
         assertSame(innerADeclaration, relation.innerClassRelations().get(1).lexicalOwner());
         assertSame(unit.ast(), relation.innerClassRelations().get(2).lexicalOwner());
 
@@ -368,7 +376,7 @@ class FrontendClassSkeletonTest {
                 new FrontendModule(
                         "mapped_module",
                         List.of(unit),
-                        java.util.Map.of("MappedOuter", "RuntimeOuter")
+                        Map.of("MappedOuter", "RuntimeOuter")
                 ),
                 registry,
                 diagnostics,
@@ -422,7 +430,7 @@ class FrontendClassSkeletonTest {
                 new FrontendModule(
                         "mapped_module",
                         List.of(unit),
-                        java.util.Map.of("MappedWorker", "RuntimeWorker")
+                        Map.of("MappedWorker", "RuntimeWorker")
                 ),
                 registry,
                 diagnostics,
@@ -460,7 +468,7 @@ class FrontendClassSkeletonTest {
                 new FrontendModule(
                         "mapped_module",
                         List.of(workerUnit, consumerUnit),
-                        java.util.Map.of("MappedWorker", "RuntimeWorker")
+                        Map.of("MappedWorker", "RuntimeWorker")
                 ),
                 registry,
                 diagnostics,
@@ -497,7 +505,7 @@ class FrontendClassSkeletonTest {
                 new FrontendModule(
                         "mapped_module",
                         List.of(unit),
-                        java.util.Map.of("MappedWorker", "RuntimeWorker")
+                        Map.of("MappedWorker", "RuntimeWorker")
                 ),
                 registry,
                 diagnostics,
@@ -530,7 +538,7 @@ class FrontendClassSkeletonTest {
                 new FrontendModule(
                         "mapped_super_module",
                         List.of(baseUnit, childUnit),
-                        java.util.Map.of("BaseBySource", "RuntimeBase")
+                        Map.of("BaseBySource", "RuntimeBase")
                 ),
                 registry,
                 diagnostics,
@@ -1566,10 +1574,10 @@ class FrontendClassSkeletonTest {
         assertEquals(unit.source().indexOf("pass"), unexpectedIndent.range().endByte());
         var path = FrontendDiagnostic.sourcePathText(unit.path());
         assertEquals(FrontendDiagnostic.error(DiagnosticCodes.MISSING_CLOSER_PARAMETER_LIST,
-                "Expected closing \")\" after function parameters.", path, missingCloser.range()),
+                        "Expected closing \")\" after function parameters.", path, missingCloser.range()),
                 parseSnapshot.asList().getFirst());
         assertEquals(FrontendDiagnostic.error(DiagnosticCodes.SYNTAX_UNEXPECTED_TOKEN,
-                "Unexpected \"Indent\" in class body.", path, unexpectedIndent.range()),
+                        "Unexpected \"Indent\" in class body.", path, unexpectedIndent.range()),
                 parseSnapshot.asList().getLast());
     }
 
@@ -2235,6 +2243,659 @@ class FrontendClassSkeletonTest {
                         && diagnostic.message().contains("OuterCycle__sub__Alpha")
                         && diagnostic.message().contains("OuterCycle__sub__Beta")
         ));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            var x: int: get = unknown |                                       | Getter "unknown" not found.
+            var x: int: set = unknown |                                       | Setter "unknown" not found.
+            var x: int: get = g       | func g(a: int = 1) -> int: return a   | Function "g" cannot be used as getter because of its signature.
+            var x: int: set = s       | func s() -> void: pass                | Function "s" cannot be used as setter because of its signature.
+            var x: int: set = s       | func s(v, extra = 2) -> void: pass    | Function "s" cannot be used as setter because of its signature.
+            var x: int: set = s       | func s(v, ...rest) -> void: pass      | Function "s" cannot be used as setter because it is variadic.
+            var x: int: get = g       | func g(...rest) -> int: return 1      | Function "g" cannot be used as getter because it is variadic.
+            var x: Variant: get = g   | func g() -> void: pass                | Getter "g" cannot return void.
+            var x: int: get = g       | func g() -> void: pass                | Getter "g" cannot return void.
+            var x: int: get = g       | static func g() -> int: return 1      | Function "g" and property "x" must have the same staticness.
+            static var x: int: set = s| func s(v: int) -> void: pass          | Function "s" and property "x" must have the same staticness.
+            static var x: int: get = g| func g() -> int: return 1             | Function "g" and property "x" must have the same staticness.
+            static var x: int: set = s| static func s(v, ...rest) -> void: pass | Function "s" cannot be used as setter because it is variadic.
+            static var x: Variant: get = g | static func g() -> void: pass     | Getter "g" cannot return void.
+            var x: int: set = s       | func s(v: String) -> void: pass       | Incompatible setter type "String" for property "x" of type "int".
+            var x: int: get = g       | func g() -> bool: return true         | Incompatible getter type "bool" for property "x" of type "int".
+            var x: String: set = s    | func s(v: NodePath): pass             | Incompatible setter type "NodePath" for property "x" of type "String".
+            var x: Node2D: get = g    | func g() -> Node: return null         | Incompatible getter type "Node" for property "x" of type "Node2D".
+            var x: Node2D: set = s    | func s(v: Node) -> void: pass         | Incompatible setter type "Node" for property "x" of type "Node2D".
+            var x: Vector2: set = s   | func s(v: Vector2i) -> void: pass     | Incompatible setter type "Vector2i" for property "x" of type "Vector2".
+            var x: Array: set = s     | func s(v: Array[int]) -> void: pass   | Incompatible setter type "Array[int]" for property "x" of type "Array".
+            var x: Array: set = s     | func s(v: PackedInt32Array): pass     | Incompatible setter type "PackedInt32Array" for property "x" of type "Array".
+            """)
+    void rejectsInvalidPropertyAccessorAtItsOwnRange(String property, String method, String message) throws IOException {
+        var data = analyzeAccessors(property + "\n" + (method == null ? "" : method));
+        var unit = data.sourceUnits().getFirst();
+        var x = findStatement(unit.ast().statements(), VariableDeclaration.class, v -> v.name().equals("x"));
+        assertEquals(List.of(skeletonError(unit, x.accessors().getFirst(), message)), data.diagnostics().asList());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Variant | Node2D       | Node       | false
+            Variant | Node         | Node2D     | true
+            Variant | Node         | Node       | true
+            Variant | int          | String     | false
+            Variant | int          | float      | true
+            Variant | Vector2      | Vector2i   | true
+            Variant | Vector2i     | Vector2    | true
+            Variant | Array        | Array[int] | true
+            Variant | Array[int]   | Array      | true
+            Variant | Array[float] | Array[int] | false
+            Node    | Node2D       | Control    | true
+            """)
+    void checksBothNamedAccessorEndsOnlyForVariant(String propertyType, String getterType, String setterType,
+                                                   boolean compatible) throws IOException {
+        var data = analyzeAccessors("""
+                var x: %s: set = s, get = g
+                func g() -> %s:
+                    var result: %s
+                    return result
+                func s(value: %s) -> void:
+                    pass
+                """.formatted(propertyType, getterType, getterType, setterType));
+        var unit = data.sourceUnits().getFirst();
+        var x = findStatement(unit.ast().statements(), VariableDeclaration.class, _ -> true);
+        if (compatible) {
+            assertDiagnostics(data);
+        } else {
+            assertDiagnostics(data, skeletonError(unit, x.accessors().getLast(),
+                    "Getter with type \"%s\" cannot be used along with setter of type \"%s\"."
+                            .formatted(getterType, setterType)));
+        }
+    }
+
+    @Test
+    void doesNotSearchParentClassesForANamedAccessor() throws IOException {
+        var data = analyzeAccessors("""
+                class_name AccessorChild
+                extends AccessorBase
+                var x: int: get = g
+                """, """
+                class_name AccessorBase
+                extends RefCounted
+                func g() -> int: return 1
+                """);
+        var child = data.sourceUnits().getFirst();
+        var x = findStatement(child.ast().statements(), VariableDeclaration.class, _ -> true);
+        assertDiagnostics(data, skeletonError(child, x.accessors().getFirst(), "Getter \"g\" not found."));
+    }
+
+    @Test
+    void rejectsOnlyOverloadsReferencedAsAccessors() throws IOException {
+        var data = analyzeAccessors("""
+                var x: int: set = put
+                func put(v: int) -> void: pass
+                func put(v: int, extra: int) -> void: pass
+                func unrelated() -> void: pass
+                func unrelated(value: int) -> void: pass
+                """);
+        var unit = data.sourceUnits().getFirst();
+        var x = findStatement(unit.ast().statements(), VariableDeclaration.class, _ -> true);
+        assertDiagnostics(data, skeletonError(unit, x.accessors().getFirst(), "Setter \"put\" is ambiguous."));
+    }
+
+    @Test
+    void neverResolvesAnInlineGetterByItsGeneratedName() throws IOException {
+        var data = analyzeAccessors("""
+                var x: int:
+                    get:
+                        return x
+                var y: int: get = _field_getter_x
+                func use() -> int:
+                    return _field_getter_x()
+                """);
+        var unit = data.sourceUnits().getFirst();
+        var y = findStatement(unit.ast().statements(), VariableDeclaration.class, v -> v.name().equals("y"));
+        var use = findStatement(unit.ast().statements(), FunctionDeclaration.class, _ -> true);
+        var result = assertInstanceOf(ReturnStatement.class, use.body().statements().getFirst());
+        var call = assertInstanceOf(CallExpression.class, result.value());
+        var identifier = FrontendRange.fromAstRange(call.callee().range());
+        var path = unit.path().toString();
+        var reason = "Identifier '_field_getter_x' does not resolve to a typed value";
+        assertDiagnostics(data,
+                skeletonError(unit, y.accessors().getFirst(), "Getter \"_field_getter_x\" not found."),
+                FrontendDiagnostic.error("sema.binding", "Unable to resolve value binding '_field_getter_x'", path, identifier),
+                FrontendDiagnostic.error("sema.expression_resolution", reason, path, identifier),
+                FrontendDiagnostic.error("sema.expression_resolution", reason, path, FrontendRange.fromAstRange(call.range())));
+    }
+
+    @Test
+    void damagedPropertyDoesNotBindItsSurvivingAccessor() throws IOException {
+        var data = analyzeAccessors("""
+                var x: int:
+                    get = missing
+                    set(v):
+                        x = v
+                """);
+        var errors = data.diagnostics().asList();
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().category().startsWith("parse."), errors::toString);
+        assertTrue(data.moduleSkeleton().allClassDefs().getFirst().getProperties().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsAmbiguousInheritedAccessorsOncePerNameInEitherFileOrder(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                var x: int: get = read_x, set = put
+                var y: int: get = read_x, set = put
+                func read_x() -> int: return 1
+                func put(v: int) -> void: pass
+                class Unrelated:
+                    func read_x() -> int: return 1
+                    func read_x(v: int) -> int: return v
+                """;
+        var child = """
+                class_name AccessorChild
+                extends AccessorMiddle
+                func read_x() -> int: return 2
+                func read_x() -> int: return 3
+                func put(v: int) -> void: pass
+                func put(v: int) -> void: pass
+                """;
+        var middle = "class_name AccessorMiddle\nextends AccessorBase\n";
+        var data = childFirst ? analyzeAccessorsInBothModes(child, middle, base)
+                : analyzeAccessorsInBothModes(base, middle, child);
+        var unit = data.sourceUnits().get(childFirst ? 0 : 2);
+        var methods = unit.ast().statements().stream().filter(FunctionDeclaration.class::isInstance)
+                .map(FunctionDeclaration.class::cast).toList();
+        assertEquals(4, methods.size());
+        assertDiagnostics(data,
+                skeletonError(unit, methods.get(1), "Accessor override \"read_x\" is ambiguous."),
+                skeletonError(unit, methods.get(3), "Accessor override \"put\" is ambiguous."));
+        for (var method : methods) {
+            assertTrue(data.accessorsFor(method).isEmpty(), method::name);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksNewAccessorsAgainstOrdinaryAncestorMethodsInEitherFileOrder(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                func read_x() -> float: return 1.0
+                func put(v: float) -> void: pass
+                func reset(v: int = 7) -> void: pass
+                func valid(v: int = 3) -> void: pass
+                class OtherBase:
+                    func put(v: float) -> void: pass
+                class OtherChild extends OtherBase:
+                    func put(v: int) -> void: pass
+                """;
+        var middle = "class_name AccessorMiddle\nextends AccessorBase\n";
+        var child = """
+                class_name AccessorChild
+                extends AccessorMiddle
+                var x: int: get = read_x, set = put
+                var y: int: set = reset
+                var z: int: set = valid
+                func read_x() -> int: return 2
+                func put(v: int) -> void: pass
+                func reset(v: int) -> void: pass
+                func valid(v: int = 9) -> void: pass
+                """;
+        var data = childFirst ? analyzeAccessorsInBothModes(child, middle, base)
+                : analyzeAccessorsInBothModes(base, middle, child);
+        var unit = data.sourceUnits().get(childFirst ? 0 : 2);
+        var statements = unit.ast().statements();
+        var get = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("read_x"));
+        var put = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("put"));
+        var reset = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("reset"));
+        var valid = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("valid"));
+        assertDiagnostics(data,
+                skeletonError(unit, get, "Accessor override \"read_x\" must match the parent signature."),
+                skeletonError(unit, put, "Accessor override \"put\" must match the parent signature."),
+                skeletonError(unit, reset, "Accessor override \"reset\" cannot remove a parameter default."));
+        assertEquals(1, data.accessorsFor(valid).size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void distinguishesVariadicAndFixedVariantParentsOfSetters(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                func put(...rest) -> void: pass
+                func fixed(rest: Variant) -> void: pass
+                """;
+        var child = """
+                class_name AccessorChild
+                extends AccessorBase
+                var x: Variant: set = put
+                var y: Variant: set = fixed
+                func put(v: Variant) -> void: pass
+                func fixed(v: Variant) -> void: pass
+                """;
+        var data = childFirst ? analyzeAccessors(false, child, base) : analyzeAccessors(false, base, child);
+        var unit = data.sourceUnits().get(childFirst ? 0 : 1);
+        var put = findStatement(unit.ast().statements(), FunctionDeclaration.class, f -> f.name().equals("put"));
+        var fixed = findStatement(unit.ast().statements(), FunctionDeclaration.class, f -> f.name().equals("fixed"));
+        assertDiagnostics(data, skeletonError(unit, put, "Accessor override \"put\" must match the parent signature."));
+        assertEquals(1, data.accessorsFor(fixed).size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksOrdinaryParentSuspensionAfterPropagationOncePerOverride(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                signal tick
+                func read_x() -> int:
+                    var ignored = await tick
+                    return 1
+                func put(v: int) -> void:
+                    var ignored = await delayed()
+                func delayed() -> int:
+                    var ignored = await tick
+                    return 2
+                func plain() -> int:
+                    return await absi(1)
+                """;
+        var middle = "class_name AccessorMiddle\nextends AccessorBase\n";
+        var child = """
+                class_name AccessorChild
+                extends AccessorMiddle
+                var x: int: get = read_x, set = put
+                var y: int: get = read_x, set = put
+                var z: int: get = plain
+                func read_x() -> int: return 2
+                func put(v: int) -> void: pass
+                func plain() -> int: return 3
+                """;
+        var data = childFirst ? analyzeAccessors(false, child, middle, base)
+                : analyzeAccessors(false, base, middle, child);
+        var unit = data.sourceUnits().get(childFirst ? 0 : 2);
+        var diagnostics = data.diagnostics().asList();
+        assertEquals(1, diagnostics.stream().filter(d -> d.category().equals("sema.redundant_await")).count(),
+                diagnostics::toString);
+        var errors = diagnostics.stream().filter(d -> !d.category().equals("sema.redundant_await")).toList();
+        assertEquals(2, errors.size(), errors::toString);
+        for (var name : List.of("read_x", "put")) {
+            assertTrue(errors.contains(accessorTypeError(unit, name,
+                            "Accessor override \"" + name + "\" must match the parent signature.")),
+                    errors::toString);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsSuspendingOverridesOncePerAccessorImplementation(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                signal tick
+                var x: int: get = inherited
+                func inherited() -> int:
+                    var ignored = await tick
+                    return 1
+                func read_y() -> int: return 1
+                func put(v: int) -> void:
+                    var ignored = await tick
+                """;
+        var child = """
+                class_name AccessorChild
+                extends AccessorBase
+                var y: int: get = read_y, set = put
+                func inherited() -> int:
+                    var ignored = await tick
+                    return 2
+                func read_y() -> int:
+                    var ignored = await tick
+                    return 3
+                func put(v: int) -> void:
+                    var ignored = await tick
+                """;
+        var data = childFirst ? analyzeAccessors(false, child, base) : analyzeAccessors(false, base, child);
+        var baseUnit = data.sourceUnits().get(childFirst ? 1 : 0);
+        var childUnit = data.sourceUnits().get(childFirst ? 0 : 1);
+        var message = "Property accessors cannot suspend.";
+        assertDiagnostics(data, accessorTypeError(baseUnit, "inherited", message),
+                accessorTypeError(childUnit, "inherited", message),
+                accessorTypeError(childUnit, "read_y", message),
+                accessorTypeError(childUnit, "put", message));
+    }
+
+    @Test
+    void reportsOneAmbiguousOverrideWithoutBlockingTheOtherEnd() throws IOException {
+        var data = analyzeAccessorsInBothModes("""
+                class_name AccessorBase
+                extends RefCounted
+                func fetch() -> int: return 1
+                func fetch(n: int) -> int: return n
+                func put(v: int) -> void: pass
+                """, """
+                class_name AccessorChild
+                extends AccessorBase
+                var x: int: get = fetch, set = put
+                func fetch() -> int: return 2
+                func put(v: int) -> void: x = v
+                """);
+        var unit = data.sourceUnits().getLast();
+        var statements = unit.ast().statements();
+        var method = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("fetch"));
+        var property = findStatement(statements, VariableDeclaration.class, v -> v.name().equals("x"));
+        assertDiagnostics(data, skeletonError(unit, method, "Accessor override \"fetch\" is ambiguous."));
+        assertNull(data.propertyAccessor(property.accessors().getFirst()));
+        assertNotNull(data.propertyAccessor(property.accessors().getLast()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void rejectsAmbiguousOrdinaryParentRegardlessOfCandidateAndFileOrder(boolean childFirst, boolean exactFirst)
+            throws IOException {
+        var exact = "func read_x() -> int: return 1\nfunc put(v: int) -> void: pass\n";
+        var other = "func read_x(n: int) -> int: return n\nfunc put(v: int, extra: int) -> void: pass\n";
+        var base = "class_name AccessorBase\nextends RefCounted\n" + (exactFirst ? exact + other : other + exact)
+                + "func ordinary() -> int: return 1\nfunc ordinary(n: int) -> int: return n\n";
+        var middle = "class_name AccessorMiddle\nextends AccessorBase\n";
+        var child = """
+                class_name AccessorChild
+                extends AccessorMiddle
+                var x: int: get = read_x, set = put
+                var y: int: get = read_x, set = put
+                func read_x() -> int: return 2
+                func put(v: int) -> void: pass
+                func ordinary() -> int: return 2
+                """;
+        var data = childFirst ? analyzeAccessorsInBothModes(child, middle, base)
+                : analyzeAccessorsInBothModes(base, middle, child);
+        var unit = data.sourceUnits().get(childFirst ? 0 : 2);
+        var statements = unit.ast().statements();
+        var get = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("read_x"));
+        var put = findStatement(statements, FunctionDeclaration.class, f -> f.name().equals("put"));
+        assertDiagnostics(data,
+                skeletonError(unit, get, "Accessor override \"read_x\" is ambiguous."),
+                skeletonError(unit, put, "Accessor override \"put\" is ambiguous."));
+        assertTrue(data.accessorsFor(get).isEmpty());
+        assertTrue(data.accessorsFor(put).isEmpty());
+        for (var statement : statements) {
+            if (statement instanceof VariableDeclaration property) {
+                for (var accessor : property.accessors()) {
+                    assertNull(data.propertyAccessor(accessor));
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksAccessorOverridesInEitherFileOrder(boolean childFirst) throws IOException {
+        var base = """
+                class_name AccessorBase
+                extends RefCounted
+                var x: int: set = put, get = read_x
+                func put(v: int = 7) -> void: pass
+                func read_x() -> float: return 1.0
+                """;
+        var child = """
+                class_name AccessorChild
+                extends AccessorBase
+                func put(v: int) -> void: pass
+                func read_x() -> int: return 1
+                """;
+        var data = childFirst ? analyzeAccessors(child, base) : analyzeAccessors(base, child);
+        var childUnit = data.sourceUnits().get(childFirst ? 0 : 1);
+        var put = findStatement(childUnit.ast().statements(), FunctionDeclaration.class, f -> f.name().equals("put"));
+        var get = findStatement(childUnit.ast().statements(), FunctionDeclaration.class, f -> f.name().equals("read_x"));
+        assertDiagnostics(data,
+                skeletonError(childUnit, put, "Accessor override \"put\" cannot remove a parameter default."),
+                skeletonError(childUnit, get, "Accessor override \"read_x\" must match the parent signature."));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            func put(v: float) -> void: pass       | Accessor override "put" must match the parent signature.
+            func put(v: int) -> int: return v      | Accessor override "put" must match the parent signature.
+            func put(v: int, ...rest) -> void: pass| Function "put" cannot be used as setter because it is variadic.
+            func put() -> void: pass               | Function "put" cannot be used as setter because of its signature.
+            """)
+    void rejectsIncompatibleSetterOverrides(String override, String reason) throws IOException {
+        var data = analyzeAccessors("""
+                class_name AccessorBase
+                extends RefCounted
+                var x: int: set = put
+                func put(v: int) -> void: pass
+                """, "class_name AccessorChild\nextends AccessorBase\n" + override);
+        var child = data.sourceUnits().getLast();
+        var put = findStatement(child.ast().statements(), FunctionDeclaration.class, _ -> true);
+        assertDiagnostics(data, skeletonError(child, put, reason));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            get | static func _static_init(): pass
+            set | static func _static_init() -> void: pass
+            """)
+    void rejectsStaticConstructorAsAccessor(String direction, String method) throws IOException {
+        var parent = """
+                class_name AccessorBase
+                extends RefCounted
+                static var x: int: %s = _static_init
+                %s
+                """.formatted(direction, method);
+        var child = """
+                class_name AccessorChild
+                extends AccessorBase
+                static func _static_init() -> void: pass
+                """;
+        for (var compile : List.of(false, true)) {
+            var data = analyzeAccessors(compile, parent, child);
+            var unit = data.sourceUnits().getFirst();
+            var x = findStatement(unit.ast().statements(), VariableDeclaration.class, v -> v.name().equals("x"));
+            assertDiagnostics(data, skeletonError(unit, x.accessors().getFirst(),
+                    "Static constructor \"_static_init\" cannot be used as a property accessor."));
+        }
+    }
+
+    @Test
+    void doesNotDuplicateExistingStaticOverrideDiagnostic() throws IOException {
+        var data = analyzeAccessors("""
+                class_name AccessorBase
+                extends RefCounted
+                static var x: int: get = g
+                static func g() -> int: return 1
+                """, """
+                class_name AccessorChild
+                extends AccessorBase
+                static func g() -> int: return 2
+                """);
+        var child = data.sourceUnits().getLast();
+        var g = findStatement(child.ast().statements(), FunctionDeclaration.class, _ -> true);
+        assertDiagnostics(data, skeletonError(child, g,
+                "The static method 'AccessorChild.g' conflicts with static method 'AccessorBase.g'"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "static "})
+    void inlineAccessorShellsUseThePropertySignatureAndSource(String modifier) throws IOException {
+        var data = analyzeAccessors("""
+                %svar x: int = 42:
+                    get:
+                        return x
+                    set(incoming):
+                        x = incoming
+                """.formatted(modifier));
+        var unit = data.sourceUnits().getFirst();
+        var x = findStatement(unit.ast().statements(), VariableDeclaration.class, _ -> true);
+        assertDiagnostics(data);
+        var owner = data.moduleSkeleton().allClassDefs().getFirst();
+        var property = owner.getProperties().getFirst();
+        assertEquals("_field_getter_x", property.getGetterFunc());
+        assertEquals("_field_setter_x", property.getSetterFunc());
+        for (var accessor : x.accessors()) {
+            var binding = data.propertyAccessor(accessor);
+            assertNotNull(binding);
+            var function = binding.function();
+            assertSame(property, binding.property());
+            assertEquals(!modifier.isEmpty(), function.isStatic());
+            assertEquals(!modifier.isEmpty(), function.isHidden());
+            assertFalse(owner.hasFunction(function.getName()));
+            assertEquals(new FrontendDeclarationOrigin(accessor, unit.path()), data.declarationOrigins().get(function));
+            assertEquals(List.of(binding), data.accessorsFor(accessor));
+        }
+        var getter = data.propertyAccessor(x.accessors().getFirst()).function();
+        assertEquals(property.getGetterFunc(), getter.getName());
+        assertEquals(0, getter.getParameterCount());
+        assertEquals(GdIntType.INT, getter.getReturnType());
+        var setter = data.propertyAccessor(x.accessors().getLast()).function();
+        assertEquals(property.getSetterFunc(), setter.getName());
+        assertEquals(GdVoidType.VOID, setter.getReturnType());
+        assertEquals(1, setter.getParameterCount());
+        assertEquals("incoming", setter.getParameters().getFirst().getName());
+        assertEquals(GdIntType.INT, setter.getParameters().getFirst().getType());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            var x: int: get = g        | func g() -> float: return 1.2
+            var x: int: get = g        | func g(): return 1
+            var x: Variant: get = g    | func g(): return null
+            var x: int: set = s        | func s(v: int = 1) -> void: pass
+            var x: float: set = s      | func s(v: float = 1) -> void: pass
+            var x: Node: set = s       | func s(v: Node = null) -> void: pass
+            var x: int: set = s        | func s(v: int): pass
+            var x: int: set = s        | func s(v: int) -> int: return v
+            var x: int: set = s        | func s(v) -> void: pass
+            var x: set = s             | func s(v) -> void: pass
+            var x: float: set = s      | func s(v: int) -> void: pass
+            var x: int: set = s        | func s(v: float) -> void: pass
+            var x: String: set = s     | func s(v: StringName) -> void: pass
+            var x: Vector2i: set = s   | func s(v: Vector2) -> void: pass
+            var x: Array[int]: set = s | func s(v: Array) -> void: pass
+            var x: Node: set = s       | func s(v: Node2D) -> void: pass
+            static var x: int: get = g | static func g() -> int: return 1
+            static var x: int: get = g | static func g() -> float: return 1.2
+            static var x: int: set = s | static func s(v: float) -> int: return 1
+            """)
+    void bindsCompatibleNamedAccessorsToTheirDeclaredMethods(String declaration, String method) throws IOException {
+        var data = analyzeAccessors(declaration + "\n" + method);
+        var unit = data.sourceUnits().getFirst();
+        var x = findStatement(unit.ast().statements(), VariableDeclaration.class, _ -> true);
+        var getter = x.accessors().getFirst().kind() == PropertyAccessor.Kind.GET;
+        assertDiagnostics(data);
+        var owner = data.moduleSkeleton().allClassDefs().getFirst();
+        var property = owner.getProperties().getFirst();
+        assertEquals(getter ? "g" : null, property.getGetterFunc());
+        assertEquals(getter ? null : "s", property.getSetterFunc());
+        var binding = data.propertyAccessor(x.accessors().getFirst());
+        assertNotNull(binding);
+        assertSame(owner.getFunctions().getFirst(), binding.function());
+        assertFalse(binding.function().isHidden());
+        assertSame(property, binding.property());
+        assertSame(x.accessors().getFirst(), binding.accessor());
+    }
+
+    @Test
+    void keepsEachPropertyOnSharedAndOverridingFunctions() throws IOException {
+        var data = analyzeAccessors("""
+                class_name AccessorGrandchild
+                extends AccessorChild
+                func put(value: int = 9) -> void: pass
+                """, """
+                class_name AccessorChild
+                extends AccessorBase
+                func put(value: int = 7) -> void: pass
+                """, """
+                class_name AccessorBase
+                extends RefCounted
+                var x: int: set = put
+                var y: float: set = put
+                func put(value: int) -> void: pass
+                """);
+        var base = data.sourceUnits().getLast();
+        var x = findStatement(base.ast().statements(), VariableDeclaration.class, v -> v.name().equals("x"));
+        var y = findStatement(base.ast().statements(), VariableDeclaration.class, v -> v.name().equals("y"));
+        assertDiagnostics(data);
+        var xBinding = data.propertyAccessor(x.accessors().getFirst());
+        var yBinding = data.propertyAccessor(y.accessors().getFirst());
+        assertNotNull(xBinding);
+        assertNotNull(yBinding);
+        assertSame(xBinding.function(), yBinding.function());
+        for (var relation : data.moduleSkeleton().sourceClassRelations()) {
+            var put = findStatement(relation.unit().ast().statements(), FunctionDeclaration.class, _ -> true);
+            var implemented = data.accessorsFor(put);
+            assertEquals(2, implemented.size());
+            var function = findFunctionByName(relation.topLevelClassDef(), "put");
+            assertTrue(implemented.stream().allMatch(binding -> binding.function() == function));
+            assertTrue(implemented.stream().anyMatch(binding -> binding.property() == xBinding.property()
+                    && binding.accessor() == xBinding.accessor()));
+            assertTrue(implemented.stream().anyMatch(binding -> binding.property() == yBinding.property()
+                    && binding.accessor() == yBinding.accessor()));
+        }
+    }
+
+    @Test
+    void checksTheNearestDefaultEvenWhenTheOriginalSetterHadNone() throws IOException {
+        var data = analyzeAccessors("""
+                class_name AccessorHost
+                extends RefCounted
+                class Base:
+                    var x: int: set = put
+                    func put(value: int) -> void: pass
+                class Middle extends Base:
+                    func put(value: int = 3) -> void: pass
+                class Derived extends Middle:
+                    func put(value: int) -> void: pass
+                """);
+        var unit = data.sourceUnits().getFirst();
+        var derived = findStatement(unit.ast().statements(), ClassDeclaration.class, c -> c.name().equals("Derived"));
+        var put = findStatement(derived.body().statements(), FunctionDeclaration.class, _ -> true);
+        assertDiagnostics(data, skeletonError(unit, put, "Accessor override \"put\" cannot remove a parameter default."));
+    }
+
+    private FrontendAnalysisData analyzeAccessorsInBothModes(String... scripts) throws IOException {
+        var shared = analyzeAccessors(false, scripts);
+        var compiled = analyzeAccessors(true, scripts);
+        assertEquals(shared.diagnostics().asList(), compiled.diagnostics().asList());
+        return compiled;
+    }
+
+    private FrontendAnalysisData analyzeAccessors(String... scripts) throws IOException {
+        return analyzeAccessors(true, scripts);
+    }
+
+    private FrontendAnalysisData analyzeAccessors(boolean compile, String... scripts) throws IOException {
+        var diagnostics = new DiagnosticManager();
+        var parser = new GdScriptParserService();
+        var units = new ArrayList<FrontendSourceUnit>();
+        for (var script : scripts) {
+            var text = script.startsWith("class_name ") ? script : "class_name AccessorHost\nextends RefCounted\n" + script;
+            units.add(parser.parseUnit(Path.of("tmp", "accessors_" + units.size() + ".gd"), text, diagnostics));
+        }
+        var module = new FrontendModule("test", units);
+        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
+        var analyzer = new FrontendSemanticAnalyzer();
+        return compile ? analyzer.analyzeForCompile(module, registry, diagnostics)
+                : analyzer.analyze(module, registry, diagnostics);
+    }
+
+    private static FrontendDiagnostic skeletonError(FrontendSourceUnit unit, Node anchor, String message) {
+        return FrontendDiagnostic.error("sema.class_skeleton", message, unit.path().toString(),
+                FrontendRange.fromAstRange(anchor.range()));
+    }
+
+    private FrontendDiagnostic accessorTypeError(FrontendSourceUnit unit, String name, String message) {
+        var method = findStatement(unit.ast().statements(), FunctionDeclaration.class, f -> f.name().equals(name));
+        return FrontendDiagnostic.error("sema.type_check", message, FrontendDiagnostic.sourcePathText(unit.path()),
+                FrontendRange.fromAstRange(method.range()));
+    }
+
+    private static void assertDiagnostics(FrontendAnalysisData data, FrontendDiagnostic... expected) {
+        var actual = data.diagnostics().asList();
+        assertEquals(expected.length, actual.size(), actual::toString);
+        assertEquals(Set.of(expected), Set.copyOf(actual));
     }
 
     private LirClassDef findClassByName(List<LirClassDef> classDefs, String className) {

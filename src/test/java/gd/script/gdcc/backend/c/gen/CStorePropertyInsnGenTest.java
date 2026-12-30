@@ -9,8 +9,10 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.gdextension.ExtensionBuiltinClass;
 import gd.script.gdcc.gdextension.ExtensionFunctionArgument;
 import gd.script.gdcc.gdextension.ExtensionGdClass;
+import gd.script.gdcc.insn.AssignInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
 import gd.script.gdcc.insn.Phase;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.StorePropertyInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
@@ -25,15 +27,21 @@ import gd.script.gdcc.type.GdColorType;
 import gd.script.gdcc.type.GdDictionaryType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdFloatVectorType;
+import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdStringType;
+import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -41,11 +49,88 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CStorePropertyInsnGenTest {
+    @ParameterizedTest
+    @CsvSource({"AccessMid, ->m_write_score(", "AccessLeaf, AccessLeaf_write_score("})
+    void validatesPayloadBeforeCallingAndReleasesDiscardedObject(String receiver, String symbol) throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType(receiver), GdVariantType.VARIANT,
+                StorePropertyInsn.lir("score", "obj", "value"), GdVariantType.VARIANT,
+                GdIntType.INT, GdIntType.INT, new GdObjectType("RefCounted"));
+        var check = body.indexOf("godot_variant_get_type(");
+        var fail = body.indexOf("GDCC_PRINT_RUNTIME_ERROR(", check);
+        var exit = body.indexOf("goto __finally__", fail);
+        var call = body.indexOf(symbol);
+        assertTrue(check >= 0 && fail > check && exit > fail && call > check, body);
+        assertEquals(call, body.lastIndexOf(symbol), body);
+        assertTrue(body.indexOf("release_object(", call) > call, body);
+    }
+
+    @Test
+    void rejectsMissingNamedSetterFunction() {
+        var ex = assertThrows(InvalidInsnException.class, () -> PropertyAccessFixtures.generateAccess(
+                new GdObjectType("AccessRoot"), GdIntType.INT, StorePropertyInsn.lir("missing", "obj", "value")));
+        assertTrue(ex.getMessage().contains("missing_set"), ex.getMessage());
+    }
+
+    @Test
+    void ordinaryWritesInsideSetterStillCallTheSetter() {
+        var owner = new LirClassDef("Worker", "RefCounted");
+        owner.addProperty(new LirPropertyDef("score", GdIntType.INT, false, null, null, "write_score", Map.of()));
+        var setter = new LirFunctionDef("write_score", "entry");
+        setter.setReturnType(GdVoidType.VOID);
+        var type = new GdObjectType("Worker");
+        setter.addParameter(new LirParameterDef("self", type, null, setter));
+        setter.addParameter(new LirParameterDef("value", GdIntType.INT, null, setter));
+        setter.createAndAddVariable("alias", type);
+        var entry = new LirBasicBlock("entry");
+        entry.appendInstruction(AssignInsn.lir("alias", "self"));
+        entry.appendInstruction(StorePropertyInsn.lir("score", "self", "value"));
+        entry.appendInstruction(StorePropertyInsn.lir("score", "alias", "value"));
+        entry.appendInstruction(ReturnInsn.lir(null));
+        setter.addBasicBlock(entry);
+        owner.addFunction(setter);
+        var codegen = new CCodegen();
+        codegen.prepare(newContext(emptyApi(), List.of(owner)), new LirModule("access", List.of(owner)));
+
+        var body = codegen.generateFuncBody(owner, setter);
+        assertEquals(2, body.lines().filter(line -> line.contains("Worker_write_score(")).count(), body);
+        assertFalse(body.contains("->score"), body);
+    }
+
+    @Test
+    void setterUsesIntroducerSlotAfterReceiverGuard() throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType("AccessMid"), GdIntType.INT,
+                StorePropertyInsn.lir("score", "obj", "value"));
+        var guard = body.indexOf("gdcc_object_is_null_raw_and_id(");
+        var dispatch = body.indexOf("AccessRoot_class_vtable(");
+        assertTrue(guard >= 0 && guard < dispatch, body);
+        assertTrue(body.contains("->m_write_score("), body);
+        assertFalse(body.contains("AccessMid_write_score("), body);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AccessLeaf, AccessLeaf", "AccessChild, AccessLeaf", "AccessSibling, AccessRoot"})
+    void setterDirectlyCallsNearestImplementation(String receiver, String owner) throws IOException {
+        var body = PropertyAccessFixtures.generateAccess(new GdObjectType(receiver), GdIntType.INT,
+                StorePropertyInsn.lir("score", "obj", "value"));
+        assertTrue(body.contains(owner + "_write_score("), body);
+        assertFalse(body.contains("_class_vtable("), body);
+    }
+
+    @ParameterizedTest
+    @MethodSource("gd.script.gdcc.backend.c.gen.PropertyAccessFixtures#invalidRawMembers")
+    void rawRejectsNonInstanceWrites(GdType receiver, String name, GdType type) {
+        var failure = assertThrows(InvalidInsnException.class, () -> PropertyAccessFixtures.generateAccess(receiver, type,
+                StorePropertyInsn.lir(name, "obj", "value", PropertyAccessMode.RAW)));
+        assertTrue(failure.getMessage().contains("raw requires a GDCC instance property"), failure.getMessage());
+        assertTrue(failure.getMessage().contains(receiver.getTypeName() + "." + name), failure.getMessage());
+    }
+
     @Test
     @DisplayName("GDCC setter should stage a stable carrier for ref-parameter aliases when storing field inside the setter itself")
     void gdccSetterStoresFieldDirectlyInsideSetter() {
@@ -56,7 +141,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdStringType.STRING, null, func));
-        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("value", "self", "value", PropertyAccessMode.RAW));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -83,7 +168,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", GdVariantType.VARIANT, null, func));
-        addEntryStoreAndReturn(func, StorePropertyInsn.lir("payload", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("payload", "self", "value", PropertyAccessMode.RAW));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -116,7 +201,7 @@ public class CStorePropertyInsnGenTest {
         func.setReturnType(GdVoidType.VOID);
         func.addParameter(new LirParameterDef("self", new GdObjectType("MyClass"), null, func));
         func.addParameter(new LirParameterDef("value", new GdObjectType("Node"), null, func));
-        addEntryStoreAndReturn(func, StorePropertyInsn.lir("target", "self", "value"));
+        addEntryStoreAndReturn(func, StorePropertyInsn.lir("target", "self", "value", PropertyAccessMode.RAW));
         gdccClass.addFunction(func);
 
         var module = new LirModule("test_module", List.of(gdccClass));
@@ -164,7 +249,7 @@ public class CStorePropertyInsnGenTest {
 
         var entry = new LirBasicBlock("entry");
         entry.appendInstruction(LoadPropertyInsn.lir("rhs", "obj", "self"));
-        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "rhs"));
+        entry.appendInstruction(StorePropertyInsn.lir("obj", "self", "rhs", PropertyAccessMode.RAW));
         entry.appendInstruction(ReturnInsn.lir(null));
         setter.addBasicBlock(entry);
         setter.setEntryBlockId("entry");
@@ -971,9 +1056,9 @@ public class CStorePropertyInsnGenTest {
         assertTrue(ex.getMessage().contains("not assignable to property"), ex.getMessage());
     }
 
-    @Test
-    @DisplayName("Setter-self fast path should not trigger when owner is parent class")
-    void setterSelfFastPathShouldNotTriggerWhenOwnerIsParentClass() {
+    @ParameterizedTest
+    @EnumSource(PropertyAccessMode.class)
+    void inheritedStorageRequiresExplicitRawMode(PropertyAccessMode mode) {
         var parentClass = new LirClassDef("ParentClass", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
         parentClass.addProperty(new LirPropertyDef("value", GdStringType.STRING, false, null, null, "_field_setter_value", Map.of()));
 
@@ -982,7 +1067,7 @@ public class CStorePropertyInsnGenTest {
         childSetter.setReturnType(GdVoidType.VOID);
         childSetter.addParameter(new LirParameterDef("self", new GdObjectType("ChildClass"), null, childSetter));
         childSetter.addParameter(new LirParameterDef("value", GdStringType.STRING, null, childSetter));
-        addEntryStoreAndReturn(childSetter, StorePropertyInsn.lir("value", "self", "value"));
+        addEntryStoreAndReturn(childSetter, StorePropertyInsn.lir("value", "self", "value", mode));
         childClass.addFunction(childSetter);
 
         var module = new LirModule("test_module", List.of(childClass, parentClass));
@@ -995,12 +1080,9 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var body = codegen.generateFuncBody(childClass, childSetter);
-        assertTrue(
-                body.contains("ParentClass__field_setter_value(gdcc_ChildClass_fat_ptr_upcast_to_ParentClass($self), $value);"),
-                body
-        );
-        assertFalse(body.contains("$self->value ="), body);
-        assertFalse(body.contains("&($self->_super)"), body);
+        assertTrue(body.contains("upcast_to_ParentClass("), body);
+        assertEquals(mode == PropertyAccessMode.DEFAULT, body.contains("ParentClass__field_setter_value("), body);
+        assertEquals(mode == PropertyAccessMode.RAW, body.contains("->value ="), body);
     }
 
     private void addEntryStoreAndReturn(LirFunctionDef func, StorePropertyInsn<Phase.Lir> storeInsn) {
@@ -1030,7 +1112,7 @@ public class CStorePropertyInsnGenTest {
         for (var gdccClass : gdccClasses) {
             classRegistry.addGdccClass(gdccClass);
         }
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         return new CodegenContext(projectInfo, classRegistry);
     }

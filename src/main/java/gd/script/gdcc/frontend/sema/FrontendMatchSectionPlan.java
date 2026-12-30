@@ -24,4 +24,26 @@ public record FrontendMatchSectionPlan(
         Objects.requireNonNull(section, "section must not be null");
         patterns = List.copyOf(Objects.requireNonNull(patterns, "patterns must not be null"));
     }
+
+    /// Only a top-level wildcard or binding matches every subject. A failing guard still
+    /// continues to the next section, but never to another pattern in this section.
+    public boolean isUnconditionalCatchAll() {
+        return !hasGuard && firstCatchAllIndex() >= 0;
+    }
+
+    /// The complete list stays available for semantic checks, including unreachable patterns.
+    public @NotNull List<FrontendMatchPatternPlan> reachablePatterns() {
+        var index = firstCatchAllIndex();
+        return index < 0 ? patterns : patterns.subList(0, index + 1);
+    }
+
+    private int firstCatchAllIndex() {
+        for (var i = 0; i < patterns.size(); i++) {
+            var route = patterns.get(i).route();
+            if (route == FrontendMatchPatternRoute.WILDCARD || route == FrontendMatchPatternRoute.BINDING) {
+                return i;
+            }
+        }
+        return -1;
+    }
 }

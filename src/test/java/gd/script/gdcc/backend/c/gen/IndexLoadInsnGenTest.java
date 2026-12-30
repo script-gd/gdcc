@@ -36,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -132,7 +133,7 @@ class IndexLoadInsnGenTest {
         var variant = getter.group(1);
 
         var unpack = Pattern.compile(
-                "\\b([A-Za-z_]\\w*)\\s*=\\s*godot_new_Array_with_Variant\\(&%s\\);".formatted(variant))
+                        "\\b([A-Za-z_]\\w*)\\s*=\\s*godot_new_Array_with_Variant\\(&%s\\);".formatted(variant))
                 .matcher(freshBody);
         assertTrue(unpack.find(), freshBody);
         assertInOrder(freshBody, getter.group(),
@@ -260,6 +261,7 @@ class IndexLoadInsnGenTest {
         );
 
         assertTrue(body.contains("godot_variant_get_keyed(&$self, &$key"), body);
+        assertReadCleanup(body);
     }
 
     @Test
@@ -292,6 +294,7 @@ class IndexLoadInsnGenTest {
 
         assertTrue(body.contains("godot_variant_get_named(&$self, &$name"), body);
         assertFalse(body.contains("GD_STATIC_SN("), body);
+        assertReadCleanup(body);
     }
 
     @Test
@@ -398,6 +401,7 @@ class IndexLoadInsnGenTest {
 
         assertTrue(body.contains("godot_variant_get_indexed(&$self, (GDExtensionInt)$idx"), body);
         assertTrue(body.contains("if (__gdcc_tmp_idx_oob_"), body);
+        assertReadCleanup(body);
     }
 
     @Test
@@ -554,7 +558,57 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertTrue(body.contains("godot_Variant_destroy(&__gdcc_tmp_idx_ret_"), body);
+        assertReadCleanup(body);
+    }
+
+    @Test
+    void mismatchedPackedPayloadReleasesResultAndBothPackedInputs() {
+        var body = generateBody(
+                VariantGetInsn.lir("result", "self", "key"),
+                List.of(
+                        new VariableSpec("self", new GdArrayType(GdVariantType.VARIANT), false),
+                        new VariableSpec("key", GdIntType.INT, false),
+                        new VariableSpec("result", GdPackedVectorArrayType.PACKED_COLOR_ARRAY, false)
+                )
+        );
+        assertTrue(body.contains("Cannot assign Variant of incompatible payload type"), body);
+        assertReadCleanup(body, 1, 2);
+    }
+
+    private static void assertReadCleanup(@NotNull String body, int... boxedArgs) {
+        var read = Pattern.compile("godot_variant_get\\w*\\(([^,]+),\\s*([^,]+),\\s*&([\\w$]+),[^;]*;").matcher(body);
+        assertTrue(read.find(), body);
+        var result = read.group(3);
+        var remaining = body.substring(read.end());
+        assertTrue(Pattern.compile("GDCC_PRINT_RUNTIME_ERROR\\(\"variant_get\\w* failed:").matcher(remaining).find(), body);
+        assertFalse(Pattern.compile(Pattern.quote(result) + "\\s*=(?!=)").matcher(remaining).find(), body);
+
+        // The result and any boxed inputs are owned until the read is consumed or rejected.
+        var owned = new ArrayList<String>();
+        owned.add("&" + result);
+        for (var arg : boxedArgs) {
+            owned.add(read.group(arg));
+        }
+        var jumps = Pattern.compile("\\{([^{}]*?)\\b(?:goto|return)\\b[^{}]*}").matcher(remaining);
+        var success = new StringBuilder();
+        while (jumps.find()) {
+            assertReleasedOnce(jumps.group(1), owned);
+            jumps.appendReplacement(success, "");
+        }
+        jumps.appendTail(success);
+        assertEquals(-1, success.indexOf("GDCC_PRINT_RUNTIME_ERROR("), "Error path falls through:\n" + success);
+        var consume = success.indexOf("godot_new_Variant_with_Variant(&" + result + ")");
+        assertTrue(consume >= 0, body);
+        assertReleasedOnce(success.toString(), owned);
+        assertTrue(success.indexOf("godot_Variant_destroy(&" + result + ")") > consume, body);
+    }
+
+    private static void assertReleasedOnce(@NotNull String path, @NotNull List<String> addresses) {
+        for (var address : addresses) {
+            var destroy = "godot_Variant_destroy(" + address + ")";
+            assertTrue(path.contains(destroy), path);
+            assertEquals(path.indexOf(destroy), path.lastIndexOf(destroy), path);
+        }
     }
 
     private @NotNull String generatePackedColorIndexBody(GdPackedVectorArrayType resultType) {
@@ -569,7 +623,8 @@ class IndexLoadInsnGenTest {
         workerClass.addFunction(func);
 
         var registry = new ClassRegistry(emptyApi());
-        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {};
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        };
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, registry), new LirModule("index_load_test", List.of(workerClass)));
         return codegen.generateFuncBody(workerClass, func);
@@ -618,7 +673,7 @@ class IndexLoadInsnGenTest {
     private @NotNull CBodyBuilder newBodyBuilder(@NotNull LirClassDef clazz, @NotNull LirFunctionDef func) {
         var classRegistry = new ClassRegistry(emptyApi());
         classRegistry.addGdccClass(clazz);
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var helper = new CGenHelper(ctx, List.of(clazz));

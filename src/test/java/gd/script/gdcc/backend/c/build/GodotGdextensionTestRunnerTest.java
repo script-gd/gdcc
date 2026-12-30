@@ -1,5 +1,7 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class GodotGdextensionTestRunnerTest {
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+
     @TempDir
     private Path tempDir;
 
@@ -57,10 +61,11 @@ public class GodotGdextensionTestRunnerTest {
         Files.writeString(staleExtensionListPath, "res://stale.gdextension\n", StandardCharsets.UTF_8);
 
         var runner = new GodotGdextensionTestRunner(projectDir);
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(createPortableDynamicLibraryArtifacts(), List.of(), null));
+        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(createPortableDynamicLibraryArtifacts(), List.of(), null), TARGET);
 
         assertTrue(Files.isDirectory(projectDir.resolve(".godot")));
-        assertTrue(Files.exists(projectDir.resolve("GDExtensionTest.gdextension")));
+        var descriptor = projectDir.resolve("GDExtensionTest.gdextension");
+        assertTrue(Files.readAllLines(descriptor).contains("compatibility_minimum = \"" + TARGET.compatibilityMinimum + "\""));
         assertTrue(Files.exists(projectDir.resolve("main.tscn")));
         assertEquals(
                 "res://GDExtensionTest.gdextension\n",
@@ -77,7 +82,7 @@ public class GodotGdextensionTestRunnerTest {
         Files.writeString(wasmLibrary, "", StandardCharsets.UTF_8);
 
         var runner = new GodotGdextensionTestRunner(projectDir);
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(List.of(wasmLibrary), List.of(), null));
+        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(List.of(wasmLibrary), List.of(), null), TARGET);
 
         assertTrue(Files.exists(projectDir.resolve("bin/demo_debug_wasm32.wasm")));
         var gdextensionText = Files.readString(projectDir.resolve("GDExtensionTest.gdextension"), StandardCharsets.UTF_8);
@@ -99,7 +104,7 @@ public class GodotGdextensionTestRunnerTest {
                 List.of(library, header),
                 List.of(),
                 null
-        ));
+        ), TARGET);
 
         assertEquals("native-library", Files.readString(projectDir.resolve("bin/libgdcc_benchmark_release_x86_64.so"), StandardCharsets.UTF_8));
         assertEquals("native-header", Files.readString(projectDir.resolve("bin/entry.h"), StandardCharsets.UTF_8));
@@ -117,7 +122,7 @@ public class GodotGdextensionTestRunnerTest {
                 List.of(missingLibrary),
                 List.of(),
                 null
-        )));
+        ), TARGET));
 
         assertTrue(error.getMessage().contains("Artifact not found"));
         assertTrue(error.getMessage().contains(missingLibrary.getFileName().toString()));
@@ -144,10 +149,10 @@ public class GodotGdextensionTestRunnerTest {
                         "extends Node\n"
                 )),
                 null,
-                gd.script.gdcc.backend.c.build.COptimizationLevel.RELEASE
+                COptimizationLevel.RELEASE
         );
 
-        runner.prepareProject(setup);
+        runner.prepareProject(setup, TARGET);
 
         var installedScript = projectDir.resolve("benchmark/interpreter/algorithm/int_loop.gd");
         assertEquals("extends Node\n", Files.readString(installedScript, StandardCharsets.UTF_8));
@@ -177,8 +182,8 @@ public class GodotGdextensionTestRunnerTest {
                         "extends Node\n"
                 )),
                 null,
-                gd.script.gdcc.backend.c.build.COptimizationLevel.RELEASE
-        ));
+                COptimizationLevel.RELEASE
+        ), TARGET);
 
         assertFalse(Files.exists(staleScript), "Stale benchmark script should be removed before installing the next case");
         assertTrue(Files.exists(projectDir.resolve("benchmark/interpreter/current_case.gd")));
@@ -200,8 +205,8 @@ public class GodotGdextensionTestRunnerTest {
                 )),
                 List.of(),
                 null,
-                gd.script.gdcc.backend.c.build.COptimizationLevel.RELEASE
-        )));
+                COptimizationLevel.RELEASE
+        ), TARGET));
 
         assertTrue(error.getMessage().contains("missing.gd"));
     }

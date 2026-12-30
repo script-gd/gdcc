@@ -14,6 +14,7 @@ import gd.script.gdcc.insn.HirEdge;
 import gd.script.gdcc.insn.HirUse;
 import gd.script.gdcc.insn.Operand;
 import gd.script.gdcc.insn.Phase.Hir;
+import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.StandaloneCallableKind;
 import gd.script.gdcc.insn.Use;
 import org.jetbrains.annotations.Nullable;
@@ -67,6 +68,20 @@ final class HirInsnFields {
             (cursor, _) -> readText(cursor, false, false, "a quoted symbol"));
     static final FieldCodec<String> OBJECT_TARGET = SYMBOL;
     static final FieldCodec<String> STATIC_OWNER = SYMBOL;
+    static final FieldCodec<PropertyAccessMode> PROPERTY_MODE = codec((mode, line, _) -> {
+        if (mode == PropertyAccessMode.RAW) {
+            line.token(HirXmlLexemes.quoted(PropertyAccessMode.RAW_TOKEN));
+        }
+    }, (cursor, _) -> {
+        if (atPayloadEnd(cursor)) {
+            return PropertyAccessMode.DEFAULT;
+        }
+        var token = takeField(cursor, Kind.QUOTED, "a quoted property access mode");
+        if (!PropertyAccessMode.RAW_TOKEN.equals(token.text())) {
+            throw cursor.error(token.column(), "Expected property access mode \"raw\"");
+        }
+        return PropertyAccessMode.RAW;
+    });
     static final FieldCodec<String> TYPE_TARGET = codec((value, line, _) -> {
         HirSymbolVerifier.checkInstructionText(value, true);
         line.token(HirXmlLexemes.quoted(value));

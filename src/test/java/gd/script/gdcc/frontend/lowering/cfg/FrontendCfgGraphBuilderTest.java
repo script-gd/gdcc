@@ -29,6 +29,7 @@ import gd.script.gdcc.frontend.lowering.cfg.region.FrontendCfgRegion;
 import gd.script.gdcc.frontend.lowering.cfg.region.FrontendElifRegion;
 import gd.script.gdcc.frontend.lowering.cfg.region.FrontendForRegion;
 import gd.script.gdcc.frontend.lowering.cfg.region.FrontendIfRegion;
+import gd.script.gdcc.frontend.lowering.cfg.region.FrontendMatchRegion;
 import gd.script.gdcc.frontend.lowering.cfg.region.FrontendWhileRegion;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.FrontendSourceUnit;
@@ -68,6 +69,7 @@ import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import dev.superice.gdparser.frontend.ast.IfStatement;
 import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
+import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.PassStatement;
 import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
@@ -75,20 +77,25 @@ import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
 import dev.superice.gdparser.frontend.ast.SourceFile;
 import dev.superice.gdparser.frontend.ast.Statement;
+import dev.superice.gdparser.frontend.ast.SubscriptExpression;
 import dev.superice.gdparser.frontend.ast.UnaryExpression;
 import dev.superice.gdparser.frontend.ast.VariableDeclaration;
 import dev.superice.gdparser.frontend.ast.WhileStatement;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayDeque;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -313,27 +320,28 @@ class FrontendCfgGraphBuilderTest {
         var valueStep = assertInstanceOf(AttributePropertyStep.class, returnExpression.steps().get(2));
 
         var items = entryNode.items();
-        var buildSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var buildSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var buildHelperValue = assertInstanceOf(CallItem.class, items.get(1));
         var buildCallValue = assertInstanceOf(CallItem.class, items.get(2));
         var payloadsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
         var payloadsHelperValue = assertInstanceOf(CallItem.class, items.get(4));
         var payloadsHelperId = requireCallResultId(payloadsHelperValue);
-        var payloadsSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(5));
-        var fetchSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(6));
-        var fetchHelperValue = assertInstanceOf(CallItem.class, items.get(7));
-        var fetchCallValue = assertInstanceOf(CallItem.class, items.get(8));
-        var valueRead = assertInstanceOf(MemberLoadItem.class, items.get(9));
+        var container = assertInstanceOf(MemberLoadItem.class, items.get(5));
+        var payloadsSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(6));
+        var fetchSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(7));
+        var fetchHelperValue = assertInstanceOf(CallItem.class, items.get(8));
+        var fetchCallValue = assertInstanceOf(CallItem.class, items.get(9));
+        var valueRead = assertInstanceOf(MemberLoadItem.class, items.get(10));
         var fetchCallPayload = requireNotNull(
                 fetchCallValue.writableRoutePayloadOrNull(),
                 "attribute call should publish a writable receiver payload"
         );
-        var fetchCommitStep = fetchCallPayload.reverseCommitSteps().getFirst();
+        var fetchCommitStep = fetchCallPayload.reverseCommitSteps().getLast();
 
         assertAll(
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
-                () -> assertEquals(10, items.size()),
-                () -> assertEquals("v9", stopNode.returnValueIdOrNull()),
+                () -> assertEquals(11, items.size()),
+                () -> assertEquals("v10", stopNode.returnValueIdOrNull()),
                 () -> assertEquals(buildSeed, buildSeedValue.expression()),
                 () -> assertEquals(List.of(), buildSeedValue.operandValueIds()),
                 () -> assertEquals("v0", buildSeedValue.resultValueId()),
@@ -352,45 +360,46 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(List.of("v3"), payloadsHelperValue.operandValueIds()),
                 () -> assertEquals("v4", payloadsHelperId),
                 () -> assertEquals(payloadsStep, payloadsSubscriptValue.anchor()),
-                () -> assertEquals("payloads", payloadsSubscriptValue.memberNameOrNull()),
-                () -> assertEquals(List.of("v2", "v4"), payloadsSubscriptValue.operandValueIds()),
-                () -> assertEquals("v5", payloadsSubscriptValue.resultValueId()),
+                () -> assertEquals("payloads", container.memberName()),
+                () -> assertEquals(buildCallValue.resultValueId(), container.baseValueIdOrNull()),
+                () -> assertEquals(List.of(container.resultValueId(), payloadsHelperId), payloadsSubscriptValue.operandValueIds()),
+                () -> assertEquals("v6", payloadsSubscriptValue.resultValueId()),
                 () -> assertEquals(fetchSeed, fetchSeedValue.expression()),
-                () -> assertEquals("v6", fetchSeedValue.resultValueId()),
+                () -> assertEquals("v7", fetchSeedValue.resultValueId()),
                 () -> assertEquals(fetchHelperCall, fetchHelperValue.anchor()),
-                () -> assertEquals(List.of("v6"), fetchHelperValue.operandValueIds()),
-                () -> assertEquals("v7", fetchHelperValue.resultValueId()),
+                () -> assertEquals(List.of("v7"), fetchHelperValue.operandValueIds()),
+                () -> assertEquals("v8", fetchHelperValue.resultValueId()),
                 () -> assertEquals(fetchStep, fetchCallValue.anchor()),
                 () -> assertEquals("fetch", fetchCallValue.callableName()),
-                () -> assertEquals(List.of("v5", "v7"), fetchCallValue.operandValueIds()),
-                () -> assertEquals("v8", fetchCallValue.resultValueId()),
+                () -> assertEquals(List.of("v6", "v8"), fetchCallValue.operandValueIds()),
+                () -> assertEquals("v9", fetchCallValue.resultValueId()),
                 () -> assertSame(fetchStep, fetchCallPayload.routeAnchor()),
                 () -> assertEquals(FrontendWritableRoutePayload.RootKind.VALUE_ID, fetchCallPayload.root().kind()),
                 () -> assertSame(buildCall, fetchCallPayload.root().anchor()),
                 () -> assertEquals(buildCallValue.resultValueId(), fetchCallPayload.root().valueIdOrNull()),
                 () -> assertEquals(FrontendWritableRoutePayload.LeafKind.SUBSCRIPT, fetchCallPayload.leaf().kind()),
                 () -> assertSame(payloadsStep, fetchCallPayload.leaf().anchor()),
-                () -> assertEquals(buildCallValue.resultValueId(), fetchCallPayload.leaf().containerValueIdOrNull()),
+                () -> assertEquals(container.resultValueId(), fetchCallPayload.leaf().containerValueIdOrNull()),
                 () -> assertEquals(List.of(payloadsHelperId), fetchCallPayload.leaf().operandValueIds()),
-                () -> assertEquals("payloads", fetchCallPayload.leaf().memberNameOrNull()),
+                () -> assertNull(fetchCallPayload.leaf().memberNameOrNull()),
                 () -> assertEquals(
                         FrontendSubscriptAccessSupport.AccessKind.INDEXED,
                         fetchCallPayload.leaf().subscriptAccessKindOrNull()
                 ),
-                () -> assertEquals(1, fetchCallPayload.reverseCommitSteps().size()),
+                () -> assertEquals(2, fetchCallPayload.reverseCommitSteps().size()),
                 () -> assertEquals(FrontendWritableRoutePayload.StepKind.SUBSCRIPT, fetchCommitStep.kind()),
                 () -> assertSame(payloadsStep, fetchCommitStep.anchor()),
-                () -> assertEquals(buildCallValue.resultValueId(), fetchCommitStep.containerValueIdOrNull()),
+                () -> assertEquals(container.resultValueId(), fetchCommitStep.containerValueIdOrNull()),
                 () -> assertEquals(List.of(payloadsHelperId), fetchCommitStep.operandValueIds()),
-                () -> assertEquals("payloads", fetchCommitStep.memberNameOrNull()),
+                () -> assertEquals("payloads", fetchCallPayload.reverseCommitSteps().getFirst().memberNameOrNull()),
                 () -> assertEquals(
                         FrontendSubscriptAccessSupport.AccessKind.INDEXED,
                         fetchCommitStep.subscriptAccessKindOrNull()
                 ),
                 () -> assertEquals(valueStep, valueRead.anchor()),
                 () -> assertEquals("value", valueRead.memberName()),
-                () -> assertEquals(List.of("v8"), valueRead.operandValueIds()),
-                () -> assertEquals("v9", valueRead.resultValueId())
+                () -> assertEquals(List.of("v9"), valueRead.operandValueIds()),
+                () -> assertEquals("v10", valueRead.resultValueId())
         );
     }
 
@@ -422,7 +431,7 @@ class FrontendCfgGraphBuilderTest {
         var seed = assertInstanceOf(IdentifierExpression.class, callStep.arguments().getFirst());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var callValue = assertInstanceOf(CallItem.class, items.get(2));
         var callPayload = requireNotNull(
@@ -483,7 +492,7 @@ class FrontendCfgGraphBuilderTest {
         var seed = assertInstanceOf(IdentifierExpression.class, callStep.arguments().getFirst());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var callValue = assertInstanceOf(CallItem.class, items.get(2));
         var callPayload = requireNotNull(
@@ -536,7 +545,7 @@ class FrontendCfgGraphBuilderTest {
         var seed = assertInstanceOf(IdentifierExpression.class, callStep.arguments().getFirst());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var callValue = assertInstanceOf(CallItem.class, items.get(2));
         var callPayload = requireNotNull(
@@ -585,7 +594,7 @@ class FrontendCfgGraphBuilderTest {
         var markerStep = assertInstanceOf(AttributePropertyStep.class, expression.steps().getFirst());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var markerLoad = assertInstanceOf(MemberLoadItem.class, items.get(1));
         var publishedMember = Objects.requireNonNull(analyzed.analysisData().resolvedMembers().get(markerStep));
 
@@ -672,7 +681,7 @@ class FrontendCfgGraphBuilderTest {
         var seed = assertInstanceOf(IdentifierExpression.class, callExpression.arguments().getFirst());
 
         var items = entryNode.items();
-        var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var callValue = assertInstanceOf(CallItem.class, items.get(1));
 
         assertAll(
@@ -884,7 +893,7 @@ class FrontendCfgGraphBuilderTest {
     }
 
     @Test
-    void buildExecutableBodyKeepsObjectPropertyDynamicReceiverReadOnSnapshotButPublishesDirectOwnerWriteback() throws Exception {
+    void buildExecutableBodyKeepsObjectPropertyDynamicReceiverOnSnapshotWithoutCommit() throws Exception {
         var analyzed = analyzeFunction(
                 "cfg_builder_object_variant_property_call.gd",
                 """
@@ -909,12 +918,12 @@ class FrontendCfgGraphBuilderTest {
         var statement = assertInstanceOf(ExpressionStatement.class, rootBlock.statements().getFirst());
         var expression = assertInstanceOf(AttributeExpression.class, statement.expression());
         var box = assertInstanceOf(IdentifierExpression.class, expression.base());
-        var propertyStep = assertInstanceOf(AttributePropertyStep.class, expression.steps().get(0));
+        var propertyStep = assertInstanceOf(AttributePropertyStep.class, expression.steps().getFirst());
         var callStep = assertInstanceOf(AttributeCallStep.class, expression.steps().get(1));
         var seed = assertInstanceOf(IdentifierExpression.class, callStep.arguments().getFirst());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var propertyValue = assertInstanceOf(MemberLoadItem.class, items.get(1));
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
         var callValue = assertInstanceOf(CallItem.class, items.get(3));
@@ -922,7 +931,6 @@ class FrontendCfgGraphBuilderTest {
                 callValue.writableRoutePayloadOrNull(),
                 "object property dynamic call should publish a writable payload"
         );
-        var promotedPropertyStep = callPayload.reverseCommitSteps().getFirst();
 
         assertAll(
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
@@ -945,13 +953,7 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(List.of(), callPayload.leaf().operandValueIds()),
                 () -> assertEquals("payloads", callPayload.leaf().memberNameOrNull()),
                 () -> assertNull(callPayload.leaf().subscriptAccessKindOrNull()),
-                () -> assertEquals(1, callPayload.reverseCommitSteps().size()),
-                () -> assertEquals(FrontendWritableRoutePayload.StepKind.PROPERTY, promotedPropertyStep.kind()),
-                () -> assertSame(propertyStep, promotedPropertyStep.anchor()),
-                () -> assertNull(promotedPropertyStep.containerValueIdOrNull()),
-                () -> assertEquals(List.of(), promotedPropertyStep.operandValueIds()),
-                () -> assertEquals("payloads", promotedPropertyStep.memberNameOrNull()),
-                () -> assertNull(promotedPropertyStep.subscriptAccessKindOrNull())
+                () -> assertTrue(callPayload.reverseCommitSteps().isEmpty())
         );
     }
 
@@ -982,7 +984,7 @@ class FrontendCfgGraphBuilderTest {
         var callStep = assertInstanceOf(AttributeCallStep.class, expression.steps().getFirst());
         var seed = assertInstanceOf(IdentifierExpression.class, callStep.arguments().getFirst());
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var callValue = assertInstanceOf(CallItem.class, items.get(2));
 
@@ -1073,7 +1075,7 @@ class FrontendCfgGraphBuilderTest {
         var seed = assertInstanceOf(IdentifierExpression.class, binaryArgument.left());
         var offset = assertInstanceOf(IdentifierExpression.class, binaryArgument.right());
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var offsetValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
         var binaryValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
@@ -1124,7 +1126,7 @@ class FrontendCfgGraphBuilderTest {
         var helperCallExpression = assertInstanceOf(CallExpression.class, callStep.arguments().getFirst());
         var seed = assertInstanceOf(IdentifierExpression.class, helperCallExpression.arguments().getFirst());
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var helperCallValue = assertInstanceOf(CallItem.class, items.get(2));
         var outerCallValue = assertInstanceOf(CallItem.class, items.get(3));
@@ -1287,7 +1289,7 @@ class FrontendCfgGraphBuilderTest {
     }
 
     @Test
-    void publishesOneParameterSnapshotCommitOnlyWhenAnAliasIsUnsafe() throws Exception {
+    void dynamicParameterReceiverKeepsAliasAndSnapshotWithoutCommit() throws Exception {
         var analyzed = analyzeFunction(
                 "cfg_parameter_snapshot.gd",
                 """
@@ -1326,10 +1328,7 @@ class FrontendCfgGraphBuilderTest {
                 .findFirst().orElseThrow();
         assertSame(payload.root().anchor(), assertInstanceOf(OpaqueExprValueItem.class, receiver).expression());
         assertTrue(items.indexOf(receiver) < items.indexOf(calls.get(1)));
-        assertEquals(1, payload.reverseCommitSteps().size());
-        var step = payload.reverseCommitSteps().getFirst();
-        assertEquals(FrontendWritableRoutePayload.StepKind.DIRECT_SLOT, step.kind());
-        assertSame(payload.root().anchor(), step.anchor());
+        assertTrue(payload.reverseCommitSteps().isEmpty());
 
         assertEquals(List.of(requireCallResultId(calls.get(3))), calls.get(4).argumentValueIds());
         assertTrue(calls.get(4).writableRoutePayloadOrNull().reverseCommitSteps().isEmpty());
@@ -1447,7 +1446,7 @@ class FrontendCfgGraphBuilderTest {
         var helperCallExpression = assertInstanceOf(CallExpression.class, callStep.arguments().getFirst());
         var seed = assertInstanceOf(IdentifierExpression.class, helperCallExpression.arguments().getFirst());
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(DirectSlotAliasValueItem.class, items.getFirst());
         var seedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
         var helperCallValue = assertInstanceOf(CallItem.class, items.get(2));
         var outerCallValue = assertInstanceOf(CallItem.class, items.get(3));
@@ -1559,7 +1558,7 @@ class FrontendCfgGraphBuilderTest {
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var attribute = assertInstanceOf(AttributeExpression.class, returnStatement.value());
         var pingedStep = assertInstanceOf(AttributePropertyStep.class, attribute.steps().getFirst());
-        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(0));
+        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().getFirst());
         var signalLoad = assertInstanceOf(SignalLoadItem.class, entryNode.items().get(1));
 
         assertAll(
@@ -1597,7 +1596,7 @@ class FrontendCfgGraphBuilderTest {
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var attribute = assertInstanceOf(AttributeExpression.class, returnStatement.value());
         var readyStep = assertInstanceOf(AttributePropertyStep.class, attribute.steps().getFirst());
-        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(0));
+        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().getFirst());
         var signalLoad = assertInstanceOf(SignalLoadItem.class, entryNode.items().get(1));
 
         assertAll(
@@ -1848,7 +1847,7 @@ class FrontendCfgGraphBuilderTest {
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var attribute = assertInstanceOf(AttributeExpression.class, returnStatement.value());
         var handlerStep = assertInstanceOf(AttributePropertyStep.class, attribute.steps().getFirst());
-        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(0));
+        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().getFirst());
         var callableLoad = assertInstanceOf(CallableLoadItem.class, entryNode.items().get(1));
 
         assertAll(
@@ -1886,7 +1885,7 @@ class FrontendCfgGraphBuilderTest {
         var returnStatement = assertInstanceOf(ReturnStatement.class, rootBlock.statements().getFirst());
         var attribute = assertInstanceOf(AttributeExpression.class, returnStatement.value());
         var absStep = assertInstanceOf(AttributePropertyStep.class, attribute.steps().getFirst());
-        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(0));
+        var receiver = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().getFirst());
         var callableLoad = assertInstanceOf(CallableLoadItem.class, entryNode.items().get(1));
 
         assertAll(
@@ -2263,7 +2262,7 @@ class FrontendCfgGraphBuilderTest {
         var receiver = assertInstanceOf(IdentifierExpression.class, expression.base());
         var callStep = assertInstanceOf(AttributeCallStep.class, expression.steps().getFirst());
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var callValue = assertInstanceOf(CallItem.class, items.get(1));
 
         assertAll(
@@ -2316,7 +2315,7 @@ class FrontendCfgGraphBuilderTest {
         var axisReturn = assertInstanceOf(ReturnStatement.class, axisAnalyzed.function().body().statements().getFirst());
         var axisExpression = assertInstanceOf(AttributeExpression.class, axisReturn.value());
         var axisStep = assertInstanceOf(AttributePropertyStep.class, axisExpression.steps().getFirst());
-        var axisReceiver = assertInstanceOf(OpaqueExprValueItem.class, axisEntry.items().get(0));
+        var axisReceiver = assertInstanceOf(OpaqueExprValueItem.class, axisEntry.items().getFirst());
         var axisLoad = assertInstanceOf(MemberLoadItem.class, axisEntry.items().get(1));
 
         var constructedReturn = assertInstanceOf(ReturnStatement.class, constructedAnalyzed.function().body().statements().getFirst());
@@ -2345,6 +2344,116 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(List.of(requireCallResultId(constructorCallItem)), constructedLoad.operandValueIds()),
                 () -> assertEquals(constructedLoad.resultValueId(), constructedStop.returnValueIdOrNull())
         );
+    }
+
+    @Test
+    void assignmentFreezesOnlyPrefixesBeforeRhsAndReadsCurrentValueLast() throws Exception {
+        var analyzed = analyzeFunction("cfg_assignment_order.gd", """
+                class_name AssignmentOrder
+                extends RefCounted
+                var n: int
+                var v: Vector2
+                var arr: Array[int]
+
+                func obj() -> AssignmentOrder:
+                    return self
+                func key() -> int:
+                    return 0
+                func rhs() -> int:
+                    return 1
+
+                func run(local: Array[int], nested: Array) -> void:
+                    obj().n += rhs()
+                    obj().v.x += float(rhs())
+                    obj().arr[key()] += rhs()
+                    self.arr[key()] = rhs()
+                    arr[key()] = rhs()
+                    local[key()] += rhs()
+                    nested[key()][key()] = rhs()
+                """, "run", Map.of("AssignmentOrder", "RuntimeAssignmentOrder"));
+        assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+        var graph = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData()).graph();
+        var items = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, graph.requireNode(graph.entryNodeId())).items();
+        var events = items.stream().map(item -> switch (item) {
+            case CallItem call -> call.callableName();
+            case MemberLoadItem read -> read.memberName();
+            case OpaqueExprValueItem value when value.expression() instanceof IdentifierExpression id
+                    && id.name().equals("arr") -> "arr";
+            case SubscriptLoadItem _ -> "read";
+            case CompoundAssignmentBinaryOpItem _ -> "op";
+            case AssignmentItem _ -> "store";
+            default -> null;
+        }).filter(Objects::nonNull).toList();
+        assertEquals(List.of(
+                "obj", "rhs", "n", "op", "store",
+                "obj", "v", "rhs", "float", "x", "op", "store",
+                "obj", "arr", "rhs", "key", "read", "op", "store",
+                "arr", "rhs", "key", "store",
+                "rhs", "key", "arr", "store",
+                "rhs", "key", "read", "op", "store",
+                "key", "read", "rhs", "key", "store"
+        ), events);
+    }
+
+    @Test
+    void staticSubscriptsFreezeBeforeTheKeyWithAndWithoutAGetter() throws Exception {
+        var analyzed = analyzeFunction("static_subscript_order.gd", """
+                class_name SubscriptOrder
+                extends RefCounted
+                static var plain: Array[int]
+                static var hooked: Array[int]:
+                    get: return hooked
+                var field: Array[int]
+                var observed: Array[int]:
+                    get: return observed
+                func key() -> int: return 0
+                func run(h: SubscriptOrder, d: Variant) -> void:
+                    var a = plain[key()]
+                    var b = SubscriptOrder.plain[key()]
+                    var c = self.plain[key()]
+                    var e = h.plain[key()]
+                    var f = hooked[key()]
+                    var g = SubscriptOrder.hooked[key()]
+                    var i = self.hooked[key()]
+                    var j = h.hooked[key()]
+                    var k = h.field[key()]
+                    var m = h.observed[key()]
+                    var n = d.plain[key()]
+                """, "run", Map.of("SubscriptOrder", "RuntimeSubscriptOrder"));
+        assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+        var graph = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData()).graph();
+        var items = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, graph.requireNode(graph.entryNodeId())).items();
+        var events = items.stream().map(item -> switch (item) {
+            case CallItem call -> call.callableName();
+            case MemberLoadItem read -> read.memberName();
+            case OpaqueExprValueItem value when value.expression() instanceof IdentifierExpression id
+                    && (id.name().equals("plain") || id.name().equals("hooked")) -> id.name();
+            case SubscriptLoadItem _ -> "read";
+            default -> null;
+        }).filter(Objects::nonNull).toList();
+        assertEquals(List.of(
+                "plain", "key", "read", "plain", "key", "read", "plain", "key", "read", "plain", "key", "read",
+                "hooked", "key", "read", "hooked", "key", "read", "hooked", "key", "read", "hooked", "key", "read",
+                "key", "field", "read", "observed", "key", "read", "key", "plain", "read"
+        ), events);
+    }
+
+    @Test
+    void writablePrefixAndMergedKeysSurviveConditionalAndShortCircuitBranches() throws Exception {
+        var analyzed = analyzeFunction("cfg_branching_assignment.gd", """
+                class_name BranchingAssignment
+                extends RefCounted
+                var flags: Dictionary[bool, bool]
+                func run(yes: bool, other: bool) -> void:
+                    self.flags[yes and other] = yes or other
+                    self.flags[yes if other else false] = other if yes else true
+                """, "run", Map.of("BranchingAssignment", "RuntimeBranchingAssignment"));
+        assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+        var graph = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData()).graph();
+        var items = graph.nodes().values().stream().filter(FrontendCfgGraph.SequenceNode.class::isInstance)
+                .map(FrontendCfgGraph.SequenceNode.class::cast).flatMap(node -> node.items().stream()).toList();
+        assertEquals(2, items.stream().filter(AssignmentItem.class::isInstance).count());
+        assertEquals(2, items.stream().filter(MemberLoadItem.class::isInstance).count());
     }
 
     @Test
@@ -2386,7 +2495,7 @@ class FrontendCfgGraphBuilderTest {
 
         var assignmentStatement = assertInstanceOf(ExpressionStatement.class, rootBlock.statements().get(1));
         var assignmentExpression = assertInstanceOf(AssignmentExpression.class, assignmentStatement.expression());
-        var targetSubscript = assertInstanceOf(dev.superice.gdparser.frontend.ast.SubscriptExpression.class, assignmentExpression.left());
+        var targetSubscript = assertInstanceOf(SubscriptExpression.class, assignmentExpression.left());
         var targetBase = assertInstanceOf(IdentifierExpression.class, targetSubscript.base());
         var indexHelperCall = assertInstanceOf(CallExpression.class, targetSubscript.arguments().getFirst());
         var indexSeed = assertInstanceOf(IdentifierExpression.class, indexHelperCall.arguments().getFirst());
@@ -2394,17 +2503,17 @@ class FrontendCfgGraphBuilderTest {
         var rhsSeed = assertInstanceOf(IdentifierExpression.class, rhsProduceCall.arguments().getFirst());
 
         var items = entryNode.items();
-        var localSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var localSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var localHelperValue = assertInstanceOf(CallItem.class, items.get(1));
         var localLiteralValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
         var localInitValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
         var localCommit = assertInstanceOf(LocalDeclarationItem.class, items.get(4));
-        var targetBaseValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(5));
-        var indexSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(6));
-        var indexHelperValue = assertInstanceOf(CallItem.class, items.get(7));
+        var targetBaseValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(9));
+        var indexSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(7));
+        var indexHelperValue = assertInstanceOf(CallItem.class, items.get(8));
         var indexHelperId = requireCallResultId(indexHelperValue);
-        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(8));
-        var rhsProduceValue = assertInstanceOf(CallItem.class, items.get(9));
+        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(5));
+        var rhsProduceValue = assertInstanceOf(CallItem.class, items.get(6));
         var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(10));
         var returnValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(11));
         var assignmentPayload = requireNotNull(
@@ -2429,22 +2538,22 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(localDeclaration, localCommit.declaration()),
                 () -> assertEquals("local_0", localCommit.initializerValueIdOrNull()),
                 () -> assertEquals(targetBase, targetBaseValue.expression()),
-                () -> assertEquals("v4", targetBaseValue.resultValueId()),
+                () -> assertEquals("v8", targetBaseValue.resultValueId()),
                 () -> assertEquals(indexSeed, indexSeedValue.expression()),
-                () -> assertEquals("v5", indexSeedValue.resultValueId()),
+                () -> assertEquals("v6", indexSeedValue.resultValueId()),
                 () -> assertEquals(indexHelperCall, indexHelperValue.anchor()),
-                () -> assertEquals(List.of("v5"), indexHelperValue.operandValueIds()),
-                () -> assertEquals("v6", indexHelperId),
+                () -> assertEquals(List.of("v6"), indexHelperValue.operandValueIds()),
+                () -> assertEquals("v7", indexHelperId),
                 () -> assertEquals(rhsSeed, rhsSeedValue.expression()),
-                () -> assertEquals("v7", rhsSeedValue.resultValueId()),
+                () -> assertEquals("v4", rhsSeedValue.resultValueId()),
                 () -> assertEquals(rhsProduceCall, rhsProduceValue.anchor()),
                 () -> assertEquals("produce", rhsProduceValue.callableName()),
-                () -> assertEquals(List.of("v7"), rhsProduceValue.operandValueIds()),
-                () -> assertEquals("v8", rhsProduceValue.resultValueId()),
+                () -> assertEquals(List.of("v4"), rhsProduceValue.operandValueIds()),
+                () -> assertEquals("v5", rhsProduceValue.resultValueId()),
                 () -> assertEquals(assignmentExpression, assignmentCommit.assignment()),
-                () -> assertEquals(List.of("v4", "v6"), assignmentCommit.targetOperandValueIds()),
-                () -> assertEquals("v8", assignmentCommit.rhsValueId()),
-                () -> assertEquals(List.of("v4", "v6", "v8"), assignmentCommit.operandValueIds()),
+                () -> assertEquals(List.of("v8", "v7"), assignmentCommit.targetOperandValueIds()),
+                () -> assertEquals("v5", assignmentCommit.rhsValueId()),
+                () -> assertEquals(List.of("v8", "v7", "v5"), assignmentCommit.operandValueIds()),
                 () -> assertSame(assignmentExpression, assignmentPayload.routeAnchor()),
                 () -> assertEquals(FrontendWritableRoutePayload.RootKind.SELF_CONTEXT, assignmentPayload.root().kind()),
                 () -> assertSame(targetBase, assignmentPayload.root().anchor()),
@@ -2503,11 +2612,11 @@ class FrontendCfgGraphBuilderTest {
         var rhsSeed = assertInstanceOf(IdentifierExpression.class, rhsCall.arguments().getFirst());
 
         var items = entryNode.items();
-        var localInitializer = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
+        var localInitializer = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
         var localCommit = assertInstanceOf(LocalDeclarationItem.class, items.get(1));
-        var currentTargetValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
-        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
-        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(4));
+        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
+        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(3));
+        var currentTargetValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(4));
         var compoundValue = assertInstanceOf(CompoundAssignmentBinaryOpItem.class, items.get(5));
         var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(6));
         var returnValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(7));
@@ -2525,15 +2634,15 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals("count_0", localCommit.initializerValueIdOrNull()),
                 () -> assertSame(targetIdentifier, currentTargetValue.expression()),
                 () -> assertEquals(List.of(), currentTargetValue.operandValueIds()),
-                () -> assertEquals("v1", currentTargetValue.resultValueId()),
+                () -> assertEquals("v3", currentTargetValue.resultValueId()),
                 () -> assertSame(rhsSeed, rhsSeedValue.expression()),
-                () -> assertEquals("v2", rhsSeedValue.resultValueId()),
+                () -> assertEquals("v1", rhsSeedValue.resultValueId()),
                 () -> assertSame(rhsCall, rhsCallValue.anchor()),
-                () -> assertEquals(List.of("v2"), rhsCallValue.operandValueIds()),
-                () -> assertEquals("v3", rhsCallValue.resultValueId()),
+                () -> assertEquals(List.of("v1"), rhsCallValue.operandValueIds()),
+                () -> assertEquals("v2", rhsCallValue.resultValueId()),
                 () -> assertSame(assignmentExpression, compoundValue.anchor()),
                 () -> assertEquals("+", compoundValue.binaryOperatorLexeme()),
-                () -> assertEquals(List.of("v1", "v3"), compoundValue.operandValueIds()),
+                () -> assertEquals(List.of("v3", "v2"), compoundValue.operandValueIds()),
                 () -> assertEquals("v4", compoundValue.resultValueId()),
                 () -> assertSame(assignmentExpression, assignmentCommit.anchor()),
                 () -> assertEquals(List.of(), assignmentCommit.targetOperandValueIds()),
@@ -2583,10 +2692,10 @@ class FrontendCfgGraphBuilderTest {
         var rhsCall = assertInstanceOf(CallExpression.class, assignmentExpression.right());
 
         var items = entryNode.items();
-        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
-        var currentPropertyValue = assertInstanceOf(MemberLoadItem.class, items.get(1));
-        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
-        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(3));
+        var receiverValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
+        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
+        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(2));
+        var currentPropertyValue = assertInstanceOf(MemberLoadItem.class, items.get(3));
         var compoundValue = assertInstanceOf(CompoundAssignmentBinaryOpItem.class, items.get(4));
         var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(5));
         var assignmentPayload = requireNotNull(
@@ -2656,17 +2765,17 @@ class FrontendCfgGraphBuilderTest {
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode("seq_0"));
         var assignmentStatement = assertInstanceOf(ExpressionStatement.class, rootBlock.statements().getFirst());
         var assignmentExpression = assertInstanceOf(AssignmentExpression.class, assignmentStatement.expression());
-        var targetSubscript = assertInstanceOf(dev.superice.gdparser.frontend.ast.SubscriptExpression.class, assignmentExpression.left());
+        var targetSubscript = assertInstanceOf(SubscriptExpression.class, assignmentExpression.left());
         var indexCall = assertInstanceOf(CallExpression.class, targetSubscript.arguments().getFirst());
         var rhsCall = assertInstanceOf(CallExpression.class, assignmentExpression.right());
 
         var items = entryNode.items();
-        var baseValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
-        var indexCallValue = assertInstanceOf(CallItem.class, items.get(1));
+        var baseValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
+        var indexCallValue = assertInstanceOf(CallItem.class, items.get(2));
         var indexCallId = requireCallResultId(indexCallValue);
-        var currentSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(2));
-        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
-        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(4));
+        var currentSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(4));
+        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
+        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(1));
         var compoundValue = assertInstanceOf(CompoundAssignmentBinaryOpItem.class, items.get(5));
         var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(6));
         var assignmentPayload = requireNotNull(
@@ -2752,13 +2861,14 @@ class FrontendCfgGraphBuilderTest {
         var rhsCall = assertInstanceOf(CallExpression.class, assignmentExpression.right());
 
         var items = entryNode.items();
-        var baseValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(0));
-        var indexValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(1));
-        var currentAttributeSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(2));
-        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(3));
-        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(4));
-        var compoundValue = assertInstanceOf(CompoundAssignmentBinaryOpItem.class, items.get(5));
-        var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(6));
+        var baseValue = assertInstanceOf(OpaqueExprValueItem.class, items.getFirst());
+        var container = assertInstanceOf(MemberLoadItem.class, items.get(1));
+        var indexValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(4));
+        var currentAttributeSubscriptValue = assertInstanceOf(SubscriptLoadItem.class, items.get(5));
+        var rhsSeedValue = assertInstanceOf(OpaqueExprValueItem.class, items.get(2));
+        var rhsCallValue = assertInstanceOf(CallItem.class, items.get(3));
+        var compoundValue = assertInstanceOf(CompoundAssignmentBinaryOpItem.class, items.get(6));
+        var assignmentCommit = assertInstanceOf(AssignmentItem.class, items.get(7));
         var assignmentPayload = requireNotNull(
                 assignmentCommit.writableRoutePayload(),
                 "compound attribute-subscript assignment should publish a nested writable payload"
@@ -2767,13 +2877,14 @@ class FrontendCfgGraphBuilderTest {
 
         assertAll(
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
-                () -> assertEquals(7, items.size()),
+                () -> assertEquals(8, items.size()),
                 () -> assertSame(targetAttribute.base(), baseValue.expression()),
                 () -> assertSame(targetStep.arguments().getFirst(), indexValue.expression()),
                 () -> assertSame(targetStep, currentAttributeSubscriptValue.anchor()),
-                () -> assertEquals("payloads", currentAttributeSubscriptValue.memberNameOrNull()),
+                () -> assertEquals("payloads", container.memberName()),
+                () -> assertEquals(baseValue.resultValueId(), container.baseValueIdOrNull()),
                 () -> assertEquals(
-                        List.of(baseValue.resultValueId(), indexValue.resultValueId()),
+                        List.of(container.resultValueId(), indexValue.resultValueId()),
                         currentAttributeSubscriptValue.operandValueIds()
                 ),
                 () -> assertSame(rhsCall, rhsCallValue.anchor()),
@@ -2784,7 +2895,7 @@ class FrontendCfgGraphBuilderTest {
                         compoundValue.operandValueIds()
                 ),
                 () -> assertEquals(
-                        List.of(baseValue.resultValueId(), indexValue.resultValueId()),
+                        List.of(container.resultValueId(), indexValue.resultValueId()),
                         assignmentCommit.targetOperandValueIds()
                 ),
                 () -> assertEquals(compoundValue.resultValueId(), assignmentCommit.rhsValueId()),
@@ -2793,14 +2904,14 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertSame(targetAttribute.base(), assignmentPayload.root().anchor()),
                 () -> assertEquals(FrontendWritableRoutePayload.LeafKind.SUBSCRIPT, assignmentPayload.leaf().kind()),
                 () -> assertSame(targetStep, assignmentPayload.leaf().anchor()),
-                () -> assertEquals(baseValue.resultValueId(), assignmentPayload.leaf().containerValueIdOrNull()),
+                () -> assertEquals(container.resultValueId(), assignmentPayload.leaf().containerValueIdOrNull()),
                 () -> assertEquals(List.of(indexValue.resultValueId()), assignmentPayload.leaf().operandValueIds()),
-                () -> assertEquals("payloads", assignmentPayload.leaf().memberNameOrNull()),
+                () -> assertEquals("payloads", assignmentPayload.reverseCommitSteps().getLast().memberNameOrNull()),
                 () -> assertEquals(
                         FrontendSubscriptAccessSupport.AccessKind.INDEXED,
                         assignmentPayload.leaf().subscriptAccessKindOrNull()
                 ),
-                () -> assertEquals(1, assignmentPayload.reverseCommitSteps().size()),
+                () -> assertEquals(2, assignmentPayload.reverseCommitSteps().size()),
                 () -> assertEquals(FrontendWritableRoutePayload.StepKind.PROPERTY, assignmentCommitStep.kind()),
                 () -> assertSame(targetAttribute.base(), assignmentCommitStep.anchor()),
                 () -> assertEquals("holder", assignmentCommitStep.memberNameOrNull())
@@ -2858,7 +2969,7 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
                 () -> assertEquals(2, assignments.size()),
                 () -> assertSame(staticStep, staticPayload.leaf().anchor()),
-                () -> assertEquals("typed_table", staticPayload.leaf().memberNameOrNull()),
+                () -> assertEquals("typed_table", staticPayload.reverseCommitSteps().getLast().memberNameOrNull()),
                 // Static containers keep the published container type, so the frozen access
                 // family matches body lowering's typed key materialization (float key, KEYED).
                 () -> assertEquals(
@@ -2866,7 +2977,7 @@ class FrontendCfgGraphBuilderTest {
                         staticPayload.leaf().subscriptAccessKindOrNull()
                 ),
                 () -> assertSame(instanceStep, instancePayload.leaf().anchor()),
-                () -> assertEquals("instance_table", instancePayload.leaf().memberNameOrNull()),
+                () -> assertEquals("instance_table", instancePayload.reverseCommitSteps().getLast().memberNameOrNull()),
                 // Resolved typed GDCC instance containers freeze the same typed access family as
                 // static containers (float key -> KEYED); only dynamic/engine containers keep the
                 // Variant frozen route.
@@ -2879,8 +2990,7 @@ class FrontendCfgGraphBuilderTest {
 
     /// Type-meta head subscript read (`Worker.values[i]`): the head enters lowering as a
     /// `MemberLoadItem` without a receiver value id (body lowering emits `LoadStaticInsn`), and the
-    /// subscript is a plain base[key] `SubscriptLoadItem` (`memberNameOrNull == null`) on the
-    /// container value — structurally identical to the bare `values[i]` identifier form.
+    /// subscript uses the resulting container value just as in the bare `values[i]` form.
     @Test
     void buildExecutableBodyLowersTypeMetaHeadSubscriptAsPlainSubscriptOnStaticContainer() throws Exception {
         var analyzed = analyzeFunction(
@@ -2905,7 +3015,7 @@ class FrontendCfgGraphBuilderTest {
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode(build.graph().entryNodeId()));
         var stopNode = assertInstanceOf(FrontendCfgGraph.StopNode.class, build.graph().requireNode(entryNode.nextId()));
-        var containerLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().get(0));
+        var containerLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().getFirst());
         var keyItem = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(1));
         var subscriptLoad = assertInstanceOf(SubscriptLoadItem.class, entryNode.items().get(2));
 
@@ -2920,7 +3030,6 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(List.of(), containerLoad.operandValueIds()),
                 // The subscript is a plain base[key] read on the container value.
                 () -> assertSame(subscriptStep, subscriptLoad.anchor()),
-                () -> assertNull(subscriptLoad.memberNameOrNull()),
                 () -> assertEquals(containerLoad.resultValueId(), subscriptLoad.baseValueId()),
                 () -> assertEquals(List.of(keyItem.resultValueId()), subscriptLoad.argumentValueIds()),
                 () -> assertEquals(subscriptLoad.resultValueId(), stopNode.returnValueIdOrNull())
@@ -3196,7 +3305,7 @@ class FrontendCfgGraphBuilderTest {
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode(build.graph().entryNodeId()));
         var stopNode = assertInstanceOf(FrontendCfgGraph.StopNode.class, build.graph().requireNode(entryNode.nextId()));
-        var groupLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().get(0));
+        var groupLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().getFirst());
         var keysCall = assertInstanceOf(CallItem.class, entryNode.items().get(1));
 
         assertAll(
@@ -3240,7 +3349,7 @@ class FrontendCfgGraphBuilderTest {
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode(build.graph().entryNodeId()));
         var stopNode = assertInstanceOf(FrontendCfgGraph.StopNode.class, build.graph().requireNode(entryNode.nextId()));
-        var groupLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().get(0));
+        var groupLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().getFirst());
         var keyItem = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(1));
         var subscriptLoad = assertInstanceOf(SubscriptLoadItem.class, entryNode.items().get(2));
 
@@ -3255,7 +3364,6 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(List.of(), groupLoad.operandValueIds()),
                 // The subscript is a plain base[key] read on the group Dictionary value.
                 () -> assertSame(subscriptStep, subscriptLoad.anchor()),
-                () -> assertNull(subscriptLoad.memberNameOrNull()),
                 () -> assertEquals(groupLoad.resultValueId(), subscriptLoad.baseValueId()),
                 () -> assertEquals(List.of(keyItem.resultValueId()), subscriptLoad.argumentValueIds()),
                 () -> assertEquals(subscriptLoad.resultValueId(), stopNode.returnValueIdOrNull())
@@ -3327,8 +3435,8 @@ class FrontendCfgGraphBuilderTest {
 
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData());
         var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode(build.graph().entryNodeId()));
-        var containerLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().get(0));
-        var keyItem = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(1));
+        var containerLoad = assertInstanceOf(MemberLoadItem.class, entryNode.items().getFirst());
+        var keyItem = assertInstanceOf(OpaqueExprValueItem.class, entryNode.items().get(2));
         var assignmentItem = assertInstanceOf(AssignmentItem.class, entryNode.items().getLast());
         var payload = assignmentItem.writableRoutePayload();
         var commitStep = assertInstanceOf(
@@ -3367,8 +3475,7 @@ class FrontendCfgGraphBuilderTest {
     }
 
     /// Type-meta head subscript compound assignment (`Worker.values[i] += v`): the current-value
-    /// read reuses the frozen container value id through a plain `SubscriptLoadItem`
-    /// (`memberNameOrNull == null`), never re-walking the type-meta head.
+    /// read reuses the frozen container value id, never re-walking the type-meta head.
     @Test
     void buildExecutableBodyPublishesTypeMetaHeadSubscriptCompoundAssignment() throws Exception {
         var analyzed = analyzeFunction(
@@ -3407,7 +3514,6 @@ class FrontendCfgGraphBuilderTest {
         assertAll(
                 () -> assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString()),
                 () -> assertEquals(1, currentValueReads.size()),
-                () -> assertNull(currentValueReads.getFirst().memberNameOrNull()),
                 () -> assertEquals(containerLoad.resultValueId(), currentValueReads.getFirst().baseValueId()),
                 () -> assertEquals(currentValueReads.getFirst().resultValueId(), compoundItem.currentTargetValueId()),
                 () -> assertEquals(compoundItem.resultValueId(), assignmentItem.rhsValueId()),
@@ -3684,7 +3790,7 @@ class FrontendCfgGraphBuilderTest {
         var boolConstantsById = reachableValueItems.stream()
                 .filter(BoolConstantItem.class::isInstance)
                 .map(BoolConstantItem.class::cast)
-                .collect(java.util.stream.Collectors.toMap(BoolConstantItem::resultValueId, item -> item));
+                .collect(Collectors.toMap(BoolConstantItem::resultValueId, item -> item));
 
         assertAll(
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
@@ -3702,7 +3808,7 @@ class FrontendCfgGraphBuilderTest {
                                 .map(MergeValueItem::sourceValueId)
                                 .map(boolConstantsById::get)
                                 .map(BoolConstantItem::value)
-                                .collect(java.util.stream.Collectors.toSet())
+                                .collect(Collectors.toSet())
                 ),
                 () -> assertFalse(itemsBeforeLeftSplit.stream().anyMatch(item ->
                         item instanceof CallItem callItem && callItem.anchor() == helperCall
@@ -4724,7 +4830,7 @@ class FrontendCfgGraphBuilderTest {
         var rootBlock = analyzed.function().body();
         var outerWhile = assertInstanceOf(WhileStatement.class, rootBlock.statements().get(1));
         var innerFor = assertInstanceOf(ForStatement.class, outerWhile.body().statements().getFirst());
-        var forBreakIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().get(0));
+        var forBreakIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().getFirst());
         var forContinueIf = assertInstanceOf(IfStatement.class, innerFor.body().statements().get(1));
         var whileBreakIf = assertInstanceOf(IfStatement.class, outerWhile.body().statements().get(1));
         var build = new FrontendCfgGraphBuilder().buildExecutableBody(rootBlock, analyzed.analysisData());
@@ -4758,6 +4864,43 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(whileRegion.exitId(), whileBreakThen.nextId()),
                 () -> assertNotEquals(forRegion.exitId(), whileBreakThen.nextId())
         );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0, _", "_, 0", "_"})
+    void matchStopsAtFirstUnguardedCatchAllAndKeepsEarlierGuards(String patterns) throws Exception {
+        var analyzed = analyzeFunction("cfg_match_returns.gd", """
+                class_name CfgMatchReturns
+                extends RefCounted
+
+                func ping(n: int, first: bool, second: bool) -> int:
+                    match n:
+                        _, 9 when first:
+                            return 1
+                        _ when second:
+                            return 2
+                        %s:
+                            return 3
+                        7:
+                            return 4
+                """.formatted(patterns), "ping", Map.of());
+        assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
+        var body = analyzed.function().body();
+        var match = assertInstanceOf(MatchStatement.class, body.statements().getFirst());
+        var build = new FrontendCfgGraphBuilder().buildExecutableBody(body, analyzed.analysisData());
+        var graph = build.graph();
+        var region = assertInstanceOf(FrontendMatchRegion.class, build.regions().get(match));
+        assertEquals(3, region.sections().size());
+        assertEquals(FrontendCfgGraph.StopKind.TERMINAL_MERGE,
+                assertInstanceOf(FrontendCfgGraph.StopNode.class, graph.requireNode(region.mergeId())).kind());
+        for (var i = 0; i < 2; i++) {
+            var current = region.sections().get(i);
+            var guard = requireReachableBranch(graph, current.testEntryId(), current.bodyEntryId(),
+                    region.sections().get(i + 1).testEntryId());
+            assertSame(match.sections().get(i).guard(), guard.conditionRoot());
+        }
+        var fallback = region.sections().getLast();
+        assertEquals(patterns.startsWith("_"), fallback.testEntryId().equals(fallback.bodyEntryId()));
     }
 
     @Test
@@ -4888,7 +5031,7 @@ class FrontendCfgGraphBuilderTest {
             @NotNull String entryId,
             @NotNull Set<String> boundaryIds
     ) {
-        var items = new java.util.ArrayList<SequenceItem>();
+        var items = new ArrayList<SequenceItem>();
         var visited = new LinkedHashSet<String>();
         var worklist = new ArrayDeque<String>();
         worklist.add(entryId);
@@ -4942,7 +5085,7 @@ class FrontendCfgGraphBuilderTest {
     private static @NotNull FrontendCfgGraph.BranchNode requireReachableBranchByConditionRoot(
             @NotNull FrontendCfgGraph graph,
             @NotNull String entryId,
-            @NotNull dev.superice.gdparser.frontend.ast.Expression conditionRoot
+            @NotNull Expression conditionRoot
     ) {
         var visited = new LinkedHashSet<String>();
         var worklist = new ArrayDeque<String>();
@@ -5036,7 +5179,7 @@ class FrontendCfgGraphBuilderTest {
             @NotNull FrontendCfgGraph graph,
             @NotNull Class<T> itemType
     ) {
-        var matches = new java.util.ArrayList<T>();
+        var matches = new ArrayList<T>();
         for (var nodeId : graph.nodeIds()) {
             if (!(graph.requireNode(nodeId) instanceof FrontendCfgGraph.SequenceNode(_, var items, _))) {
                 continue;
@@ -5150,7 +5293,7 @@ class FrontendCfgGraphBuilderTest {
     }
 
     private static @NotNull FunctionDeclaration requireFunctionDeclaration(
-            @NotNull dev.superice.gdparser.frontend.ast.SourceFile sourceFile,
+            @NotNull SourceFile sourceFile,
             @NotNull String functionName
     ) {
         return sourceFile.statements().stream()

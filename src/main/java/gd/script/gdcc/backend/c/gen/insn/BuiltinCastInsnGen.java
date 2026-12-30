@@ -147,13 +147,18 @@ public final class BuiltinCastInsnGen implements CInsnGen<BuiltinCastInsn<Lir>> 
         );
         bodyBuilder.appendLine("}");
         constructed.setInitialized(true);
+        if (sourceOperand.tempVar() != null) {
+            // Emitting the error return cleared this flag, but successful construction still owns the packed source.
+            sourceOperand.tempVar().setInitialized(true);
+        }
 
         InsnGenSupport.unpackVariantAssign(
                 bodyBuilder,
                 bodyBuilder.targetOfVar(resultVariable),
                 resultVariable.type(),
                 constructed,
-                "builtin_cast result"
+                "builtin_cast result",
+                sourceOperand.tempVar(), constructed
         );
         bodyBuilder.destroyTempVar(constructed);
         if (sourceOperand.tempVar() != null) {

@@ -7,6 +7,7 @@ signal resume_lambda
 
 var assigned: int: set = store_value
 var stored: int = -1
+var store_calls: int = 0
 var received: int = -1
 var defaults: int = 0
 var frames: int = 0
@@ -78,6 +79,7 @@ func receive_count(value: int) -> void:
     received = value
 
 func store_value(value: int) -> void:
+    store_calls += 1
     value += 1
     stored = value
 
