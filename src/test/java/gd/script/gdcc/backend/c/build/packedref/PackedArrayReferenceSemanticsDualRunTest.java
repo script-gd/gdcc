@@ -1,13 +1,17 @@
 package gd.script.gdcc.backend.c.build.packedref;
 
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.CleanupMode;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,8 +27,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// (names + order, Godot-independent) so coverage cannot silently shrink.
 ///
 /// Gating: skipped via JUnit assumptions when `GODOT_BIN` is missing; the gdcc side is
-/// additionally skipped when Zig is unavailable (the interpreter baseline still runs).
+/// additionally skipped when Zig is required but unavailable (the interpreter baseline still runs).
+@EngineTest
 public class PackedArrayReferenceSemanticsDualRunTest {
+
+    @TempDir(cleanup = CleanupMode.ON_SUCCESS)
+    private static Path workspace;
 
     private static PackedRefSemanticsDualRunHarness.DualRunResult dualRun;
     private static ProbeOutput golden;
@@ -40,7 +48,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
         golden = PackedRefSemanticsDualRunHarness.loadGolden();
         interpreterGolden = GodotGdextensionTestRunner.engineVersion().atLeast(4, 8)
                 ? PackedRefSemanticsDualRunHarness.loadInterpreter48Golden() : golden;
-        dualRun = PackedRefSemanticsDualRunHarness.runBothSides(godotBinary);
+        dualRun = new PackedRefSemanticsDualRunHarness(workspace).runBothSides(godotBinary);
     }
 
     /// The interpreter side must reproduce the full golden exactly — all cases, payloads and
@@ -52,7 +60,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
         assertTrue(
                 comparison.matches(),
                 () -> "Interpreter run diverges from golden.\n" + comparison.describe()
-                        + "\nTranscript: " + PackedRefSemanticsDualRunHarness.TRANSCRIPTS_DIR.resolve("interpreter_stdout.txt")
+                        + "\nTranscript: " + workspace.resolve("transcripts").resolve("interpreter_stdout.txt")
         );
     }
 
@@ -61,13 +69,13 @@ public class PackedArrayReferenceSemanticsDualRunTest {
     void gdccRunMatchesGolden() {
         Assumptions.assumeTrue(
                 dualRun.gdccOutput() != null,
-                "Zig not found; gdcc side was not built (interpreter baseline still validated)"
+                "Zig required but unavailable; gdcc side was not built (interpreter baseline still validated)"
         );
         var comparison = ProbeGoldenComparison.compare(dualRun.gdccOutput(), golden);
         assertTrue(
                 comparison.matches(),
                 () -> "gdcc-compiled run diverges from golden.\n" + comparison.describe()
-                        + "\nTranscript: " + PackedRefSemanticsDualRunHarness.TRANSCRIPTS_DIR.resolve("gdcc_stdout.txt")
+                        + "\nTranscript: " + workspace.resolve("transcripts").resolve("gdcc_stdout.txt")
         );
     }
 
@@ -92,7 +100,7 @@ public class PackedArrayReferenceSemanticsDualRunTest {
         );
         Assumptions.assumeTrue(
                 dualRun.gdccOutput() != null,
-                "Zig not found; gdcc side was not built (interpreter baseline still validated)"
+                "Zig required but unavailable; gdcc side was not built (interpreter baseline still validated)"
         );
         var gdccOutput = dualRun.gdccOutput();
         assertTrue(

@@ -6,8 +6,8 @@ func _ready() -> void:
         push_error("Target node missing.")
         return
 
-    var result = float(target.call("run"))
-    if result == 9.0:
+    var result = target.call("run")
+    if result == [1.0, 2.0, 3.0, 4.0] and result.all(func(v): return typeof(v) == TYPE_FLOAT):
         print("__UNIT_TEST_PASS_MARKER__")
     else:
-        push_error("Int-to-float boundary validation failed: result=%s" % result)
+        push_error("Int-to-float boundary validation failed: result=%s" % [result])

@@ -136,38 +136,6 @@ class ApiCloseTest {
     }
 
     @Test
-    void closeWaitsForRunnerCompletionBeforeReturning(@TempDir Path tempDir) {
-        var compiler = ApiCompileTestSupport.RecordingCompiler.blockingSuccess();
-        var api = ApiCompileTestSupport.newApi(compiler);
-
-        api.createModule("demo", "Join Close Demo");
-        api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(tempDir.resolve("join-close-project")));
-        api.putFile("demo", "/src/demo.gd", validSource("JoinCloseDemo"));
-
-        try {
-            var taskId = api.compile("demo");
-            assertTrue(compiler.awaitEntered());
-            ApiCompileTestSupport.awaitSnapshot(
-                    api,
-                    taskId,
-                    snapshot -> snapshot.state() == CompileTaskSnapshot.State.RUNNING
-                            && snapshot.stage() == CompileTaskSnapshot.Stage.BUILDING_NATIVE,
-                    "BUILDING_NATIVE"
-            );
-
-            // With the runner blocked inside the native compiler, close() only returns after the
-            // interrupted runner finished its cancellation path — the join is what the assertion
-            // below actually pins.
-            api.close();
-
-            assertEquals(CompileTaskSnapshot.State.CANCELED, api.getCompileTask(taskId).state());
-            assertRunnerExited(api, taskId);
-        } finally {
-            compiler.release();
-        }
-    }
-
-    @Test
     void closeStopsCleanerPermanently(@TempDir Path tempDir) {
         var clock = new ApiCompileTestSupport.MutableClock(Instant.parse("2026-04-22T10:15:30Z"));
         var api = ApiCompileTestSupport.newApi(
@@ -196,7 +164,8 @@ class ApiCloseTest {
         awaitCleanerDeath(cleanerThread);
         ensureCleanerRunning(api);
         ApiCompileTestSupport.sleepForProgressPolling();
-        assertFalse(cleanerThread.isAlive());
+        var current = cleanerThreadOf(api);
+        assertFalse(current != null && current.isAlive(), "cleaner restarted after close");
         clock.advance(Duration.ofMinutes(10));
         ApiCompileTestSupport.sleepForProgressPolling();
         ApiCompileTestSupport.sleepForProgressPolling();

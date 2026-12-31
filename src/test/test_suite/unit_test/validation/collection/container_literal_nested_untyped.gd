@@ -23,8 +23,7 @@ func _ready() -> void:
 	if int(target.call("deeper_mutual_nest")) != 12252:
 		push_error("deeper_mutual_nest failed")
 		ok = false
-	# values=[2,9,6]; total=17; first=2 -> 3000+170+2+9
-	if int(target.call("generic_array_untyped_sum_mutate")) != 3181:
+	if target.call("generic_array_untyped_sum_mutate") != [3, 17, 2, 9]:
 		push_error("generic_array_untyped_sum_mutate failed")
 		ok = false
 	# size 2; alpha 6; beta 5 -> 200+60+5

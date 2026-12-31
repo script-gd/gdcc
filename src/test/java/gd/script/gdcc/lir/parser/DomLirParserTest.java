@@ -337,8 +337,6 @@ public class DomLirParserTest {
 
         assertEquals("RuntimeOuter", cls.getName());
         assertEquals("RuntimeBase", cls.getSuperName());
-        assertNotEquals("MappedOuter", cls.getName());
-        assertNotEquals("BaseBySource", cls.getSuperName());
     }
 
     @Test

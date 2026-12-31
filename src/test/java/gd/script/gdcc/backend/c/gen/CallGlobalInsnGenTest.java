@@ -35,7 +35,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -153,7 +152,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("missing required parameter #1"));
     }
 
@@ -196,8 +194,9 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, utilityApi());
-        assertTrue(body.contains("const godot_Variant* __gdcc_tmp_argv_0[] = { &$v2, &$v3 };"));
-        assertTrue(body.contains("godot_print(&$v1, __gdcc_tmp_argv_0, (godot_int)2);"));
+        var argv = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_argv_");
+        assertTrue(body.contains("const godot_Variant* " + argv + "[] = { &$v2, &$v3 };"));
+        assertTrue(body.contains("godot_print(&$v1, " + argv + ", (godot_int)2);"));
     }
 
     @Test
@@ -267,7 +266,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found in registry"));
     }
 
@@ -286,7 +284,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found in registry"), ex.getMessage());
         assertTrue(ex.getMessage().contains(GdccForRangeIterType.C_INIT_HELPER_NAME), ex.getMessage());
     }
@@ -307,7 +304,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into call_global argument #1 variable 'iter'"), ex.getMessage());
     }
 
@@ -327,7 +323,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("has no return value"));
     }
 
@@ -364,8 +359,9 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, utilityApi());
-        assertTrue(body.contains("godot_String __gdcc_tmp_discard_0 = godot_make_string();"));
-        assertTrue(body.contains("godot_String_destroy(&__gdcc_tmp_discard_0);"));
+        var discarded = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_discard_");
+        assertTrue(body.contains("godot_String " + discarded + " = godot_make_string();"));
+        assertTrue(body.contains("godot_String_destroy(&" + discarded + ");"));
     }
 
     @Test
@@ -384,7 +380,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("cannot be a reference"));
     }
 
@@ -404,7 +399,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("incompatible type"));
     }
 
@@ -422,7 +416,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Argument variable ID 'missing' not found in function"));
     }
 
@@ -440,7 +433,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("must be a variable operand"));
     }
 
@@ -464,7 +456,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Too many arguments for utility"));
     }
 
@@ -478,7 +469,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Too few arguments for utility"));
     }
 
@@ -498,7 +488,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Cannot assign value of type 'String'"));
     }
 
@@ -521,7 +510,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("must be Variant"));
     }
 
@@ -540,7 +528,6 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(clazz, func, utilityApi()));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Result variable ID 'ret' not found in function"));
     }
 
@@ -699,9 +686,10 @@ class CallGlobalInsnGenTest {
         clazz.addFunction(func);
 
         var body = generateBody(clazz, func, utilityApi());
+        var argv = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_argv_");
         // `range` has zero fixed parameters, so every argument travels through the vararg argv.
-        assertTrue(body.contains("const godot_Variant* __gdcc_tmp_argv_0[] = { &$a, &$b, &$c };"), body);
-        assertTrue(body.contains("gdcc_range(__gdcc_tmp_argv_0, (godot_int)3)"), body);
+        assertTrue(body.contains("const godot_Variant* " + argv + "[] = { &$a, &$b, &$c };"), body);
+        assertTrue(body.contains("gdcc_range(" + argv + ", (godot_int)3)"), body);
         assertFalse(body.contains("godot_range"), body);
     }
 

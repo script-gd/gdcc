@@ -11,29 +11,31 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void lowerFrontendTypedArrayOutwardMetadataPublishesArrayTypeHintAfterPhaseB() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array ABI metadata investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_metadata_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_metadata_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -55,7 +57,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -77,12 +79,9 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
 
     @Test
     void lowerFrontendTypedArrayMethodAbiExactTypedArrayKeepsRunningAfterPhaseAAndPublishesMetadata() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array method ABI investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_method_abi_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_method_abi_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -104,7 +103,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -119,8 +118,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         assertFalse(entryHeader.contains("godot_Array_get_typed_class_name"), entryHeader);
         assertFalse(entryHeader.contains("godot_Array_get_typed_script"), entryHeader);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "TypedArrayMethodAbiProbeNode",
@@ -130,8 +128,6 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayMethodExactProbeScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -151,12 +147,9 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
 
     @Test
     void lowerFrontendTypedArrayPropertyAbiExactTypedArrayKeepsRunningAndPublishesMetadata() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array property ABI investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_property_abi_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_property_abi_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -178,7 +171,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -193,19 +186,23 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         assertTrue(entryHeader.contains("godot_Array_get_typed_builtin"), entryHeader);
         assertFalse(entryHeader.contains("godot_Array_get_typed_class_name"), entryHeader);
         assertFalse(entryHeader.contains("godot_Array_get_typed_script"), entryHeader);
-        assertContainsAll(
-                entrySource,
-                "RuntimeTypedArrayPropertyAbiProbe__field_init_payloads",
-                "godot_Variant __gdcc_tmp_array_script_",
-                "godot_new_Variant_nil();"
-        );
-        assertFalse(
-                entrySource.contains("godot_new_Array_with_Array_int_StringName_Variant(&__gdcc_tmp_array_1, (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME, GD_STATIC_SN(u8\\\"\\\"), NULL);"),
-                entrySource
-        );
+        var init = entrySource.indexOf("godot_TypedArray(godot_StringName) RuntimeTypedArrayPropertyAbiProbe__field_init_payloads(");
+        assertTrue(init >= 0, entrySource);
+        var body = entrySource.substring(init, entrySource.indexOf("\n}", init));
+        var call = Pattern.compile("godot_new_Array_with_Array_int_StringName_Variant\\([^;]*"
+                + "GDEXTENSION_VARIANT_TYPE_STRING_NAME,\\s*GD_STATIC_SN\\(u8\"\"\\),\\s*&(\\w+)\\);").matcher(body);
+        assertTrue(call.find(), body);
+        var input = call.group(1);
+        var beforeCall = body.substring(0, call.start());
+        // The ABI adapter can copy the nil carrier into a separate argument temporary.
+        var copy = Pattern.compile("godot_Variant\\s+" + input + "\\s*=\\s*(\\w+);").matcher(beforeCall);
+        if (copy.find()) {
+            input = copy.group(1);
+            beforeCall = beforeCall.substring(0, copy.start());
+        }
+        assertTrue(beforeCall.contains("godot_Variant " + input + " = godot_new_Variant_nil();"), body);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "TypedArrayPropertyAbiProbeNode",
@@ -215,8 +212,6 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyExactProbeScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -307,7 +302,9 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                         push_error("frontend typed array method ABI exact setup failed.")
                 
                     print("frontend typed array method ABI exact before call.")
-                    target.call("accept_payloads", exact)
+                    if target.call("accept_payloads", exact) != 12 or target.call("read_accept_calls") != 1:
+                        push_error("typed array method result or invocation count did not match")
+                        return
                     print("frontend typed array method ABI exact after call.")
                     print("Test stop.")
                 """;
@@ -333,6 +330,10 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 
                     print("frontend typed array property ABI exact before set.")
                     target.payloads = exact
+                    var actual = target.payloads
+                    if target.call("read_payload_size") != 1 or actual != exact or not actual.is_same_typed(exact):
+                        push_error("typed array property did not keep the assigned elements and type")
+                        return
                     print("frontend typed array property ABI exact after set.")
                     print("Test stop.")
                 """;

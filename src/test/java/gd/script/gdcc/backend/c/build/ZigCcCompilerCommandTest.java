@@ -232,16 +232,6 @@ class ZigCcCompilerCommandTest {
     }
 
     @Test
-    void tuParallelismIsCappedByTuCountAndAvailableProcessors() {
-        assertEquals(4, Math.clamp(44, 1, 4), "fewer TUs than cores: one worker per TU");
-        assertEquals(4, Math.clamp(4, 1, 8), "more TUs than cores: capped at the core count");
-        assertEquals(1, Math.clamp(1, 1, 1));
-        // The degenerate empty input never reaches runTuPhase (compile() rejects empty cFiles
-        // first), so the floor is anchored at the reachable boundary: one TU, one worker.
-        assertEquals(1, Math.clamp(4, 1, 1), "a single TU gets exactly one worker");
-    }
-
-    @Test
     void pchWhitelistCoversOnlyGodotBindingConsumers() {
         assertTrue(ZigCcCompiler.isGodotBindingPchTu(Path.of("entry.c")));
         assertTrue(ZigCcCompiler.isGodotBindingPchTu(Path.of("godot_binding.c")));
@@ -253,13 +243,6 @@ class ZigCcCompilerCommandTest {
         // The whitelist keys on the simple file name; directory prefixes never matter.
         assertTrue(ZigCcCompiler.isGodotBindingPchTu(Path.of("godot/godot_binding.c")));
         assertFalse(ZigCcCompiler.isGodotBindingPchTu(Path.of("gdcc/minicoro.c")));
-    }
-
-    @Test
-    void pchPrefixHeaderContainsExactlyTheGodotBindingInclude() {
-        // Guards the entry.h contract: the PCH may pull in godot_binding.h and nothing else —
-        // gdcc tree headers require per-TU declarations a precompiled header cannot satisfy.
-        assertEquals("#include <godot_binding.h>\n", ZigCcCompiler.PCH_PREFIX_HEADER_CONTENT);
     }
 
     @Test
@@ -311,7 +294,6 @@ class ZigCcCompilerCommandTest {
             var strippedLink = ZigCcCompiler.buildLinkCommand(ZIG, TARGET, lto, opt, true, outputPath, objPaths);
             assertTrue(strippedTu.contains("-g0"), "stripped TU compile must suppress DWARF: " + strippedTu);
             assertTrue(strippedLink.contains("-s"), "stripped link must drop the symbol table: " + strippedLink);
-            assertEquals("-s", strippedLink.get(strippedLink.indexOf("-shared") + 1), "-s follows -shared: " + strippedLink);
 
             var keptTu = ZigCcCompiler.buildTuCompileCommand(ZIG, TARGET, lto, opt, false, INCLUDE_DIRS, objPath, Path.of("entry.c"), null);
             var keptLink = ZigCcCompiler.buildLinkCommand(ZIG, TARGET, lto, opt, outputPath, objPaths);

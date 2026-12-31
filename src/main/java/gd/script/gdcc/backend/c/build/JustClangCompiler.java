@@ -1,7 +1,7 @@
 package gd.script.gdcc.backend.c.build;
 
+import gd.script.gdcc.util.FileUtil;
 import gd.script.gdcc.util.GdccVersion;
-import gd.script.justclang.AsyncifyOptions;
 import gd.script.justclang.AsyncifyRequest;
 import gd.script.justclang.CompileRequest;
 import gd.script.justclang.LinkRequest;
@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/// In-process Clang and LLD. A compiler is safe to share between projects; only the engine
+/// Clang and LLD. A compiler is safe to share between projects; only the engine
 /// and its failure state are process-wide. Cache accounting belongs to a single locked round.
 public final class JustClangCompiler implements CCompiler {
     private static final String INTERRUPTED = "Failed to run clang: interrupted";
@@ -165,6 +165,7 @@ public final class JustClangCompiler implements CCompiler {
         private final boolean strip;
         private final boolean asyncify;
         private final List<Path> temporaryFiles = new ArrayList<>();
+        private @Nullable Path linkStage;
         private final List<Path> includes;
         private final List<String> flags;
         private final Path root;
@@ -202,11 +203,7 @@ public final class JustClangCompiler implements CCompiler {
                         cacheProblem = e.toString();
                     }
                 }
-                var inputs = new ArrayList<Path>();
-                for (var source : sources) {
-                    checkInterrupted();
-                    inputs.add(compileUnit(source.toAbsolutePath().normalize(), inputs.size()));
-                }
+                var inputs = compileUnits(sources);
                 checkInterrupted();
                 var output = directory.resolve(platform.sharedLibraryFileName(base));
                 var pdb = platform.isWindows() && !strip ? directory.resolve(base + ".pdb") : null;
@@ -240,18 +237,36 @@ public final class JustClangCompiler implements CCompiler {
                     publishWasm(linked, output);
                     return new CCompileResult(true, log(), List.of(output));
                 }
+                var artifacts = pdb == null ? List.of(output) : List.of(output, pdb);
+                for (var artifact : artifacts) {
+                    checkOutput(linkStage == null ? artifact : linkStage.resolve(artifact.getFileName()));
+                }
                 if (platform.isWindows()) {
                     Files.deleteIfExists(directory.resolve(base + ".lib"));
                 }
-                var artifacts = pdb == null ? List.of(output) : List.of(output, pdb);
-                for (var artifact : artifacts) {
-                    checkOutput(artifact);
+                if (linkStage != null) {
+                    checkInterrupted();
+                    FileUtil.moveAtomicReplacing(linkStage.resolve(output.getFileName()), output);
+                    if (pdb != null) {
+                        FileUtil.moveAtomicReplacing(linkStage.resolve(pdb.getFileName()), pdb);
+                    } else if (platform.isWindows()) {
+                        Files.deleteIfExists(directory.resolve(base + ".pdb"));
+                    }
                 }
                 return new CCompileResult(true, log(), artifacts);
             } catch (IOException | RuntimeException | LinkageError e) {
                 checkInterrupted();
                 return failure(log() + "\nFailed to run clang: " + e.getMessage());
             } finally {
+                if (linkStage != null) {
+                    // LLD can leave temporary siblings and import libraries on abrupt exit.
+                    try (var files = Files.list(linkStage)) {
+                        temporaryFiles.addAll(files.toList());
+                    } catch (IOException e) {
+                        diagnostics.append("Cannot list staged outputs: ").append(e).append('\n');
+                    }
+                    temporaryFiles.add(linkStage);
+                }
                 for (var file : temporaryFiles) {
                     try {
                         Files.deleteIfExists(file);
@@ -273,9 +288,7 @@ public final class JustClangCompiler implements CCompiler {
             var candidate = linked;
             if (asyncify) {
                 candidate = temporaryFile(".wasm");
-                var options = AsyncifyOptions.builder().ignoreImports(true).ignoreIndirectCalls(true)
-                        .addFunction("_mco_main").build();
-                var request = new AsyncifyRequest(linked, candidate, options);
+                var request = new AsyncifyRequest(linked, candidate, JustClangProtocol.ASYNCIFY);
                 var result = session.invoke(engine -> {
                     checkSpace();
                     return engine.asyncify(request);
@@ -302,7 +315,59 @@ public final class JustClangCompiler implements CCompiler {
             temporaryFiles.clear();
         }
 
-        private Path compileUnit(Path source, int index) throws IOException, InterruptedException {
+        private List<Path> compileUnits(List<Path> sources) throws IOException, InterruptedException {
+            var inputs = new ArrayList<Path>();
+            var units = new ArrayList<CompileRequest>();
+            var keys = new ArrayList<String>();
+            var objects = target.isWasm() ? directory : Files.createDirectories(directory.resolve("obj/justclang"));
+            for (var source : sources) {
+                checkInterrupted();
+                var path = source.toAbsolutePath().normalize();
+                var scratch = Files.createTempFile(objects, ".gdcc-", cache.extension());
+                temporaryFiles.add(scratch);
+                inputs.add(scratch);
+                Files.delete(scratch);
+                var entry = findInput(path, scratch);
+                if (!entry.hit()) {
+                    units.add(new CompileRequest(target, path, scratch, flags));
+                    keys.add(entry.key());
+                }
+            }
+            misses = units.size();
+            // A failed sibling does not invalidate the other units' private objects.
+            var results = new ToolResult[units.size()];
+            IOException failure = null;
+            try {
+                session.emitAll(units, thin, results);
+            } catch (IOException e) {
+                failure = e;
+            }
+            checkInterrupted();
+            for (var i = 0; i < units.size(); i++) {
+                if (results[i] == null) {
+                    continue;
+                }
+                try {
+                    checkResult(results[i], "compile " + units.get(i).source());
+                    var output = units.get(i).output();
+                    checkOutput(output);
+                    publish(keys.get(i), output);
+                } catch (IOException e) {
+                    if (failure == null) {
+                        failure = e;
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            return inputs;
+        }
+
+        private record CacheLookup(@Nullable String key, boolean hit) {
+        }
+
+        private CacheLookup findInput(Path source, Path scratch) throws IOException {
             String key = null;
             if (cacheProblem == null) {
                 try {
@@ -310,28 +375,27 @@ public final class JustClangCompiler implements CCompiler {
                             compilerVersion, platform);
                     var hit = cache.findHit(root, key);
                     if (hit != null) {
+                        // Another linker can invalidate this entry before we get a slot.
+                        Files.copy(hit, scratch);
+                        checkOutput(scratch);
                         hits.add(hit);
-                        return hit;
+                        return new CacheLookup(key, true);
                     }
                 } catch (IOException | RuntimeException e) {
+                    Files.deleteIfExists(scratch);
                     cacheProblem = e.toString();
                 }
             }
-            misses++;
-            // Keep a private link input even when staging, fsync or atomic publication fails.
-            // This also avoids sending native output to an unwritable shared cache.
-            var scratch = target.isWasm() ? temporaryFile(cache.extension())
-                    : Files.createDirectories(directory.resolve("obj/justclang")).resolve(index + cache.extension());
-            Files.deleteIfExists(scratch);
-            var request = new CompileRequest(target, source, scratch, flags);
-            checkResult(session.invoke(engine -> engine.emit(request, thin)), "compile " + source);
-            checkOutput(scratch);
+            return new CacheLookup(key, false);
+        }
+
+        private void publish(@Nullable String key, Path scratch) {
             if (key != null && cacheProblem == null) {
                 try {
                     var temp = cache.newTempObjectPath(root, key);
                     try {
                         Files.copy(scratch, temp, StandardCopyOption.REPLACE_EXISTING);
-                        return cache.publish(root, key, temp);
+                        cache.publish(root, key, temp);
                     } finally {
                         Files.deleteIfExists(temp);
                     }
@@ -339,7 +403,6 @@ public final class JustClangCompiler implements CCompiler {
                     cacheProblem = e.toString();
                 }
             }
-            return scratch;
         }
 
         private void checkSpace() throws IOException, InterruptedException {
@@ -354,7 +417,20 @@ public final class JustClangCompiler implements CCompiler {
         private ToolResult link(JustClangEngine engine, LinkRequest request, String base)
                 throws IOException, InterruptedException {
             checkSpace();
-            // LLD derives install names and PDB references from the final file name.
+            // Choose after admission: the pool may have grown during this round.
+            // Keep the library basename for Mach-O install names and the final PDB
+            // path in CodeView, but never let a killable linker write either live file.
+            if (engine instanceof JustClangWorker && !target.isWasm()) {
+                linkStage = Files.createTempDirectory(directory, ".gdcc-link-");
+                var staged = linkStage.resolve(request.output().getFileName());
+                var arguments = request.arguments();
+                if (platform.isWindows() && !strip) {
+                    var finalPdb = directory.resolve(base + ".pdb");
+                    arguments = linkFlags(target, linkStage.resolve(finalPdb.getFileName()), thin, false);
+                    arguments.add("/pdbaltpath:" + finalPdb);
+                }
+                return engine.link(new LinkRequest(target, request.kind(), staged, request.inputs(), arguments));
+            }
             Files.deleteIfExists(request.output());
             if (platform.isWindows()) {
                 Files.deleteIfExists(directory.resolve(base + ".pdb"));
@@ -369,7 +445,7 @@ public final class JustClangCompiler implements CCompiler {
                 diagnostics.append(result.diagnostics()).append('\n');
             }
             if (!result.canRunAgain()) {
-                throw new IOException(JustClangSession.RESTART);
+                throw new IOException(session.restartMessage());
             }
             if (!result.succeeded()) {
                 throw new IOException(action + " failed (exit " + result.exitCode() + ")");

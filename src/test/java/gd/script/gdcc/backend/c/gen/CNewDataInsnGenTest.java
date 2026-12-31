@@ -39,7 +39,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -288,8 +287,7 @@ public class CNewDataInsnGenTest {
 
     private void assertTypeMismatchThrows(@NotNull GdType variableType,
                                           @NotNull NewDataInstruction<Phase.Lir> instruction) {
-        var ex = assertInvalidInsnThrows("x", variableType, instruction);
-        assertInstanceOf(InvalidInsnException.class, ex);
+        assertInvalidInsnThrows("x", variableType, instruction);
     }
 
     private @NotNull InvalidInsnException assertInvalidInsnThrows(@NotNull String variableId,

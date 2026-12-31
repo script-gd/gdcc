@@ -64,22 +64,6 @@ class ObjectValueLifecycleCharacterizationTest {
     @DisplayName("Assignment and upcast baseline")
     class AssignmentBaseline {
         @Test
-        @DisplayName("RefCounted assignment follows capture -> assign -> own -> release old")
-        void refCountedAssignmentFollowsSlotWriteOrder() {
-            var body = generateAssignmentBody(ENGINE_REFCOUNTED, ENGINE_REFCOUNTED, api());
-
-            assertOrder(
-                    body,
-                    " = $dst;",
-                    "$dst = $src;",
-                    "own_object(gdcc_RefCounted_fat_ptr_live_object($dst));",
-                    "release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_"
-            );
-            assertFalse(body.contains("try_own_object("), body);
-            assertFalse(body.contains("try_release_object("), body);
-        }
-
-        @Test
         @DisplayName("non-RefCounted assignment captures old value but emits no retain/release")
         void nonRefCountedAssignmentEmitsNoLifecycleCalls() {
             var body = generateAssignmentBody(ENGINE_NODE, ENGINE_NODE, api());
@@ -87,9 +71,7 @@ class ObjectValueLifecycleCharacterizationTest {
             assertTrue(body.contains("__gdcc_tmp_old_obj_"), body);
             assertTrue(body.contains("$dst = $src;"), body);
             assertFalse(body.contains("own_object("), body);
-            assertFalse(body.contains("try_own_object("), body);
             assertFalse(body.contains("release_object("), body);
-            assertFalse(body.contains("try_release_object("), body);
         }
 
         @Test
@@ -98,22 +80,7 @@ class ObjectValueLifecycleCharacterizationTest {
             assertThrows(IllegalStateException.class, () -> generateAssignmentBody(UNKNOWN_OBJECT, UNKNOWN_OBJECT, api()));
         }
 
-        @Test
-        @DisplayName("GDCC child to engine parent assignment uses fat pointer upcast helper")
-        void gdccToEngineAssignmentUsesFatPtrUpcast() {
-            var workerClass = newClass("Worker");
-            var gdccNodeClass = new LirClassDef("GdccNode", "Node", false, false, Map.of(), List.of(), List.of(), List.of());
-            var func = new LirFunctionDef("assign_upcast");
-            func.setReturnType(GdVoidType.VOID);
-            func.createAndAddVariable("dst", ENGINE_NODE);
-            func.createAndAddVariable("src", GDCC_NODE);
-            addEntry(func, List.of(AssignInsn.lir("dst", "src")));
-            workerClass.addFunction(func);
 
-            var body = generateFuncBody(workerClass, func, api(), List.of(workerClass, gdccNodeClass));
-
-            assertTrue(body.contains("$dst = gdcc_GdccNode_fat_ptr_upcast_to_Node($src);"), body);
-        }
     }
 
     @Nested
@@ -172,27 +139,8 @@ class ObjectValueLifecycleCharacterizationTest {
             var body = generateFuncBody(workerClass, func, api(), List.of(workerClass));
 
             assertTrue(body.contains("gdcc_Node_fat_ptr_from_raw((GDExtensionObjectPtr)(godot_new_Node()))"), body);
+            assertFalse(body.contains("gdcc_object_from_godot_object_ptr("), body);
             assertFalse(body.contains("own_object("), body);
-            assertFalse(body.contains("try_own_object("), body);
-        }
-
-        @Test
-        @DisplayName("GDCC RefCounted construction captures create_instance raw into fat pointer")
-        void gdccRefCountedConstructionCapturesIntoFatPointer() {
-            var workerClass = newClass("Worker");
-            var gdccWorkerClass = newClass("GdccWorker");
-            var func = new LirFunctionDef("construct_worker");
-            func.setReturnType(GdVoidType.VOID);
-            func.createAndAddVariable("worker", GDCC_WORKER);
-            addEntry(func, List.of(ConstructObjectInsn.lir("worker", "GdccWorker")));
-            workerClass.addFunction(func);
-
-            var body = generateFuncBody(workerClass, func, api(), List.of(workerClass, gdccWorkerClass));
-
-            assertTrue(body.contains("gdcc_ref_counted_init_raw(GdccWorker_class_create_instance(NULL, false), true)"), body);
-            assertTrue(body.contains("gdcc_GdccWorker_fat_ptr_from_raw"), body);
-            assertFalse(body.contains("own_object("), body);
-            assertFalse(body.contains("try_own_object("), body);
         }
 
         @Test
@@ -227,15 +175,8 @@ class ObjectValueLifecycleCharacterizationTest {
         @Test
         @DisplayName("unpacking object values is BORROWED from_variant and releases old via live_object")
         void unpackUsesFromVariantBorrowedAndReleasesOld() {
-            var engineBody = generateUnpackBody(ENGINE_REFCOUNTED, api());
-            assertTrue(engineBody.contains("gdcc_RefCounted_fat_ptr_from_variant"), engineBody);
-            assertTrue(engineBody.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_"), engineBody);
-            assertFalse(engineBody.contains("own_object($result)"), engineBody);
-
-            var gdccBody = generateUnpackBody(GDCC_WORKER, api());
-            assertTrue(gdccBody.contains("gdcc_GdccWorker_fat_ptr_from_variant"), gdccBody);
-            assertTrue(gdccBody.contains("release_object(gdcc_GdccWorker_fat_ptr_live_object(__gdcc_tmp_old_obj_"), gdccBody);
-            assertFalse(gdccBody.contains("own_object($result)"), gdccBody);
+            GeneratedCAssertions.assertBorrowedUnpack(generateUnpackBody(ENGINE_REFCOUNTED, api()), "RefCounted");
+            GeneratedCAssertions.assertBorrowedUnpack(generateUnpackBody(GDCC_WORKER, api()), "GdccWorker");
 
             assertThrows(IllegalStateException.class, () -> generateUnpackBody(UNKNOWN_OBJECT, api()));
         }
@@ -363,9 +304,7 @@ class ObjectValueLifecycleCharacterizationTest {
 
             var nodeBody = generateOwnReleaseBody(ENGINE_NODE, api());
             assertFalse(nodeBody.contains("own_object("), nodeBody);
-            assertFalse(nodeBody.contains("try_own_object("), nodeBody);
             assertFalse(nodeBody.contains("release_object("), nodeBody);
-            assertFalse(nodeBody.contains("try_release_object("), nodeBody);
         }
 
         @Test
@@ -387,22 +326,21 @@ class ObjectValueLifecycleCharacterizationTest {
             assertTrue(entrySource.contains("release_object(gdcc_RefCounted_fat_ptr_live_object($ref));"), entrySource);
             assertTrue(entrySource.contains("release_object(gdcc_GdccWorker_fat_ptr_live_object($worker));"), entrySource);
             assertTrue(entrySource.contains("try_release_object(gdcc_Object_fat_ptr_live_object($obj), $obj.instance_id);"), entrySource);
-            assertFalse(entrySource.contains("try_destroy_object($node);"), entrySource);
-            assertFalse(entrySource.contains("destroy_object($node);"), entrySource);
-            assertFalse(entrySource.contains("release_object(gdcc_Node_fat_ptr_live_object($node));"), entrySource);
+            GeneratedCAssertions.assertNoCleanup(entrySource, "$node");
         }
 
         @Test
         @DisplayName("Object assignment uses try_own / try_release for possible RC instances")
         void objectAssignmentUsesTryLifecycleCalls() {
             var body = generateAssignmentBody(ENGINE_OBJECT, ENGINE_OBJECT, api());
+            var oldObject = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_old_obj_");
 
             assertOrder(
                     body,
                     " = $dst;",
                     "$dst = $src;",
                     "try_own_object(gdcc_Object_fat_ptr_live_object($dst), $dst.instance_id);",
-                    "try_release_object(gdcc_Object_fat_ptr_live_object(__gdcc_tmp_old_obj_0), __gdcc_tmp_old_obj_0.instance_id);"
+                    "try_release_object(gdcc_Object_fat_ptr_live_object(" + oldObject + "), " + oldObject + ".instance_id);"
             );
             assertFalse(body.contains("\nown_object(gdcc_Object_fat_ptr_live_object($dst));"), body);
             assertFalse(body.contains("\nrelease_object(gdcc_Object_fat_ptr_live_object(__gdcc_tmp_old_obj_"), body);

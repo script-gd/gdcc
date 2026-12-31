@@ -11,8 +11,9 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,17 +24,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@EngineTest
 public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
-    @Test
-    void lowerFrontendTypedArrayMethodAbiAcceptsExactAndRejectsPlainArrayAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array method ABI integration test");
-            return;
-        }
+    @TempDir
+    static Path buildRoot;
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_method_abi_runtime");
+    private CBuildResult methodBuild;
+    private CBuildResult propertyBuild;
+
+    private synchronized CBuildResult requireMethodBuild() throws Exception {
+        if (methodBuild != null) {
+            return methodBuild;
+        }
+        GodotProjectFixture.requireNativeCompiler();
+
+        var tempDir = buildRoot.resolve("frontend_typed_array_method_abi_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -55,7 +63,7 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -64,30 +72,69 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
         var entryHeader = Files.readString(projectDir.resolve("entry.h"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = godot_Array_get_typed_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Array_get_typed_class_name(&probe0);",
-                "godot_Array_get_typed_script(&probe0);",
-                "godot_Variant probe0_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_script, &probe0_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_script_is_null_result, &probe0_script_is_null_valid);",
-                "expected = GDEXTENSION_VARIANT_TYPE_ARRAY;"
+        TypedContainerGuardAssertions.assertObjectGuard(entryHeader, false);
+        assertTrue(entryHeader.contains("expected = GDEXTENSION_VARIANT_TYPE_ARRAY;"), entryHeader);
+        methodBuild = buildResult;
+        return buildResult;
+    }
+
+    private synchronized CBuildResult requirePropertyBuild() throws Exception {
+        if (propertyBuild != null) {
+            return propertyBuild;
+        }
+        GodotProjectFixture.requireNativeCompiler();
+
+        var tempDir = buildRoot.resolve("frontend_typed_array_property_abi_runtime");
+        Files.createDirectories(tempDir);
+
+        var module = parseModule(
+                tempDir.resolve("typed_array_property_abi_smoke.gd"),
+                typedArrayPropertyAbiSource(),
+                Map.of("TypedArrayPropertyAbiSmoke", "RuntimeTypedArrayPropertyAbiSmoke")
         );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_script_is_null_result");
+        var diagnostics = new DiagnosticManager();
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
+        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayMethodAbiSmokeNode",
-                        "RuntimeTypedArrayMethodAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayMethodPlainGuardTestScript())
-        ), TARGET);
+        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
+        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
 
-        var runResult = runner.run(true);
+        var projectDir = tempDir.resolve("project");
+        Files.createDirectories(projectDir);
+        var projectInfo = new CProjectInfo(
+                "frontend_typed_array_property_abi_runtime",
+                TARGET,
+                projectDir,
+                COptimizationLevel.DEBUG,
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
+        );
+        var codegen = new CCodegen();
+        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
+
+        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
+        var entrySource = Files.readString(projectDir.resolve("entry.c"));
+
+        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
+        assertContainsAll(
+                entrySource,
+                "gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"payloads\"), GDEXTENSION_VARIANT_TYPE_ARRAY",
+                "godot_PROPERTY_HINT_ARRAY_TYPE",
+                "GD_STATIC_S(u8\"Node\")"
+        );
+
+        TypedContainerGuardAssertions.assertObjectGuard(Files.readString(projectDir.resolve("entry.h")), false);
+        propertyBuild = buildResult;
+        return buildResult;
+    }
+
+    @Test
+    void lowerFrontendTypedArrayMethodAbiAcceptsExactAndRejectsPlainArrayAtRuntime() throws Exception {
+        var buildResult = requireMethodBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayMethodAbiSmokeNode", "RuntimeTypedArrayMethodAbiSmoke",
+                typedArrayMethodPlainGuardTestScript()
+        );
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -118,65 +165,12 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedArrayMethodAbiRejectsWrongTypedArrayAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array method ABI mismatch integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_array_method_wrong_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_array_method_wrong_smoke.gd"),
-                typedArrayMethodAbiSource(),
-                Map.of("TypedArrayMethodAbiSmoke", "RuntimeTypedArrayMethodAbiSmoke")
+        var buildResult = requireMethodBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayMethodAbiSmokeNode", "RuntimeTypedArrayMethodAbiSmoke",
+                typedArrayMethodWrongTypedGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_array_method_wrong_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = godot_Array_get_typed_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Array_get_typed_class_name(&probe0);",
-                "godot_Array_get_typed_script(&probe0);",
-                "godot_Variant probe0_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_script, &probe0_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_script_is_null_result, &probe0_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayMethodAbiSmokeNode",
-                        "RuntimeTypedArrayMethodAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayMethodWrongTypedGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -203,12 +197,9 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedArrayReturnAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array return ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_return_abi_runtime");
+        var tempDir = buildRoot.resolve("frontend_typed_array_return_abi_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -230,7 +221,7 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -246,19 +237,11 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
                 "GD_STATIC_S(u8\"Node\")"
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayReturnAbiSmokeNode",
-                        "RuntimeTypedArrayReturnAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayReturnAbiTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayReturnAbiSmokeNode", "RuntimeTypedArrayReturnAbiSmoke",
+                typedArrayReturnAbiTestScript()
+        );
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -285,62 +268,12 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedArrayPropertyAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array property ABI integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_array_property_abi_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_array_property_abi_smoke.gd"),
-                typedArrayPropertyAbiSource(),
-                Map.of("TypedArrayPropertyAbiSmoke", "RuntimeTypedArrayPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayPropertyAbiSmokeNode", "RuntimeTypedArrayPropertyAbiSmoke",
+                typedArrayPropertyAbiTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_array_property_abi_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entrySource = Files.readString(projectDir.resolve("entry.c"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entrySource,
-                "gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"payloads\"), GDEXTENSION_VARIANT_TYPE_ARRAY",
-                "godot_PROPERTY_HINT_ARRAY_TYPE",
-                "GD_STATIC_S(u8\"Node\")"
-        );
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayPropertyAbiSmokeNode",
-                        "RuntimeTypedArrayPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyAbiTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -367,65 +300,12 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedArrayPropertyAbiRejectsPlainArraySetAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array property plain-guard integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_array_property_plain_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_array_property_plain_smoke.gd"),
-                typedArrayPropertyAbiSource(),
-                Map.of("TypedArrayPropertyAbiSmoke", "RuntimeTypedArrayPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayPropertyAbiSmokeNode", "RuntimeTypedArrayPropertyAbiSmoke",
+                typedArrayPropertyPlainGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_array_property_plain_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = godot_Array_get_typed_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Array_get_typed_class_name(&probe0);",
-                "godot_Array_get_typed_script(&probe0);",
-                "godot_Variant probe0_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_script, &probe0_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_script_is_null_result, &probe0_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayPropertyAbiSmokeNode",
-                        "RuntimeTypedArrayPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyPlainGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -452,65 +332,12 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedArrayPropertyAbiRejectsWrongTypedArraySetAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array property mismatch integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_array_property_wrong_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_array_property_wrong_smoke.gd"),
-                typedArrayPropertyAbiSource(),
-                Map.of("TypedArrayPropertyAbiSmoke", "RuntimeTypedArrayPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedArrayPropertyAbiSmokeNode", "RuntimeTypedArrayPropertyAbiSmoke",
+                typedArrayPropertyWrongTypedGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_array_property_wrong_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = godot_Array_get_typed_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Array_get_typed_class_name(&probe0);",
-                "godot_Array_get_typed_script(&probe0);",
-                "godot_Variant probe0_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_script, &probe0_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_script_is_null_result, &probe0_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedArrayPropertyAbiSmokeNode",
-                        "RuntimeTypedArrayPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyWrongTypedGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -751,13 +578,6 @@ public class FrontendLoweringToCTypedArrayAbiIntegrationTest {
                     () -> "Missing fragment `" + needle + "` in:\n" + text
             );
         }
-    }
-
-    private static void assertRawVariantEvaluateResultSlot(@NotNull String text, @NotNull String resultName) {
-        assertFalse(
-                text.contains(resultName + " = godot_new_Variant_nil();"),
-                () -> "`godot_variant_evaluate` must receive raw result storage, not a pre-initialized Variant:\n" + text
-        );
     }
 
     private static boolean hasTypedArrayGuardFailureSignal(@NotNull String output) {

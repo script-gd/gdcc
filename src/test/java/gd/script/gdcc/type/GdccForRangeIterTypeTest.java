@@ -2,7 +2,6 @@ package gd.script.gdcc.type;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,23 +26,5 @@ class GdccForRangeIterTypeTest {
         assertFalse(type.isNullable());
         assertNull(type.getGdExtensionType());
         assertTrue(type.isDestroyable());
-    }
-
-    @Test
-    void staysOutOfUserFacingTypeFamilies() {
-        assertNotUserFacingTypeFamily(GdccForRangeIterType.FOR_RANGE_ITER);
-    }
-
-    private static void assertNotUserFacingTypeFamily(GdType type) {
-        assertInstanceOf(GdType.class, type);
-        var userFacingFamilies = List.<Class<?>>of(
-                GdPrimitiveType.class,
-                GdObjectType.class,
-                GdVariantType.class,
-                GdMetaType.class
-        );
-        for (var family : userFacingFamilies) {
-            assertFalse(family.isAssignableFrom(type.getClass()), family.getSimpleName());
-        }
     }
 }

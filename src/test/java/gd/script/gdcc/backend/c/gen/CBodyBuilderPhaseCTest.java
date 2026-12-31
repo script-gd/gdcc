@@ -212,11 +212,13 @@ public class CBodyBuilderPhaseCTest {
 
             builder.callVoid("func", List.of(value));
 
+            var body = builder.build();
+            var tempName = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_string_");
             assertEquals("""
-                    godot_String __gdcc_tmp_string_0 = some_string_expr;
-                    func(&__gdcc_tmp_string_0);
-                    godot_String_destroy(&__gdcc_tmp_string_0);
-                    """, builder.build());
+                    godot_String %1$s = some_string_expr;
+                    func(&%1$s);
+                    godot_String_destroy(&%1$s);
+                    """.formatted(tempName), body);
         }
     }
 
@@ -491,13 +493,14 @@ public class CBodyBuilderPhaseCTest {
             builder.assignVar(targetRef, value);
 
             var result = builder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             // Fat pointer storage: capture old fat ptr, struct-assign same type, retain/release via live_object.
-            assertTrue(result.contains("gdcc_RefCounted_fat_ptr __gdcc_tmp_old_obj_0 = $obj;"),
+            assertTrue(result.contains("gdcc_RefCounted_fat_ptr " + oldObject + " = $obj;"),
                     "Should capture old RefCounted fat pointer. Actual:\n" + result);
             assertTrue(result.contains("$obj = $src;"), "Same-type FAT_PTR storage should struct-assign directly. Actual:\n" + result);
             assertTrue(result.contains("own_object(gdcc_RefCounted_fat_ptr_live_object($obj));"),
                     "Should own new RefCounted object via live_object. Actual:\n" + result);
-            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(" + oldObject + "));"),
                     "Should release captured old RefCounted object via live_object. Actual:\n" + result);
         }
 
@@ -515,8 +518,6 @@ public class CBodyBuilderPhaseCTest {
             // Node is not RefCounted, should not have own/release
             assertFalse(result.contains("release_object"), "Should not release non-RefCounted object");
             assertFalse(result.contains("own_object"), "Should not own non-RefCounted object");
-            assertFalse(result.contains("try_release_object"), "Should not try_release non-RefCounted object");
-            assertFalse(result.contains("try_own_object"), "Should not try_own non-RefCounted object");
         }
 
         @Test
@@ -530,14 +531,15 @@ public class CBodyBuilderPhaseCTest {
             builder.assignVar(targetRef, value);
 
             var result = builder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             // Same-type FAT_PTR storage uses plain struct assign with live_object for own/release.
-            assertTrue(result.contains("gdcc_MyGdccClass_fat_ptr __gdcc_tmp_old_obj_0 = $myObj;"),
+            assertTrue(result.contains("gdcc_MyGdccClass_fat_ptr " + oldObject + " = $myObj;"),
                     "Should capture old GDCC fat pointer. Actual:\n" + result);
             assertTrue(result.contains("$myObj = $src;"),
                     "Same-type GDCC FAT_PTR should struct-assign directly. Actual:\n" + result);
             assertTrue(result.contains("own_object(gdcc_MyGdccClass_fat_ptr_live_object($myObj));"),
                     "Should own GDCC object via live_object. Actual:\n" + result);
-            assertTrue(result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+            assertTrue(result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(" + oldObject + "));"),
                     "Should release captured old GDCC object via live_object. Actual:\n" + result);
         }
 
@@ -551,10 +553,11 @@ public class CBodyBuilderPhaseCTest {
             builder.assignVar(targetRef, value);
 
             var result = builder.build();
-            var tempDecl = "godot_String __gdcc_tmp_string_0 = godot_new_String_with_String(&$s);";
+            var stringTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_string_");
+            var tempDecl = "godot_String " + stringTemp + " = godot_new_String_with_String(&$s);";
             var destroyOld = "godot_String_destroy(&$s);";
-            var assign = "$s = __gdcc_tmp_string_0;";
-            var destroyTemp = "godot_String_destroy(&__gdcc_tmp_string_0);";
+            var assign = "$s = " + stringTemp + ";";
+            var destroyTemp = "godot_String_destroy(&" + stringTemp + ");";
 
             var tempIndex = result.indexOf(tempDecl);
             var destroyOldIndex = result.indexOf(destroyOld);
@@ -579,10 +582,11 @@ public class CBodyBuilderPhaseCTest {
             builder.assignVar(targetRef, value);
 
             var result = builder.build();
-            var tempDecl = "godot_Variant __gdcc_tmp_variant_0 = godot_new_Variant_with_Variant(&$payload);";
+            var variantTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_variant_");
+            var tempDecl = "godot_Variant " + variantTemp + " = godot_new_Variant_with_Variant(&$payload);";
             var destroyOld = "godot_Variant_destroy(&$payload);";
-            var assign = "$payload = __gdcc_tmp_variant_0;";
-            var destroyTemp = "godot_Variant_destroy(&__gdcc_tmp_variant_0);";
+            var assign = "$payload = " + variantTemp + ";";
+            var destroyTemp = "godot_Variant_destroy(&" + variantTemp + ");";
 
             var tempIndex = result.indexOf(tempDecl);
             var destroyOldIndex = result.indexOf(destroyOld);
@@ -653,9 +657,10 @@ public class CBodyBuilderPhaseCTest {
             dictionaryBuilder.returnValue(value);
 
             var result = dictionaryBuilder.build();
-            assertTrue(result.contains("godot_new_Dictionary_with_Dictionary(&__gdcc_tmp_dictionary_0);"),
+            var dictionaryTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_dictionary_");
+            assertTrue(result.contains("godot_new_Dictionary_with_Dictionary(&" + dictionaryTemp + ");"),
                     "Typed Dictionary return copy should use normalized Dictionary symbol");
-            assertTrue(result.contains("__gdcc_tmp_dictionary_0"),
+            assertTrue(result.contains(dictionaryTemp),
                     "Typed Dictionary expression temp should use safe normalized prefix");
             assertFalse(result.contains("__gdcc_tmp_dictionary["),
                     "Expression temp name must not contain generic suffix characters");
@@ -699,11 +704,13 @@ public class CBodyBuilderPhaseCTest {
             stringBuilder.returnValue(value);
 
             var result = stringBuilder.build();
-            var tempDecl = "godot_String __gdcc_tmp_string_0 = some_string_expr;";
-            var retTempDecl = "godot_String __gdcc_tmp_ret_1;";
-            var retTempAssign = "__gdcc_tmp_ret_1 = godot_new_String_with_String(&__gdcc_tmp_string_0);";
-            var destroyTemp = "godot_String_destroy(&__gdcc_tmp_string_0);";
-            var retLine = "return __gdcc_tmp_ret_1;";
+            var stringTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_string_");
+            var returnTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_ret_");
+            var tempDecl = "godot_String " + stringTemp + " = some_string_expr;";
+            var retTempDecl = "godot_String " + returnTemp + ";";
+            var retTempAssign = returnTemp + " = godot_new_String_with_String(&" + stringTemp + ");";
+            var destroyTemp = "godot_String_destroy(&" + stringTemp + ");";
+            var retLine = "return " + returnTemp + ";";
 
             var tempIndex = result.indexOf(tempDecl);
             var retTempIndex = result.indexOf(retTempDecl);
@@ -732,14 +739,15 @@ public class CBodyBuilderPhaseCTest {
             objectBuilder.returnValue(objectBuilder.valueOfVar(objVar));
 
             var result = objectBuilder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             assertTrue(result.contains("gdcc_RefCounted_fat_ptr _return_val = (gdcc_RefCounted_fat_ptr){ 0 };"),
                     "Prepare block should init return slot with fat pointer zero literal. Actual:\n" + result);
-            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(" + oldObject + "));"),
                     "Writing return slot should release captured old fat pointer via live_object. Actual:\n" + result);
             assertTrue(result.contains("_return_val = $obj;"), "Should write returned object into slot. Actual:\n" + result);
             assertTrue(result.contains("$obj = (gdcc_RefCounted_fat_ptr){ 0 };"),
                     "Moved local object slot should be zeroed so __finally__ does not release it again. Actual:\n" + result);
-            assertFalse(result.contains("own_object(_return_val);"), "Owning local object should move into return slot without extra own");
+            assertFalse(result.contains("own_object("), "Owning local object should move into return slot without extra own");
             assertTrue(result.contains("goto __finally__;"), "Non-finally return should jump to __finally__");
         }
 
@@ -757,11 +765,12 @@ public class CBodyBuilderPhaseCTest {
             objectBuilder.returnValue(ownedValue);
 
             var result = objectBuilder.build();
-            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
+            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(" + oldObject + "));"),
                     "Should still release previous return slot value via live_object. Actual:\n" + result);
             assertTrue(result.contains("_return_val = gdcc_RefCounted_fat_ptr_from_raw((GDExtensionObjectPtr)(create_object()));"),
                     "Should convert owned raw producer before publishing into return slot. Actual:\n" + result);
-            assertFalse(result.contains("own_object(_return_val);"), "Owned return value must not be owned again");
+            assertFalse(result.contains("own_object("), "Owned return value must not be owned again");
             assertTrue(result.contains("goto __finally__;"), "Non-finally return should jump to __finally__");
         }
 
@@ -779,6 +788,7 @@ public class CBodyBuilderPhaseCTest {
             objectBuilder.returnValue(ownedValue);
 
             var result = objectBuilder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             assertTrue(
                     result.contains("_return_val = gdcc_MyGdccClass_fat_ptr_from_raw((GDExtensionObjectPtr)(godot_make_worker()));"),
                     "OWNED Godot raw ptr return should be captured into GDCC return slot via fat_ptr_from_raw. Actual:\n" + result
@@ -788,7 +798,7 @@ public class CBodyBuilderPhaseCTest {
                     "OWNED raw producer must not be retained again at the publish boundary. Actual:\n" + result
             );
             assertTrue(
-                    result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+                    result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(" + oldObject + "));"),
                     "Should release previous return slot value via live_object. Actual:\n" + result
             );
         }
@@ -851,6 +861,7 @@ public class CBodyBuilderPhaseCTest {
             objectBuilder.returnValue(borrowedValue);
 
             var result = objectBuilder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             assertTrue(
                     result.contains("_return_val = gdcc_MyGdccClass_fat_ptr_from_raw((GDExtensionObjectPtr)(self->cached_worker));"),
                     "Borrowed Godot raw ptr should still be captured into GDCC return slot via fat_ptr_from_raw. Actual:\n" + result
@@ -864,7 +875,7 @@ public class CBodyBuilderPhaseCTest {
                     "Known RefCounted GDCC return type should use the precise own path. Actual:\n" + result
             );
             assertTrue(
-                    result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+                    result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(" + oldObject + "));"),
                     "Should release previous return slot value via live_object. Actual:\n" + result
             );
         }
@@ -932,9 +943,10 @@ public class CBodyBuilderPhaseCTest {
             builder.callAssign(targetRef, "create_object", new GdObjectType("RefCounted"), List.of());
 
             var result = builder.build();
-            assertTrue(result.contains("gdcc_RefCounted_fat_ptr __gdcc_tmp_old_obj_0 = $obj;"),
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
+            assertTrue(result.contains("gdcc_RefCounted_fat_ptr " + oldObject + " = $obj;"),
                     "Should capture captured old object as fat pointer. Actual:\n" + result);
-            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_0));"),
+            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(" + oldObject + "));"),
                     "Should release captured old object via live_object. Actual:\n" + result);
             assertFalse(result.contains("own_object(gdcc_RefCounted_fat_ptr_live_object($obj));"),
                     "Owned call result should not be owned again");
@@ -950,10 +962,11 @@ public class CBodyBuilderPhaseCTest {
             builder.callAssign(targetRef, "get_string", GdStringType.STRING, List.of(arg));
 
             var result = builder.build();
-            var tempDecl = "godot_String __gdcc_tmp_string_0 = some_string_expr;";
+            var stringTemp = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_string_");
+            var tempDecl = "godot_String " + stringTemp + " = some_string_expr;";
             var destroyOld = "godot_String_destroy(&$s);";
-            var assign = "$s = get_string(&__gdcc_tmp_string_0);";
-            var destroyTemp = "godot_String_destroy(&__gdcc_tmp_string_0);";
+            var assign = "$s = get_string(&" + stringTemp + ");";
+            var destroyTemp = "godot_String_destroy(&" + stringTemp + ");";
 
             var tempIndex = result.indexOf(tempDecl);
             var destroyOldIndex = result.indexOf(destroyOld);
@@ -998,9 +1011,10 @@ public class CBodyBuilderPhaseCTest {
             builder.callAssign(builder.discardRef(), "make_string", GdStringType.STRING, List.of());
 
             var result = builder.build();
-            assertTrue(result.contains("godot_String __gdcc_tmp_discard_0 = make_string();"),
+            var discarded = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_discard_");
+            assertTrue(result.contains("godot_String " + discarded + " = make_string();"),
                     "Should materialize String return into discard temp");
-            assertTrue(result.contains("godot_String_destroy(&__gdcc_tmp_discard_0);"),
+            assertTrue(result.contains("godot_String_destroy(&" + discarded + ");"),
                     "Should destroy discarded String return");
         }
 
@@ -1010,11 +1024,12 @@ public class CBodyBuilderPhaseCTest {
             builder.callAssign(builder.discardRef(), "create_object", new GdObjectType("RefCounted"), List.of());
 
             var result = builder.build();
-            assertTrue(result.contains("gdcc_RefCounted_fat_ptr __gdcc_tmp_discard_0 = create_object();"),
+            var discarded = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_discard_");
+            assertTrue(result.contains("gdcc_RefCounted_fat_ptr " + discarded + " = create_object();"),
                     "Should materialize object return into fat pointer discard temp. Actual:\n" + result);
-            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_discard_0));"),
+            assertTrue(result.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(" + discarded + "));"),
                     "Should release discarded RefCounted object via live_object. Actual:\n" + result);
-            assertFalse(result.contains("own_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_discard_0));"),
+            assertFalse(result.contains("own_object(gdcc_RefCounted_fat_ptr_live_object(" + discarded + "));"),
                     "Discard path must consume owned return without own");
         }
 
@@ -1301,7 +1316,6 @@ public class CBodyBuilderPhaseCTest {
             var ex = assertThrows(InvalidInsnException.class, () ->
                     builder.valueOfCastedVar(parentVar, new GdObjectType("GdccChild"))
             );
-            assertInstanceOf(InvalidInsnException.class, ex);
             assertTrue(ex.getMessage().contains("Cannot upcast object type 'GdccParent' to 'GdccChild'"),
                     ex.getMessage());
         }
@@ -1316,7 +1330,6 @@ public class CBodyBuilderPhaseCTest {
             var ex = assertThrows(InvalidInsnException.class, () ->
                     builder.valueOfCastedVar(childVar, new GdObjectType("Outer__sub__Parent"))
             );
-            assertInstanceOf(InvalidInsnException.class, ex);
             assertTrue(ex.getMessage().contains("Cannot upcast object type 'Outer__sub__Child' to 'Outer__sub__Parent'"),
                     ex.getMessage());
         }
@@ -1328,7 +1341,6 @@ public class CBodyBuilderPhaseCTest {
             // mismatch for an object argument is a NON_OBJECT ptr kind paired with an object type.
             var mismatched = builder.valueOfExpr("(godot_Node*)$self", new GdObjectType("Node"), CBodyBuilder.PtrKind.NON_OBJECT);
             var ex = assertThrows(InvalidInsnException.class, () -> builder.callVoid("godot_Node_queue_free", List.of(mismatched)));
-            assertInstanceOf(InvalidInsnException.class, ex);
             assertTrue(ex.getMessage().contains("ptr kind/type mismatch") && ex.getMessage().contains("NON_OBJECT"),
                     ex.getMessage());
         }
@@ -1403,7 +1415,6 @@ public class CBodyBuilderPhaseCTest {
         void testValueOfCastedVarShouldRejectObjectNonObjectCast() {
             var gdccVar = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
             var ex = assertThrows(InvalidInsnException.class, () -> builder.valueOfCastedVar(gdccVar, GdIntType.INT));
-            assertInstanceOf(InvalidInsnException.class, ex);
             assertTrue(ex.getMessage().contains("Cannot cast between object and non-object types"), ex.getMessage());
         }
     }
@@ -1518,8 +1529,9 @@ public class CBodyBuilderPhaseCTest {
             builder.callAssign(targetRef, "godot_get_something", new GdObjectType("MyGdccClass"), List.of());
 
             var result = builder.build();
+            var oldObject = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
             // MyGdccClass extends RefCounted; owned call results should not be owned again.
-            assertTrue(result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0))"),
+            assertTrue(result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(" + oldObject + "))"),
                     "Should release captured old GDCC object. Actual:\n" + result);
             assertFalse(result.contains("own_object(gdcc_MyGdccClass_fat_ptr_live_object($myObj))"),
                     "Should consume owned call result without own. Actual:\n" + result);
@@ -1548,21 +1560,6 @@ public class CBodyBuilderPhaseCTest {
     @Nested
     @DisplayName("AssignVar Pointer Conversion Tests")
     class AssignVarPtrConversionTests {
-
-        @Test
-        @DisplayName("RAW_PRODUCER value assigned to GDCC target should wrap with from_raw fat capture")
-        void testGodotPtrValueToGdccTarget() {
-            var target = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
-            var targetRef = builder.targetOfVar(target);
-            // Expression with explicit RAW_PRODUCER: simulates a GDExtension API return value
-            var value = builder.valueOfExpr("some_godot_api_result", new GdObjectType("MyGdccClass"), CBodyBuilder.PtrKind.RAW_PRODUCER);
-
-            builder.assignVar(targetRef, value);
-
-            var result = builder.build();
-            assertTrue(result.contains("gdcc_MyGdccClass_fat_ptr_from_raw((GDExtensionObjectPtr)(some_godot_api_result))"),
-                    "Should convert RAW_PRODUCER to FAT_PTR via from_raw fat capture. Actual:\n" + result);
-        }
 
         @Test
         @DisplayName("FAT_PTR value assigned to engine parent target should use fat pointer upcast")
@@ -1598,14 +1595,7 @@ public class CBodyBuilderPhaseCTest {
                     result.contains("$rc = gdcc_MyGdccClass_fat_ptr_upcast_to_RefCounted(fresh_worker());"),
                     "OWNED FAT_PTR should still convert before storing into engine slot. Actual:\n" + result
             );
-            assertFalse(
-                    result.contains("own_object($rc);"),
-                    "Pointer conversion must not silently re-own an already owned value. Actual:\n" + result
-            );
-            assertFalse(
-                    result.contains("try_own_object($rc);"),
-                    "Pointer conversion must stay ownership-neutral for try-own paths too. Actual:\n" + result
-            );
+            assertFalse(result.contains("own_object("), result);
         }
 
         @Test
@@ -1645,26 +1635,6 @@ public class CBodyBuilderPhaseCTest {
         }
 
         @Test
-        @DisplayName("RAW_PRODUCER to GDCC target should still do own/release with helper conversion using old-temp flow")
-        void testGodotPtrToGdccTargetOwnRelease() {
-            var target = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
-            var targetRef = builder.targetOfVar(target);
-            var value = builder.valueOfExpr("some_godot_result", new GdObjectType("MyGdccClass"), CBodyBuilder.PtrKind.RAW_PRODUCER);
-
-            builder.assignVar(targetRef, value);
-
-            var result = builder.build();
-            // MyGdccClass extends RefCounted, should have own/release with helper conversion
-            assertTrue(result.contains("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0))"),
-                    "Should release captured old GDCC object via helper conversion. Actual:\n" + result);
-            assertTrue(result.contains("own_object(gdcc_MyGdccClass_fat_ptr_live_object($myObj))"),
-                    "Should own new GDCC object via helper conversion. Actual:\n" + result);
-            // Should also convert the assignment value
-            assertTrue(result.contains("gdcc_MyGdccClass_fat_ptr_from_raw((GDExtensionObjectPtr)(some_godot_result))"),
-                    "Should convert RAW_PRODUCER to FAT_PTR. Actual:\n" + result);
-        }
-
-        @Test
         @DisplayName("assignExpr with explicit PtrKind should convert RAW_PRODUCER to GDCC")
         void testAssignExprWithPtrKindConversion() {
             var target = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
@@ -1694,23 +1664,6 @@ public class CBodyBuilderPhaseCTest {
         }
 
         @Test
-        @DisplayName("FAT_PTR to RefCounted (engine base class) target should use helper conversion")
-        void testGdccPtrToRefCountedTarget() {
-            // RefCounted is an engine type (RAW_PRODUCER)
-            var target = new LirVariable("rc", new GdObjectType("RefCounted"), lirFunctionDef);
-            var targetRef = builder.targetOfVar(target);
-            // MyGdccClass extends RefCounted, so assignment is valid
-            var source = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
-            var value = builder.valueOfVar(source);
-
-            builder.assignVar(targetRef, value);
-
-            var result = builder.build();
-            assertTrue(result.contains("$rc = gdcc_MyGdccClass_fat_ptr_upcast_to_RefCounted($myObj)"),
-                    "Should convert FAT_PTR to RAW_PRODUCER via helper conversion. Actual:\n" + result);
-        }
-
-        @Test
         @DisplayName("RAW_PRODUCER to GDCC target full ordering: capture old → assign with conversion → own → release old")
         void testGodotPtrToGdccTargetFullOrdering() {
             var target = new LirVariable("myObj", new GdObjectType("MyGdccClass"), lirFunctionDef);
@@ -1720,10 +1673,11 @@ public class CBodyBuilderPhaseCTest {
             builder.assignVar(targetRef, value);
 
             var result = builder.build();
-            var captureIndex = result.indexOf("gdcc_MyGdccClass_fat_ptr __gdcc_tmp_old_obj_0 = $myObj;");
+            var old = GeneratedCAssertions.requireTemp(result, "__gdcc_tmp_old_obj_");
+            var captureIndex = result.indexOf("gdcc_MyGdccClass_fat_ptr " + old + " = $myObj;");
             var assignIndex = result.indexOf("$myObj = gdcc_MyGdccClass_fat_ptr_from_raw((GDExtensionObjectPtr)(godot_result));");
             var ownIndex = result.indexOf("own_object(gdcc_MyGdccClass_fat_ptr_live_object($myObj))");
-            var releaseOldIndex = result.indexOf("release_object(gdcc_MyGdccClass_fat_ptr_live_object(__gdcc_tmp_old_obj_0));");
+            var releaseOldIndex = result.indexOf("release_object(gdcc_MyGdccClass_fat_ptr_live_object(" + old + "));");
 
             assertTrue(captureIndex >= 0, "Should capture old slot value. Actual:\n" + result);
             assertTrue(assignIndex >= 0, "Should have converted assignment. Actual:\n" + result);

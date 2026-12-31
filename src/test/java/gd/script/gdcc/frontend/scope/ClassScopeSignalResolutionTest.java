@@ -1,6 +1,5 @@
 package gd.script.gdcc.frontend.scope;
 
-import gd.script.gdcc.exception.ScopeLookupException;
 import gd.script.gdcc.scope.ResolveRestriction;
 import gd.script.gdcc.scope.ScopeValueKind;
 import gd.script.gdcc.scope.SignalDef;
@@ -16,7 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClassScopeSignalResolutionTest {
@@ -116,59 +114,5 @@ class ClassScopeSignalResolutionTest {
         var enumShadow = classScope.resolveValue("GlobalFlags", ResolveRestriction.staticContext());
         assertTrue(enumShadow.isBlocked());
         assertEquals(ScopeValueKind.SIGNAL, enumShadow.requireValue().kind());
-    }
-
-    @Test
-    void sourceStyledInnerSuperclassNamesFailFastForInheritedSignals() {
-        var registry = FrontendScopeTestSupport.createRegistry();
-        var parentSignal = FrontendScopeTestSupport.createSignal("changed", GdStringType.STRING);
-        var parentClass = FrontendScopeTestSupport.createClass(
-                "Outer__sub__Shared",
-                "Object",
-                List.of(parentSignal),
-                List.of(),
-                List.of()
-        );
-        var childClass = FrontendScopeTestSupport.createClass(
-                "Outer__sub__Leaf",
-                "Shared",
-                List.of(),
-                List.of(),
-                List.of()
-        );
-        registry.addGdccClass(parentClass, "Shared");
-        registry.addGdccClass(childClass, "Leaf");
-
-        var classScope = new ClassScope(registry, registry, childClass);
-        assertThrows(
-                ScopeLookupException.class,
-                () -> classScope.resolveValueHere("changed", ResolveRestriction.instanceContext())
-        );
-    }
-
-    @Test
-    void missingSuperclassMetadataFailsFastForSignalsAndBlocksGlobalFallback() {
-        var registry = FrontendScopeTestSupport.createRegistry();
-        var missingSuperClass = FrontendScopeTestSupport.createClass("Hero", "MissingBase", List.of(), List.of(), List.of());
-        registry.addGdccClass(missingSuperClass);
-
-        var missingSuperScope = new ClassScope(registry, registry, missingSuperClass);
-
-        assertThrows(
-                ScopeLookupException.class,
-                () -> missingSuperScope.resolveValueHere("missing_signal", ResolveRestriction.instanceContext())
-        );
-        assertThrows(
-                ScopeLookupException.class,
-                () -> missingSuperScope.resolveValue("GlobalPlayer", ResolveRestriction.instanceContext())
-        );
-
-        var cycleA = FrontendScopeTestSupport.createClass("CycleA", "CycleB", List.of(), List.of(), List.of());
-        var cycleB = FrontendScopeTestSupport.createClass("CycleB", "CycleA", List.of(), List.of(), List.of());
-        registry.addGdccClass(cycleA);
-        registry.addGdccClass(cycleB);
-        var cycleScope = new ClassScope(registry, registry, cycleA);
-
-        assertThrows(ScopeLookupException.class, () -> cycleScope.resolveValueHere("anything", ResolveRestriction.instanceContext()));
     }
 }

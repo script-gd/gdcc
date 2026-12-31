@@ -176,6 +176,7 @@ files through them.
 - `getTopLevelCanonicalNameMap(moduleId)`
 - `setTopLevelCanonicalNameMap(moduleId, map)`
 - `availableCCompilerKinds()`
+- `configureJustClangProcesses(Integer maxProcesses)`
 
 `CompileOptions` is replaced as a whole immutable snapshot. Updating options or class-name mappings
 does not trigger compilation.
@@ -184,6 +185,14 @@ does not trigger compilation.
 values have the necessary host resources (JustClang native entry, Zig executable or TinyCC bundle).
 The probe is read-only and side-effect-free — it never compiles, installs a bundle, or
 loads native code — so it stays cheap enough for backend pickers to poll.
+
+`configureJustClangProcesses` sets the JVM-wide limit, not a field in `CompileOptions`.
+The first explicit value (1..2147483647) takes precedence over `gdcc.justclang.processes`,
+then `GDCC_JUSTCLANG_PROCESSES`, then 1. A null request initializes those defaults on first
+use and otherwise only queries the effective limit. Larger requests increase the limit;
+smaller requests return the unchanged limit. Closing a module or `API` does not reset it.
+Restart the host to reduce it. One uses the in-process engine; larger limits use persistent
+workers started on demand.
 
 Top-level canonical name mapping keeps the frontend contract: the map is passed to `FrontendModule`
 and validated through `FrontendClassNameContract`. API code must not maintain a second copy of the
@@ -244,13 +253,15 @@ idempotent. In order, it:
    completion path, and release the module gate exactly like an explicit `cancelCompileTask(...)`.
 3. Joins runner threads with a bounded total budget; tasks still alive after the budget are logged
    as a warning instead of blocking shutdown forever. Native build cancellation is cooperative:
-   Zig interrupts subprocesses. JustClang and TinyCC check cancellation while waiting for locks and
-   between native calls. The active translation unit or link must finish first; a large Release link
-   can take tens of seconds. A cancellation request is not proof that the module gate has been released.
+   Zig interrupts subprocesses. Pooled JustClang terminates the workers running this task and waits
+   for their exit before the interrupted operations return. In-process JustClang (limit 1) and
+   TinyCC check cancellation while waiting for locks and between native calls. Their active translation
+   unit or link must finish first; a large Release link can take tens of seconds. A cancellation
+   request is not proof that the module gate has been released.
 
 After `close()` returns, the instance rejects new work: state-mutating methods (`createModule`,
 `deleteModule`, all VFS writes/links/deletes, `setCompileOptions`, `setTopLevelCanonicalNameMap`,
-`analyze(...)`, `compile(...)`, `cancelCompileTask(...)`, `clearCompileTaskEvents(...)`) throw
+`configureJustClangProcesses`, `analyze(...)`, `compile(...)`, `cancelCompileTask(...)`, `clearCompileTaskEvents(...)`) throw
 `IllegalStateException`. Read-only queries (`getModule`, `listModules`, `readFile`,
 `listDirectory`, `readEntry`, `getCompileOptions`, `getTopLevelCanonicalNameMap`,
 `availableCCompilerKinds`, `getLastCompileResult`, `getCompileTask`, `getLatestCompileTaskEvent`,

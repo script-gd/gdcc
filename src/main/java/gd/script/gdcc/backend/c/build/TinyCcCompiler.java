@@ -200,9 +200,7 @@ public class TinyCcCompiler implements CCompiler {
                 // Key preparation runs inside both locks: the content hashed for the key must be
                 // the content libtcc later compiles — hashing outside the locks would open a
                 // window where a rewrite publishes new bytes under the old content's key. The
-                // locks cover this round's reads; the writers of the generated sources are
-                // outside the lock protocol (they run before compile and rely on one build task
-                // per project directory at a time — an accepted residual risk).
+                // project builder also takes the project lock before writing generated sources.
                 var cachePlan = prepareCachePlan(bundleRoot, projectDir, includeDirs, cFiles, targetPlatform);
                 return compileLocked(bundleRoot, projectDir, includeDirs, cFiles, outputBaseName, targetPlatform, cachePlan);
             } finally {

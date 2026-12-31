@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class LifecycleProvenancePropagationTest {
@@ -46,7 +45,6 @@ public class LifecycleProvenancePropagationTest {
         builder.setCurrentPosition(block, 0, insn);
 
         var ex = assertThrows(InvalidInsnException.class, () -> new DestructInsnGen().generateCCode(builder));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -85,7 +83,6 @@ public class LifecycleProvenancePropagationTest {
         builder.setCurrentPosition(block, 0, insn);
 
         var ex = assertThrows(InvalidInsnException.class, () -> new OwnReleaseObjectInsnGen().generateCCode(builder));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     private static CBodyBuilder newBodyBuilder(LirClassDef clazz, LirFunctionDef func, boolean strictMode) {

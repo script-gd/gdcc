@@ -56,8 +56,8 @@ class CPortabilitySurfaceTest {
 
     @Test
     void includeAndTemplateTreesShouldCarryNoC23OnlyCodeTokens() throws IOException {
-        var scannedFiles = 0;
         for (var root : List.of(INCLUDE_ROOT, CODEGEN_ROOT.resolve("include_451"), CODEGEN_ROOT.resolve("include_480"), TEMPLATE_ROOT)) {
+            var scannedFiles = 0;
             try (var walk = Files.walk(root)) {
                 for (var file : walk.filter(Files::isRegularFile).sorted().toList()) {
                     var name = file.getFileName().toString();
@@ -71,9 +71,8 @@ class CPortabilitySurfaceTest {
                     scannedFiles++;
                 }
             }
+            assertTrue(scannedFiles > 0, () -> "No source files under " + root);
         }
-        // Presence anchor: a path mistake walking the trees must fail loudly, not pass vacuously.
-        assertTrue(scannedFiles > 20, "expected to scan the real include/template trees, got " + scannedFiles);
     }
 
     @Test

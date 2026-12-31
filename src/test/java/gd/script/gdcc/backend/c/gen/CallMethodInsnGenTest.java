@@ -28,34 +28,35 @@ import gd.script.gdcc.type.GdArrayType;
 import gd.script.gdcc.type.GdFloatType;
 import gd.script.gdcc.type.GdFloatVectorType;
 import gd.script.gdcc.type.GdIntType;
-import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdObjectType;
-import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdPackedNumericArrayType;
 import gd.script.gdcc.type.GdPackedVectorArrayType;
+import gd.script.gdcc.type.GdSignalType;
 import gd.script.gdcc.type.GdStringNameType;
 import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
 import gd.script.gdcc.type.GdccCoroStateType;
+import gd.script.gdcc.type.GdccForRangeIterType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Isolated("Captures the process-wide console streams")
 class CallMethodInsnGenTest {
     @Test
     @DisplayName("CALL_METHOD should emit builtin static dispatch for Vector3.rotated")
@@ -386,9 +387,10 @@ class CallMethodInsnGenTest {
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
+        var receiverTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_vt_recv_");
         // Receiver materialized once as the introducer fat self; callee and first arg both use the temp.
-        assertTrue(body.contains("gdcc_VtBase_fat_ptr __gdcc_tmp_vt_recv_0 = $parent;"), body);
-        assertTrue(body.contains("VtBase_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(__gdcc_tmp_vt_recv_0);"), body);
+        assertTrue(body.contains("gdcc_VtBase_fat_ptr " + receiverTemp + " = $parent;"), body);
+        assertTrue(body.contains("VtBase_class_vtable(" + receiverTemp + ".ptr)->m_foo(" + receiverTemp + ");"), body);
         assertFalse(body.contains("VtBase_foo("), body);
         assertFalse(body.contains("VtDerived_foo("), body);
         assertFalse(body.contains("godot_Object_call("), body);
@@ -423,9 +425,10 @@ class CallMethodInsnGenTest {
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, grandchildClass, childClass, parentClass));
+        var receiverTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_vt_recv_");
         // The VtMid receiver is upcast to the INTRODUCER (VtRoot) fat type before entering the vtable.
-        assertTrue(body.contains("gdcc_VtRoot_fat_ptr __gdcc_tmp_vt_recv_0 = gdcc_VtMid_fat_ptr_upcast_to_VtRoot($child);"), body);
-        assertTrue(body.contains("VtRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(__gdcc_tmp_vt_recv_0);"), body);
+        assertTrue(body.contains("gdcc_VtRoot_fat_ptr " + receiverTemp + " = gdcc_VtMid_fat_ptr_upcast_to_VtRoot($child);"), body);
+        assertTrue(body.contains("VtRoot_class_vtable(" + receiverTemp + ".ptr)->m_foo(" + receiverTemp + ");"), body);
         assertFalse(body.contains("VtMid_foo("), body);
         assertFalse(body.contains("VtRoot_foo("), body);
         assertFalse(body.contains("VtLeaf_foo("), body);
@@ -530,7 +533,8 @@ class CallMethodInsnGenTest {
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
-        assertTrue(body.contains("ObjRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_who(__gdcc_tmp_vt_recv_0)"), body);
+        var receiverTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_vt_recv_");
+        assertTrue(body.contains("ObjRoot_class_vtable(" + receiverTemp + ".ptr)->m_who(" + receiverTemp + ")"), body);
         assertFalse(body.contains("_from_raw"), body);
         assertFalse(body.contains("ObjRoot_who("), body);
     }
@@ -572,16 +576,17 @@ class CallMethodInsnGenTest {
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
+        var receiverTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_vt_recv_");
         assertTrue(body.contains("DefRoot_default_value($parent);"), body);
         assertTrue(body.contains(
-                "DefRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(__gdcc_tmp_vt_recv_0, __gdcc_tmp_default_arg_1_"), body);
-        assertFalse(body.contains("DefRoot_default_value(__gdcc_tmp_vt_recv_0"), body);
+                "DefRoot_class_vtable(" + receiverTemp + ".ptr)->m_foo(" + receiverTemp + ", __gdcc_tmp_default_arg_1_"), body);
+        assertFalse(body.contains("DefRoot_default_value(" + receiverTemp), body);
         assertFalse(body.contains("DefRoot_foo("), body);
         // Default materialization precedes the indirect call; the receiver temp is declared first.
         assertOrdered(body,
-                "gdcc_DefRoot_fat_ptr __gdcc_tmp_vt_recv_0 = $parent;",
+                "gdcc_DefRoot_fat_ptr " + receiverTemp + " = $parent;",
                 "DefRoot_default_value($parent);",
-                "DefRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(");
+                "DefRoot_class_vtable(" + receiverTemp + ".ptr)->m_foo(");
     }
 
     @Test
@@ -934,7 +939,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(vector3Builtin()), List.of()), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Cannot assign value of type 'String'"), ex.getMessage());
     }
 
@@ -952,7 +956,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of(nodeClassWithQueueFree())), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("has no return value"), ex.getMessage());
     }
 
@@ -969,7 +972,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of(nodeClassWithQueueFree(0L))), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Exact engine method 'Node.queue_free' is missing method-bind hash"), ex.getMessage());
     }
 
@@ -995,7 +997,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(vector3Builtin()), List.of()), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Argument variable ID 'axis' not found"), ex.getMessage());
     }
 
@@ -1295,7 +1296,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of(nodeClassWithVarargSpread())), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Vararg argument #2"), ex.getMessage());
         assertTrue(ex.getMessage().contains("must be Variant"), ex.getMessage());
     }
@@ -1613,7 +1613,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of()), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("cannot be a reference"), ex.getMessage());
     }
 
@@ -1637,7 +1636,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of()), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into call_method argument #1"), ex.getMessage());
     }
 
@@ -1661,7 +1659,6 @@ class CallMethodInsnGenTest {
                 InvalidInsnException.class,
                 () -> generateBody(clazz, func, newApi(List.of(), List.of()), List.of(clazz))
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into dynamic call result target variable 'ret'"), ex.getMessage());
     }
 
@@ -1756,14 +1753,15 @@ class CallMethodInsnGenTest {
         hostClass.addFunction(caller);
 
         var body = generateBody(hostClass, caller, newApi(List.of(), List.of()), List.of(hostClass, childClass, parentClass));
-        assertTrue(body.contains("$state = CoroRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_fire(__gdcc_tmp_vt_recv_0);"), body);
+        var receiverTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_vt_recv_");
+        assertTrue(body.contains("$state = CoroRoot_class_vtable(" + receiverTemp + ".ptr)->m_fire(" + receiverTemp + ");"), body);
         assertFalse(body.contains("CoroRoot_fire__coro_start("), body);
         assertFalse(body.contains("CoroRoot_fire("), body);
         // Slot-write order unchanged: release the old state reference BEFORE the new one lands.
         assertOrdered(
                 body,
                 "gdcc_coro_state_slot_destroy(&$state);",
-                "$state = CoroRoot_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_fire(__gdcc_tmp_vt_recv_0);"
+                "$state = CoroRoot_class_vtable(" + receiverTemp + ".ptr)->m_fire(" + receiverTemp + ");"
         );
     }
 

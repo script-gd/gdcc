@@ -3,16 +3,9 @@ package gd.script.gdcc.cli;
 import gd.script.gdcc.util.GdccVersion;
 import gd.script.gdcc.util.StringUtil;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import picocli.CommandLine.Command;
-import picocli.CommandLine.Option;
-import picocli.CommandLine.Parameters;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -20,25 +13,24 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GdccCommandOptionTest {
     @Test
-    void commandClassUsesDeclarativePicocliAnnotations() throws NoSuchFieldException {
-        assertNotNull(GdccCommand.class.getAnnotation(Command.class));
-        assertNotNull(GdccCommand.class.getDeclaredField("files").getAnnotation(Parameters.class));
-
-        var optionFields = Arrays.stream(GdccCommand.class.getDeclaredFields())
-                .filter(field -> field.getAnnotation(Option.class) != null)
-                .map(field -> field.getAnnotation(Option.class))
+    void commandExposesSourceFilesAndExpectedOptionAliases() {
+        var spec = new Terminal().command().commandLine().getCommandSpec();
+        assertEquals(1, spec.positionalParameters().size());
+        assertEquals("files", spec.positionalParameters().getFirst().paramLabel());
+        var optionFields = spec.options().stream()
+                .filter(option -> !option.usageHelp() && !option.versionHelp())
                 .flatMap(option -> Arrays.stream(option.names()))
                 .toList();
 
         assertEquals(
                 Set.of("-o", "--output", "--prefix", "--class-map", "--gde", "--opt", "--optimize", "--target",
-                        "--web-coro-stack-kib", "--web-coro-asyncify-kib", "--backend", "--project", "-v", "--verbose"),
+                        "--web-coro-stack-kib", "--web-coro-asyncify-kib", "--backend", "--justclang-processes",
+                        "--project", "-v", "--verbose"),
                 Set.copyOf(optionFields)
         );
     }
@@ -63,6 +55,7 @@ class GdccCommandOptionTest {
         assertTrue(help.contains("--web-coro-stack-kib"), help);
         assertTrue(help.contains("--web-coro-asyncify-kib"), help);
         assertTrue(help.contains("--backend"), help);
+        assertTrue(help.contains("--justclang-processes"), help);
         assertTrue(help.replaceAll("\\s+", " ").contains("Web requires justclang"), help);
         assertTrue(help.contains("--project"), help);
         assertTrue(help.contains("-v, --verbose"), help);
@@ -131,33 +124,28 @@ class GdccCommandOptionTest {
     }
 
     @Test
-    void validInvocationRunsCompileTask(@TempDir Path tempDir) throws IOException {
-        var source = tempDir.resolve("player.gd");
-        Files.writeString(source, """
-                class_name Player
-                extends RefCounted
-                
-                func value() -> int:
-                    return 3
-                """, StandardCharsets.UTF_8);
-        var terminal = new Terminal();
-        var exitCode = terminal.command().commandLine().execute("-o", tempDir.resolve("build/demo").toString(), source.toString());
-
-        assertEquals(0, exitCode);
-        assertTrue(terminal.outText().contains("Compiled module demo"), terminal.outText());
-    }
-
-    @Test
     void backendOptionIsAbsentByDefaultAndParsedWhenGiven() {
         var command = new Terminal().command();
 
         command.commandLine().parseArgs("src/player.gd");
 
         assertNull(command.backend);
+        assertNull(command.justClangProcesses);
 
-        command.commandLine().parseArgs("--backend", "tcc", "src/player.gd");
+        command.commandLine().parseArgs("--backend", "tcc", "--justclang-processes", "4", "src/player.gd");
 
         assertEquals("tcc", command.backend);
+        assertEquals(4, command.justClangProcesses);
+    }
+
+    @Test
+    void invalidJustClangLimitsAreUsageErrorsBeforeCompilation() {
+        for (var value : List.of("0", "-1", "1.5", "2147483648", "bad")) {
+            var terminal = new Terminal();
+            assertEquals(2, terminal.command().commandLine().execute("--justclang-processes", value, "src/player.gd"));
+            assertTrue(terminal.errText().contains("--justclang-processes"), terminal::errText);
+            terminal.assertCommandBodyDidNotRun();
+        }
     }
 
     private static final class Terminal {

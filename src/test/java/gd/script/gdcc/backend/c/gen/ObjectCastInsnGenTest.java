@@ -120,16 +120,13 @@ class ObjectCastInsnGenTest {
     @Test
     @DisplayName("unrelated object classes fail closed")
     void unrelatedClassesFailClosed() {
-        var ex = assertThrows(InvalidInsnException.class, () -> {
-            var body = generate(
+        var ex = assertThrows(InvalidInsnException.class, () -> generate(
                     engineApiWithResource(),
                     "obj",
                     new GdObjectType("Node"),
                     "Resource",
                     new GdObjectType("Resource")
-            );
-            assertFalse(body.isEmpty());
-        });
+        ));
         assertTrue(ex.getMessage().contains("invalid") || ex.getMessage().contains("INVALID"),
                 ex.getMessage());
     }
@@ -158,16 +155,6 @@ class ObjectCastInsnGenTest {
         var ex = assertThrows(InvalidInsnException.class,
                 () -> generateWithEngine("obj", new GdObjectType("Node"), "  ", new GdObjectType("Node")));
         assertTrue(ex.getMessage().contains("empty"), ex.getMessage());
-    }
-
-    @Test
-    @DisplayName("never uses forbidden unpack/class-tag helpers")
-    void neverUsesForbiddenHelpers() {
-        var body = generateWithEngine("value", GdVariantType.VARIANT, "Node", new GdObjectType("Node"));
-        assertFalse(body.contains("godot_object_cast_to"), body);
-        assertFalse(body.contains("gdcc_check_variant_type_object"), body);
-        assertFalse(body.contains("valueOfCastedVar"), body);
-        assertTrue(body.contains("gdcc_object_cast_variant"), body);
     }
 
     private static @NotNull String generateWithEngine(

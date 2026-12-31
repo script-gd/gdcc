@@ -14,7 +14,6 @@ import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.util.FileLockGuard;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,10 +24,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,17 +36,29 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GdccCommandInputTest {
-    private static final List<Path> DEFAULT_OUTPUT_BUILD_DIRECTORIES = List.of(
-            Path.of("demo"),
-            Path.of("player_enemy"),
-            Path.of("main_main")
-    );
-
-    @AfterEach
-    void cleanDefaultOutputBuildDirectories() throws IOException {
-        for (var directory : DEFAULT_OUTPUT_BUILD_DIRECTORIES) {
-            deleteDirectoryIfExists(directory);
+    @Test
+    void relativeOutputsResolveInWorkingDirectory(@TempDir Path tempDir) throws Exception {
+        // The filesystem caches the process working directory; changing user.dir cannot isolate relative paths.
+        var log = tempDir.resolve("output.log");
+        var process = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"),
+                GdccCommandInputTest.class.getName(), tempDir.toString()
+        ).directory(tempDir.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "Timed out testing relative CLI output");
+            assertEquals(0, process.exitValue(), Files.readString(log));
+        } finally {
+            process.destroyForcibly().waitFor();
         }
+    }
+
+    public static void main(String[] args) throws IOException {
+        var cwd = Path.of(args[0]);
+        assertTrue(Files.isSameFile(cwd, Path.of("")));
+        missingOutputUsesInputFileStemsAsModuleTarget(cwd);
+        missingOutputKeepsRepeatedInputFileStems(cwd);
+        outputWithoutParentUsesNamedDirectoryUnderCurrentWorkingDirectoryBeforeTaskCreation(cwd);
     }
 
     @Test
@@ -74,8 +85,7 @@ class GdccCommandInputTest {
         assertEquals(List.of(firstSource.toString(), secondSource.toString()), terminal.api.getLastCompileResult("demo").sourcePaths());
     }
 
-    @Test
-    void missingOutputUsesInputFileStemsAsModuleTarget(@TempDir Path tempDir) throws IOException {
+    private static void missingOutputUsesInputFileStemsAsModuleTarget(Path tempDir) throws IOException {
         var playerSource = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
         var enemySource = writeSource(tempDir.resolve("enemy.gd"), validSource("Enemy"));
         var terminal = new Terminal();
@@ -90,8 +100,7 @@ class GdccCommandInputTest {
                 CliCompileTestSupport.awaitLastResult(terminal.api, "player_enemy").sourcePaths());
     }
 
-    @Test
-    void missingOutputKeepsRepeatedInputFileStems(@TempDir Path tempDir) throws IOException {
+    private static void missingOutputKeepsRepeatedInputFileStems(Path tempDir) throws IOException {
         var firstSource = writeSource(tempDir.resolve("one/main.gd"), validSource("FirstMain"));
         var secondSource = writeSource(tempDir.resolve("two/main.gd"), validSource("SecondMain"));
         var terminal = new Terminal();
@@ -549,8 +558,7 @@ class GdccCommandInputTest {
         assertTrue(terminal.api.listModules().isEmpty());
     }
 
-    @Test
-    void outputWithoutParentUsesNamedDirectoryUnderCurrentWorkingDirectoryBeforeTaskCreation(@TempDir Path tempDir)
+    private static void outputWithoutParentUsesNamedDirectoryUnderCurrentWorkingDirectoryBeforeTaskCreation(Path tempDir)
             throws IOException {
         var source = writeSource(tempDir.resolve("player.gd"), validSource("Player"));
         var terminal = new Terminal();
@@ -683,17 +691,6 @@ class GdccCommandInputTest {
     private static Path writeSource(Path path, String source) throws IOException {
         Files.createDirectories(path.getParent());
         return Files.writeString(path, source, StandardCharsets.UTF_8);
-    }
-
-    private static void deleteDirectoryIfExists(Path directory) throws IOException {
-        if (Files.notExists(directory)) {
-            return;
-        }
-        try (var walk = Files.walk(directory)) {
-            for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
-            }
-        }
     }
 
     private static String validSource(String className) {

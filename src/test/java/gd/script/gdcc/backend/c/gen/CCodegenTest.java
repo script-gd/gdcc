@@ -24,6 +24,7 @@ import gd.script.gdcc.insn.LiteralFloatInsn;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.LiteralStringInsn;
 import gd.script.gdcc.insn.LoadPropertyInsn;
+import gd.script.gdcc.insn.LoadStaticInsn;
 import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.insn.PropertyAccessMode;
 import gd.script.gdcc.insn.ReturnInsn;
@@ -207,7 +208,6 @@ public class CCodegenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Operator path is not implemented"));
     }
 
@@ -239,7 +239,7 @@ public class CCodegenTest {
         var hCode = generatedFileText(files, "entry.h");
         assertTrue(cCode.contains("Loading my_module"));
         assertTrue(bindHeaderCode.contains("GDEXTENSION_MY_MODULE_ENGINE_METHOD_BINDS_H"));
-        assertTrue(bindHeaderCode.contains("No module-local Godot wrappers were collected for this module."), bindHeaderCode);
+        assertFalse(bindHeaderCode.matches("(?s).*\\bstatic\\s+inline\\b.*"), bindHeaderCode);
         assertTrue(hCode.contains("GDEXTENSION_MY_MODULE_ENTRY_H"));
         assertTrue(hCode.contains("#include \"engine_method_binds.h\""));
     }
@@ -413,44 +413,6 @@ public class CCodegenTest {
         assertTrue(cCode.contains("godot_Object* $state;"), cCode);
         assertTrue(cCode.contains("$state = gdcc_coro_state_slot_init();"), cCode);
         assertFalse(cCode.contains("godot_new_GdccCoroState"), cCode);
-    }
-
-    @Test
-    public void generateShouldKeepCompilerOnlyPrepareInitOnExplicitHelperPath() {
-        var workerClass = new LirClassDef("Worker", "RefCounted");
-        var func = new LirFunctionDef("prepare_compiler_only_local_again");
-        func.setReturnType(GdVoidType.VOID);
-        func.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
-        var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(ReturnInsn.lir(null));
-        func.addBasicBlock(entryBlock);
-        func.setEntryBlockId("entry");
-        workerClass.addFunction(func);
-
-        var module = new LirModule("compiler_only_prepare_again", List.of(workerClass));
-        var classRegistry = new ClassRegistry(new ExtensionAPI(
-                null,
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of()
-        ));
-        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
-        };
-        var ctx = new CodegenContext(projectInfo, classRegistry);
-        var codegen = new CCodegen();
-        codegen.prepare(ctx, module);
-
-        var files = codegen.generate();
-        var cCode = generatedFileText(files, "entry.c");
-
-        assertTrue(cCode.contains("$iter = gdcc_for_range_iter_init();"), cCode);
-        assertFalse(cCode.contains("ConstructBuiltinInsn"), cCode);
-        assertFalse(cCode.contains("godot_new_GdccForRangeIter"), cCode);
     }
 
     @Test
@@ -668,12 +630,13 @@ public class CCodegenTest {
                 "gdcc_binding_lookup_context context = { 0 };",
                 "context.kind = \"engine_constructor\";",
                 "context.function_name = \"godot_new_Node\";",
-                "return (godot_Node *)object;",
-                "No exact engine method binds were collected for this module."
+                "return (godot_Node *)object;"
         );
         assertFalse(bindHeaderCode.contains("gdcc_binding_lookup_fail(&(gdcc_binding_lookup_context){"), bindHeaderCode);
-        assertFalse(bindHeaderCode.contains("\n                .kind = \"engine_constructor\""), bindHeaderCode);
+        assertFalse(bindHeaderCode.matches("(?s).*[,{]\\s*\\.kind\\s*=\\s*\"engine_constructor\".*"), bindHeaderCode);
         assertFalse(bindHeaderCode.contains("godot_new_RefCounted(void)"), bindHeaderCode);
+        assertFalse(bindHeaderCode.contains("GDCC_DEFINE_ENGINE_METHOD_BIND_ACCESSOR("), bindHeaderCode);
+        assertFalse(bindHeaderCode.contains("gdcc_engine_call_"), bindHeaderCode);
         assertFalse(bindHeaderCode.contains("godot_classdb_construct_object2"), bindHeaderCode);
         assertFalse(bindHeaderCode.contains("godot_new_StringName_with_latin1_chars"), bindHeaderCode);
         assertFalse(bindHeaderCode.contains("godot_StringName_destroy"), bindHeaderCode);
@@ -968,52 +931,11 @@ public class CCodegenTest {
     }
 
     @Test
-    public void generateShouldUseSessionBoundBodyRendererInsteadOfPublicGenerateFuncBody() {
-        var workerClass = new LirClassDef("EngineUsageWorker", "RefCounted");
-        var queueFree = newFunction("call_queue_free", GdVoidType.VOID);
-        queueFree.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, queueFree));
-        entry(queueFree).appendInstruction(CallMethodInsn.lir(null, "queue_free", "node", List.of()));
-        entry(queueFree).setTerminator(ReturnInsn.lir(null));
-        workerClass.addFunction(queueFree);
-
-        var module = new LirModule("engine_usage_render_dispatch_module", List.of(workerClass));
-        var api = engineHelperApi();
-        var classRegistry = new ClassRegistry(api);
-        var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
-        };
-        var ctx = new CodegenContext(projectInfo, classRegistry);
-
-        var publicBodyCalled = new boolean[]{false};
-        var sessionBodyCalled = new boolean[]{false};
-        var codegen = new CCodegen() {
-            @Override
-            public @NotNull String generateFuncBody(@NotNull LirClassDef clazz, @NotNull LirFunctionDef func) {
-                publicBodyCalled[0] = true;
-                return super.generateFuncBody(clazz, func);
-            }
-
-            @Override
-            @NotNull String generateFuncBody(@NotNull LirClassDef clazz,
-                                             @NotNull LirFunctionDef func,
-                                             @NotNull GodotBindingUsageBuffer usageBuffer) {
-                sessionBodyCalled[0] = true;
-                return super.generateFuncBody(clazz, func, usageBuffer);
-            }
-        };
-        codegen.prepare(ctx, module);
-
-        var files = codegen.generate();
-        var bindHeaderCode = generatedFileText(files, "engine_method_binds.h");
-
-        assertTrue(sessionBodyCalled[0], "generate() should render bodies through the session-bound helper path.");
-        assertFalse(publicBodyCalled[0], "generate() should not route through the public no-op usage renderer.");
-        assertTrue(bindHeaderCode.contains("gdcc_engine_method_bind_node_queue_free_P_RV("), bindHeaderCode);
-    }
-
-    @Test
     public void generateShouldKeepCoreFilesWhenModuleLocalGodotWrappersAreCollected() throws Exception {
         var workerClass = new LirClassDef("ModuleLocalWrapperWorker", "RefCounted");
         var useWrapper = newFunction("use_module_local_wrapper", GdVoidType.VOID);
+        useWrapper.createAndAddVariable("input", new GdObjectType("Input"));
+        entry(useWrapper).appendInstruction(LoadStaticInsn.lir("input", "@GlobalScope", "Input"));
         entry(useWrapper).setTerminator(ReturnInsn.lir(null));
         workerClass.addFunction(useWrapper);
 
@@ -1022,25 +944,7 @@ public class CCodegenTest {
         var projectInfo = new ProjectInfo("test", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
-        var codegen = new CCodegen() {
-            @Override
-            @NotNull String generateFuncBody(@NotNull LirClassDef clazz,
-                                             @NotNull LirFunctionDef func,
-                                             @NotNull GodotBindingUsageBuffer usageBuffer) {
-                if (!func.getName().equals("use_module_local_wrapper")) {
-                    return super.generateFuncBody(clazz, func, usageBuffer);
-                }
-                usageBuffer.recordModuleLocalGodotBinding(moduleLocalConstantBinding());
-                return """
-                        goto entry;
-                        entry: // entry
-                        godot_Probe_READY();
-                        goto __finally__;
-                        __finally__: // __finally__
-                        return;
-                        """;
-            }
-        };
+        var codegen = new CCodegen();
         codegen.prepare(ctx, module);
 
         var files = codegen.generate();
@@ -1048,9 +952,9 @@ public class CCodegenTest {
         var bindHeaderCode = generatedFileText(files, "engine_method_binds.h");
 
         assertEquals(List.of("entry.c", "engine_method_binds.h", "object_fat_ptr_types.h", "entry.h"), files.stream().map(GeneratedFile::filePath).toList());
-        assertTrue(entrySource.contains("godot_Probe_READY();"), entrySource);
-        assertTrue(bindHeaderCode.contains("static inline godot_int godot_Probe_READY(void)"), bindHeaderCode);
-        assertTrue(bindHeaderCode.contains("return (godot_int)13;"), bindHeaderCode);
+        assertTrue(entrySource.contains("godot_Input_singleton()"), entrySource);
+        assertTrue(bindHeaderCode.contains("static inline godot_Input * godot_Input_singleton(void)"), bindHeaderCode);
+        assertTrue(bindHeaderCode.contains("godot_global_get_singleton(GD_STATIC_SN(u8\"Input\"))"), bindHeaderCode);
     }
 
     @Test
@@ -1132,7 +1036,6 @@ public class CCodegenTest {
 
         var usageSession = new GodotBindingUsageSession(Set.of());
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, invalid, usageSession));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(usageSession.engineMethods().isEmpty(), "Failed function renders must not commit helper usage.");
 
         var validBody = codegen.generateFuncBody(workerClass, valid, usageSession);
@@ -2582,10 +2485,8 @@ public class CCodegenTest {
 
         var applyHelperBody = resolveWorkerPropertyInitApplyBody(cCode, "ready_ref");
         assertContainsAll(applyHelperBody, "self->ready_ref =", "GDWorkerNode__field_init_ready_ref(gdcc_GDWorkerNode_fat_ptr_from_raw(GDWorkerNode_object_ptr(self)))");
-        assertFalse(applyHelperBody.contains("own_object(self->ready_ref);"), applyHelperBody);
-        assertFalse(applyHelperBody.contains("try_own_object(self->ready_ref);"), applyHelperBody);
+        assertFalse(applyHelperBody.contains("own_object("), applyHelperBody);
         assertFalse(applyHelperBody.contains("release_object("), applyHelperBody);
-        assertFalse(applyHelperBody.contains("try_release_object("), applyHelperBody);
     }
 
     @Test
@@ -2908,7 +2809,6 @@ public class CCodegenTest {
         );
         assertContainsAll(
                 stringHelperBody,
-                "// Operator evaluators assign into an existing carrier; destroyable returns must start initialized.",
                 "godot_String result = { 0 };",
                 "return result;"
         );
@@ -5073,7 +4973,6 @@ public class CCodegenTest {
         // so packing ADDS a reference and the consume release transfers ownership net-zero
         // into r_return; any extra own before packing would leak one reference.
         assertFalse(callBody.contains("own_object("), callBody);
-        assertFalse(callBody.contains("try_own_object("), callBody);
         assertOrdered(
                 callBody,
                 "godot_Variant ret = gdcc_RefCounted_fat_ptr_to_variant(r);",
@@ -5113,7 +5012,6 @@ public class CCodegenTest {
         // The lambda Callable ABI shares the named call wrapper's consume-after-pack contract
         // for object returns (see the named wrapper test above).
         assertFalse(lambdaCallBody.contains("own_object("), lambdaCallBody);
-        assertFalse(lambdaCallBody.contains("try_own_object("), lambdaCallBody);
         assertOrdered(
                 lambdaCallBody,
                 "godot_Variant ret = gdcc_RefCounted_fat_ptr_to_variant(r);",

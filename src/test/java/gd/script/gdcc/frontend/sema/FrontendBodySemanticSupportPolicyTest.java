@@ -34,6 +34,7 @@ class FrontendBodySemanticSupportPolicyTest {
             var policy = FrontendBodySemanticSupportPolicy.forBlockScopeKind(kind);
             assertEquals(supportedKinds.contains(kind), policy.publishesLexicalInventory(), kind.name());
             assertEquals(supportedKinds.contains(kind), policy.entersSuiteResolver(), kind.name());
+            assertEquals(supportedKinds.contains(kind), policy.isSupportedSuiteBodyRoot(), kind.name());
             if (supportedKinds.contains(kind)) {
                 assertEquals(FrontendVisibleValueDomain.EXECUTABLE_BODY, policy.visibleValueDomain(), kind.name());
             }
@@ -61,28 +62,6 @@ class FrontendBodySemanticSupportPolicyTest {
         assertFalse(policy.publishesLexicalInventory());
         assertFalse(policy.entersSuiteResolver());
         assertEquals(FrontendVisibleValueDomain.EXECUTABLE_BODY, policy.visibleValueDomain());
-    }
-
-    @Test
-    void bodyEntrySemanticEntryAgreesWithFirstCertificateGateForAllBlockScopeKinds() {
-        var supportedKinds = EnumSet.of(
-                BlockScopeKind.BLOCK_STATEMENT,
-                BlockScopeKind.FUNCTION_BODY,
-                BlockScopeKind.CONSTRUCTOR_BODY,
-                BlockScopeKind.PROPERTY_ACCESSOR_BODY,
-                BlockScopeKind.IF_BODY,
-                BlockScopeKind.ELIF_BODY,
-                BlockScopeKind.ELSE_BODY,
-                BlockScopeKind.WHILE_BODY,
-                BlockScopeKind.FOR_BODY,
-                BlockScopeKind.LAMBDA_BODY,
-                BlockScopeKind.MATCH_SECTION_BODY
-        );
-
-        for (var kind : BlockScopeKind.values()) {
-            var policy = FrontendBodySemanticSupportPolicy.forBlockScopeKind(kind);
-            assertEquals(supportedKinds.contains(kind), policy.isSupportedSuiteBodyRoot(), kind.name());
-        }
     }
 
     @Test

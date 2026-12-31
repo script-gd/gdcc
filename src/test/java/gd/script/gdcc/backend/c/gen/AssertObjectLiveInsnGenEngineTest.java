@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.AssertObjectLiveInsn;
@@ -28,6 +29,7 @@ import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -39,7 +41,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class AssertObjectLiveInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     private static final int SENTINEL = 73;
@@ -47,12 +53,13 @@ class AssertObjectLiveInsnGenEngineTest {
 
     @Test
     void explicitGuardContinuesForLiveObjectAndReturnsDefaultForNull() throws IOException, InterruptedException {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping object live guard integration test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping object live guard integration test");
             return;
         }
 
-        var tempParent = Files.createDirectories(Path.of("tmp/test"));
+        var tempParent = Files.createDirectories(workspace);
         var tempDir = Files.createTempDirectory(tempParent, "assert_object_live_engine_");
         var projectDir = Files.createDirectory(tempDir.resolve("project"));
         var runtimeDir = Files.createDirectory(tempDir.resolve("runtime"));
@@ -62,7 +69,7 @@ class AssertObjectLiveInsnGenEngineTest {
 
         var owner = newProbeClass();
         var projectInfo = new CProjectInfo("assert_object_live_engine", TARGET, projectDir,
-                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+                COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler());
         var api = ExtensionApiLoader.loadVersion(TARGET);
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, new ClassRegistry(api)),

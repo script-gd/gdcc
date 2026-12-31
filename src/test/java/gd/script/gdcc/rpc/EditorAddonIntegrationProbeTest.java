@@ -8,13 +8,17 @@ import gd.script.gdcc.api.AnalyzeOptions;
 import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -37,12 +41,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// with JustClang, and registration and virtual dispatch in Godot. The probes live under
 /// `src/test/resources/editor_addon_probe/` so they never ship with the plugin.
 @Tag("editor_addon")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@EngineTest
 class EditorAddonIntegrationProbeTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     private static final Path PROBE_SOURCE_DIR = Path.of("src/test/resources/editor_addon_probe");
     private static final String MODULE_ID = "gdcc_editor_probe";
-    private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_probe/default");
+    @TempDir
+    private static Path caseRoot;
     private static final String EXTENSION_FILE_NAME = "gdcc_editor_probe.gdextension";
     private static final String RESULT_MARKER = "GD3_PROBE_RESULT: ";
     private static final long COMPILE_TIMEOUT_MINUTES = 5;
@@ -64,6 +71,9 @@ class EditorAddonIntegrationProbeTest {
             extends SceneTree
 
             var _steps: Array = []
+
+            func _empty_typed_array(value: Variant, element_type: int) -> bool:
+                return value is Array and value.is_empty() and value.is_typed() and value.get_typed_builtin() == element_type
 
             func _initialize() -> void:
                 _run()
@@ -156,10 +166,10 @@ class EditorAddonIntegrationProbeTest {
                     var templates: Variant = found._get_built_in_templates(&"Object")
                     var docs: Variant = script._get_documentation()
                     var members: Variant = script._get_members()
-                    typed_ok = pub_funcs is Array and pub_funcs.is_empty()
-                    typed_ok = typed_ok and templates is Array and templates.is_empty()
-                    typed_ok = typed_ok and docs is Array and docs.is_empty()
-                    typed_ok = typed_ok and members is Array and members.is_empty()
+                    typed_ok = _empty_typed_array(pub_funcs, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(templates, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(docs, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(members, TYPE_STRING_NAME)
                     typed_detail = str(typeof(pub_funcs)) + "/" + str(typeof(templates)) \\
                             + "/" + str(typeof(docs)) + "/" + str(typeof(members))
                 _step("typed_array_virtuals", typed_ok, typed_detail)
@@ -193,14 +203,23 @@ class EditorAddonIntegrationProbeTest {
         assertEquals(expectedPaths, result.sourcePaths());
     }
 
+    private CompileResult probeBuild;
+
+    private synchronized CompileResult requireProbeBuild() throws IOException {
+        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
+        if (probeBuild == null) {
+            var result = compileProbeModule(caseRoot.resolve("probe-build"));
+            assertEquals(CompileResult.Outcome.SUCCESS, result.outcome(),
+                    () -> "probe module native build failed: " + result.failureMessage() + "\nbuild log:\n" + result.buildLog());
+            probeBuild = result;
+        }
+        return probeBuild;
+    }
+
     @Test
     void probeModuleCompilesNatively() throws IOException {
-        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
 
-        var compileResult = compileProbeModule(CASE_ROOT.resolve("probe-build"));
-        assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
-                () -> "probe module native build failed: " + compileResult.failureMessage()
-                        + "\nbuild log:\n" + compileResult.buildLog());
+        var compileResult = requireProbeBuild();
         // Auxiliary artifacts (e.g. PDB files on Windows) may legally accompany the library;
         // only the loadable dynamic library count is contractual.
         var loadableLibraries = compileResult.artifacts().stream()
@@ -220,14 +239,11 @@ class EditorAddonIntegrationProbeTest {
         }
 
         // 1) Compile the probe module natively through the public API.
-        var compileResult = compileProbeModule(CASE_ROOT.resolve("probe-build"));
-        assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
-                () -> "probe module native build failed: " + compileResult.failureMessage()
-                        + "\nbuild log:\n" + compileResult.buildLog());
+        var compileResult = requireProbeBuild();
 
         // 2) Minimal project (no addon project copy needed: the probe extension stands alone)
         //    plus the compiled library installed as a loadable GDExtension.
-        var projectDir = CASE_ROOT.resolve("project");
+        var projectDir = caseRoot.resolve("project");
         recreateProjectDir(projectDir);
         Files.writeString(projectDir.resolve("project.godot"), """
                 config_version=5
@@ -312,7 +328,9 @@ class EditorAddonIntegrationProbeTest {
                 "--headless",
                 "--path", projectDir.toAbsolutePath().toString(),
                 "-s", projectDir.resolve("probe_driver.gd").toAbsolutePath().toString());
-        var process = new ProcessBuilder(command).directory(projectDir.toFile()).start();
+        var builder = new ProcessBuilder(command).directory(projectDir.toFile());
+        GodotProjectFixture.isolateUser(builder, projectDir.resolveSibling("home"));
+        var process = builder.start();
         var stdout = new StringBuffer();
         var stderr = new StringBuffer();
         var stdoutReader = startLineReader(process.getInputStream(), stdout);

@@ -14,13 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModuleLocalGodotBindingTemplateTest {
     @Test
-    void emptySnapshotShouldRenderDocumentedNoOpSection() throws Exception {
+    void emptySnapshotShouldNotDefineWrappers() throws Exception {
         var header = render(List.of(), List.of());
 
-        assertAll(
-                () -> assertTrue(header.contains("Module-local Godot wrappers used by this module.")),
-                () -> assertTrue(header.contains("No module-local Godot wrappers were collected for this module."))
-        );
+        assertFalse(header.matches("(?s).*\\bstatic\\s+inline\\b.*"), header);
+        assertFalse(header.contains("godot_global_get_singleton("), header);
+        assertFalse(header.contains("return (godot_int)"), header);
     }
 
     @Test
@@ -40,7 +39,7 @@ class ModuleLocalGodotBindingTemplateTest {
                 () -> assertTrue(header.contains("context.owner = \"@GlobalScope\";"), header),
                 () -> assertTrue(header.contains("context.type = \"SceneTree\";"), header),
                 () -> assertFalse(header.contains("gdcc_binding_lookup_fail(&(gdcc_binding_lookup_context){"), header),
-                () -> assertFalse(header.contains("\n                .kind = \"module_singleton\""), header),
+                () -> assertFalse(header.matches("(?s).*[,{]\\s*\\.kind\\s*=\\s*\"module_singleton\".*"), header),
                 () -> assertFalse(header.contains("godot_classdb_get_method_bind("), header),
                 () -> assertFalse(header.contains("return (godot_int)"), header)
         );
@@ -124,8 +123,8 @@ class ModuleLocalGodotBindingTemplateTest {
                 () -> assertTrue(header.contains("gdcc_binding_lookup_fail(&context);"), header),
                 () -> assertFalse(header.contains("gdcc_ref_counted_init_raw"), header),
                 () -> assertFalse(header.contains("gdcc_binding_lookup_fail(&(gdcc_binding_lookup_context){"), header),
-                () -> assertFalse(header.contains("\n                .kind = \"engine_constructor\""), header),
-                () -> assertFalse(header.contains("\n                .function_name = \"godot_new_Node\""), header)
+                () -> assertFalse(header.matches("(?s).*[,{]\\s*\\.kind\\s*=\\s*\"engine_constructor\".*"), header),
+                () -> assertFalse(header.matches("(?s).*[,{]\\s*\\.function_name\\s*=\\s*\"godot_new_Node\".*"), header)
         );
     }
 

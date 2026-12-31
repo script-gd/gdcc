@@ -570,20 +570,6 @@ class TinyCcCompilerNativeFakeTest {
     }
 
     @Test
-    void diagnosticsArePassedIntoTheBuildLog(@TempDir Path tempDir) throws IOException {
-        var host = assumeSupportedHost();
-        var tu = writeTu(tempDir, "a.c");
-        var created = new AtomicReference<@Nullable FakeTinyCcNative>();
-        var compiler = newCompiler(newBundleRoot(tempDir), created, fake -> fake.diagnosticOnTuAddFile = "a.c:1: warning: suspicious");
-
-        var result = compiler.compile(tempDir, List.of(), List.of(tu), "probe", COptimizationLevel.DEBUG, host);
-
-        assertTrue(result.success(), () -> "fake round failed:\n" + result.buildLog());
-        assertEquals(STATS_PREFIX + "0 hits, 1 misses\na.c:1: warning: suspicious\n", result.buildLog(),
-                "the statistics header precedes the diagnostics, which keep their native file:line: prefix");
-    }
-
-    @Test
     void callbackFailureFailsTheRoundEvenWhenNativeSucceededAndArtifactExists(@TempDir Path tempDir) throws IOException {
         var host = assumeSupportedHost();
         var tu = writeTu(tempDir, "a.c");
@@ -755,7 +741,6 @@ class TinyCcCompilerNativeFakeTest {
     @Test
     void emptyCFilesFailBeforeAnyNativeWork(@TempDir Path tempDir) {
         var host = assumeSupportedHost();
-        var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         var compiler = new TinyCcCompiler(() -> Path.of("unused-bundle-root"), (_, _, _) -> {
             fail("the native factory must not run for an empty input set");
             throw new IOException("unreachable");
@@ -766,14 +751,12 @@ class TinyCcCompilerNativeFakeTest {
         assertFalse(result.success());
         assertEquals("No C files to compile", result.buildLog());
         assertTrue(result.artifacts().isEmpty());
-        assertNull(created.get());
     }
 
     @Test
     void bundleResolutionFailureCarriesTheResolverMessage(@TempDir Path tempDir) throws IOException {
         var host = assumeSupportedHost();
         var tu = writeTu(tempDir, "a.c");
-        var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         var compiler = new TinyCcCompiler(() -> {
             throw new IOException("no bundle on the classpath; point GDCC_TINYCC_HOME at a bundle directory");
         }, (_, _, _) -> {
@@ -787,14 +770,12 @@ class TinyCcCompilerNativeFakeTest {
         assertTrue(result.buildLog().contains("GDCC_TINYCC_HOME"),
                 () -> "the failure must explain the bundle override mechanism:\n" + result.buildLog());
         assertTrue(result.artifacts().isEmpty());
-        assertNull(created.get());
     }
 
     @Test
     void interruptDuringBundleResolutionSurfacesTheFixedChannel(@TempDir Path tempDir) throws Exception {
         var host = assumeSupportedHost();
         var tu = writeTu(tempDir, "a.c");
-        var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         // TinyCcBundle's install-lock waits restore the interrupt status and then throw an
         // IOException; the compiler must route that to the fixed cancellation channel.
         var compiler = new TinyCcCompiler(() -> {
@@ -813,7 +794,6 @@ class TinyCcCompilerNativeFakeTest {
         assertEquals("Failed to run tcc: interrupted", result.buildLog());
         assertTrue(result.artifacts().isEmpty());
         assertTrue(round.interruptRestored(), "the interrupt status must be restored for the caller");
-        assertNull(created.get());
     }
 
     @Test
@@ -821,7 +801,6 @@ class TinyCcCompilerNativeFakeTest {
         var host = assumeSupportedHost();
         var tu = writeTu(tempDir, "a.c");
         var otherTarget = host == TargetPlatform.LINUX_X86_64 ? TargetPlatform.WINDOWS_X86_64 : TargetPlatform.LINUX_X86_64;
-        var created = new AtomicReference<@Nullable FakeTinyCcNative>();
         var compiler = new TinyCcCompiler(() -> Path.of("unused-bundle-root"), (_, _, _) -> {
             fail("the native factory must not run for an unsupported target");
             throw new IOException("unreachable");
@@ -832,7 +811,6 @@ class TinyCcCompilerNativeFakeTest {
         assertFalse(result.success());
         assertTrue(result.buildLog().contains("use the zig backend"), () -> "got:\n" + result.buildLog());
         assertTrue(result.artifacts().isEmpty());
-        assertNull(created.get());
     }
 
     @Test

@@ -23,7 +23,6 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -35,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import static gd.script.gdcc.backend.c.gen.GeneratedCAssertions.assertRegisteredClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -44,17 +44,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// End-to-end anchors for discarded void-return call contracts beyond the former Array-only probe.
 /// This keeps the runtime-visible surface aligned across frontend lowering, LIR, backend build, and Godot execution.
+@EngineTest
 public class FrontendVoidReturnCallIntegrationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void discardedVoidReturnCallEdgesBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping void-return call edge integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_void_return_call_edges_runtime");
+        var tempDir = workspace.resolve("frontend_void_return_call_edges_runtime");
         Files.createDirectories(tempDir);
 
         var lowered = lowerModule(
@@ -103,18 +104,17 @@ public class FrontendVoidReturnCallIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = prepareCodegen(projectInfo, lowered);
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeVoidReturnCallEdgeSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeVoidReturnCallEdgeSmoke");
         assertTrue(entrySource.contains("godot_new_Node()"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "VoidReturnCallEdgeNode",
@@ -124,8 +124,6 @@ public class FrontendVoidReturnCallIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(voidReturnCallEdgeTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -196,7 +194,7 @@ public class FrontendVoidReturnCallIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = prepareCodegen(projectInfo, lowered);
 

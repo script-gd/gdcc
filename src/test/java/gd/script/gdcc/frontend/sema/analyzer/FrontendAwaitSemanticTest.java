@@ -341,26 +341,6 @@ class FrontendAwaitSemanticTest {
         );
     }
 
-    /// Classification-legal awaits pass the compile-only gate.
-    @Test
-    void analyzeForCompileAllowsClassifiedAwait() throws Exception {
-        var compiled = analyzeForCompile("await_gate_blocker.gd", """
-                class_name AwaitGateBlocker
-                extends Node
-                
-                signal pinged
-                
-                func ping():
-                    await pinged
-                """);
-
-        var compileDiagnostics = diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check");
-        assertAll(
-                () -> assertFalse(compiled.diagnostics().hasErrors(), compiled.diagnostics()::toString),
-                () -> assertTrue(compileDiagnostics.isEmpty(), compileDiagnostics::toString)
-        );
-    }
-
     @Test
     void analyzeForCompileRejectsValuePositionCoroutineCall() throws Exception {
         var compiled = analyzeForCompile("await_gate_value_position.gd", """

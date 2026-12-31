@@ -3,6 +3,7 @@ package gd.script.gdcc;
 import gd.script.gdcc.util.GdccVersion;
 import gd.script.gdcc.util.StringUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -11,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Isolated("Captures the process-wide console streams")
 class MainEntrypointTest {
     @Test
     void runDelegatesToPicocliHelpWithoutCompileOrchestration() {

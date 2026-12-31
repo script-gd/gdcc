@@ -175,14 +175,19 @@ class ApiCompileClassMetadataTest {
         assertFalse(plain.has("source_path"));
         assertEquals("MetaPlain", plain.get("source_name").getAsString());
 
-        // Static binding: the shared 0-arg Dictionary wrapper carries the STATIC flag, and each
-        // class binds its own accessor under the reserved name.
-        assertTrue(entryH.contains("gdcc_bind_method_0_arg_ret_Dictionary_static"), entryH);
-        var staticBind = entryH.substring(entryH.indexOf("gdcc_bind_method_0_arg_ret_Dictionary_static"));
-        assertTrue(staticBind.contains("GDEXTENSION_METHOD_FLAG_STATIC"), staticBind);
-        assertEquals(1, countOccurrences(entryH, "GDEXTENSION_METHOD_FLAG_STATIC"), entryH);
         for (var name : List.of("MetaOuter", "MetaOuter__sub__Inner", "MetaPlain")) {
-            assertEquals(1, countOccurrences(entryC, "GD_STATIC_SN(u8\"_gdcc_get_metadata_" + name + "\")"), entryC);
+            var registration = Pattern.compile("(gdcc_bind_method_\\w+)\\(class_name,\\s*GD_STATIC_SN\\(u8\"_gdcc_get_metadata_"
+                    + name + "\"\\),\\s*([^,]+),").matcher(entryC);
+            assertTrue(registration.find(), name);
+            var wrapper = registration.group(1);
+            assertEquals("&" + name + "__gdcc_get_metadata_" + name + "$bound", registration.group(2).strip());
+            assertFalse(registration.find(), name);
+            var start = entryH.indexOf(wrapper + "(");
+            var end = entryH.indexOf("godot_classdb_register_extension_class_method(", start);
+            assertTrue(start >= 0 && end > start, wrapper);
+            var binding = entryH.substring(start, end);
+            assertFalse(binding.contains("\nstatic void "), binding);
+            assertTrue(binding.contains("GDEXTENSION_METHOD_FLAG_STATIC"), binding);
         }
     }
 
@@ -255,16 +260,6 @@ class ApiCompileClassMetadataTest {
         var matcher = pattern.matcher(entryC);
         assertTrue(matcher.find(), "metadata accessor not found for " + className + " in:\n" + entryC);
         return JsonParser.parseString(cUnescape(matcher.group(1))).getAsJsonObject();
-    }
-
-    private static int countOccurrences(String haystack, String needle) {
-        var count = 0;
-        var index = 0;
-        while ((index = haystack.indexOf(needle, index)) >= 0) {
-            count++;
-            index += needle.length();
-        }
-        return count;
     }
 
     /// Inverse of `StringUtil.escapeStringLiteral` for exactly the escape forms it emits.

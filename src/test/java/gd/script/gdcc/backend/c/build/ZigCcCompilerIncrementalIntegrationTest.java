@@ -38,67 +38,46 @@ public class ZigCcCompilerIncrementalIntegrationTest {
 
     @Test
     public void rebuildAfterEntryTuChangeSucceedsAndKeepsArtifactNaming(@TempDir Path tempDir) throws IOException {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping incremental compile integration test");
-            return;
-        }
-        var projectDir = tempDir.resolve("project-a");
-        Files.createDirectories(projectDir);
-        var targetPlatform = TargetPlatform.getNativePlatform();
-        var projectInfo = new CProjectInfo("testproj", GodotVersion.V451, projectDir, COptimizationLevel.DEBUG, targetPlatform);
-
-        var first = new CProjectBuilder().buildProject(projectInfo, prepareCodegen(projectInfo));
-        assertTrue(first.success(), () -> "first build failed:\n" + first.buildLog());
-
-        var second = recompileAfterEntryTouch(projectDir, projectInfo);
-        assertTrue(second.success(), () -> "second build failed:\n" + second.buildLog());
-
-        // The artifact contract is unchanged by the two-phase split: first element is the
-        // final shared library with the <module>_<opt>_<arch> name, objects are never published.
-        var expectedFileName = targetPlatform.sharedLibraryFileName(outputBaseName(projectInfo));
-        assertEquals(expectedFileName, first.artifacts().getFirst().getFileName().toString());
-        assertEquals(expectedFileName, second.artifacts().getFirst().getFileName().toString());
-        assertTrue(Files.isRegularFile(second.artifacts().getFirst()));
-        assertFalse(second.artifacts().stream().anyMatch(path -> path.getFileName().toString().endsWith(".o")),
-                "intermediate objects must not enter artifacts: " + second.artifacts());
-    }
-
-    @Test
-    public void rebuiltArtifactExportsGdextensionEntry(@TempDir Path tempDir) throws IOException {
-        assertGdextensionEntryExportedAcrossIncrementalRebuild(tempDir, COptimizationLevel.DEBUG);
+        checkIncrementalRebuild(tempDir, COptimizationLevel.DEBUG);
     }
 
     @Test
     public void rebuiltReleaseArtifactKeepsGdextensionEntryExportedUnderThinLto(@TempDir Path tempDir) throws IOException {
-        // ThinLTO may internalize symbols that look unreferenced; the GDExtension entry point
-        // must stay exported in the release artifact exactly as in debug.
-        assertGdextensionEntryExportedAcrossIncrementalRebuild(tempDir, COptimizationLevel.RELEASE);
+        checkIncrementalRebuild(tempDir, COptimizationLevel.RELEASE);
     }
 
-    private static void assertGdextensionEntryExportedAcrossIncrementalRebuild(@NotNull Path tempDir, @NotNull COptimizationLevel optimizationLevel) throws IOException {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping incremental compile integration test");
-            return;
+    private static void checkIncrementalRebuild(Path tempDir, COptimizationLevel level) throws IOException {
+        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found");
+        var nm = isElfHost() ? findNm() : null;
+        if (level == COptimizationLevel.RELEASE) {
+            Assumptions.assumeTrue(nm != null, "llvm-nm/nm on an ELF host is required for the ThinLTO export check");
         }
-        // The dynamic-symbol check needs an LLVM/GNU nm on an ELF host (zig 0.16 ships no
-        // `zig nm` and `zig objdump` cannot dump symbols); anything else aborts like missing zig.
-        var nm = findNm();
-        if (nm == null || !isElfHost()) {
-            Assumptions.abort("llvm-nm/nm on an ELF host is required for the dynamic symbol check");
-            return;
+
+        var projectDir = Files.createDirectories(tempDir.resolve("project"));
+        var target = TargetPlatform.getNativePlatform();
+        var info = new CProjectInfo("testproj", GodotVersion.V451, projectDir, level, target);
+        var first = new CProjectBuilder().buildProject(info, prepareCodegen(info));
+        assertTrue(first.success(), first::buildLog);
+        var expectedFileName = target.sharedLibraryFileName(outputBaseName(info));
+        var artifact = first.artifacts().getFirst();
+        assertEquals(expectedFileName, artifact.getFileName().toString());
+        if (nm != null) {
+            assertFalse(dumpDynamicDefinedSymbols(nm, artifact).contains("gdcc_incremental_probe"));
         }
-        var projectDir = tempDir.resolve("project-a");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo("testproj", GodotVersion.V451, projectDir, optimizationLevel, TargetPlatform.getNativePlatform());
 
-        var first = new CProjectBuilder().buildProject(projectInfo, prepareCodegen(projectInfo));
-        assertTrue(first.success(), () -> "first build failed:\n" + first.buildLog());
-        var second = recompileAfterEntryTouch(projectDir, projectInfo);
-        assertTrue(second.success(), () -> "second build failed:\n" + second.buildLog());
+        var second = recompileAfterEntryTouch(projectDir, info);
+        assertTrue(second.success(), second::buildLog);
+        var rebuilt = second.artifacts().getFirst();
+        assertEquals(expectedFileName, rebuilt.getFileName().toString());
+        assertTrue(Files.isRegularFile(rebuilt));
+        assertFalse(second.artifacts().stream().anyMatch(path -> path.getFileName().toString().endsWith(".o")),
+                "intermediate objects must not enter artifacts: " + second.artifacts());
 
-        var dynamicSymbols = dumpDynamicDefinedSymbols(nm, second.artifacts().getFirst());
-        assertTrue(dynamicSymbols.lines().anyMatch(line -> line.endsWith(" T gdextension_entry")),
-                () -> "gdextension_entry must stay exported after an incremental rebuild:\n" + dynamicSymbols);
+        if (nm != null) {
+            var symbols = dumpDynamicDefinedSymbols(nm, rebuilt);
+            assertTrue(symbols.lines().anyMatch(line -> line.endsWith(" T gdextension_entry")), symbols);
+            assertTrue(symbols.lines().anyMatch(line -> line.endsWith(" T gdcc_incremental_probe")), symbols);
+        }
     }
 
     /// Rewrites only the entry-level TU (a cache-missing content change) and recompiles with
@@ -106,7 +85,8 @@ public class ZigCcCompilerIncrementalIntegrationTest {
     /// `ZigCcCompiler.compile(...)` production entry point directly.
     private static @NotNull CCompileResult recompileAfterEntryTouch(@NotNull Path projectDir, @NotNull CProjectInfo projectInfo) throws IOException {
         var entryC = projectDir.resolve("entry.c");
-        Files.writeString(entryC, Files.readString(entryC) + "\n/* incremental rebuild probe */\n");
+        Files.writeString(entryC, Files.readString(entryC) + "\n" + NativeArtifactInspector.EXPORT_MACRO_DEFINITION
+                + "GDCC_TEST_EXPORT int gdcc_incremental_probe(void) { return 42; }\n");
         var includeRoot = new CProjectBuilder().resolveIncludeRoot(projectDir, projectInfo.godotVersion());
         var includeDirs = List.of(includeRoot.resolve("gdcc"), includeRoot.resolve("godot"));
         // Mirror the runtime TU list from CProjectBuilder constants so a newly added runtime

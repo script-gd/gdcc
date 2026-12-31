@@ -73,6 +73,17 @@ fun sharedTestDefaults() = mapOf(
 ).filterKeys { providers.environmentVariable(it).orNull.isNullOrBlank() }
 
 tasks.test {
+    val engineParallelism = providers.gradleProperty("engineParallelism").orElse("8").get().toInt()
+    require(engineParallelism in 1..8) { "engineParallelism must be in 1..8" }
+    // A non-engine test can initialize the grow-only pool before any @EngineTest callback.
+    systemProperty("gdcc.justclang.processes", engineParallelism)
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", engineParallelism)
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.max-pool-size", engineParallelism)
+    if (providers.gradleProperty("engineTestTiming").orNull.toBoolean()) {
+        afterTest(KotlinClosure2<TestDescriptor, TestResult, Unit>({ descriptor, result ->
+            logger.lifecycle("[engine-test] ${result.startTime} ${result.endTime} ${descriptor.className} ${descriptor.name}")
+        }))
+    }
     environment(sharedTestDefaults())
     dependsOn(tasks.jar)
     doFirst {
@@ -90,8 +101,10 @@ tasks.test {
         // Editor-addon tests (Godot editor integration scenarios against src/editor_addon) are
         // excluded by default; opt in locally with `./gradlew test -PincludeEditorAddonTest=true`,
         // or run only them with `./gradlew test -PeditorAddonTestOnly=true`.
-        val includeEditorAddonTest = providers.gradleProperty("includeEditorAddonTest").map(String::toBoolean).getOrElse(false)
-        val editorAddonTestOnly = providers.gradleProperty("editorAddonTestOnly").map(String::toBoolean).getOrElse(false)
+        val includeEditorAddonTest =
+            providers.gradleProperty("includeEditorAddonTest").map(String::toBoolean).getOrElse(false)
+        val editorAddonTestOnly =
+            providers.gradleProperty("editorAddonTestOnly").map(String::toBoolean).getOrElse(false)
         if (editorAddonTestOnly) {
             includeTags("editor_addon")
         } else if (!includeEditorAddonTest) {

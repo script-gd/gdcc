@@ -11,7 +11,6 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,16 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// (non-nullable, no GDExtension metadata, destroyable non-object lifecycle).
 /// Also verifies that compiler-only types stay outside the user-facing type families.
 class GdCompilerTypeTest {
-
-    @Test
-    @org.junit.jupiter.api.DisplayName("All compiler-only types are permitted subtypes of GdType")
-    void compilerTypesArePermittedByGdType() {
-        for (var type : compilerTypes()) {
-            // GdCompilerType extends GdType, so every compiler-only type is also a GdType.
-            assertInstanceOf(GdType.class, type);
-            assertInstanceOf(GdCompilerType.class, type);
-        }
-    }
 
     @Test
     @org.junit.jupiter.api.DisplayName("GdCompilerType sealed permits match all compiler-only state types")
@@ -99,7 +88,7 @@ class GdCompilerTypeTest {
         assertDeepCopyContract(GdccForArrayIterType.FOR_ARRAY_ITER, "gdcc_for_array_iter_copy");
         assertDeepCopyContract(GdccForDictionaryIterType.FOR_DICTIONARY_ITER, "gdcc_for_dictionary_iter_copy");
         for (var family : GdccForPackedArrayIterType.all()) {
-            assertDeepCopyContract(family, family.getCCopyHelperName());
+            assertDeepCopyContract(family, "gdcc_for_packed_" + family.familySlug() + "_iter_copy");
         }
     }
 

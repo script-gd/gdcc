@@ -66,20 +66,12 @@ class GodotInterfaceGeneratorTest {
                         "GDCC_GODOT_DECL extern GDExtensionInterfaceMemAlloc gdcc_interface_mem_alloc;"
                 )),
                 () -> assertFalse(generatedHeader.contains("static GDExtensionInterfaceMemAlloc")),
-                () -> assertTrue(generatedHeader.contains("""
-                        GDCC_GODOT_INLINE void *godot_mem_alloc(size_t p_bytes) {
-                            return gdcc_interface_mem_alloc(p_bytes);
-                        }
-                        """)),
+                () -> assertTrue(generatedHeader.replaceAll("\\s+", " ").contains("GDCC_GODOT_INLINE void *godot_mem_alloc(size_t p_bytes) { return gdcc_interface_mem_alloc(p_bytes); }")),
                 () -> assertFalse(generatedHeader.contains("void *godot_mem_alloc(size_t p_bytes);\n")),
                 () -> assertTrue(generatedHeader.contains(
                         "GDCC_GODOT_INLINE void godot_variant_new_nil(GDExtensionUninitializedVariantPtr r_dest)"
                 )),
-                () -> assertTrue(generatedHeader.contains("""
-                        GDCC_GODOT_INLINE void godot_variant_new_nil(GDExtensionUninitializedVariantPtr r_dest) {
-                            gdcc_interface_variant_new_nil(r_dest);
-                        }
-                        """)),
+                () -> assertTrue(generatedHeader.replaceAll("\\s+", " ").contains("GDCC_GODOT_INLINE void godot_variant_new_nil(GDExtensionUninitializedVariantPtr r_dest) { gdcc_interface_variant_new_nil(r_dest); }")),
                 () -> assertTrue(generatedHeader.contains(
                         "GDCC_GODOT_INLINE void godot_string_new_with_utf8_chars("
                                 + "GDExtensionUninitializedStringPtr r_dest, const char *p_contents)"
@@ -142,22 +134,14 @@ class GodotInterfaceGeneratorTest {
                 () -> assertTrue(generatedSource.contains("gdcc_prepare_lookup_diagnostics(get_proc_address);")),
                 () -> assertTrue(generatedSource.contains("return true;")),
                 () -> assertTrue(generatedSource.contains("return false;")),
-                () -> assertTrue(generatedSource.contains("lookup_name,\n                0,\n                true);")),
+                () -> assertTrue(generatedSource.replaceAll("\\s+", "").contains("lookup_name,0,true);")),
                 () -> assertFalse(generatedSource.contains("(GDExtensionBool)1")),
                 () -> assertFalse(generatedSource.contains("(GDExtensionBool)0")),
                 () -> assertFalse(generatedSource.contains("gdcc_get_proc_address")),
                 () -> assertFalse(generatedSource.contains("gdcc_reset_interface_cache")),
                 () -> assertFalse(generatedSource.contains("if (gdcc_interface_mem_alloc == NULL)")),
-                () -> assertFalse(generatedSource.contains("""
-                        void *godot_mem_alloc(size_t p_bytes) {
-                            return gdcc_interface_mem_alloc(p_bytes);
-                        }
-                        """)),
-                () -> assertFalse(generatedSource.contains("""
-                        void godot_variant_new_nil(GDExtensionUninitializedVariantPtr r_dest) {
-                            gdcc_interface_variant_new_nil(r_dest);
-                        }
-                        """))
+                () -> assertDefinedOnlyInHeader(generatedHeader, generatedSource, "godot_mem_alloc"),
+                () -> assertDefinedOnlyInHeader(generatedHeader, generatedSource, "godot_variant_new_nil")
         );
     }
 
@@ -270,30 +254,14 @@ class GodotInterfaceGeneratorTest {
                         "GDCC_RESOLVE_INTERFACE(gdcc_interface_eager_value, "
                                 + "GDExtensionInterfaceEagerValue, \"godot_eager_value\", \"eager_value\");"
                 )),
-                () -> assertTrue(generatedHeader.contains("""
-                        GDCC_GODOT_INLINE void godot_eager_void(void) {
-                            gdcc_interface_eager_void();
-                        }
-                        """)),
-                () -> assertTrue(generatedHeader.contains("""
-                        GDCC_GODOT_INLINE int godot_eager_value(int p_value) {
-                            return gdcc_interface_eager_value(p_value);
-                        }
-                        """)),
+                () -> assertTrue(generatedHeader.replaceAll("\\s+", " ").contains("GDCC_GODOT_INLINE void godot_eager_void(void) { gdcc_interface_eager_void(); }")),
+                () -> assertTrue(generatedHeader.replaceAll("\\s+", " ").contains("GDCC_GODOT_INLINE int godot_eager_value(int p_value) { return gdcc_interface_eager_value(p_value); }")),
                 () -> assertFalse(generatedHeader.contains("get_proc_address(")),
                 () -> assertFalse(generatedSource.contains("gdcc_get_proc_address")),
                 () -> assertFalse(generatedSource.contains("if (gdcc_interface_eager_void == NULL)")),
                 () -> assertFalse(generatedSource.contains("if (gdcc_interface_eager_value == NULL)")),
-                () -> assertFalse(generatedSource.contains("""
-                        void godot_eager_void(void) {
-                            gdcc_interface_eager_void();
-                        }
-                        """)),
-                () -> assertFalse(generatedSource.contains("""
-                        int godot_eager_value(int p_value) {
-                            return gdcc_interface_eager_value(p_value);
-                        }
-                        """))
+                () -> assertDefinedOnlyInHeader(generatedHeader, generatedSource, "godot_eager_void"),
+                () -> assertDefinedOnlyInHeader(generatedHeader, generatedSource, "godot_eager_value")
         );
     }
 
@@ -344,6 +312,13 @@ class GodotInterfaceGeneratorTest {
                 () -> assertTrue(generatedSource.contains("#include \"godot_utility.c\"")),
                 () -> assertTrue(generatedSource.contains("#include \"godot_fixed_binding.c\""))
         );
+    }
+
+    private static void assertDefinedOnlyInHeader(String header, String source, String function) {
+        var definition = Pattern.compile("\\b(?:void|int)\\b\\s*\\*?\\s*" + Pattern.quote(function)
+                + "\\s*\\([^();{}]*\\)\\s*\\{");
+        assertTrue(definition.matcher(header).find(), function);
+        assertFalse(definition.matcher(source).find(), function);
     }
 
     private static int countNames(@NotNull String header) {

@@ -653,11 +653,9 @@ class FrontendTypeTestInsnLoweringTest {
                 new ClassRegistry(ExtensionApiLoader.loadDefault()),
                 diagnostics
         );
-        var compileBlocks = analysisData.diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.category().equals("sema.compile_check"))
-                .filter(diagnostic -> diagnostic.message().toLowerCase().contains("type-test"))
-                .toList();
-        assertTrue(compileBlocks.isEmpty(), () -> "TypeTest should pass compile gate, got: " + analysisData.diagnostics());
+        assertFalse(analysisData.diagnostics().hasErrors(), analysisData.diagnostics()::toString);
+        assertTrue(analysisData.diagnostics().asList().stream().noneMatch(d -> d.category().equals("sema.compile_check")),
+                analysisData.diagnostics()::toString);
     }
 
     private static void assertFoldsVariantTargetTrue(@NotNull String source) throws Exception {

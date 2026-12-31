@@ -7,8 +7,8 @@ import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.AssignInsn;
 import gd.script.gdcc.insn.BinaryOpInsn;
-import gd.script.gdcc.insn.CallIntrinsicInsn;
 import gd.script.gdcc.insn.CallGlobalInsn;
+import gd.script.gdcc.insn.CallIntrinsicInsn;
 import gd.script.gdcc.insn.GoIfInsn;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.LirSlot;
@@ -25,6 +25,7 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.*;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,7 +37,11 @@ import java.util.Objects;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 public class CProjectBuilderIntegrationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
@@ -54,10 +59,10 @@ public class CProjectBuilderIntegrationTest {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
-        var tempDir = Path.of("tmp/test/c_build_static_var");
+        var tempDir = workspace.resolve("c_build_static_var");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("staticvarproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("staticvarproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), CCompilerKind.ZIG_CC);
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -121,10 +126,10 @@ public class CProjectBuilderIntegrationTest {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
-        var tempDir = Path.of("tmp/test/c_build_onready_chain");
+        var tempDir = workspace.resolve("c_build_onready_chain");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("onreadychainproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("onreadychainproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), CCompilerKind.ZIG_CC);
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -158,10 +163,10 @@ public class CProjectBuilderIntegrationTest {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
-        var tempDir = Path.of("tmp/test/c_build_onready_lookup");
+        var tempDir = workspace.resolve("c_build_onready_lookup");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("onreadylookupproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("onreadylookupproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), CCompilerKind.ZIG_CC);
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -203,10 +208,12 @@ public class CProjectBuilderIntegrationTest {
         var entryC = Files.readString(tempDir.resolve("entry.c"));
         var createIdx = entryC.indexOf("GDExtensionObjectPtr LuPass_class_create_instance(");
         assertTrue(createIdx >= 0, "no LuPass create emitted");
-        var passCreate = entryC.substring(createIdx, entryC.indexOf("return obj;", createIdx));
+        var end = entryC.indexOf("\n}", createIdx);
+        assertTrue(end > createIdx, entryC);
+        var passCreate = entryC.substring(createIdx, end);
         assertTrue(passCreate.contains("&gdcc_LuMid_vtable_inst"), passCreate);
-        assertTrue(entryC.contains(
-                "{ &LuPass__gdcc_onready_class_name, &LuPass__gdcc_onready_apply_root },"), entryC);
+        assertTrue(entryC.replaceAll("\\s+", "").contains(
+                "{&LuPass__gdcc_onready_class_name,&LuPass__gdcc_onready_apply_root},"), entryC);
     }
 
     /// Instance properties named exactly like the lifecycle flag constants must compile:
@@ -214,14 +221,11 @@ public class CProjectBuilderIntegrationTest {
     /// textual macros — a `#define` here would rewrite the member declarations.
     @Test
     public void compilePlainModuleWithOnreadyFlagNamedProperties() throws IOException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-        var tempDir = Path.of("tmp/test/c_build_flag_named_props");
+        GodotProjectFixture.requireNativeCompiler();
+        var tempDir = workspace.resolve("c_build_flag_named_props");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("flagpropsproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("flagpropsproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -238,7 +242,7 @@ public class CProjectBuilderIntegrationTest {
         var result = builder.buildProject(projectInfo, codegen);
         IO.println(result.buildLog());
 
-        assertTrue(result.success(), "Plain module with flag-named properties should compile with zig. Build log:\n" + result.buildLog());
+        assertTrue(result.success(), "Plain module with flag-named properties should compile with the native backend. Build log:\n" + result.buildLog());
 
         var entryH = Files.readString(tempDir.resolve("entry.h"));
         for (var name : List.of("GDCC_FLAG_ONREADY_DONE", "GDCC_FLAG_CTOR_COMPLETE", "GDCC_FLAG_HAS_ONREADY")) {
@@ -282,10 +286,10 @@ public class CProjectBuilderIntegrationTest {
             Assumptions.abort("Zig not found; skipping integration test");
             return;
         }
-        var tempDir = Path.of("tmp/test/c_build");
+        var tempDir = workspace.resolve("c_build");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("intproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("intproj", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), CCompilerKind.ZIG_CC);
         var builder = new CProjectBuilder();
 
         builder.initProject(projectInfo);
@@ -386,8 +390,7 @@ public class CProjectBuilderIntegrationTest {
                         push_error("Pitch radians check failed: expected " + str(expected_radians) + ", got " + str(pitch_radians))
                 """;
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 result.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "RotatingCameraNode",
@@ -397,7 +400,6 @@ public class CProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScriptContent)
         ), TARGET);
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         System.out.println(runResult.stdout());
@@ -414,99 +416,12 @@ public class CProjectBuilderIntegrationTest {
     }
 
     @Test
-    public void rangeIteratorZeroStepShouldTerminateInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-        var tempDir = Path.of("tmp/test/for_range_iter_runtime");
-        Files.createDirectories(tempDir);
-
-        var projectInfo = new CProjectInfo("for_range_iter_runtime", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
-        var builder = new CProjectBuilder();
-        builder.initProject(projectInfo);
-
-        var api = ExtensionApiLoader.loadVersion(TARGET);
-        var context = new CodegenContext(projectInfo, new ClassRegistry(api));
-        var probeClass = new LirClassDef("GDForRangeIterProbe", "Node");
-        probeClass.setSourceFile("for_range_iter_probe.gd");
-        var probeType = new GdObjectType(probeClass.getName());
-        var checkFunction = new LirFunctionDef("should_continue", "entry");
-        checkFunction.setReturnType(GdBoolType.BOOL);
-        checkFunction.addParameter(new LirParameterDef("self", probeType, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("start", GdIntType.INT, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("end", GdIntType.INT, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("step", GdIntType.INT, null, checkFunction));
-        checkFunction.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
-        checkFunction.createAndAddVariable("result", GdBoolType.BOOL);
-        var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
-                "iter",
-                "gdcc.for_range_iter.init",
-                List.of(
-                        new LirSlot("start"),
-                        new LirSlot("end"),
-                        new LirSlot("step")
-                )
-        ));
-        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
-                "result",
-                "gdcc.for_range_iter.should_continue",
-                List.of(new LirSlot("iter"))
-        ));
-        entryBlock.appendInstruction(ReturnInsn.lir("result"));
-        checkFunction.addBasicBlock(entryBlock);
-        probeClass.addFunction(checkFunction);
-
-        var codegen = new CCodegen();
-        codegen.prepare(context, new LirModule("for_range_iter_module", List.of(probeClass)));
-        var buildResult = builder.buildProject(projectInfo, codegen);
-        assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "ForRangeIterProbe",
-                        probeClass.getName(),
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec("""
-                        extends Node
-                        
-                        func _ready() -> void:
-                            var probe = get_parent().get_node_or_null("ForRangeIterProbe")
-                            if probe == null:
-                                push_error("For-range iterator probe missing.")
-                                return
-                        
-                            var forward = bool(probe.call("should_continue", 0, 5, 0))
-                            var backward = bool(probe.call("should_continue", 5, 0, 0))
-                            if not forward and not backward:
-                                print("Zero-step range iterator check passed.")
-                            else:
-                                push_error("Zero-step range iterator check failed.")
-                        """)
-        ), TARGET);
-        var runResult = runner.run(true);
-        var combinedOutput = runResult.combinedOutput();
-
-        assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
-        assertTrue(combinedOutput.contains("Zero-step range iterator check passed."), "Missing zero-step success marker.\nOutput:\n" + combinedOutput);
-        assertFalse(combinedOutput.contains("Zero-step range iterator check failed."), "Zero-step check should not fail.\nOutput:\n" + combinedOutput);
-    }
-
-    @Test
     public void rangeIteratorBoundaryDirectionShouldProduceZeroIterationsInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-        var tempDir = Path.of("tmp/test/for_range_iter_boundary");
+        GodotProjectFixture.requireNativeCompiler();
+        var tempDir = workspace.resolve("for_range_iter_boundary");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("for_range_iter_boundary", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("for_range_iter_boundary", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -547,8 +462,7 @@ public class CProjectBuilderIntegrationTest {
         var buildResult = builder.buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ForRangeBoundaryProbe",
@@ -565,25 +479,16 @@ public class CProjectBuilderIntegrationTest {
                                 push_error("For-range boundary probe missing.")
                                 return
                         
-                            var positive_reverse = bool(probe.call("should_continue", 5, 0, 1))
-                            var negative_forward = bool(probe.call("should_continue", 0, 5, -1))
-                            var positive_forward = bool(probe.call("should_continue", 0, 5, 1))
-                            var negative_reverse = bool(probe.call("should_continue", 5, 0, -1))
-                            var equal_bounds_pos = bool(probe.call("should_continue", 3, 3, 1))
-                            var equal_bounds_neg = bool(probe.call("should_continue", 3, 3, -1))
-                        
-                            if not positive_reverse and not negative_forward \
-                                    and positive_forward and negative_reverse \
-                                    and not equal_bounds_pos and not equal_bounds_neg:
-                                print("Boundary direction check passed.")
-                            else:
-                                push_error("Boundary direction check failed: +%d -%d +%s -%s =%s =%s" % [
-                                    positive_reverse, negative_forward,
-                                    positive_forward, negative_reverse,
-                                    equal_bounds_pos, equal_bounds_neg])
+                            for row in [[5, 0, 1, false], [0, 5, -1, false], [0, 5, 1, true],
+                                        [5, 0, -1, true], [3, 3, 1, false], [3, 3, -1, false],
+                                        [0, 5, 0, false], [5, 0, 0, false]]:
+                                var actual = probe.call("should_continue", row[0], row[1], row[2])
+                                if actual != row[3]:
+                                    push_error("Boundary direction check failed: %s returned %s" % [row, actual])
+                                    return
+                            print("Boundary direction check passed.")
                         """)
         ), TARGET);
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -593,14 +498,11 @@ public class CProjectBuilderIntegrationTest {
 
     @Test
     public void rangeIteratorFullLoopShouldAccumulatePerIterationValuesInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-        var tempDir = Path.of("tmp/test/for_range_iter_full_loop");
+        GodotProjectFixture.requireNativeCompiler();
+        var tempDir = workspace.resolve("for_range_iter_full_loop");
         Files.createDirectories(tempDir);
 
-        var projectInfo = new CProjectInfo("for_range_iter_full_loop", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
+        var projectInfo = new CProjectInfo("for_range_iter_full_loop", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler());
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
 
@@ -673,8 +575,7 @@ public class CProjectBuilderIntegrationTest {
         var buildResult = builder.buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ForRangeFullLoopProbe",
@@ -708,7 +609,6 @@ public class CProjectBuilderIntegrationTest {
                                     forward_sum, backward_sum, step2_sum, empty_pos, empty_neg, empty_zero_step])
                         """)
         ), TARGET);
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);

@@ -1,5 +1,7 @@
 package gd.script.gdcc.util;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
@@ -250,7 +252,7 @@ public class StringUtilTest {
     public void escapeCUtf8BytesEncodesTheSameArray() {
         var utf8 = "é".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertEquals("\\303\\251", StringUtil.escapeCUtf8Bytes(utf8));
-        assertEquals(2, utf8.length);
+        assertArrayEquals("é".getBytes(java.nio.charset.StandardCharsets.UTF_8), utf8);
     }
 
     @Test

@@ -23,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -236,9 +237,10 @@ public final class RpcJsonCodec {
                 throw new JsonSyntaxException("Expected a JSON number but was " + in.peek());
             }
             try {
-                return in.nextInt();
-            } catch (NumberFormatException exception) {
-                throw new JsonSyntaxException(exception);
+                // JsonTreeReader.nextInt() truncates fractions and wraps overflowing limits.
+                return new BigDecimal(in.nextString()).intValueExact();
+            } catch (ArithmeticException | NumberFormatException exception) {
+                throw new JsonSyntaxException("Expected a 32-bit integer", exception);
             }
         }
     }
@@ -331,19 +333,19 @@ public final class RpcJsonCodec {
             json.addProperty("virtualPath", snapshot.virtualPath());
             json.addProperty("name", snapshot.name());
             switch (snapshot) {
-                case VfsEntrySnapshot.DirectoryEntrySnapshot directory ->
-                        json.addProperty("childCount", directory.childCount());
-                case VfsEntrySnapshot.FileEntrySnapshot file -> {
-                    json.addProperty("displayPath", file.displayPath());
-                    json.addProperty("byteCount", file.byteCount());
-                    json.addProperty("updatedAt", file.updatedAt().toString());
+                case VfsEntrySnapshot.DirectoryEntrySnapshot(_, _, var childCount) ->
+                        json.addProperty("childCount", childCount);
+                case VfsEntrySnapshot.FileEntrySnapshot(_, var displayPath, _, var byteCount, var updatedAt) -> {
+                    json.addProperty("displayPath", displayPath);
+                    json.addProperty("byteCount", byteCount);
+                    json.addProperty("updatedAt", updatedAt.toString());
                 }
-                case VfsEntrySnapshot.LinkEntrySnapshot link -> {
-                    json.addProperty("linkKind", link.linkKind().name());
-                    json.addProperty("target", link.target());
-                    json.add("brokenReason", link.brokenReason() == null
+                case VfsEntrySnapshot.LinkEntrySnapshot(_, _, var linkKind, var target, var brokenReason) -> {
+                    json.addProperty("linkKind", linkKind.name());
+                    json.addProperty("target", target);
+                    json.add("brokenReason", brokenReason == null
                             ? JsonNull.INSTANCE
-                            : new JsonPrimitive(link.brokenReason().name()));
+                            : new JsonPrimitive(brokenReason.name()));
                 }
             }
             return json;

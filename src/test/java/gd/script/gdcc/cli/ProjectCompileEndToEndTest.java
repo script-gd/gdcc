@@ -1,5 +1,13 @@
 package gd.script.gdcc.cli;
 
+import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
+import gd.script.gdcc.backend.c.build.EngineTest;
+import gd.script.gdcc.backend.c.build.GodotEditorHotReloadTestSession;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
+import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
+import gd.script.gdcc.util.GdccVersion;
+import javax.imageio.ImageIO;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,7 +16,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,12 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
-
-import gd.script.gdcc.backend.c.build.GodotEditorHotReloadTestSession;
-import gd.script.gdcc.backend.c.build.ClassIconRegistrationProbe;
-import gd.script.gdcc.enums.GodotVersion;
-import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -42,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// what the launcher-published product wrote, and `.godot/extension_list.cfg` is produced by the
 /// editor's own filesystem scan — not by the test. Missing tools (launcher, dist jar, TinyCC
 /// bundle, `GODOT_BIN`) only skip the affected case; they never declare the flow verified.
+@EngineTest
 class ProjectCompileEndToEndTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -49,7 +51,6 @@ class ProjectCompileEndToEndTest {
     private static final Path LAUNCHER_BINARY = PROJECT_ROOT.resolve("build/launcher/zig/bin/linux-x86_64/gdcc");
     private static final Path DIST_LIBS_DIR = PROJECT_ROOT.resolve("build/libs");
     private static final Path TINYCC_BUNDLE_DIR = PROJECT_ROOT.resolve("build/tinycc-bundle/linux-x86_64");
-    private static final Path BUILD_SCRIPT = PROJECT_ROOT.resolve("build.gradle.kts");
 
     private static final long LAUNCHER_TIMEOUT_MINUTES = 5;
     private static final long GODOT_TIMEOUT_SECONDS = 180;
@@ -318,28 +319,18 @@ class ProjectCompileEndToEndTest {
         if (!stagedLauncher.toFile().setExecutable(true)) {
             throw new IOException("could not mark the staged launcher executable: " + stagedLauncher);
         }
-        Files.copy(requireCurrentDistJar(), stage.resolve(requireCurrentDistJar().getFileName().toString()));
+        var jar = requireCurrentDistJar();
+        Files.copy(jar, stage.resolve(jar.getFileName()));
         copyRecursively(DIST_LIBS_DIR.resolve("lib"), stage.resolve("lib"));
         return stage;
     }
 
-    /// The jar whose version matches the one the build script currently produces; `build/libs`
-    /// keeps historical jars, and the launcher rejects a directory holding more than one.
     private static @NotNull Path requireCurrentDistJar() {
-        String version = null;
-        try {
-            var matcher = Pattern.compile("version\\s*=\\s*\"([^\"]+)\"").matcher(Files.readString(BUILD_SCRIPT));
-            if (matcher.find()) {
-                version = matcher.group(1);
-            }
-        } catch (IOException _) {
-            // Fall through to the abort below.
-        }
-        if (version != null) {
-            var jar = DIST_LIBS_DIR.resolve("gdcc-" + version + ".jar");
-            if (Files.isRegularFile(jar)) {
-                return jar;
-            }
+        var configured = System.getProperty("gdcc.test.jar");
+        var jar = configured == null ? DIST_LIBS_DIR.resolve("gdcc-" + GdccVersion.current().version() + ".jar")
+                : Path.of(configured);
+        if (Files.isRegularFile(jar)) {
+            return jar;
         }
         Assumptions.abort("current-version distribution jar not built; run the Gradle `jar` task first");
         throw new IllegalStateException("unreachable");
@@ -405,6 +396,9 @@ class ProjectCompileEndToEndTest {
         var command = new ArrayList<String>();
         command.add(godotBinary.toString());
         command.add("--headless");
+        if (modeArgs.contains("--editor")) {
+            command.addAll(List.of("--lsp-port", Integer.toString(GodotProjectFixture.editorPort())));
+        }
         command.addAll(modeArgs);
         return run(command, environment, GODOT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }

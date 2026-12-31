@@ -15,6 +15,9 @@ msgstr "编译服务器"
 msgid "Launch Command"
 msgstr "启动命令"
 
+msgid "Just Clang Processes"
+msgstr "JustClang 最大进程数"
+
 msgid "Build"
 msgstr "构建"
 

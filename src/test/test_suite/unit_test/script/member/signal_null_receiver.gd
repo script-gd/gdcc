@@ -5,9 +5,13 @@ signal pinged
 
 func copy_from_null() -> Signal:
     var other: SignalNullReceiverSmoke = null
-    return other.pinged
+    var result := other.pinged
+    print("null receiver continued")
+    return result
 
 func copy_from_freed() -> Signal:
     var other := Node.new()
     other.free()
-    return other.ready
+    var result := other.ready
+    print("freed receiver continued")
+    return result

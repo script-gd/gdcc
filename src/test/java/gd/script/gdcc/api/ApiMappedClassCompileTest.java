@@ -7,8 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+import static gd.script.gdcc.backend.c.gen.GeneratedCAssertions.assertRegisteredClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApiMappedClassCompileTest {
@@ -48,10 +48,8 @@ class ApiMappedClassCompileTest {
         assertTrue(result.success());
         assertTrue(result.diagnostics().isEmpty());
         assertEquals(topLevelCanonicalNameMap, result.topLevelCanonicalNameMap());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedCoordinator\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedWorker\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"MappedCoordinator\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"Worker\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeMappedCoordinator",
+                "RuntimeMappedWorker");
         assertEquals(1, compiler.invocationCount());
     }
 }

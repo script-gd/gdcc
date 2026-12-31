@@ -11,8 +11,8 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,17 +35,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Note: `is_instance_id_valid(...)` is deliberately NOT used to assert that a displaced object is
 /// freed — for RefCounted ids (ObjectDB reference bit set) it proved unreliable in this harness and
 /// produced flaky false positives. Reachable-refcount assertions are the stable signal here.
+@EngineTest
 public class ObjectOwnershipCornerCaseIntegrationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void objectOwnershipCornerCasesShouldStayBalancedInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping object ownership corner case integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/object_ownership_corner_case");
+        var tempDir = workspace.resolve("object_ownership_corner_case");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -146,7 +147,7 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -154,8 +155,7 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ObjectCornerCaseNode",
@@ -165,8 +165,6 @@ public class ObjectOwnershipCornerCaseIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(

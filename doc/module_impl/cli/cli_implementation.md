@@ -105,6 +105,11 @@ gdcc game/project.godot [options] [explicit.gd ...]
 - `--web-coro-stack-kib <KiB>`：Web 上每个协程的 C 栈大小，默认 256，最小 32。
 - `--web-coro-asyncify-kib <KiB>`：Web 上每个协程的 Asyncify 缓冲区大小，默认 16，最小 1。
 - `--backend <backend>`：支持 `justclang`、`zig`、`tcc`。省略时读取项目设置，自动选择只看目标平台。
+- `--justclang-processes <count>`：文件模式、项目模式和 `serve` 均可指定 JustClang 最大进程数
+  （1..2147483647）。`1` 在宿主进程内编译；大于 `1` 时按需启动并复用编译子进程。
+  首次配置优先级为显式参数、JVM 属性 `gdcc.justclang.processes`、环境变量
+  `GDCC_JUSTCLANG_PROCESSES`、默认 `1`。这不是模块选项，CLI 不读取编辑器的编译服务器设置。
+  同一宿主只能在线调大上限，调小须以新参数重启该宿主。
 - `--project <project.godot>`：Godot 项目文件。文件模式下，仅当所有输入脚本的最近 `project.godot` 都是该文件时，成功编译后生成
   `.gdextension` metadata 文件。项目模式下该选项只允许指向同一个 `project.godot`，且不额外生成 sidecar metadata。
 - `-v` / `--verbose`：可重复传入的 verbosity flag。`-v` 为 level 1，`-vv` 为 level 2。
@@ -125,6 +130,8 @@ gdcc -o build/demo --gde 4.5.1 -v src/player.gd src/enemy.gd
 gdcc -o build/demo --optimize release --target linux-x86-64 src/player.gd
 gdcc --project game/project.godot -o build/demo game/src/player.gd
 gdcc game/project.godot
+gdcc --justclang-processes 4 game/project.godot
+gdcc serve --justclang-processes 4
 gdcc game/project.godot game/src/explicit_helper.gd
 gdcc --opt release --backend zig game/project.godot game/src/explicit_helper.gd
 gdcc --version

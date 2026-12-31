@@ -31,6 +31,9 @@ public final class RpcParams {
     /// `params` member missing or JSON-`null` binds as an empty object; methods without required
     /// components (`server.ping`, `server.info`, `module.list`) therefore need no record at all.
 
+    public record ConfigureJustClangProcessesParams(@Nullable Integer maxProcesses) {
+    }
+
     public record ModuleCreateParams(@NotNull String moduleId, @NotNull String moduleName) {
         public ModuleCreateParams {
             moduleId = StringUtil.requireTrimmedNonBlank(moduleId, "moduleId");

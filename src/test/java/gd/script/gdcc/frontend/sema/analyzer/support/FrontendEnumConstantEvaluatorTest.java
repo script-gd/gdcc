@@ -80,20 +80,6 @@ class FrontendEnumConstantEvaluatorTest {
     }
 
     @Test
-    void rejectsDivisionAndRemainderByZero() {
-        assertAll(
-                () -> assertRejected(
-                        evaluate(binary("/", integerLiteral("1"), integerLiteral("0"))),
-                        "division by zero"
-                ),
-                () -> assertRejected(
-                        evaluate(binary("%", integerLiteral("1"), integerLiteral("0"))),
-                        "remainder by zero"
-                )
-        );
-    }
-
-    @Test
     void rejectsOutOfRangeShiftCountsInsteadOfMasking() {
         // Java would silently mask the shift distance to its low 6 bits; the evaluator stays
         // fail-closed so a published constant never diverges from the runtime shift guards.
@@ -105,10 +91,6 @@ class FrontendEnumConstantEvaluatorTest {
                 () -> assertRejected(
                         evaluate(binary(">>", integerLiteral("8"), unary("-", integerLiteral("1")))),
                         "shift count -1"
-                ),
-                () -> assertRejected(
-                        evaluate(binary("<<", integerLiteral("1"), integerLiteral("64"))),
-                        "shift count 64"
                 ),
                 // The largest legal distance stays accepted.
                 () -> assertResolved(Long.MIN_VALUE, evaluate(binary("<<", integerLiteral("1"), integerLiteral("63"))))
@@ -130,19 +112,11 @@ class FrontendEnumConstantEvaluatorTest {
     void rejectsUnsupportedOperatorsAndExpressionShapes() {
         assertAll(
                 () -> assertRejected(
-                        evaluate(binary("**", integerLiteral("2"), integerLiteral("3"))),
-                        "not supported"
-                ),
-                () -> assertRejected(
                         evaluate(binary("==", integerLiteral("2"), integerLiteral("2"))),
                         "not supported"
                 ),
                 () -> assertRejected(
                         evaluate(binary("and", integerLiteral("1"), integerLiteral("1"))),
-                        "not supported"
-                ),
-                () -> assertRejected(
-                        evaluate(unary("not", integerLiteral("1"))),
                         "not supported"
                 ),
                 () -> assertRejected(

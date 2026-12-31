@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+@EngineTest
 class GodotWebExportIntegrationTest {
     @TempDir(factory = WebExportProject.Workspace.class)
     Path workspace;

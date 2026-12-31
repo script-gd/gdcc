@@ -50,7 +50,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -151,10 +150,11 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var body = codegen.generateFuncBody(gdccClass, func);
-        assertTrue(body.contains("godot_String __gdcc_tmp_string_0 = godot_new_String_with_String($value);"), body);
+        var stringTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_string_");
+        assertTrue(body.contains("godot_String " + stringTemp + " = godot_new_String_with_String($value);"), body);
         assertTrue(body.contains("godot_String_destroy(&gdcc_MyClass_fat_ptr_live_ptr($self)->value);"), body);
-        assertTrue(body.contains("gdcc_MyClass_fat_ptr_live_ptr($self)->value = __gdcc_tmp_string_0;"), body);
-        assertFalse(body.contains("godot_String_destroy(&__gdcc_tmp_string_0);"), body);
+        assertTrue(body.contains("gdcc_MyClass_fat_ptr_live_ptr($self)->value = " + stringTemp + ";"), body);
+        assertFalse(body.contains("godot_String_destroy(&" + stringTemp + ");"), body);
         assertFalse(body.contains("MyClass__field_setter_value("));
     }
 
@@ -178,10 +178,11 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var body = codegen.generateFuncBody(gdccClass, func);
-        assertTrue(body.contains("godot_Variant __gdcc_tmp_variant_0 = godot_new_Variant_with_Variant($value);"), body);
+        var variantTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_variant_");
+        assertTrue(body.contains("godot_Variant " + variantTemp + " = godot_new_Variant_with_Variant($value);"), body);
         assertTrue(body.contains("godot_Variant_destroy(&gdcc_MyClass_fat_ptr_live_ptr($self)->payload);"), body);
-        assertTrue(body.contains("gdcc_MyClass_fat_ptr_live_ptr($self)->payload = __gdcc_tmp_variant_0;"), body);
-        assertFalse(body.contains("godot_Variant_destroy(&__gdcc_tmp_variant_0);"), body);
+        assertTrue(body.contains("gdcc_MyClass_fat_ptr_live_ptr($self)->payload = " + variantTemp + ";"), body);
+        assertFalse(body.contains("godot_Variant_destroy(&" + variantTemp + ");"), body);
         assertFalse(body.contains("MyClass__field_setter_payload("), body);
     }
 
@@ -218,7 +219,8 @@ public class CStorePropertyInsnGenTest {
         );
         // Node is non-RefCounted: capture old + assign; own/release may be no-ops for status NO.
         assertTrue(body.contains("gdcc_MyClass_fat_ptr_live_ptr($self)->target = $value;"), body);
-        assertFalse(body.contains("try_own_object($value);"));
+        assertFalse(body.contains("own_object("), body);
+        assertFalse(body.contains("release_object("), body);
     }
 
     @Test
@@ -331,7 +333,6 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into property store value variable 'value'"), ex.getMessage());
     }
 
@@ -726,7 +727,6 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -790,7 +790,6 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -1023,7 +1022,6 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(hostClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("class hierarchy"), ex.getMessage());
         assertTrue(ex.getMessage().contains("ChildClass"), ex.getMessage());
     }
@@ -1052,7 +1050,6 @@ public class CStorePropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(hostClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable to property"), ex.getMessage());
     }
 

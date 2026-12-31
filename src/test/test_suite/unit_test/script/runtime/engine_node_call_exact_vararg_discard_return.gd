@@ -1,7 +1,9 @@
 class_name EngineNodeCallExactVarargDiscardReturnSmoke
 extends Node
 
-func child_count_after_discarded_exact_call() -> int:
+func name_after_discarded_exact_call() -> StringName:
     var probe: Node = Node.new()
-    probe.call(&"has_method", &"queue_free")
-    return probe.get_child_count()
+    probe.call(&"set_name", &"Tagged")
+    var result := probe.get_name()
+    probe.free()
+    return result

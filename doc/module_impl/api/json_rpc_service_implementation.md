@@ -85,7 +85,7 @@ module VFS、执行分析、启动编译、轮询任务进度。编辑器插件�
 
 ### 2.2 方法面
 
-方法名采用点分命名空间，与公开 `API` 面一一对应，共 28 个方法（唯一的例外是进程控制
+方法名采用点分命名空间，与公开 `API` 面一一对应，共 29 个方法（唯一的例外是进程控制
 方法 `server.shutdown`，它不映射 `API` 门面，见本节表末说明）。
 `API.recordCurrentCompileTaskEvent(...)` 被排除，因为它绑定进程内编译线程，远程调用
 没有意义；未分页的 `listCompileTaskEvents(taskId)` 重载也被排除，因为 RPC 面始终使用
@@ -101,6 +101,7 @@ module VFS、执行分析、启动编译、轮询任务进度。编辑器插件�
 | `server.info` | 无 | `{version, branch, commit, maxCompileTaskEventPageSize}` |
 | `server.shutdown` | 无 | `{}` |
 | `server.availableCCompilerKinds` | 无 | `CCompilerKind[]`（本机当前可用后端，枚举名数组） |
+| `server.configureJustClangProcesses` | `{maxProcesses?}` | 当前实际生效的最大进程数（整数） |
 | `module.create` | `{moduleId, moduleName}` | `ModuleSnapshot` |
 | `module.get` | `{moduleId}` | `ModuleSnapshot` |
 | `module.list` | `{}` | `ModuleSnapshot[]` |
@@ -137,6 +138,11 @@ module VFS、执行分析、启动编译、轮询任务进度。编辑器插件�
   由注册表 `putIfAbsent` 原子判定），源不存在返回 `-32000`；两个 id 都会被 trim，
   空白值按 `-32602` 处理。可选 `newModuleName` 缺省或 `null` 时继承源名称；提供时 trim
   并拒绝空白，仅改变副本名称，不改变源模块或副本 id。返回副本的 `ModuleSnapshot`。
+- `server.configureJustClangProcesses` 设置服务 JVM 共享的 JustClang 上限，不改变
+  `options.get` / `options.set`、模块或任务快照。`maxProcesses` 必须是 1..2147483647
+  的整数，否则返回 `-32602`。缺省或 `null` 仅查询（首次使用时读取默认配置）。
+  在线只能调大：发送 `{"maxProcesses":4}` 后再发送 `{"maxProcesses":2}`，两次结果均为 `4`
+  （假设原上限不高于 4）；如需使用 `2`，须以新配置重启服务。
 - `server.shutdown` 请求进程级优雅退出，幂等：重复调用返回相同的 `{}`。时序合同（由
   `RpcServerShutdown` 与 `JsonRpcHttpHandler` 实现，`RpcServerShutdownTest` 钉死）：
   方法 handler **只**登记退出意图（`AtomicBoolean` + 请求线程上的 ThreadLocal 服务标记）
@@ -277,7 +283,9 @@ DTO codec 规则：
   错误）由 `MainEntrypointTest` 钉死。
 - `RpcServeCommand` 是 picocli `Callable<Integer>`，带 `mixinStandardHelpOptions`：
   `--host`（默认 `127.0.0.1`）、`--port`（默认 `6099`）、`--max-request-bytes`
-  （默认 16 MiB）。它拥有服务端生命周期：创建 `API`、创建并启动 `JsonRpcServer`、
+  （默认 16 MiB）、`--justclang-processes`（正整数）。未指定进程数时，首次显式 RPC 配置
+  可优先于系统属性 `gdcc.justclang.processes`、环境变量 `GDCC_JUSTCLANG_PROCESSES` 和
+  默认值 `1`，前提是尚未查询上限或编译 JustClang。它拥有服务端生命周期：创建 `API`、创建并启动 `JsonRpcServer`、
   阻塞至 SIGINT 或 `server.shutdown` RPC（§2.2）、优雅停止。
 - `server.info` 复用 CLI `--version` 输出已在使用的 `gdcc-version.properties` 生成
   资源机制。
@@ -303,7 +311,8 @@ DTO codec 规则：
   额外 join 整个编译。
 - 测试在端口 `0`（临时端口）启动服务端并读回实际端口。
 - native 构建的取消延迟按后端不同（`rpc_api_implementation.md` §3.7）：zig runner 在中断时
-  销毁子进程。JustClang 和 TinyCC 在锁等待和 native 调用边界响应取消；正在执行的编译或
+  销毁子进程。JustClang 池模式会终止本任务占用的工作进程，等待退出后再结束相应操作。
+  进程内 JustClang（上限 1）和 TinyCC 在锁等待和 native 调用边界响应取消；正在执行的编译或
   链接必须先结束，大型 Release 链接可能持续数十秒。客户端不得假设取消即时生效。
 
 ### 2.7 安全边界
@@ -710,7 +719,7 @@ fixture，列入 §7 后续工作。
   是 `NullPointerException`）、§2.4 的每个错误码（通过真实 `API` 实例触发）、
   notification 执行后不产生响应对象、批量拒绝、空事件日志使
   `compile.getLatestEvent` 返回 `null`、`module.copy` 的源缺失/目标占用/空白参数
-  错误码，以及全部 28 个方法的路由。
+  错误码，以及全部 29 个方法的路由。
 - 进程关闭：`RpcServerShutdownTest` —— `server.shutdown` 的三级合同：dispatcher 层
   （`{}` 结果 + 意图登记幂等）；进程内 HTTP 层（注入非退出测试 latch：200 + `{}` 到达
   客户端**之后**退出动作恰好触发一次、运行在 `gdcc-rpc-exit` 平台线程而非请求

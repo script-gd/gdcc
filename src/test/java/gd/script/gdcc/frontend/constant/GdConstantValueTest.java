@@ -56,7 +56,6 @@ class GdConstantValueTest {
     @Test
     void scalarValuesCarryExactTypes() {
         assertAll(
-                () -> assertInstanceOf(BoolValue.class, new BoolValue(true)),
                 () -> assertSame(GdBoolType.BOOL, new BoolValue(false).type()),
                 () -> assertSame(GdIntType.INT, new IntValue(-1L).type()),
                 () -> assertSame(GdFloatType.FLOAT, new FloatValue(0.5).type()),
@@ -323,16 +322,4 @@ class GdConstantValueTest {
 
     // --- scalar leaves never equal builtin leaves ---
 
-    @Test
-    void builtinAndScalarValuesAreDistinctFacts() {
-        var scalar = new FloatValue(1.5);
-        var builtin = BuiltinValue.ofFloats(GdFloatVectorType.VECTOR2, 1.5, 1.5);
-
-        assertAll(
-                () -> assertFalse(scalar.type() instanceof GdFloatVectorType),
-                () -> assertSame(GdFloatVectorType.VECTOR2, builtin.type()),
-                () -> assertFalse(scalar.equals(builtin)),
-                () -> assertFalse(builtin.equals(scalar))
-        );
-    }
 }

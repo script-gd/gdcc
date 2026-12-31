@@ -52,6 +52,9 @@ class FrontendLoweringClassSkeletonPassTest {
                 List.of("tmp/mapped_outer.gd", "tmp/mapped_outer.gd", "tmp/plain_peer.gd"),
                 lirModule.getClassDefs().stream().map(LirClassDef::getSourceFile).toList()
         );
+        for (var definition : lirModule.getClassDefs()) {
+            assertEquals("RefCounted", definition.getSuperName());
+        }
         assertSame(moduleSkeleton.allClassDefs().get(0), lirModule.getClassDefs().get(0));
         assertSame(moduleSkeleton.allClassDefs().get(1), lirModule.getClassDefs().get(1));
         assertSame(moduleSkeleton.allClassDefs().get(2), lirModule.getClassDefs().get(2));
@@ -59,30 +62,6 @@ class FrontendLoweringClassSkeletonPassTest {
         assertFalse(lirModule.getClassDefs().get(1).hasAnnotation("icon"));
         assertFalse(lirModule.getClassDefs().getLast().hasAnnotation("icon"));
         assertFalse(prepared.diagnostics().hasErrors());
-    }
-
-    @Test
-    void lowerPreservesMappedTopLevelAndInnerCanonicalNames() throws Exception {
-        var prepared = prepareCompileReadyContext();
-        var analysisPass = new FrontendLoweringAnalysisPass();
-        var skeletonPass = new FrontendLoweringClassSkeletonPass();
-
-        analysisPass.run(prepared.context());
-        skeletonPass.run(prepared.context());
-
-        var lirModule = prepared.context().lirModuleOrNull();
-        assertNotNull(lirModule);
-
-        var mappedTopLevel = lirModule.getClassDefs().get(0);
-        var inner = lirModule.getClassDefs().get(1);
-        var plainPeer = lirModule.getClassDefs().get(2);
-
-        assertEquals("RuntimeOuter", mappedTopLevel.getName());
-        assertEquals("RefCounted", mappedTopLevel.getSuperName());
-        assertEquals("RuntimeOuter__sub__Inner", inner.getName());
-        assertEquals("RefCounted", inner.getSuperName());
-        assertEquals("PlainPeer", plainPeer.getName());
-        assertEquals("RefCounted", plainPeer.getSuperName());
     }
 
     @Test

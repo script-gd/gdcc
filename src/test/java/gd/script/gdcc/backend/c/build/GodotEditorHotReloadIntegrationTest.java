@@ -1,29 +1,5 @@
 package gd.script.gdcc.backend.c.build;
 
-import java.util.stream.Stream;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.UUID;
-
-import org.jetbrains.annotations.NotNull;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-
 import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
@@ -34,13 +10,32 @@ import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Automated end-to-end editor hot-reload tests (source of truth:
 /// `doc/module_impl/backend/hot_reload_implementation.md`). The non-editor direct-path
 /// counterpart lives in `GodotRuntimeDirectPathIntegrationTest`.
 ///
 /// Every test compiles one or more native library generations from GDScript sources through
-/// the real frontend -> lowering -> C codegen -> Zig pipeline, installs it into a fresh
+/// the real frontend -> lowering -> C codegen -> native pipeline, installs it into a fresh
 /// editor project, and drives a headless Godot EDITOR via `GodotEditorHotReloadTestSession`.
 /// All behavioral assertions (instance survival, property restore, new-code dispatch,
 /// virtual re-hooking, coroutine cancellation, Callable rebind/invalidation semantics,
@@ -48,20 +43,13 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 /// interpreted SceneTree driver; Java only orchestrates markers, atomic library swaps, exit
 /// codes and engine-side error substrings.
 ///
-/// Environment-aware: skips through JUnit assumptions when Zig is missing, `GODOT_BIN` is unset,
-/// or the binary is not editor-capable.
-///
-/// CONCURRENT: scenarios are fully independent — per-scenario build dirs (ZigCcCompiler serializes
-/// only same-project rounds), per-scenario editor project dirs, and one shared compiler cache
-/// whose PCH/zig content caches are designed for concurrent publishers. Build dirs and the shared
-/// cache intentionally survive across runs so repeated executions reuse warm caches; only the
-/// editor project dirs are recreated per run.
-@Execution(ExecutionMode.CONCURRENT)
+/// The basic Zig and JustClang cases keep distinct compiler coverage.
+@EngineTest
 public class GodotEditorHotReloadIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
-    private static final Path SCENARIO_ROOT = Path.of("tmp/test/editor_hot_reload");
-    private static final String SHARED_COMPILER_CACHE_DIR_NAME = "shared-compiler-cache";
+    @TempDir
+    private static Path scenarioRoot;
     private static final String UNREGISTER_ORDER_ERROR = "Attempt to unregister class while other extension classes inherit from it";
 
     /// Basic reload: the instance survives, STORAGE properties (exported and non-exported)
@@ -79,9 +67,13 @@ public class GodotEditorHotReloadIntegrationTest {
         runBasicReload("basic_clang", CCompilerKind.JUSTCLANG);
     }
 
+    private static void requireNativeEditor() {
+        GodotProjectFixture.requireNativeCompiler();
+        GodotEditorHotReloadTestSession.requireEditorCapableGodotOrAbort();
+    }
+
     private static void requireClangEditor() {
-        Assumptions.assumeTrue(TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64
-                && JustClangCompiler.isAvailable());
+        GodotProjectFixture.requireJustClang();
         GodotEditorHotReloadTestSession.requireEditorCapableGodotOrAbort();
     }
 
@@ -166,7 +158,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// difference from a pure-GDCC class whose composite impl replays on every READY.
     @Test
     void onreadyMixedScriptSubclassKeepsRestoredValueAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "onready_mixed_super_" + UUID.randomUUID().toString().replace("-", "");
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -217,7 +209,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// for non-tool classes in the editor (matching Godot's non-tool script behavior).
     @Test
     void virtualDispatchAndProcessRehookAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "virtual";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -263,7 +255,7 @@ public class GodotEditorHotReloadIntegrationTest {
 
     @Test
     void movingSlotIntroducerRebindsExistingAndNewInstances() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "moving_slot";
         var project = prepareScenarioProjectDir(scenario);
         var build = requireScenarioBuildDir(scenario);
@@ -321,7 +313,7 @@ public class GodotEditorHotReloadIntegrationTest {
 
     @Test
     void engineMemberCollisionsSurviveTwentyReloads() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "member_collision";
         var project = prepareScenarioProjectDir(scenario);
         var build = requireScenarioBuildDir(scenario);
@@ -333,7 +325,7 @@ public class GodotEditorHotReloadIntegrationTest {
         // The 4.8 target rejects these collisions at compile time; only legacy builds reach the runtime guard.
         var version = GodotVersion.V451;
         var library = requireSharedLibrary(buildModule(scenario, sources, Map.of(), build,
-                COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC, version));
+                COptimizationLevel.DEBUG, GodotProjectFixture.nativeCompiler(), version));
         try (var session = new GodotEditorHotReloadTestSession(project, version)) {
             session.prepareProject(library, Files.readString(fixtures.resolve("driver.gd")));
             session.start();
@@ -371,8 +363,8 @@ public class GodotEditorHotReloadIntegrationTest {
     /// `completed` signal is not part of this automated leg.
     @Test
     void pendingCoroutinesAreSilentlyCancelledOnReload() throws Exception {
-        requireToolingOrAbort();
-        runCoroutineReload("coroutine", COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC);
+        requireNativeEditor();
+        runCoroutineReload("coroutine", COptimizationLevel.DEBUG, GodotProjectFixture.nativeCompiler());
     }
 
     @Test
@@ -421,7 +413,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// proof stays on the manual ASan/Valgrind checklist.
     @Test
     void lifecycleMatrixAcrossTwoConsecutiveReloads() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "lifecycle";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -480,7 +472,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// emit after reload must observe the new generation through the SAME connection.
     @Test
     void methodNameConnectionSurvivesReloadAndRunsNewLogic() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "method_cb";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -519,7 +511,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// rebind, and the thunk-path `to_string` contract (`<CallableCustom>`).
     @Test
     void lambdaConnectionRebindsToNewImplementationAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "lambda_rebind";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -565,7 +557,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// SCRIPT ERROR ("on a null instance") and would kill the driver.
     @Test
     void lambdaInvalidationPathsFailClosedAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "lambda_invalidate";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -607,7 +599,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// the invalid entry was actually attempted by the queue.
     @Test
     void deferredLambdaCallsFollowRebindAndInvalidationSemanticsAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "lambda_deferred";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -653,7 +645,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// quits cleanly, and Java pins the diagnostic text.
     @Test
     void methodSignatureChangeBreaksStaleCallsWithoutCrash() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "sig_change";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -702,7 +694,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// STORAGE instance property on the surviving instance is the contrast anchor (restored).
     @Test
     void staticVariablesResetToInitializerAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "static_reset";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -742,7 +734,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// unsupported case, not an automated assertion.
     @Test
     void engineParentChangeIsReportedByEngineAsUnsupported() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "parent_change";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -806,7 +798,7 @@ public class GodotEditorHotReloadIntegrationTest {
     /// working callable.
     @Test
     void lambdaOrdinalKeyAndCallsiteContextGateAfterReload() throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "lambda_ordinal";
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -862,7 +854,7 @@ public class GodotEditorHotReloadIntegrationTest {
     }
 
     private static void runOnreadyReloadScenario(@NotNull OnreadyReloadCase scenarioCase) throws Exception {
-        requireToolingOrAbort();
+        requireNativeEditor();
         var scenario = "onready_" + scenarioCase.scenarioName() + "_" + UUID.randomUUID().toString().replace("-", "");
         var projectDir = prepareScenarioProjectDir(scenario);
         var buildDir = requireScenarioBuildDir(scenario);
@@ -1333,42 +1325,20 @@ public class GodotEditorHotReloadIntegrationTest {
                 """;
     }
 
-    /// Recreates the editor project dir of one scenario so every run starts from a fresh editor
-    /// state (`.godot` cache, swap flags and installed libraries never leak between runs).
-    private static @NotNull Path prepareScenarioProjectDir(@NotNull String scenario) throws IOException {
-        var projectDir = SCENARIO_ROOT.resolve("project_" + scenario).toAbsolutePath();
-        if (Files.exists(projectDir)) {
-            try (var walk = Files.walk(projectDir)) {
-                for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
-                    if (!path.equals(projectDir)) {
-                        Files.deleteIfExists(path);
-                    }
-                }
-            }
-        }
-        Files.createDirectories(projectDir);
-        return projectDir;
+    private static Path prepareScenarioProjectDir(String scenario) throws IOException {
+        return Files.createTempDirectory(scenarioRoot, "project_" + scenario);
     }
 
-    /// Returns the persistent native build dir of one scenario and guarantees the shared compiler
-    /// cache root exists next to it (`ZigCcCompiler` adopts `<parent>/shared-compiler-cache` when
-    /// the directory exists). Build dirs and the shared cache intentionally survive across runs:
-    /// v2/v3 rebuilds hit zig's per-TU content cache for the runtime TUs (only `entry.c` changes
-    /// between versions) and repeated executions of this suite start warm. PCH entries also live
-    /// under this shared root but are keyed per include-tree path, so each scenario keeps its own
-    /// PCH artifact.
-    private static @NotNull Path requireScenarioBuildDir(@NotNull String scenario) throws IOException {
-        var sharedCacheDir = SCENARIO_ROOT.resolve(SHARED_COMPILER_CACHE_DIR_NAME).toAbsolutePath();
-        Files.createDirectories(sharedCacheDir);
-        var buildDir = SCENARIO_ROOT.resolve("build_" + scenario).toAbsolutePath();
-        Files.createDirectories(buildDir);
-        return buildDir;
+    // All generations in one scenario share a build directory; only compiler caches
+    // and extracted headers may be shared across scenarios or test JVMs.
+    private static Path requireScenarioBuildDir(String scenario) throws IOException {
+        return Files.createTempDirectory(scenarioRoot, "build_" + scenario);
     }
 
     /// Virtual parse path of one GDScript fixture (never written to disk; used for diagnostics and
     /// default class naming only, mirroring the other frontend integration tests).
     private static @NotNull Path sourceLabel(@NotNull String scenario, @NotNull String fileName) {
-        return SCENARIO_ROOT.resolve("src").resolve(scenario).resolve(fileName).toAbsolutePath();
+        return scenarioRoot.resolve("src").resolve(scenario).resolve(fileName).toAbsolutePath();
     }
 
     private static @NotNull CBuildResult buildModule(
@@ -1377,7 +1347,7 @@ public class GodotEditorHotReloadIntegrationTest {
             @NotNull Map<String, String> topLevelCanonicalNameMap,
             @NotNull Path buildDir
     ) throws IOException {
-        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC);
+        return buildModule(moduleName, sources, topLevelCanonicalNameMap, buildDir, COptimizationLevel.DEBUG, GodotProjectFixture.nativeCompiler());
     }
 
     private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,
@@ -1389,9 +1359,9 @@ public class GodotEditorHotReloadIntegrationTest {
     static Path buildReloadLibrary(String scenario, Map<String, String> sources, Path buildDir,
                                    GodotVersion version) throws IOException {
         var specs = sources.entrySet().stream()
-                .map(e -> new SourceFileSpec(sourceLabel(scenario, e.getKey()), e.getValue())).toList();
+                .map(e -> new SourceFileSpec(buildDir.resolveSibling("src").resolve(e.getKey()), e.getValue())).toList();
         return requireSharedLibrary(buildModule(scenario, specs, Map.of(), buildDir,
-                COptimizationLevel.DEBUG, CCompilerKind.ZIG_CC, version));
+                COptimizationLevel.DEBUG, GodotProjectFixture.nativeCompiler(), version));
     }
 
     private static CBuildResult buildModule(String moduleName, List<SourceFileSpec> sources,

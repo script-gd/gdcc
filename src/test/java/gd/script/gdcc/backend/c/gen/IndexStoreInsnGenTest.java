@@ -36,7 +36,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -122,7 +121,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into index store value operand variable 'value'"), ex.getMessage());
     }
 
@@ -223,7 +221,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("requires writeback"), ex.getMessage());
     }
 
@@ -242,7 +239,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("unsupported type"), ex.getMessage());
     }
 
@@ -260,7 +256,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("self operand variable ID 'missing_self'"), ex.getMessage());
     }
 
@@ -278,7 +273,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("key operand variable ID 'missing_key'"), ex.getMessage());
     }
 
@@ -296,7 +290,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("value operand variable ID 'missing_value'"), ex.getMessage());
     }
 
@@ -439,7 +432,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("must be StringName"), ex.getMessage());
     }
 
@@ -458,7 +450,6 @@ class IndexStoreInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("unsupported type"), ex.getMessage());
     }
 
@@ -476,6 +467,7 @@ class IndexStoreInsnGenTest {
 
         assertTrue(body.contains("godot_variant_set_indexed(&$self, (GDExtensionInt)$idx, &$value"), body);
         assertTrue(body.contains("if (__gdcc_tmp_idx_oob_"), body);
+        assertTrue(body.contains("variant_set_indexed index out of bounds: index=$idx"), body);
     }
 
     @Test
@@ -610,22 +602,6 @@ class IndexStoreInsnGenTest {
         assertTrue(body.contains("if (!__gdcc_tmp_idx_valid_"), body);
         assertTrue(body.contains("GDCC_PRINT_RUNTIME_ERROR(\"variant_set failed: self=$self, key=$key, value=$value\""), body);
         assertTrue(body.contains("goto __finally__;"), body);
-    }
-
-    @Test
-    @DisplayName("variant_set_indexed should emit r_oob check and runtime error branch")
-    void variantSetIndexedEmitsOobCheck() {
-        var body = generateBody(
-                VariantSetIndexedInsn.lir("self", "idx", "value"),
-                List.of(
-                        new VariableSpec("self", GdVariantType.VARIANT, false),
-                        new VariableSpec("idx", GdIntType.INT, false),
-                        new VariableSpec("value", GdVariantType.VARIANT, false)
-                )
-        );
-
-        assertTrue(body.contains("if (__gdcc_tmp_idx_oob_"), body);
-        assertTrue(body.contains("variant_set_indexed index out of bounds: index=$idx"), body);
     }
 
     @Test

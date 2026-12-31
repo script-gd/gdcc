@@ -262,8 +262,6 @@ public class DomLirSerializerTest {
 
         assertTrue(xml.contains("name=\"RuntimeOuter\""), xml);
         assertTrue(xml.contains("super=\"RuntimeBase\""), xml);
-        assertFalse(xml.contains("MappedOuter"), xml);
-        assertFalse(xml.contains("BaseBySource"), xml);
     }
 
     @Test

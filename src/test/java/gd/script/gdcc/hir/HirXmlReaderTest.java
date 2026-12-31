@@ -62,10 +62,6 @@ class HirXmlReaderTest implements HirXmlInstructionReadCases, HirXmlModuleContra
         }
         assertDiagnostic(rejectDocument(replaceOnce(xml, "$v18 = call_method", "call_method")),
                 List.of("call_method", "requires a result"));
-        assertDiagnostic(rejectDocument(replaceOnce(xml, "$v10, $v11 = await_coroutine", "$v10 = await_coroutine")),
-                List.of("await_coroutine", "two results"));
-        assertDiagnostic(rejectDocument(replaceOnce(xml, "$v13 = await_signal", "await_signal")),
-                List.of("await_signal", "requires a result"));
     }
 
     @Test

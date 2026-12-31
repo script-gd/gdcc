@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static gd.script.gdcc.backend.c.gen.GeneratedCAssertions.assertRegisteredClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -104,8 +105,8 @@ class ApiCompilePipelineTest {
         assertTrue(compiler.lastIncludeDirs().stream().anyMatch(path -> path.endsWith("include/godot")));
 
         var entrySource = Files.readString(projectPath.resolve("entry.c"));
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"PipelineSmoke\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"Helper\")"), entrySource);
+        assertRegisteredClasses(entrySource, "PipelineSmoke",
+                "Helper");
     }
 
     @Test

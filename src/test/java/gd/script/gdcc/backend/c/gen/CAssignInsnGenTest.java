@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -130,10 +129,11 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var body = codegen.generateFuncBody(workerClass, func);
-        assertTrue(body.contains("godot_String __gdcc_tmp_string_0 = godot_new_String_with_String(&$a);"), body);
+        var stringTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_string_");
+        assertTrue(body.contains("godot_String " + stringTemp + " = godot_new_String_with_String(&$a);"), body);
         assertTrue(body.contains("godot_String_destroy(&$a);"), body);
-        assertTrue(body.contains("$a = __gdcc_tmp_string_0;"), body);
-        assertFalse(body.contains("godot_String_destroy(&__gdcc_tmp_string_0);"), body);
+        assertTrue(body.contains("$a = " + stringTemp + ";"), body);
+        assertFalse(body.contains("godot_String_destroy(&" + stringTemp + ");"), body);
     }
 
     @Test
@@ -150,10 +150,11 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var body = codegen.generateFuncBody(workerClass, func);
-        assertTrue(body.contains("godot_Variant __gdcc_tmp_variant_0 = godot_new_Variant_with_Variant(&$payload);"), body);
+        var variantTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_variant_");
+        assertTrue(body.contains("godot_Variant " + variantTemp + " = godot_new_Variant_with_Variant(&$payload);"), body);
         assertTrue(body.contains("godot_Variant_destroy(&$payload);"), body);
-        assertTrue(body.contains("$payload = __gdcc_tmp_variant_0;"), body);
-        assertFalse(body.contains("godot_Variant_destroy(&__gdcc_tmp_variant_0);"), body);
+        assertTrue(body.contains("$payload = " + variantTemp + ";"), body);
+        assertFalse(body.contains("godot_Variant_destroy(&" + variantTemp + ");"), body);
     }
 
     @Test
@@ -179,18 +180,14 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, api, List.of(workerClass));
 
         var body = codegen.generateFuncBody(workerClass, func);
-        assertTrue(body.contains("__gdcc_tmp_old_obj_"), body);
-        assertTrue(body.contains(" = $dst;"), body);
-        assertTrue(body.contains("$dst = $src;"), body);
-        assertTrue(body.contains("own_object(gdcc_RefCounted_fat_ptr_live_object($dst));"), body);
-        assertTrue(body.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_"), body);
-        assertFalse(body.contains("try_own_object(gdcc_RefCounted_fat_ptr_live_object($dst));"), body);
-        assertFalse(body.contains("try_release_object(__gdcc_tmp_old_obj_"), body);
+        assertFalse(body.contains("try_own_object("), body);
+        assertFalse(body.contains("try_release_object("), body);
 
-        var captureIndex = body.indexOf(" = $dst;");
+        var old = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_old_obj_");
+        var captureIndex = body.indexOf(old + " = $dst;");
         var assignIndex = body.indexOf("$dst = $src;");
         var ownIndex = body.indexOf("own_object(gdcc_RefCounted_fat_ptr_live_object($dst));");
-        var releaseIndex = body.indexOf("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_");
+        var releaseIndex = body.indexOf("release_object(gdcc_RefCounted_fat_ptr_live_object(" + old + "));");
         assertTrue(captureIndex >= 0, body);
         assertTrue(assignIndex >= 0, body);
         assertTrue(ownIndex >= 0, body);
@@ -215,7 +212,6 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -233,7 +229,6 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Cannot assign to reference variable"), ex.getMessage());
     }
 
@@ -366,7 +361,6 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -436,7 +430,6 @@ public class CAssignInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     private void addEntryAssignAndReturn(LirFunctionDef func, AssignInsn assignInsn) {

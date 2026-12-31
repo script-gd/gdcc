@@ -55,6 +55,7 @@ public class ClassRegistryGdccTest {
     void addAndRemoveInnerGdccClassKeepsSourceNameOverrideSideTableInSync() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var registry = new ClassRegistry(api);
+        registry.addGdccClass(new LirClassDef("Outer", "Object"));
         var innerClassDef = new LirClassDef("Outer__sub__Inner", "Object");
 
         registry.addGdccClass(innerClassDef, "Inner");
@@ -64,6 +65,9 @@ public class ClassRegistryGdccTest {
 
         var innerMeta = registry.resolveTypeMeta("Outer__sub__Inner");
         assertNotNull(innerMeta);
+        assertNull(registry.findGdccClassSourceNameOverride("Outer"));
+        assertEquals(ScopeTypeMetaKind.GDCC_CLASS, innerMeta.kind());
+        assertEquals("Outer__sub__Inner", innerMeta.instanceType().getTypeName());
         assertEquals("Outer__sub__Inner", innerMeta.canonicalName());
         assertEquals("Inner", innerMeta.sourceName());
         assertEquals("Outer__sub__Inner", innerMeta.displayName());
@@ -183,6 +187,7 @@ public class ClassRegistryGdccTest {
 
         var mappedMeta = registry.resolveTypeMeta("RuntimeOuter");
         assertNotNull(mappedMeta);
+        assertEquals(ScopeTypeMetaKind.GDCC_CLASS, mappedMeta.kind());
         assertEquals("RuntimeOuter", mappedMeta.canonicalName());
         assertEquals("MappedOuter", mappedMeta.sourceName());
         assertEquals("RuntimeOuter", mappedMeta.displayName());

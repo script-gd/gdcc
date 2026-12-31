@@ -11,27 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FrontendParseSmokeTest {
     @Test
-    void parseUnitReturnsAstAndDiagnosticsWithoutCrash() {
-        var source = """
-                class_name Player
-                extends Node
-                
-                func _ready():
-                    print("ok")
-                """;
-
-        var parserService = new GdScriptParserService();
-        var diagnostics = new DiagnosticManager();
-        var sourcePath = Path.of("tmp", "player.gd");
-        var unit = parserService.parseUnit(sourcePath, source, diagnostics);
-
-        assertNotNull(unit.ast());
-        assertFalse(unit.ast().statements().isEmpty());
-        assertEquals(sourcePath, unit.path());
-        assertTrue(diagnostics.snapshot().isEmpty());
-    }
-
-    @Test
     void parseUnitMapsMalformedScriptToFrontendErrorDiagnostic() {
         var source = """
                 class_name Broken

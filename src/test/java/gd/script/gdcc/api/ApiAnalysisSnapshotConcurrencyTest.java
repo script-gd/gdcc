@@ -153,34 +153,26 @@ class ApiAnalysisSnapshotConcurrencyTest {
 
     @Test
     void sameVersionConcurrentAnalysesKeepSingleConsistentSnapshot() throws Exception {
-        var api = newSeamApi(null);
+        var api = newOverlappingAnalysisApi();
         api.createModule("demo", "Concurrent Analyze Demo");
         api.putFile("demo", "/src/demo.gd", validSource("ConcurrentAnalyzeDemo"));
 
-        var gate = new CountDownLatch(1);
-        var first = new AtomicReference<AnalysisResult>();
-        var second = new AtomicReference<AnalysisResult>();
+        AnalysisResult first;
+        AnalysisResult second;
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var firstFuture = executor.submit(() -> {
-                awaitQuietly(gate);
-                first.set(api.analyze("demo"));
-            });
-            var secondFuture = executor.submit(() -> {
-                awaitQuietly(gate);
-                second.set(api.analyze("demo"));
-            });
-            gate.countDown();
-            firstFuture.get(TASK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
-            secondFuture.get(TASK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            var firstFuture = executor.submit(() -> api.analyze("demo"));
+            var secondFuture = executor.submit(() -> api.analyze("demo"));
+            first = firstFuture.get(TASK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            second = secondFuture.get(TASK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
         }
 
         var snapshot = api.getLatestAnalysisSnapshot("demo");
         assertAll(
-                () -> assertEquals(AnalysisResult.Outcome.COMPLETED, first.get().outcome()),
-                () -> assertEquals(AnalysisResult.Outcome.COMPLETED, second.get().outcome()),
-                () -> assertEquals(first.get().snapshotVersion(), second.get().snapshotVersion()),
+                () -> assertEquals(AnalysisResult.Outcome.COMPLETED, first.outcome()),
+                () -> assertEquals(AnalysisResult.Outcome.COMPLETED, second.outcome()),
+                () -> assertEquals(first.snapshotVersion(), second.snapshotVersion()),
                 () -> assertNotNull(snapshot),
-                () -> assertEquals(first.get().snapshotVersion(), snapshot.snapshotVersion())
+                () -> assertEquals(first.snapshotVersion(), snapshot.snapshotVersion())
         );
     }
 
@@ -309,8 +301,10 @@ class ApiAnalysisSnapshotConcurrencyTest {
         }
     }
 
-    private static void awaitQuietly(@NotNull CountDownLatch latch) {
-        awaitInterruptibly(latch);
+    static API newOverlappingAnalysisApi() {
+        // Neither request can publish before both have frozen their inputs.
+        var bothEntered = new CountDownLatch(2);
+        return newSeamApi(new BlockingSeam(bothEntered, bothEntered));
     }
 
     private static @NotNull String validSource(@NotNull String className) {

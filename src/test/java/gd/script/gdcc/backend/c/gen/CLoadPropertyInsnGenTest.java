@@ -48,7 +48,6 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -202,42 +201,13 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var body = codegen.generateFuncBody(gdccClass, func);
-        assertTrue(body.contains("godot_Variant __gdcc_tmp_variant_0 = godot_new_Variant_with_Variant(&(gdcc_MyClass_fat_ptr_live_ptr($self)->payload));"), body);
+        var variantTemp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_variant_");
+        assertTrue(body.contains("godot_Variant " + variantTemp + " = godot_new_Variant_with_Variant(&(gdcc_MyClass_fat_ptr_live_ptr($self)->payload));"), body);
         assertTrue(body.contains("godot_Variant_destroy(&$tmp);"), body);
-        assertTrue(body.contains("$tmp = __gdcc_tmp_variant_0;"), body);
-        assertFalse(body.contains("__gdcc_tmp_variant_0 = $self->payload;"), body);
-        assertFalse(body.contains("godot_Variant_destroy(&__gdcc_tmp_variant_0);"), body);
+        assertTrue(body.contains("$tmp = " + variantTemp + ";"), body);
+        assertFalse(body.contains(variantTemp + " = $self->payload;"), body);
+        assertFalse(body.contains("godot_Variant_destroy(&" + variantTemp + ");"), body);
         assertFalse(body.contains("MyClass__field_getter_payload("), body);
-    }
-
-    @Test
-    @DisplayName("GDCC getter should be called outside getter")
-    void gdccGetterUsesGetterOutside() {
-        var gdccClass = new LirClassDef("MyClass", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
-        var propertyDef = new LirPropertyDef("value", GdStringType.STRING, false, null, "_field_getter_value", null, Map.of());
-        gdccClass.addProperty(propertyDef);
-
-        var func = new LirFunctionDef("use_value");
-        func.setReturnType(GdStringType.STRING);
-        func.addParameter(new LirParameterDef("obj", new GdObjectType("MyClass"), null, func));
-        func.createAndAddVariable("tmp", GdStringType.STRING);
-
-        var entry = new LirBasicBlock("entry");
-        entry.appendInstruction(LoadPropertyInsn.lir("tmp", "value", "obj"));
-        entry.appendInstruction(ReturnInsn.lir("tmp"));
-        func.addBasicBlock(entry);
-        func.setEntryBlockId("entry");
-        gdccClass.addFunction(func);
-
-        var module = new LirModule("test_module", List.of(gdccClass));
-        var ctx = newContext(new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
-                List.of(gdccClass));
-
-        var codegen = new CCodegen();
-        codegen.prepare(ctx, module);
-
-        var body = codegen.generateFuncBody(gdccClass, func);
-        assertTrue(body.contains("MyClass__field_getter_value($obj)"));
     }
 
     @Test
@@ -412,7 +382,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into property load result target variable 'tmp'"), ex.getMessage());
     }
 
@@ -447,7 +416,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("is not readable"), ex.getMessage());
     }
 
@@ -627,7 +595,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -885,7 +852,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -915,7 +881,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(gdccClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -1184,7 +1149,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(hostClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("class hierarchy"), ex.getMessage());
         assertTrue(ex.getMessage().contains("ChildClass"), ex.getMessage());
     }
@@ -1218,7 +1182,6 @@ public class CLoadPropertyInsnGenTest {
         codegen.prepare(ctx, module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(hostClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable from property"), ex.getMessage());
     }
 

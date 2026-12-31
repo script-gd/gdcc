@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -104,14 +105,19 @@ class ApiCompileTaskTest {
             var duplicateCompileError = assertThrows(ApiCompileAlreadyRunningException.class, () -> api.compile("demo"));
             assertEquals("Module 'demo' already has queued compile task " + taskId, duplicateCompileError.getMessage());
 
+            assertEquals(queuedTask, api.getCompileTask(taskId));
             blocker.release();
             assertTrue(compiler.awaitEntered());
+            var running = api.getCompileTask(taskId);
+            assertEquals(CompileTaskSnapshot.State.RUNNING, running.state());
+            assertEquals(CompileTaskSnapshot.Stage.BUILDING_NATIVE, running.stage());
             compiler.release();
             var completedTask = ApiCompileTestSupport.awaitTask(api, taskId);
 
             assertEquals(CompileTaskSnapshot.State.SUCCEEDED, completedTask.state());
             assertEquals(CompileTaskSnapshot.Stage.FINISHED, completedTask.stage());
             assertTrue(completedTask.success());
+            assertEquals(CompileResult.Outcome.SUCCESS, Objects.requireNonNull(completedTask.result()).outcome());
             assertTrue(compiler.ranOnVirtualThread());
         } finally {
             compiler.release();

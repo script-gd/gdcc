@@ -62,7 +62,7 @@ final class WebExportBrowser implements WebSocket.Listener {
             var builder = new ProcessBuilder(chrome.toString(), "--headless", "--disable-dev-shm-usage",
                     "--enable-unsafe-swiftshader", "--no-first-run", "--remote-debugging-port=0",
                     "--user-data-dir=" + profile, "about:blank").redirectErrorStream(true);
-            builder.environment().put("HOME", profile.toString());
+            GodotProjectFixture.isolateUser(builder, profile);
             var process = builder.start();
             try (var http = HttpClient.newHttpClient()) {
                 var port = new CompletableFuture<Integer>();
@@ -114,10 +114,7 @@ final class WebExportBrowser implements WebSocket.Listener {
                     socket.abort();
                 }
             } finally {
-                if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                    process.descendants().forEach(ProcessHandle::destroyForcibly);
-                    process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
-                }
+                GodotProjectFixture.waitForEditor(process, Duration.ofSeconds(2));
             }
         } finally {
             server.stop(0);

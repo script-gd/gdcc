@@ -11,8 +11,8 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,31 +37,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// variant stays on the manual checklist (headless and F5 game processes share the same
 /// `is_editor_hint` value, so the mode decision is identical).
 ///
-/// Environment-aware: skips through JUnit assumptions when Zig or `GODOT_BIN` is missing.
+/// Requires a native compiler and `GODOT_BIN`.
+@EngineTest
 public class GodotRuntimeDirectPathIntegrationTest {
-    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
+    @TempDir
+    private Path workspace;
 
-    private static final Path BUILD_DIR = Path.of("tmp/test/runtime_direct_path/build").toAbsolutePath();
+    private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void directModeKeepsLegacyCallableBehaviorInNonEditorProcess() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping runtime direct-path integration test");
-            return;
-        }
-        Files.createDirectories(BUILD_DIR);
+        GodotProjectFixture.requireNativeCompiler();
+        var buildDir = Files.createDirectories(workspace.resolve("build"));
         var buildResult = buildModule(
                 "hr_runtime_direct",
                 List.of(new SourceFileSpec(
-                        Path.of("tmp/test/runtime_direct_path/src/hr_direct.gd").toAbsolutePath(),
+                        workspace.resolve("runtime_direct_path/src/hr_direct.gd").toAbsolutePath(),
                         hrDirectSource()
                 )),
                 Map.of("HrDirect", "RuntimeHrDirect"),
-                BUILD_DIR
+                buildDir
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "HrDirectNode",
@@ -71,7 +69,6 @@ public class GodotRuntimeDirectPathIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(directPathTestScript())
         ), TARGET);
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -148,7 +145,7 @@ public class GodotRuntimeDirectPathIntegrationTest {
                 """;
     }
 
-    /// Same frontend -> C codegen -> Zig pipeline as the editor hot-reload tests, minus the
+    /// Same frontend -> C codegen -> native compiler pipeline as the editor hot-reload tests, minus the
     /// reload orchestration (scenario 10b is single-generation).
     private static @NotNull CBuildResult buildModule(
             @NotNull String moduleName,
@@ -176,7 +173,7 @@ public class GodotRuntimeDirectPathIntegrationTest {
                 TARGET,
                 buildDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);

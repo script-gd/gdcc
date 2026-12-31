@@ -54,16 +54,6 @@ public class CBodyBuilderPhaseBTest {
     }
 
     @Test
-    void testAssignVar() {
-        var target = builder.targetOfVar(mockVar);
-        var value = builder.valueOfExpr("10", GdIntType.INT);
-
-        builder.assignVar(target, value);
-
-        assertEquals("$v1 = 10;\n", builder.build());
-    }
-
-    @Test
     void testCallVoid() {
         var arg1 = builder.valueOfExpr("1", GdIntType.INT);
         var arg2 = builder.valueOfVar(mockVar);

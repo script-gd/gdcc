@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Boundary lock for `pow_int` (`gdcc/gdcc_operator.h`): the accumulator intermediates are
 /// `uint64_t`, so multiplication wraps modulo 2^64 and the final conversion to `godot_int` keeps
 /// the low 64 bits — exactly Java `long` overflow semantics. Expected values are computed here
-/// with a Java reference port of the same square-and-multiply algorithm, so the C probe and this
+/// using modular arithmetic independent of the C loop. The C probe and this
 /// oracle must agree bit-for-bit on wrap-around cases (2^63, 2^64, INT64_MIN/MAX bases, negative
 /// bases/exponents). The same probe runs through both compiler legs (zig baseline and tcc) via
 /// [RuntimeProbeToolchain]; each leg is assumption-gated on its own toolchain, and oracle-based
@@ -76,8 +77,6 @@ class GdccOperatorPowSmokeTest {
         return cases;
     }
 
-    /// Java oracle mirroring the C algorithm; `long` multiplication wraps mod 2^64 exactly like
-    /// the `uint64_t` intermediates followed by the truncating conversion to `godot_int`.
     private static long referencePowInt(long base, long exp) {
         if (exp == 0) {
             return 1;
@@ -91,19 +90,7 @@ class GdccOperatorPowSmokeTest {
             }
             return 0;
         }
-        long result = 1;
-        long factor = base;
-        var positiveExp = exp;
-        while (positiveExp > 0) {
-            if ((positiveExp & 1) != 0) {
-                result *= factor;
-            }
-            positiveExp >>= 1;
-            if (positiveExp > 0) {
-                factor *= factor;
-            }
-        }
-        return result;
+        return BigInteger.valueOf(base).modPow(BigInteger.valueOf(exp), BigInteger.ONE.shiftLeft(64)).longValue();
     }
 
     /// The probe skeleton lives in `src/test/resources/c/pow_int_boundary_probe.c`; only the

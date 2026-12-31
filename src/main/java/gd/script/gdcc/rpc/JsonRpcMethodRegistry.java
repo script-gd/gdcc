@@ -78,11 +78,15 @@ public final class JsonRpcMethodRegistry {
         // records the exit intent (idempotent) and returns an empty object. The actual exit is
         // triggered by the HTTP transport after the response exchange is fully written and
         // closed (`RpcServerShutdown` documents the deadlock that any earlier exit causes).
-        handlers.put("server.shutdown", (api, codec, params) -> {
+        handlers.put("server.shutdown", (_, _, _) -> {
             shutdown.requestExit();
             return Map.of();
         });
-        handlers.put("server.availableCCompilerKinds", (api, codec, params) -> api.availableCCompilerKinds());
+        handlers.put("server.availableCCompilerKinds", (api, _, _) -> api.availableCCompilerKinds());
+        handlers.put("server.configureJustClangProcesses", (api, codec, params) -> {
+            var bound = codec.bindParams(params, RpcParams.ConfigureJustClangProcessesParams.class);
+            return api.configureJustClangProcesses(bound.maxProcesses());
+        });
         handlers.put("module.create", (api, codec, params) -> {
             var bound = codec.bindParams(params, RpcParams.ModuleCreateParams.class);
             return api.createModule(bound.moduleId(), bound.moduleName());

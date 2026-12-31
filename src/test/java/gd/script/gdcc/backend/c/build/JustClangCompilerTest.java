@@ -182,6 +182,27 @@ class JustClangCompilerTest {
     }
 
     @Test
+    void fixingOneFailedUnitReusesAlreadySuccessfulUnits() throws Exception {
+        var broken = Files.writeString(root.resolve("broken.c"), "bad");
+        var sources = List.of(source, broken);
+        nativeTools.afterEmit = () -> {
+            if (nativeTools.emits.getLast().source().equals(broken)) {
+                nativeTools.emitResult = ERROR;
+            }
+        };
+        var failed = compiler.compile(root, List.of(), sources, "test", DEBUG, LINUX_X86_64);
+        assertFalse(failed.success());
+        assertTrue(nativeTools.links.isEmpty());
+        nativeTools.afterEmit = () -> {};
+        nativeTools.emitResult = OK;
+        Files.writeString(broken, "int fixed;");
+        var retry = compiler.compile(root, List.of(), sources, "test", DEBUG, LINUX_X86_64);
+        assertTrue(retry.success(), retry::buildLog);
+        assertEquals("[gdcc] clang object cache: 1 hits, 1 misses", retry.buildLog());
+        assertEquals(List.of(source, broken, broken), nativeTools.emits.stream().map(CompileRequest::source).toList());
+    }
+
+    @Test
     void diskPressureAndDeletionErrorsPreserveOldOutput() throws Exception {
         var old = Files.writeString(root.resolve("libsample.so"), "previous");
         var low = new JustClangCompiler(session, Map.of(), _ -> (64L << 20) - 1);
@@ -207,10 +228,19 @@ class JustClangCompilerTest {
         assertFalse(Files.exists(root.resolve("compiler-cache/justclang-obj")));
     }
 
+    private Path onlyCacheEntry() throws IOException {
+        try (var entries = Files.list(root.resolve("compiler-cache/justclang-obj"))) {
+            var files = entries.toList();
+            assertEquals(1, files.size());
+            assertFalse(Files.exists(nativeTools.links.getFirst().inputs().getFirst()));
+            return files.getFirst();
+        }
+    }
+
     @Test
     void unreadableHitIsRecompiledInsteadOfFailingTheLink() throws Exception {
         assertTrue(build(root).success());
-        var cached = nativeTools.links.getFirst().inputs().getFirst();
+        var cached = onlyCacheEntry();
         assumeTrue(Files.getFileAttributeView(cached, PosixFileAttributeView.class) != null);
         var permissions = Files.getPosixFilePermissions(cached);
         try {
@@ -260,7 +290,7 @@ class JustClangCompilerTest {
     @Test
     void onlyHitsAreRemovedWhenLinkInvalidatesEngine() throws Exception {
         assertTrue(build(root).success());
-        var cached = nativeTools.links.getFirst().inputs().getFirst();
+        var cached = onlyCacheEntry();
         var fresh = Files.writeString(root.resolve("new.c"), "int b;");
         nativeTools.linkResult = FATAL;
         var failed = compiler.compile(root, List.of(), List.of(source, fresh), "sample", DEBUG, LINUX_X86_64);

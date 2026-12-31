@@ -153,6 +153,10 @@ public final class GdScriptBenchmarkRunner {
     }
 
     public @NotNull CaseBuildResult compileBenchmarkCase(@NotNull String scriptResourcePath) throws IOException {
+        return compileBenchmarkCase(scriptResourcePath, WORK_ROOT);
+    }
+
+    @NotNull CaseBuildResult compileBenchmarkCase(@NotNull String scriptResourcePath, @NotNull Path workspace) throws IOException {
         Objects.requireNonNull(scriptResourcePath);
 
         var totalStart = System.nanoTime();
@@ -161,8 +165,8 @@ public final class GdScriptBenchmarkRunner {
         var resourceReadDuration = elapsedSince(resourceReadStart);
 
         var caseName = sanitizeCaseName(stripExtension(scriptResourcePath));
-        var sourcePath = WORK_ROOT.resolve("sources").resolve(scriptResourcePath);
-        var projectDir = WORK_ROOT.resolve("build").resolve(caseName);
+        var sourcePath = workspace.resolve("sources").resolve(scriptResourcePath);
+        var projectDir = workspace.resolve("build").resolve(caseName);
         var workDirectoryPrepareStart = System.nanoTime();
         Files.createDirectories(projectDir);
         var workDirectoryPrepareDuration = elapsedSince(workDirectoryPrepareStart);
@@ -269,6 +273,10 @@ public final class GdScriptBenchmarkRunner {
 
     static @NotNull Path runtimeProjectDirForCase(@NotNull String scriptResourcePath) {
         return WORK_ROOT.resolve("runtime").resolve(sanitizeCaseName(stripExtension(scriptResourcePath)));
+    }
+
+    @Nullable CCompilerKind compilerKind() {
+        return compilerKind;
     }
 
     boolean usesZig() {
@@ -641,7 +649,7 @@ public final class GdScriptBenchmarkRunner {
     }
 
     /// Benchmark scripts stay plain executable GDScript after installation, so directives are parsed
-    /// entirely on the Java side and removed before the resource is written into `test_project`.
+    /// entirely on the Java side and removed before the resource is written into the runtime project.
     private static @NotNull DirectiveParseResult stripAndValidateBenchmarkDirectives(
             @Nullable String scriptResourcePath,
             @NotNull String scriptSource

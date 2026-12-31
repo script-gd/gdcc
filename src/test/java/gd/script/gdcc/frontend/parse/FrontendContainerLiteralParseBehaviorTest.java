@@ -244,20 +244,6 @@ class FrontendContainerLiteralParseBehaviorTest {
     }
 
     @Test
-    void invalidLuaStyleNonStringKeyProducesSpecificParseError() {
-        var unit = parseWithReturnError("dict_invalid_lua_key.gd", """
-                func probe():
-                    return {1 = "x"}
-                """, DiagnosticCodes.DICTIONARY_INVALID_LUA_KEY, 28, 29);
-
-        var dictionary = dictionaryFromReturn(unit, "probe");
-        assertEquals(1, dictionary.entries().size());
-        var entry = dictionary.entries().getFirst();
-        assertIntegerLiteral(entry.key(), "1");
-        assertStringLiteral(entry.value(), "\"x\"");
-    }
-
-    @Test
     void invalidDictionaryKeyDiagnosticPreservesRangeAndSiblingFunction() {
         var unit = parseWithReturnError("dict_parse_recovery.gd", """
                 func probe():
@@ -266,6 +252,12 @@ class FrontendContainerLiteralParseBehaviorTest {
                 func after():
                     return 2
                 """, DiagnosticCodes.DICTIONARY_INVALID_LUA_KEY, 28, 29);
+
+        var dictionary = dictionaryFromReturn(unit, "probe");
+        assertEquals(1, dictionary.entries().size());
+        var entry = dictionary.entries().getFirst();
+        assertIntegerLiteral(entry.key(), "1");
+        assertStringLiteral(entry.value(), "\"x\"");
 
         var recovery = unit.parseRecoveries().getFirst();
         assertTrue(recovery.message().startsWith("Expected identifier or string as Lua-style dictionary key"));

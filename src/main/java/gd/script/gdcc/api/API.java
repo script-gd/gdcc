@@ -1,12 +1,13 @@
 package gd.script.gdcc.api;
 
-import gd.script.gdcc.api.cleaner.CompileTaskCleaner;
 import gd.script.gdcc.api.analysis.ModuleAnalysisSnapshot;
+import gd.script.gdcc.api.cleaner.CompileTaskCleaner;
 import gd.script.gdcc.api.task.CompileTaskHooks;
 import gd.script.gdcc.api.task.CompileTaskRunner;
 import gd.script.gdcc.api.task.CompileTaskState;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
+import gd.script.gdcc.backend.c.build.JustClangProcesses;
 import gd.script.gdcc.exception.ApiCompileAlreadyRunningException;
 import gd.script.gdcc.exception.ApiCompileTaskNotFoundException;
 import gd.script.gdcc.exception.ApiModuleAlreadyExistsException;
@@ -61,7 +62,6 @@ public final class API implements AutoCloseable {
     private final @NotNull Clock clock;
     private final @NotNull GdScriptParserService parserService;
     private final @NotNull CProjectBuilder projectBuilder;
-    private final @NotNull AnalysisRunner analysisRunner;
     private final @NotNull CompileTaskHooks compileTaskHooks;
     private final @NotNull ConcurrentHashMap<String, ManagedModule> modules = new ConcurrentHashMap<>();
     private final @NotNull ConcurrentHashMap<Long, CompileTaskState> compileTasks = new ConcurrentHashMap<>();
@@ -133,7 +133,7 @@ public final class API implements AutoCloseable {
         this.parserService = Objects.requireNonNull(parserService, "parserService must not be null");
         this.projectBuilder = Objects.requireNonNull(projectBuilder, "projectBuilder must not be null");
         this.compileTaskHooks = Objects.requireNonNull(compileTaskHooks, "compileTaskHooks must not be null");
-        analysisRunner = new AnalysisRunner(parserService);
+        var analysisRunner = new AnalysisRunner(parserService);
         this.analysisRunSeam = analysisRunSeam != null ? analysisRunSeam : analysisRunner::analyzeRich;
         compileTaskCleaner = new CompileTaskCleaner(
                 clock,
@@ -370,6 +370,13 @@ public final class API implements AutoCloseable {
     /// install or native library load), so it keeps serving after [close] like other queries.
     public @NotNull List<CCompilerKind> availableCCompilerKinds() {
         return CProjectBuilder.availableCCompilerKinds();
+    }
+
+    /// Returns the effective JVM-wide JustClang limit. A null request inherits the initial
+    /// configuration or queries an existing limit. Only a restart can lower it.
+    public int configureJustClangProcesses(@Nullable Integer maxProcesses) {
+        checkOpen();
+        return JustClangProcesses.configureProcesses(maxProcesses);
     }
 
     public @NotNull Map<String, String> setTopLevelCanonicalNameMap(

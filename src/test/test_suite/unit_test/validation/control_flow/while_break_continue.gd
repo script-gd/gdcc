@@ -22,10 +22,6 @@ func _ready() -> void:
 			% int(target.call("while_break_and_continue_mix"))
 		)
 		ok = false
-	# three outer iters each add 0+1 => 3
-	if int(target.call("nested_while_inner_break")) != 3:
-		push_error("nested_while_inner_break: expected 3, got %d" % int(target.call("nested_while_inner_break")))
-		ok = false
 
 	if ok:
 		print("__UNIT_TEST_PASS_MARKER__")

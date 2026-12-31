@@ -272,7 +272,7 @@ class FrontendLoweringPassManagerTest {
                 () -> assertFalse(diagnostics.hasErrors()),
                 () -> assertTrue(propertyContext.hasFrontendCfgGraph()),
                 () -> assertTrue(initFunction.getBasicBlockCount() > 0),
-                () -> assertFalse(initFunction.getEntryBlockId().isEmpty()),
+                () -> assertEquals("seq_0", initFunction.getEntryBlockId()),
                 () -> assertEquals("@GlobalScope", receiverLoad.className()),
                 () -> assertEquals("Engine", receiverLoad.staticName()),
                 () -> assertEquals("get_frames_drawn", methodCall.methodName()),

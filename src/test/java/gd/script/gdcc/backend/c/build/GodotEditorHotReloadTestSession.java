@@ -1,6 +1,7 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.util.FileUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Assumptions;
@@ -31,8 +32,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-
-import gd.script.gdcc.util.FileUtil;
 
 /// Orchestrates one headless Godot editor hot-reload test session.
 ///
@@ -174,6 +173,7 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
                     godotBinary.toString(),
                     "--headless",
                     "--editor",
+                    "--lsp-port", Integer.toString(GodotProjectFixture.editorPort()),
                     "--path",
                     projectDir.toString(),
                     "--script",
@@ -181,6 +181,7 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
             );
             var processBuilder = new ProcessBuilder(command);
             processBuilder.directory(projectDir.toFile());
+            GodotProjectFixture.isolateUser(processBuilder, projectDir.resolve(".home"));
             process = startProcess(processBuilder, PROCESS_START_TIMEOUT);
             Consumer<String> onLine = this::observeLine;
             stdoutReader = startStreamReader("stdout", process.getInputStream(), stdoutBuffer, onLine);
@@ -618,17 +619,33 @@ public final class GodotEditorHotReloadTestSession implements AutoCloseable {
     /// Probes whether the binary accepts `--editor`. Returns null when the probe itself could
     /// not produce a definitive exit code (timeout, interrupt, or spawn failure).
     private static @Nullable Boolean runEditorCapabilityProbe(@NotNull Path godotBinary) {
+        try {
+            var probe = Files.createTempDirectory(Files.createDirectories(Path.of("tmp/test")), "editor-probe-");
+            try {
+                return runEditorCapabilityProbe(godotBinary, probe);
+            } finally {
+                clearDirectory(probe);
+                Files.deleteIfExists(probe);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not isolate the Godot editor probe", e);
+        }
+    }
+
+    private static @Nullable Boolean runEditorCapabilityProbe(Path godotBinary, Path probe) {
         Process probeProcess;
         try {
-            probeProcess = new ProcessBuilder(
-                    godotBinary.toString(),
-                    "--headless",
-                    "--editor",
-                    "--quit"
-            )
+            var builder = new ProcessBuilder(
+                    godotBinary.toString(), "--headless", "--editor", "--quit",
+                    "--lsp-port", Integer.toString(GodotProjectFixture.editorPort()))
+                    .directory(probe.toFile())
                     .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .start();
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+            GodotProjectFixture.isolateUser(builder, probe.resolve(".home"));
+            probeProcess = startProcess(builder, PROCESS_START_TIMEOUT);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (IOException e) {
             return null;
         }

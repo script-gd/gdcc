@@ -1,21 +1,23 @@
 package gd.script.gdcc.test_suite;
 
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
 import gd.script.gdcc.backend.c.build.TinyCcCliTestSupport;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Runs a curated subset of the bundled GDScript unit suite through the tinycc backend (real
 /// FFM pipeline via [TinyCcCliTestSupport#newBundleCompiler]) and validates behavior in a real
-/// headless Godot, reusing [GdScriptUnitTestCompileRunner] end to end — the same runner the zig
-/// suite uses, so identical pass markers prove behavioral parity with the zig artifacts.
+/// headless Godot, reusing [GdScriptUnitTestCompileRunner] end to end — the same runner the JustClang
+/// suite uses, so identical pass markers prove behavioral parity with the JustClang artifacts.
 ///
 /// Subset rationale: `coroutine/` exercises the generated coroutine machinery (await/cancel/
 /// signals on the minicoro TLS stack), `string_format/` plus the `runtime/string_literal_*` cases
@@ -24,9 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// dynamic-call dispatch. pow is covered at C level by `GdccOperatorPowSmokeTest`'s tcc leg
 /// (the suite has no pow case).
 ///
-/// Assumption-gated on the tinycc bundle and `GODOT_BIN`; classes run `same_thread`, so sharing
-/// the runner's `test_project` directory with the zig suite is race-free.
+/// Assumption-gated on the tinycc bundle and `GODOT_BIN`.
+@EngineTest
 class GdScriptUnitTestTinyCcSubsetTest {
+    @TempDir
+    private Path workspace;
+
 
     /// Unicode/escape string surfaces beyond the `string_format/` prefix group.
     private static final List<String> STRING_LITERAL_CASES = List.of(
@@ -60,10 +65,10 @@ class GdScriptUnitTestTinyCcSubsetTest {
         return subset.stream()
                 .map(scriptResourcePath -> DynamicTest.dynamicTest(
                         "tcc:" + scriptResourcePath,
-                        () -> runner.compileAndValidate(
+                        () -> new GdScriptUnitTestCompileRunner().compileAndValidate(
                                 scriptResourcePath,
                                 GodotGdextensionTestRunner.defaultRunOptions(true),
-                                compiler
+                                compiler, workspace
                         )
                 ));
     }
@@ -87,7 +92,6 @@ class GdScriptUnitTestTinyCcSubsetTest {
             assertTrue(discovered.contains(named),
                     "named subset case missing from the discovered suite: " + named);
         }
-        assertFalse(subset.isEmpty());
         return subset;
     }
 }

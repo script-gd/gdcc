@@ -3,6 +3,8 @@ package gd.script.gdcc.backend.c.build;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -42,6 +44,43 @@ final class PeExportReader {
     }
 
     static @NotNull PeInfo parse(byte[] image) {
+        var headers = headers(image);
+        return new PeInfo(headers.machine(), headers.dll(),
+                parseExports(image, headers.sections(), headers.directory(image, 0)),
+                parseImports(image, headers.sections(), headers.directory(image, 1)));
+    }
+
+    /// IMAGE_DEBUG_DIRECTORY entries are 28 bytes each. An RSDS record stores
+    /// the PDB reference after its signature, GUID and age.
+    static MemorySegment requireCodeViewPdbPath(byte[] image) {
+        var headers = headers(image);
+        var debug = headers.directory(image, 6);
+        if (debug.rva() == 0 || debug.size() % 28 != 0) {
+            throw new IllegalArgumentException("missing or truncated PE debug directory");
+        }
+        var start = locate(image, headers.sections(), debug.rva(), debug.size()).offset();
+        for (long offset = start; offset < start + debug.size(); offset += 28) {
+            var entry = (int) offset;
+            if (u32(image, entry + 12) != 2) {
+                continue;
+            }
+            var size = u32(image, entry + 16);
+            var pointer = u32(image, entry + 24);
+            if (size <= 24 || pointer + size > image.length || u32(image, (int) pointer) != 0x53445352) {
+                throw new IllegalArgumentException("invalid PE CodeView RSDS record");
+            }
+            return MemorySegment.ofArray(image).asSlice(pointer + 24, size - 24);
+        }
+        throw new IllegalArgumentException("missing PE CodeView record");
+    }
+
+    private record Headers(int machine, boolean dll, int optional, int optionalSize, long count, List<Section> sections) {
+        DataDirectory directory(byte[] image, int index) {
+            return dataDirectory(image, optional, optionalSize, count, index);
+        }
+    }
+
+    private static Headers headers(byte[] image) {
         // ---- DOS header + PE signature ----
         if (image.length < 0x40 || image[0] != 'M' || image[1] != 'Z') {
             throw new IllegalArgumentException("not a PE image: missing MZ header");
@@ -83,14 +122,8 @@ final class PeExportReader {
             sections.add(new Section(u32(image, base + 8), u32(image, base + 12), u32(image, base + 16), u32(image, base + 20)));
         }
 
-        var exportDir = dataDirectory(image, optional, optionalHeaderSize, numberOfRvaAndSizes, 0);
-        var importDir = dataDirectory(image, optional, optionalHeaderSize, numberOfRvaAndSizes, 1);
-        return new PeInfo(
-                machine,
-                (characteristics & DLL_CHARACTERISTIC) != 0,
-                parseExports(image, sections, exportDir),
-                parseImports(image, sections, importDir)
-        );
+        return new Headers(machine, (characteristics & DLL_CHARACTERISTIC) != 0,
+                optional, optionalHeaderSize, numberOfRvaAndSizes, sections);
     }
 
     /// Export directory layout: NumberOfNames @+24, AddressOfNames (RVA of the name pointer
@@ -208,7 +241,7 @@ final class PeExportReader {
         if (end >= limit) {
             throw new IllegalArgumentException("malformed PE: unterminated string at " + offset);
         }
-        return new String(image, offset, (int) end - offset, java.nio.charset.StandardCharsets.US_ASCII);
+        return new String(image, offset, (int) end - offset, StandardCharsets.US_ASCII);
     }
 
     private static int u16(byte[] image, int offset) {

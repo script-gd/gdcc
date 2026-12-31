@@ -31,29 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// poisoning a sibling recorded lambda in the same module.
 final class FrontendLambdaExpressionTypeTest {
     @Test
-    void recordedLambdaPublishesResolvedCallableType() throws Exception {
-        var analyzed = analyze("lambda_expr_type_happy.gd", """
-                class_name LambdaExprTypeHappy
-                extends RefCounted
-                
-                func ping():
-                    var cb := func(x: int):
-                        return x
-                """);
-        var pingFunction = findFunction(analyzed.unit().ast(), "ping");
-        var lambda = findNode(pingFunction.body(), LambdaExpression.class, _ -> true);
-        var expressionType = analyzed.analysisData().expressionTypes().get(lambda);
-
-        assertNotNull(analyzed.analysisData().lambdaPlans().get(lambda));
-        assertNotNull(expressionType);
-        assertEquals(FrontendExpressionTypeStatus.RESOLVED, expressionType.status());
-        assertEquals("Callable", expressionType.publishedType().getTypeName());
-        assertTrue(analyzed.diagnostics().asList().stream().noneMatch(diagnostic ->
-                diagnostic.category().equals("sema.unsupported_expression_route")
-        ));
-    }
-
-    @Test
     void unrecordedPropertyInitializerStaysUnsupportedWhileSiblingRecordedLambdaPublishes() throws Exception {
         var analyzed = analyze("lambda_expr_type_negative.gd", """
                 class_name LambdaExprTypeNegative

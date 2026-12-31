@@ -128,11 +128,4 @@ class ConstructCallableInsnContractTest {
                 () -> parse("$cb = construct_callable $self $name;\n")
         );
     }
-
-    @Test
-    void doesNotCollideWithConstructSignalOpcode() {
-        assertNotEquals(GdInstruction.CONSTRUCT_CALLABLE, GdInstruction.CONSTRUCT_SIGNAL);
-        assertEquals("construct_callable", GdInstruction.CONSTRUCT_CALLABLE.opcode());
-        assertEquals("construct_signal", GdInstruction.CONSTRUCT_SIGNAL.opcode());
-    }
 }

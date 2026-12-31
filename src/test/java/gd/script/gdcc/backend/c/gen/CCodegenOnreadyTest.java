@@ -677,7 +677,6 @@ class CCodegenOnreadyTest {
             var moveIndex = readyBody.indexOf("self->" + prop + " = " + carrierName + ";");
             assertTrue(moveIndex > captureIndex, readyBody);
             assertFalse(readyBody.contains("own_object("), readyBody);
-            assertFalse(readyBody.contains("try_own_object("), readyBody);
             var afterMove = readyBody.substring(moveIndex);
             if (!prop.equals("node")) {
                 assertTrue(afterMove.contains("release_object("), afterMove);
@@ -689,7 +688,6 @@ class CCodegenOnreadyTest {
                 assertFalse(afterMove.contains("_destroy("), afterMove);
             } else {
                 assertFalse(afterMove.contains("release_object("), afterMove);
-                assertFalse(afterMove.contains("try_release_object("), afterMove);
                 assertFalse(afterMove.contains("_destroy("), afterMove);
             }
             assertFalse(afterMove.contains(carrierName + ".instance_id"), afterMove);
@@ -702,7 +700,6 @@ class CCodegenOnreadyTest {
         assertEquals(1, countOccurrences(objBody, "try_release_object("), objBody);
         assertEquals(0, countOccurrences(objBody, "\nrelease_object("), objBody);
         assertFalse(nodeBody.contains("release_object("), nodeBody);
-        assertFalse(nodeBody.contains("try_release_object("), nodeBody);
 
         // Object default applies are pure first-write: no old capture, no own, no release.
         for (var prop : List.of("rc", "obj", "node")) {

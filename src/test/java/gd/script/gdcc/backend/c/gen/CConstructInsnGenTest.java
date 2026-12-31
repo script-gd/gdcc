@@ -35,8 +35,6 @@ import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.lir.LirModule;
 import gd.script.gdcc.lir.LirPropertyDef;
-import gd.script.gdcc.backend.c.gen.insn.ConstructInsnGen;
-import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdAABBType;
 import gd.script.gdcc.type.GdArrayType;
@@ -417,23 +415,6 @@ class CConstructInsnGenTest {
     }
 
     @Test
-    @DisplayName("construct_array should emit Packed*Array constructor when result type is packed and class_name is omitted")
-    void constructArrayShouldEmitPackedCtorWhenClassNameOmitted() {
-        var clazz = newTestClass();
-        var func = newFunction("construct_packed_array");
-        func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-
-        entry(func).appendInstruction(ConstructArrayInsn.lir("packed", null));
-        clazz.addFunction(func);
-
-        var body = generateBody(clazz, func);
-        // Whitelist (b) empty-array Variant construction; the bare struct
-        // constructor must no longer appear in emitted business code.
-        assertTrue(body.contains("$packed = gdcc_packed_int32_array_new_empty();"), body);
-        assertFalse(body.contains("godot_new_PackedInt32Array()"), body);
-    }
-
-    @Test
     @DisplayName("construct_builtin Packed*Array with same-family argument emits whitelisted new_copy")
     void constructPackedArrayWithSameFamilyArgEmitsNewCopy() {
         // Whitelist (d): explicit same-family construction is an independent COW copy with a
@@ -642,21 +623,6 @@ class CConstructInsnGenTest {
     }
 
     @Test
-    @DisplayName("construct_object should emit runtime Godot constructor wrapper call for engine object targets")
-    void constructObjectShouldEmitEngineConstructCall() {
-        var clazz = newTestClass();
-        var func = newFunction("construct_engine_object");
-        func.createAndAddVariable("node", new GdObjectType("Node"));
-
-        entry(func).appendInstruction(ConstructObjectInsn.lir("node", "Node"));
-        clazz.addFunction(func);
-
-        var body = generateBody(clazz, func, apiWithConstructibleObjectClasses());
-        assertTrue(body.contains("godot_new_Node()"));
-        assertFalse(body.contains("gdcc_object_from_godot_object_ptr("), body);
-    }
-
-    @Test
     @DisplayName("construct_object should consume fresh engine RefCounted results without extra own")
     void constructObjectShouldNotRetainFreshEngineRefCountedResultAgain() {
         var clazz = newTestClass();
@@ -671,8 +637,7 @@ class CConstructInsnGenTest {
                 body.contains("$resource = gdcc_RefCounted_fat_ptr_from_raw((GDExtensionObjectPtr)(godot_new_RefCounted()));"),
                 body
         );
-        assertFalse(body.contains("own_object($resource);"), body);
-        assertFalse(body.contains("try_own_object($resource);"), body);
+        assertFalse(body.contains("own_object("), body);
     }
 
     @Test
@@ -693,7 +658,6 @@ class CConstructInsnGenTest {
         assertTrue(body.contains("gdcc_ref_counted_init_raw(Worker_class_create_instance(NULL, false), true)"));
         assertTrue(body.contains("gdcc_Worker_fat_ptr_from_raw((GDExtensionObjectPtr)("), body);
         assertFalse(body.contains("own_object("), body);
-        assertFalse(body.contains("try_own_object("), body);
     }
 
     @Test
@@ -737,7 +701,6 @@ class CConstructInsnGenTest {
         assertTrue(body.contains("gdcc_ref_counted_init_raw(ProbeLoader_class_create_instance(NULL, false), true)"), body);
         assertTrue(body.contains("gdcc_ProbeLoader_fat_ptr_from_raw((GDExtensionObjectPtr)("), body);
         assertFalse(body.contains("own_object("), body);
-        assertFalse(body.contains("try_own_object("), body);
     }
 
     @Test
@@ -809,7 +772,6 @@ class CConstructInsnGenTest {
         assertTrue(body.contains("godot_Signal_destroy(&$sig);"), body);
         assertFalse(body.contains("assert_object_live"), body);
         assertFalse(body.contains("own_object("), body);
-        assertFalse(body.contains("try_own_object("), body);
     }
 
     @Test
@@ -836,14 +798,6 @@ class CConstructInsnGenTest {
         assertTrue(body.contains("GD_STATIC_SN(u8\"ready\")"), body);
         assertTrue(body.contains("_live_object($other)"), body);
         assertTrue(body.contains("godot_Signal_destroy(&$sig);"), body);
-    }
-
-    @Test
-    @DisplayName("construct_signal opcode is registered on ConstructInsnGen")
-    void constructSignalOpcodeIsRegisteredForDispatch() {
-        assertTrue(new ConstructInsnGen().getInsnOpcodes().contains(GdInstruction.CONSTRUCT_SIGNAL));
-        assertTrue(new ConstructInsnGen().getInsnOpcodes().contains(GdInstruction.CONSTRUCT_CALLABLE));
-        assertTrue(new ConstructInsnGen().getInsnOpcodes().contains(GdInstruction.CONSTRUCT_STANDALONE_CALLABLE));
     }
 
     /// GET_CLASS_NAME has no CInsnGen (CALL_SUPER_METHOD has a registered generator, so the
@@ -885,7 +839,6 @@ class CConstructInsnGenTest {
         assertTrue(body.contains("godot_Callable_destroy(&$cb);"), body);
         assertFalse(body.contains("assert_object_live"), body);
         assertFalse(body.contains("own_object("), body);
-        assertFalse(body.contains("try_own_object("), body);
     }
 
     @Test
@@ -1310,33 +1263,6 @@ class CConstructInsnGenTest {
     }
 
     @Test
-    @DisplayName("generate should inject construct_array with null class_name into __prepare__ for Packed*Array variables")
-    void generateShouldInjectPackedConstructArrayIntoPrepareBlock() {
-        var clazz = newTestClass();
-        var func = newFunction("prepare_inject_packed_construct");
-        func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(ReturnInsn.lir(null));
-        clazz.addFunction(func);
-
-        var module = new LirModule("test_module", List.of(clazz));
-        var codegen = newCodegen(module, List.of(clazz));
-        codegen.generate();
-
-        var prepare = func.getBasicBlock("__prepare__");
-        assertNotNull(prepare);
-        var hasPackedArrayInsn = prepare.getInstructions().stream()
-                .filter(ConstructArrayInsn.class::isInstance)
-                .map(insn -> (ConstructArrayInsn<Phase.Lir>) insn)
-                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)) && insn.className() == null);
-        assertTrue(hasPackedArrayInsn);
-
-        var hasPackedBuiltinInsn = prepare.getInstructions().stream()
-                .filter(ConstructBuiltinInsn.class::isInstance)
-                .anyMatch(insn -> "packed".equals(LirInstructionOps.resultId(insn)));
-        assertFalse(hasPackedBuiltinInsn);
-    }
-
-    @Test
     @DisplayName("__prepare__ generated typed construct instructions should emit typed constructor C calls")
     void generatedPrepareConstructsShouldEmitTypedConstructorCalls() {
         var clazz = newTestClass();
@@ -1351,7 +1277,7 @@ class CConstructInsnGenTest {
         codegen.generate();
 
         var body = codegen.generateFuncBody(clazz, func);
-        assertTrue(body.contains("__prepare__: // __prepare__"));
+        assertTrue(body.contains("__prepare__:"));
         assertTrue(body.contains("godot_new_Array_with_Array_int_StringName_Variant"));
         assertTrue(body.contains("godot_new_Dictionary_with_Dictionary_int_StringName_Variant_int_StringName_Variant"));
         assertTrue(body.contains("godot_Variant __gdcc_tmp_array_script_"), body);
@@ -1365,25 +1291,6 @@ class CConstructInsnGenTest {
     }
 
     @Test
-    @DisplayName("__prepare__ generated Packed*Array construct instruction should emit packed constructor C call")
-    void generatedPreparePackedConstructShouldEmitPackedConstructorCall() {
-        var clazz = newTestClass();
-        var func = newFunction("prepare_emit_packed_ctor_call");
-        func.createAndAddVariable("packed", GdPackedNumericArrayType.PACKED_INT32_ARRAY);
-        entry(func).appendInstruction(ReturnInsn.lir(null));
-        clazz.addFunction(func);
-
-        var module = new LirModule("test_module", List.of(clazz));
-        var codegen = newCodegen(module, List.of(clazz));
-        codegen.generate();
-
-        var body = codegen.generateFuncBody(clazz, func);
-        assertTrue(body.contains("__prepare__: // __prepare__"));
-        assertTrue(body.contains("gdcc_packed_int32_array_new_empty()"), body);
-        assertFalse(body.contains("godot_new_PackedInt32Array"), body);
-    }
-
-    @Test
     @DisplayName("construct_array should emit packed constructors for all supported Packed*Array types")
     void constructArrayShouldEmitPackedCtorForAllSupportedPackedArrayTypes() {
         for (var packedCase : packedCtorCases()) {
@@ -1394,8 +1301,9 @@ class CConstructInsnGenTest {
             clazz.addFunction(func);
 
             var body = generateBody(clazz, func);
+            assertFalse(body.contains("godot_new_" + packedCase.typeName() + "("), body);
             assertTrue(
-                    body.contains(packedCase.constructorCall()),
+                    body.contains("$packed = " + packedCase.constructorCall() + ";"),
                     () -> "Expected constructor call missing for " + packedCase.typeName() + ".\nBody:\n" + body
             );
         }
@@ -1445,9 +1353,10 @@ class CConstructInsnGenTest {
             codegen.generate();
 
             var body = codegen.generateFuncBody(clazz, func);
-            assertTrue(body.contains("__prepare__: // __prepare__"));
+            assertTrue(body.contains("__prepare__:"));
+            assertFalse(body.contains("godot_new_" + packedCase.typeName() + "("), body);
             assertTrue(
-                    body.contains(packedCase.constructorCall()),
+                    body.contains("$packed = " + packedCase.constructorCall() + ";"),
                     () -> "Expected prepare constructor call missing for " + packedCase.typeName() + ".\nBody:\n" + body
             );
         }

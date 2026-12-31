@@ -1,18 +1,8 @@
 class_name ArrayLiteralRoundtrip
 extends Node
 
+var trace: int = 0
 var typed_property: Array[int] = [10, 20, 30]
-
-func generic_create_size_subscript_mutation() -> int:
-	# Generic Array elements are Variant; use arithmetic / compound assign without int().
-	var values = [2, 4, 6]
-	values[1] = values[1] + 5
-	var total := 0
-	var index := 0
-	while index < values.size():
-		total += values[index]
-		index += 1
-	return values.size() * 1000 + total * 10 + values[1]
 
 func empty_and_mixed_and_nested() -> int:
 	var empty = []
@@ -37,16 +27,16 @@ func return_typed_array() -> Array[int]:
 
 func variant_pack_and_discard_side_effect() -> int:
 	var boxed: Variant = [1, 2]
-	var counter := 0
-	counter = bump(counter)
-	[bump(counter), bump(counter)]
+	trace = 0
+	[bump(3), bump(4)]
 	# Variant-keyed / indexed reads stay Variant until a typed boundary.
 	var first: int = boxed[0]
 	var second: int = boxed[1]
-	return first * 100 + second * 10 + counter
+	return first * 1000 + second * 100 + trace
 
 func bump(value: int) -> int:
-	return value + 1
+	trace = trace * 10 + value
+	return value
 
 func typed_property_seed() -> int:
 	return typed_property.size() * 100 + typed_property[0] + typed_property[2]

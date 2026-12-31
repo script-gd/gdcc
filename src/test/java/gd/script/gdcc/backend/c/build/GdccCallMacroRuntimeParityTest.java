@@ -25,8 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /// - every argument Variant built by the macro is destroyed exactly once (create/destroy balance),
 ///   and the method name is prepended as a StringName Variant argument by the binding layer.
 ///
-/// Each leg is assumption-gated on its own toolchain; the cross-compiler byte-equality test
-/// additionally requires both.
+/// Each available toolchain must reproduce the same ordered event sequence.
 class GdccCallMacroRuntimeParityTest {
 
     private static final List<Path> RUNTIME_SOURCES = List.of(
@@ -71,17 +70,6 @@ class GdccCallMacroRuntimeParityTest {
         var run = tcc.compileLinkAndRun(sharedDir, "dynamic_call_probe", PROBE, RUNTIME_SOURCES, List.of());
         assertEquals(0, run.exitCode(), run::diagnostic);
         assertEquals(EXPECTED_LINES, run.outputLines(), run::diagnostic);
-    }
-
-    @Test
-    void dynamicCallMacroBehaviorIsByteIdenticalAcrossCompilers() throws IOException, InterruptedException {
-        Assumptions.assumeTrue(zig != null && tcc != null, "both toolchains are required for the parity assertion");
-        var zigRun = zig.compileLinkAndRun(sharedDir, "dynamic_call_probe", PROBE, RUNTIME_SOURCES, List.of());
-        var tccRun = tcc.compileLinkAndRun(sharedDir, "dynamic_call_probe", PROBE, RUNTIME_SOURCES, List.of());
-        assertEquals(0, zigRun.exitCode(), zigRun::diagnostic);
-        assertEquals(0, tccRun.exitCode(), tccRun::diagnostic);
-        assertEquals(zigRun.outputLines(), tccRun.outputLines(),
-                () -> "tcc artifact diverged from the zig baseline:\nzig:\n" + zigRun.diagnostic() + "\ntcc:\n" + tccRun.diagnostic());
     }
 
     /// The probe source lives in `src/test/resources/c/dynamic_call_probe.c` (the fake Variant

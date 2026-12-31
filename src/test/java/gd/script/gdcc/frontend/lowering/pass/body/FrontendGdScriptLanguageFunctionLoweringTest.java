@@ -395,7 +395,7 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
     @Test
     void sourceVariableNamedLikeRewriteTempDoesNotCollide() throws Exception {
         // The rewrite temp prefix is a legal GDScript identifier; a source local occupying the
-        // first generated name must push the singleton temp to the next free id instead of being
+        // first generated name must leave the singleton temp in a distinct slot instead of being
         // overwritten or tripping the type check.
         var lowered = lowerProbe(
                 """
@@ -409,17 +409,15 @@ class FrontendGdScriptLanguageFunctionLoweringTest {
         );
 
         var loadStatic = requireOnly(lowered, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
+        var call = requireOnly(lowered, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
         assertAll(
                 () -> assertNotEquals(
                         "cfg_lang_fn_resource_loader_0",
                         LirInstructionOps.resultId(loadStatic),
                         "rewrite temp must skip the user-occupied slot id"
                 ),
-                () -> assertEquals(
-                        "cfg_lang_fn_resource_loader_1",
-                        LirInstructionOps.resultId(loadStatic),
-                        "rewrite temp must take the next free id"
-                ),
+                () -> assertEquals("ResourceLoader", lowered.getVariableById(LirInstructionOps.resultId(loadStatic)).type().getTypeName()),
+                () -> assertEquals(LirInstructionOps.resultId(loadStatic), LirSlot.useId(call.object())),
                 () -> assertEquals(
                         "Variant",
                         lowered.getVariableById("cfg_lang_fn_resource_loader_0").type().getTypeName(),

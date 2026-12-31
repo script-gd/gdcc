@@ -40,7 +40,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -112,18 +111,9 @@ class CGenHelperTest {
         assertEquals("gdcc_for_range_iter_init", helper.renderCompilerOnlyInitFunctionName(type));
         assertEquals("", helper.renderCopyAssignFunctionName(type));
         assertEquals("gdcc_for_range_iter_destroy", helper.renderDestroyFunctionName(type));
-        assertFalse(helper.renderGdTypeInC(type).contains("godot_"));
-        assertFalse(helper.renderDestroyFunctionName(type).contains("godot_"));
+        assertTrue(type.isDirectStructAssignmentSafe());
         assertThrows(IllegalArgumentException.class, () -> helper.renderPackFunctionName(type));
         assertThrows(IllegalArgumentException.class, () -> helper.renderUnpackFunctionName(type));
-    }
-
-    @Test
-    @DisplayName("compiler-only helper rendering should keep explicit direct-assignment contract")
-    void compilerOnlyHelperRenderingShouldKeepExplicitDirectAssignmentContract() {
-        var type = GdccForRangeIterType.FOR_RANGE_ITER;
-        assertTrue(type.isDirectStructAssignmentSafe(), "existing compiler-only type should stay on direct assignment path");
-        assertEquals("", helper.renderCopyAssignFunctionName(type), "consumer should still observe the explicit direct-assignment contract");
     }
 
     @Test
@@ -1061,6 +1051,7 @@ class CGenHelperTest {
     @DisplayName("renderCallWrapperDestroyStmt should skip object and primitive locals")
     void renderCallWrapperDestroyStmtShouldSkipObjectAndPrimitiveLocals() {
         assertEquals("", helper.renderCallWrapperDestroyStmt(new GdObjectType("Node"), "value"));
+        assertEquals("", helper.renderCallWrapperDestroyStmt(new GdObjectType("MyBase"), "value"));
         assertEquals("", helper.renderCallWrapperDestroyStmt(new GdObjectType("RefCounted"), "value"));
         assertEquals("", helper.renderCallWrapperDestroyStmt(GdIntType.INT, "value"));
     }
@@ -1071,6 +1062,10 @@ class CGenHelperTest {
         assertEquals(
                 "release_object(gdcc_RefCounted_fat_ptr_live_object(value));",
                 helper.renderCallWrapperOwnedObjectReturnConsumeStmt(new GdObjectType("RefCounted"), "value")
+        );
+        assertEquals(
+                "release_object(gdcc_MyBase_fat_ptr_live_object(value));",
+                helper.renderCallWrapperOwnedObjectReturnConsumeStmt(new GdObjectType("MyBase"), "value")
         );
         assertEquals(
                 "release_object(gdcc_MyChild_fat_ptr_live_object(value));",

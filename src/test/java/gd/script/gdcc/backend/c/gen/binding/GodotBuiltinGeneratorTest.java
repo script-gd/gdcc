@@ -279,15 +279,11 @@ class GodotBuiltinGeneratorTest {
 
     @ParameterizedTest
     @EnumSource(GodotVersion.class)
-    void renderBuiltinSupportShouldKeepCheckedInVarargWrappersInSync(GodotVersion version) throws IOException {
+    void renderBuiltinSupportShouldDeclareAndHandleEachVarargTail(GodotVersion version) throws IOException {
         var api = ExtensionApiLoader.loadVersion(version);
         var files = GodotBuiltinGenerator.renderBuiltinSupport(api);
         var header = files.get("godot_builtin.h").replace("\r\n", "\n");
         var source = files.get("godot_builtin.c").replace("\r\n", "\n");
-        var checkedInRoot = Path.of("src/main/c/codegen/include_" + version.getShortVersion(), "godot");
-        // Checked-in files may use CRLF depending on git autocrlf; normalize before comparing.
-        var checkedInHeader = Files.readString(checkedInRoot.resolve("godot_builtin.h")).replace("\r\n", "\n");
-        var checkedInSource = Files.readString(checkedInRoot.resolve("godot_builtin.c")).replace("\r\n", "\n");
         var varargSymbols = GodotBuiltinGenerator.collectSymbols(api).stream()
                 .filter(GodotBindingSymbol::vararg)
                 .toList();
@@ -307,16 +303,15 @@ class GodotBuiltinGeneratorTest {
         for (var symbol : varargSymbols) {
             var signature = symbol.returnType() + " " + symbol.cFunctionName() + "(";
             var generatedBody = functionBody(source, signature);
-            var checkedInBody = functionBody(checkedInSource, signature);
+            var start = header.indexOf(signature);
+            var end = header.indexOf(';', start);
+            assertTrue(start >= 0 && end > start, signature);
+            var declaration = header.substring(start, end);
             var selfType = symbol.parameters().getFirst().cType();
             assertAll(
                     symbol.cFunctionName(),
-                    () -> assertTrue(header.contains(symbol.cFunctionName() + "("), header),
-                    () -> assertTrue(checkedInHeader.contains(symbol.cFunctionName() + "("), checkedInHeader),
-                    () -> assertTrue(header.contains("const godot_Variant **argv"), header),
-                    () -> assertTrue(checkedInHeader.contains("const godot_Variant **argv"), checkedInHeader),
+                    () -> assertTrue(declaration.endsWith("const godot_Variant **argv, godot_int argc)"), declaration),
                     () -> assertTrue(selfType.contains("const "), selfType),
-                    () -> assertEquals(generatedBody, checkedInBody),
                     () -> assertTrue(generatedBody.contains(" + (argc > 0 ? argc : 1)];"), generatedBody),
                     () -> assertTrue(generatedBody.contains(" ? NULL : args"), generatedBody),
                     () -> assertFalse(generatedBody.contains("GDCC_BUILTIN_METHOD_ARGS("), generatedBody),

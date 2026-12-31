@@ -87,7 +87,7 @@ class UtilityDefaultLiteralMaterializationTest {
                 "synthetic:typedarray_metadata"
         );
 
-        assertDoesNotThrow(() -> materializeWithSample(api, sample));
+        assertTypedArrayDefault(materializeWithSample(api, sample), "OBJECT", "RDPipelineSpecializationConstant");
     }
 
     @Test
@@ -105,10 +105,20 @@ class UtilityDefaultLiteralMaterializationTest {
                 "synthetic:typedarray_array_default"
         );
 
-        assertDoesNotThrow(() -> materializeWithSample(api, sample));
+        assertTypedArrayDefault(materializeWithSample(api, sample), "ARRAY", "");
     }
 
-    private void materializeWithSample(ExtensionAPI api, DefaultSample sample) {
+    private static void assertTypedArrayDefault(String body, String variantType, String className) {
+        var temp = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_default_literal_");
+        var constructor = body.indexOf(temp + " = godot_new_Array_with_Array_int_StringName_Variant(");
+        var destroy = body.indexOf("godot_Array_destroy(&" + temp + ");");
+        assertTrue(constructor >= 0 && destroy > constructor, body);
+        var arguments = body.substring(constructor, body.indexOf(';', constructor));
+        assertTrue(arguments.contains("GDEXTENSION_VARIANT_TYPE_" + variantType), body);
+        assertTrue(arguments.contains("GD_STATIC_SN(u8\"" + className + "\")"), body);
+    }
+
+    private String materializeWithSample(ExtensionAPI api, DefaultSample sample) {
         var builder = newBodyBuilder(api);
         var temp = builder.newTempVariable("default_literal", sample.type());
         builder.declareTempVar(temp);
@@ -120,6 +130,7 @@ class UtilityDefaultLiteralMaterializationTest {
                 1
         );
         builder.destroyTempVar(temp);
+        return builder.build();
     }
 
     private CBodyBuilder newBodyBuilder(ExtensionAPI api) {

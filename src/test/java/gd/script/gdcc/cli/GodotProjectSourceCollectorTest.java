@@ -180,13 +180,10 @@ class GodotProjectSourceCollectorTest {
         var input = project(tempDir);
         var real = writeFile(input.projectRoot().resolve("real.gd3"), "extends RefCounted\n");
         var link = input.projectRoot().resolve("link.gd3");
-        try {
-            Files.createSymbolicLink(link, real);
-            Files.createSymbolicLink(input.projectRoot().resolve("dirlink"), input.projectRoot().resolve("sub"));
-        } catch (UnsupportedOperationException | IOException exception) {
-            return; // platform without symlink support: nothing to verify
-        }
+        SymlinkTestSupport.requireSymlinkSupport(tempDir);
+        Files.createSymbolicLink(link, real);
         writeFile(input.projectRoot().resolve("sub/deep.gd3"), "extends RefCounted\n");
+        Files.createSymbolicLink(input.projectRoot().resolve("dirlink"), input.projectRoot().resolve("sub"));
 
         var linkError = assertThrows(GodotProjectException.class,
                 () -> collector.collect(input, List.of()));
@@ -237,12 +234,9 @@ class GodotProjectSourceCollectorTest {
         writeFile(input.projectRoot().resolve("victim.gd3"), "extends RefCounted\n");
 
         var sources = collector.collect(input, List.of());
-        try {
-            Files.delete(input.projectRoot().resolve("victim.gd3"));
-            Files.createSymbolicLink(input.projectRoot().resolve("victim.gd3"), outside);
-        } catch (UnsupportedOperationException | IOException exception) {
-            return; // platform without symlink support: nothing to verify
-        }
+        SymlinkTestSupport.requireSymlinkSupport(tempDir);
+        Files.delete(input.projectRoot().resolve("victim.gd3"));
+        Files.createSymbolicLink(input.projectRoot().resolve("victim.gd3"), outside);
 
         assertThrows(GodotProjectException.class, () -> collector.readSources(sources));
     }

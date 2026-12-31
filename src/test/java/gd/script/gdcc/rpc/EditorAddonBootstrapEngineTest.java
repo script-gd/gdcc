@@ -5,7 +5,9 @@ import com.google.gson.JsonParser;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
@@ -13,6 +15,7 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -35,18 +38,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// HTTPRequest → pending-object `completed` self-emit → interpreted `await`).
 /// Gated on zig and `GODOT_BIN`; aborts cleanly when either is missing.
 @Tag("editor_addon")
+@EngineTest
 class EditorAddonBootstrapEngineTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     private static final Path ADDON_PROJECT_DIR = Path.of("src/editor_addon");
-    private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_bootstrap/default");
+    @TempDir
+    private Path caseRoot;
     private static final String RESULT_MARKER = "RPC_TEST_RESULT: ";
     /// Java-side timeout stays strictly above the driver's own 90s compile-poll deadline.
     private static final long PROCESS_TIMEOUT_MINUTES = 5;
 
     /// Driver steps in execution order; the summary must contain exactly these, all `ok`.
     private static final List<String> EXPECTED_STEPS = List.of(
-            "config", "classdb_instantiate", "ping", "create_module", "put_file",
+            "config", "classdb_instantiate", "ping", "synchronous_failure", "create_module", "put_file",
             "options", "analyze", "compile", "last_result", "unknown_method");
 
     /// Interpreted driver script (gdcc feature limits do not apply to it). Written into the
@@ -110,6 +115,25 @@ class EditorAddonBootstrapEngineTest {
                 if not ping["ok"] or str(ping.get("result", "")) != "pong":
                     _finish()
                     return
+
+                # Outside the tree, HTTPRequest.request returns ERR_UNCONFIGURED synchronously.
+                var transport: HTTPRequest = client.http
+                client.remove_child(transport)
+                var failures: Array = []
+                var failed: Object = client.call_rpc("server.ping", {})
+                failed.completed.connect(func(response: Dictionary): failures.append(response))
+                for frame in range(6):
+                    await process_frame
+                    if not failures.is_empty():
+                        break
+                # Still detached during call_rpc: only a genuinely queued send can reach the server.
+                var queued: Object = client.call_rpc("server.ping", {})
+                client.add_child(transport)
+                var recovered: Dictionary = await queued.completed
+                await process_frame
+                _step("synchronous_failure", failures.size() == 1 and not failures[0].get("ok", true) \\
+                        and failures[0].get("error", {}).get("code") == -1 and recovered.get("result") == "pong",
+                        str([failures, recovered]))
 
                 var created: Dictionary = await client.create_module("demo", "Demo").completed
                 _step("create_module", created["ok"], str(created))
@@ -219,7 +243,7 @@ class EditorAddonBootstrapEngineTest {
         //    the driver talks to is a separate API instance started below). The module now
         //    bundles every addon `.gd3` source; this test still exercises only the RPC client.
         var compileResult = EditorAddonProjectInstaller.compileClientLibrary(
-                CASE_ROOT.resolve("client-build"), TargetPlatform.getNativePlatform(), TARGET);
+                caseRoot.resolve("client-build"), TargetPlatform.getNativePlatform(), TARGET);
         assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
                 () -> "client library native build failed: " + compileResult.failureMessage()
                         + "\nbuild log:\n" + compileResult.buildLog());
@@ -232,7 +256,7 @@ class EditorAddonBootstrapEngineTest {
                 () -> "expected exactly one loadable dynamic library, got " + compileResult.artifacts());
 
         // 2) Copy the addon project (without .godot caches) and install the fresh extension.
-        var projectDir = CASE_ROOT.resolve("project");
+        var projectDir = caseRoot.resolve("project");
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
         EditorAddonProjectInstaller.installExtension(
                 projectDir, compileResult.artifacts(), EditorAddonProjectInstaller.EXTENSION_FILE_NAME,
@@ -247,7 +271,7 @@ class EditorAddonBootstrapEngineTest {
             var config = new JsonObject();
             config.addProperty("port", server.port());
             config.addProperty("godot_version", TARGET.name());
-            config.addProperty("project_path", CASE_ROOT.resolve("demo-build").toAbsolutePath().toString());
+            config.addProperty("project_path", caseRoot.resolve("demo-build").toAbsolutePath().toString());
             Files.writeString(projectDir.resolve("rpc_test_config.json"), config.toString());
             Files.writeString(projectDir.resolve("rpc_driver.gd"), DRIVER_SCRIPT);
 
@@ -268,7 +292,9 @@ class EditorAddonBootstrapEngineTest {
                 "--headless",
                 "--path", projectDir.toAbsolutePath().toString(),
                 "-s", projectDir.resolve("rpc_driver.gd").toAbsolutePath().toString());
-        var process = new ProcessBuilder(command).directory(projectDir.toFile()).start();
+        var builder = new ProcessBuilder(command).directory(projectDir.toFile());
+        GodotProjectFixture.isolateUser(builder, projectDir.resolveSibling("home"));
+        var process = builder.start();
         var stdout = new StringBuffer();
         var stderr = new StringBuffer();
         var stdoutReader = startLineReader(process.getInputStream(), stdout);

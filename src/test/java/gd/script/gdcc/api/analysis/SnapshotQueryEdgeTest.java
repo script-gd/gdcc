@@ -12,6 +12,7 @@ import gd.script.gdcc.frontend.sema.FrontendAnalysisData;
 import gd.script.gdcc.frontend.sema.FrontendBinding;
 import gd.script.gdcc.frontend.sema.FrontendBindingKind;
 import gd.script.gdcc.frontend.sema.FrontendDeclarationOrigin;
+import gd.script.gdcc.frontend.sema.FrontendExpressionType;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.scope.GdScriptClassConstant;
@@ -271,19 +272,31 @@ class SnapshotQueryEdgeTest {
 
     @Test
     void parseFailedUnitsAnswerEveryQueryWithEmptyResults() throws Exception {
-        // The fixture parses cleanly; the parseFailed flag simulates a parse.internal unit,
-        // whose synthetic AST must never leak into query results
-        // (`frontend_lsp_foundation_implementation.md` §2.2.5).
-        var harness = harness(true, (data, unit) -> bindProbe(data, unit, new Object()));
+        BiConsumer<FrontendAnalysisData, FrontendSourceUnit> facts = (data, unit) -> {
+            var model = new Object();
+            data.declarationOrigins().put(model, new FrontendDeclarationOrigin(requireMarkerDeclaration(unit), UNIT_PATH));
+            bindProbe(data, unit, model);
+            data.expressionTypes().put(requireProbeIdentifier(unit), FrontendExpressionType.resolved(GdVariantType.VARIANT));
+        };
+        var cursor = offsetInside(SOURCE, "probe", 0);
+        var healthy = harness(false, facts).snapshot();
+        assertNotNull(FrontendSnapshotQueryService.nodeAt(healthy, DISPLAY_PATH, cursor));
+        assertTrue(FrontendSnapshotQueryService.definitionAt(healthy, DISPLAY_PATH, cursor).kind()
+                != DeclarationLookupResult.Kind.NONE);
+        assertTrue(!FrontendSnapshotQueryService.usagesAt(healthy, DISPLAY_PATH, cursor).isEmpty());
+        assertEquals("Variant", FrontendSnapshotQueryService.typeAt(healthy, DISPLAY_PATH, cursor).orElseThrow());
+        assertTrue(FrontendSnapshotQueryService.documentationAt(healthy, DISPLAY_PATH, cursor).isPresent());
 
-        assertNull(FrontendSnapshotQueryService.nodeAt(harness.snapshot(), DISPLAY_PATH, 0));
+        var failed = harness(true, facts).snapshot();
+
+        assertNull(FrontendSnapshotQueryService.nodeAt(failed, DISPLAY_PATH, cursor));
         assertEquals(
                 DeclarationLookupResult.Kind.NONE,
-                FrontendSnapshotQueryService.definitionAt(harness.snapshot(), DISPLAY_PATH, offsetInside(SOURCE, "probe", 0)).kind()
+                FrontendSnapshotQueryService.definitionAt(failed, DISPLAY_PATH, cursor).kind()
         );
-        assertTrue(FrontendSnapshotQueryService.usagesAt(harness.snapshot(), DISPLAY_PATH, offsetInside(SOURCE, "probe", 0)).isEmpty());
-        assertTrue(FrontendSnapshotQueryService.typeAt(harness.snapshot(), DISPLAY_PATH, offsetInside(SOURCE, "probe", 0)).isEmpty());
-        assertTrue(FrontendSnapshotQueryService.documentationAt(harness.snapshot(), DISPLAY_PATH, offsetInside(SOURCE, "probe", 0)).isEmpty());
+        assertTrue(FrontendSnapshotQueryService.usagesAt(failed, DISPLAY_PATH, cursor).isEmpty());
+        assertTrue(FrontendSnapshotQueryService.typeAt(failed, DISPLAY_PATH, cursor).isEmpty());
+        assertTrue(FrontendSnapshotQueryService.documentationAt(failed, DISPLAY_PATH, cursor).isEmpty());
     }
 
     @Test

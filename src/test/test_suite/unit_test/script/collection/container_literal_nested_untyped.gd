@@ -52,7 +52,7 @@ func deeper_mutual_nest() -> int:
 	return catalog.size() * 10000 + rows.size() * 1000 + first.size() * 100 + cells[1] * 10 + second_id
 
 # Generic Array create/mutate/sum without int()/float() constructors.
-func generic_array_untyped_sum_mutate() -> int:
+func generic_array_untyped_sum_mutate() -> Array:
 	var values = [2, 4, 6]
 	values[1] = values[1] + 5
 	var total := 0
@@ -61,7 +61,8 @@ func generic_array_untyped_sum_mutate() -> int:
 		total += values[index]
 		index += 1
 	var first: int = values[0]
-	return values.size() * 1000 + total * 10 + first + values[1]
+	var second: int = values[1]
+	return [values.size(), total, first, second]
 
 # Generic Dictionary lookup/mutate without int() wrappers.
 func generic_dict_untyped_lookup_mutate() -> int:

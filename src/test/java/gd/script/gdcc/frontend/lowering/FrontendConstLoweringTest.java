@@ -1,5 +1,7 @@
 package gd.script.gdcc.frontend.lowering;
 
+import gd.script.gdcc.insn.LoadPropertyInsn;
+
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringAnalysisPass;
 import gd.script.gdcc.frontend.lowering.pass.FrontendLoweringBodyInsnPass;
@@ -483,6 +485,10 @@ class FrontendConstLoweringTest {
         );
 
         var errors = prepared.diagnostics().snapshot().asList();
+        var analysis = prepared.context().requireAnalysisData();
+        var rejected = analysis.rejectedClassConstants().get("RuntimeBodyInsnConstRuntimeRef");
+        assertNotNull(rejected);
+        var owner = analysis.moduleSkeleton().allClassDefs().getFirst();
         assertAll(
                 () -> assertEquals(1, errors.size(),
                         () -> errors.stream()
@@ -492,9 +498,8 @@ class FrontendConstLoweringTest {
                                 || errors.getFirst().message().contains("no supported constant value"),
                         "Expected non-constant initializer rejection but was: "
                                 + errors.getFirst().message()),
-                // The var stays a normal property — the failed const never disturbed it.
-                () -> assertFalse(prepared.context().requireAnalysisData()
-                        .rejectedClassConstants().isEmpty())
+                () -> assertTrue(rejected.containsKey("USES_VAR")),
+                () -> assertTrue(owner.getProperties().stream().anyMatch(property -> property.getName().equals("member")))
         );
     }
 
@@ -668,6 +673,13 @@ class FrontendConstLoweringTest {
         new FrontendLoweringBodyInsnPass().run(prepared.context());
 
         assertFalse(prepared.diagnostics().hasErrors());
+        var lambda = prepared.context().requireFunctionLoweringContexts().stream()
+                .filter(context -> context.kind() == FunctionLoweringContext.Kind.LAMBDA_BODY)
+                .findFirst().orElseThrow().targetFunction();
+        assertNotNull(lambda.getCapture("self"));
+        var load = requireOnlyInstruction(lambda, LoadPropertyInsn.class, insn -> (LoadPropertyInsn<Lir>) insn);
+        assertEquals("n", load.propertyName());
+        assertEquals("self", LirSlot.useId(load.object()));
     }
 
     // ------------------------------------------------------------------

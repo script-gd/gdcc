@@ -20,6 +20,7 @@ env:
   GODOT_VERSION: "4.8"
   GDCC_TEST_GODOT_TARGET: "4.8.0"
   GODOT_STATUS: stable
+  ORG_GRADLE_PROJECT_engineParallelism: "2"
 
 jobs:
   test:

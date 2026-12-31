@@ -11,8 +11,9 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,17 +24,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@EngineTest
 public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
-    @Test
-    void lowerFrontendTypedDictionaryMethodAbiAcceptsExactAndRejectsPlainDictionaryAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary method ABI integration test");
-            return;
-        }
+    @TempDir
+    static Path buildRoot;
 
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_method_abi_runtime");
+    private CBuildResult methodBuild;
+    private CBuildResult propertyBuild;
+
+    private synchronized CBuildResult requireMethodBuild() throws Exception {
+        if (methodBuild != null) {
+            return methodBuild;
+        }
+        GodotProjectFixture.requireNativeCompiler();
+
+        var tempDir = buildRoot.resolve("frontend_typed_dictionary_method_abi_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -55,7 +63,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -64,34 +72,69 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         var entryHeader = Files.readString(projectDir.resolve("entry.h"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = false;",
-                "godot_Dictionary_get_typed_key_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME;",
-                "godot_Dictionary_get_typed_value_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Dictionary_get_typed_value_class_name(&probe0);",
-                "godot_Dictionary_get_typed_value_script(&probe0);",
-                "godot_Variant probe0_value_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_value_script, &probe0_value_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_value_script_is_null_result, &probe0_value_script_is_null_valid);",
-                "godot_new_bool_with_Variant(&probe0_value_script_is_null_result)",
-                "if (probe0_value_script_is_null_valid) {",
-                "expected = GDEXTENSION_VARIANT_TYPE_DICTIONARY;"
+        TypedContainerGuardAssertions.assertObjectGuard(entryHeader, true);
+        assertTrue(entryHeader.contains("expected = GDEXTENSION_VARIANT_TYPE_DICTIONARY;"), entryHeader);
+        methodBuild = buildResult;
+        return buildResult;
+    }
+
+    private synchronized CBuildResult requirePropertyBuild() throws Exception {
+        if (propertyBuild != null) {
+            return propertyBuild;
+        }
+        GodotProjectFixture.requireNativeCompiler();
+
+        var tempDir = buildRoot.resolve("frontend_typed_dictionary_property_abi_runtime");
+        Files.createDirectories(tempDir);
+
+        var module = parseModule(
+                tempDir.resolve("typed_dictionary_property_abi_smoke.gd"),
+                typedDictionaryPropertyAbiSource(),
+                Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
         );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_value_script_is_null_result");
+        var diagnostics = new DiagnosticManager();
+        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
+        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryMethodAbiSmokeNode",
-                        "RuntimeTypedDictionaryMethodAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryMethodPlainGuardTestScript())
-        ), TARGET);
+        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
+        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
 
-        var runResult = runner.run(true);
+        var projectDir = tempDir.resolve("project");
+        Files.createDirectories(projectDir);
+        var projectInfo = new CProjectInfo(
+                "frontend_typed_dictionary_property_abi_runtime",
+                TARGET,
+                projectDir,
+                COptimizationLevel.DEBUG,
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
+        );
+        var codegen = new CCodegen();
+        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
+
+        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
+        var entrySource = Files.readString(projectDir.resolve("entry.c"));
+
+        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
+        assertContainsAll(
+                entrySource,
+                "gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"payloads\"), GDEXTENSION_VARIANT_TYPE_DICTIONARY",
+                "godot_PROPERTY_HINT_DICTIONARY_TYPE",
+                "GD_STATIC_S(u8\"StringName;Node\")"
+        );
+
+        TypedContainerGuardAssertions.assertObjectGuard(Files.readString(projectDir.resolve("entry.h")), true);
+        propertyBuild = buildResult;
+        return buildResult;
+    }
+
+    @Test
+    void lowerFrontendTypedDictionaryMethodAbiAcceptsExactAndRejectsPlainDictionaryAtRuntime() throws Exception {
+        var buildResult = requireMethodBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryMethodAbiSmokeNode", "RuntimeTypedDictionaryMethodAbiSmoke",
+                typedDictionaryMethodPlainGuardTestScript()
+        );
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -122,67 +165,12 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryMethodAbiRejectsWrongTypedDictionaryAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary method ABI mismatch integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_method_abi_wrong_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_dictionary_method_abi_wrong_smoke.gd"),
-                typedDictionaryMethodAbiSource(),
-                Map.of("TypedDictionaryMethodAbiSmoke", "RuntimeTypedDictionaryMethodAbiSmoke")
+        var buildResult = requireMethodBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryMethodAbiSmokeNode", "RuntimeTypedDictionaryMethodAbiSmoke",
+                typedDictionaryMethodWrongTypedGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_dictionary_method_abi_wrong_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = false;",
-                "godot_Dictionary_get_typed_key_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME;",
-                "godot_Dictionary_get_typed_value_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Dictionary_get_typed_value_class_name(&probe0);",
-                "godot_Dictionary_get_typed_value_script(&probe0);",
-                "godot_Variant probe0_value_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_value_script, &probe0_value_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_value_script_is_null_result, &probe0_value_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_value_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryMethodAbiSmokeNode",
-                        "RuntimeTypedDictionaryMethodAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryMethodWrongTypedGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -209,12 +197,9 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryScalarMethodAbiAcceptsExactAndRejectsPlainDictionaryAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary scalar method ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_scalar_method_abi_runtime");
+        var tempDir = buildRoot.resolve("frontend_typed_dictionary_scalar_method_abi_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -236,7 +221,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -245,28 +230,18 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         var entryHeader = Files.readString(projectDir.resolve("entry.h"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = false;",
-                "godot_Dictionary_get_typed_key_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME;",
-                "godot_Dictionary_get_typed_value_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_INT;"
+        var guard = entryHeader.replaceAll("\\s+", "");
+        assertTrue(guard.matches(".*godot_Dictionary_get_typed_key_builtin\\(&([a-zA-Z0-9_]+)\\)!="
+                + "\\(godot_int\\)GDEXTENSION_VARIANT_TYPE_STRING_NAME;.*godot_Dictionary_get_typed_value_builtin"
+                + "\\(&\\1\\)!=\\(godot_int\\)GDEXTENSION_VARIANT_TYPE_INT;.*"), entryHeader);
+        assertFalse(guard.contains("godot_Dictionary_get_typed_value_class_name("), entryHeader);
+        assertFalse(guard.contains("godot_Dictionary_get_typed_value_script("), entryHeader);
+
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryScalarMethodAbiSmokeNode", "RuntimeTypedDictionaryScalarMethodAbiSmoke",
+                typedDictionaryScalarMethodAbiTestScript()
         );
-        assertFalse(entryHeader.contains("godot_Dictionary_get_typed_value_class_name(&probe0)"), entryHeader);
-        assertFalse(entryHeader.contains("godot_Dictionary_get_typed_value_script(&probe0)"), entryHeader);
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryScalarMethodAbiSmokeNode",
-                        "RuntimeTypedDictionaryScalarMethodAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryScalarMethodAbiTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -293,12 +268,9 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryScalarMethodAbiNoTouchRuntimeProbe() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary scalar no-touch probe");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_scalar_method_no_touch_runtime");
+        var tempDir = buildRoot.resolve("frontend_typed_dictionary_scalar_method_no_touch_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -320,7 +292,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -328,19 +300,11 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryScalarMethodNoTouchProbeNode",
-                        "RuntimeTypedDictionaryScalarMethodNoTouchProbe",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryScalarMethodNoTouchTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryScalarMethodNoTouchProbeNode", "RuntimeTypedDictionaryScalarMethodNoTouchProbe",
+                typedDictionaryScalarMethodNoTouchTestScript()
+        );
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -355,12 +319,9 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryReturnAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary return ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_return_abi_runtime");
+        var tempDir = buildRoot.resolve("frontend_typed_dictionary_return_abi_runtime");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -382,7 +343,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -398,19 +359,11 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 "GD_STATIC_S(u8\"StringName;Node\")"
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryReturnAbiSmokeNode",
-                        "RuntimeTypedDictionaryReturnAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryReturnAbiTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryReturnAbiSmokeNode", "RuntimeTypedDictionaryReturnAbiSmoke",
+                typedDictionaryReturnAbiTestScript()
+        );
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -437,62 +390,12 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryPropertyAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary property ABI integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_property_abi_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_dictionary_property_abi_smoke.gd"),
-                typedDictionaryPropertyAbiSource(),
-                Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryPropertyAbiSmokeNode", "RuntimeTypedDictionaryPropertyAbiSmoke",
+                typedDictionaryPropertyAbiTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_dictionary_property_abi_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entrySource = Files.readString(projectDir.resolve("entry.c"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entrySource,
-                "gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"payloads\"), GDEXTENSION_VARIANT_TYPE_DICTIONARY",
-                "godot_PROPERTY_HINT_DICTIONARY_TYPE",
-                "GD_STATIC_S(u8\"StringName;Node\")"
-        );
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryPropertyAbiSmokeNode",
-                        "RuntimeTypedDictionaryPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyAbiTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -519,67 +422,12 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryPropertyAbiRejectsPlainDictionarySetAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary property plain-guard integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_property_plain_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_dictionary_property_plain_smoke.gd"),
-                typedDictionaryPropertyAbiSource(),
-                Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryPropertyAbiSmokeNode", "RuntimeTypedDictionaryPropertyAbiSmoke",
+                typedDictionaryPropertyPlainGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_dictionary_property_plain_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = false;",
-                "godot_Dictionary_get_typed_key_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME;",
-                "godot_Dictionary_get_typed_value_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Dictionary_get_typed_value_class_name(&probe0);",
-                "godot_Dictionary_get_typed_value_script(&probe0);",
-                "godot_Variant probe0_value_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_value_script, &probe0_value_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_value_script_is_null_result, &probe0_value_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_value_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryPropertyAbiSmokeNode",
-                        "RuntimeTypedDictionaryPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyPlainGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -606,67 +454,12 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryPropertyAbiRejectsWrongTypedDictionarySetAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary property mismatch integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/frontend_typed_dictionary_property_wrong_runtime");
-        Files.createDirectories(tempDir);
-
-        var module = parseModule(
-                tempDir.resolve("typed_dictionary_property_wrong_smoke.gd"),
-                typedDictionaryPropertyAbiSource(),
-                Map.of("TypedDictionaryPropertyAbiSmoke", "RuntimeTypedDictionaryPropertyAbiSmoke")
+        var buildResult = requirePropertyBuild();
+        var runResult = GodotProjectFixture.runSingleNode(
+                buildRoot, TARGET, buildResult,
+                "TypedDictionaryPropertyAbiSmokeNode", "RuntimeTypedDictionaryPropertyAbiSmoke",
+                typedDictionaryPropertyWrongTypedGuardTestScript()
         );
-        var diagnostics = new DiagnosticManager();
-        var classRegistry = new ClassRegistry(ExtensionApiLoader.loadVersion(TARGET));
-        var lowered = new FrontendLoweringPassManager().lower(module, classRegistry, diagnostics);
-
-        assertNotNull(lowered, () -> "Lowering returned null with diagnostics: " + diagnostics.snapshot());
-        assertFalse(diagnostics.hasErrors(), () -> "Unexpected frontend diagnostics: " + diagnostics.snapshot());
-
-        var projectDir = tempDir.resolve("project");
-        Files.createDirectories(projectDir);
-        var projectInfo = new CProjectInfo(
-                "frontend_typed_dictionary_property_wrong_runtime",
-                TARGET,
-                projectDir,
-                COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
-        );
-        var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
-
-        var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
-        assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertContainsAll(
-                entryHeader,
-                "godot_bool typed_mismatch = false;",
-                "godot_Dictionary_get_typed_key_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_STRING_NAME;",
-                "godot_Dictionary_get_typed_value_builtin(&probe0) != (godot_int)GDEXTENSION_VARIANT_TYPE_OBJECT;",
-                "godot_Dictionary_get_typed_value_class_name(&probe0);",
-                "godot_Dictionary_get_typed_value_script(&probe0);",
-                "godot_Variant probe0_value_script_is_null_result;",
-                "godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL, &probe0_value_script, &probe0_value_script_nil, (GDExtensionUninitializedVariantPtr)&probe0_value_script_is_null_result, &probe0_value_script_is_null_valid);"
-        );
-        assertRawVariantEvaluateResultSlot(entryHeader, "probe0_value_script_is_null_result");
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "TypedDictionaryPropertyAbiSmokeNode",
-                        "RuntimeTypedDictionaryPropertyAbiSmoke",
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(typedDictionaryPropertyWrongTypedGuardTestScript())
-        ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1010,13 +803,6 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                     () -> "Missing fragment `" + needle + "` in:\n" + text
             );
         }
-    }
-
-    private static void assertRawVariantEvaluateResultSlot(@NotNull String text, @NotNull String resultName) {
-        assertFalse(
-                text.contains(resultName + " = godot_new_Variant_nil();"),
-                () -> "`godot_variant_evaluate` must receive raw result storage, not a pre-initialized Variant:\n" + text
-        );
     }
 
     private static boolean hasTypedDictionaryGuardFailureSignal(@NotNull String output) {

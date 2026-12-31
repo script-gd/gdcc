@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.AwaitInsn;
@@ -37,6 +38,7 @@ import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,18 +50,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Generated lambda Callables must call, copy captures, and bind `object_id`.
+@EngineTest
 final class ConstructLambdaInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     @DisplayName("construct_lambda should compile and run captureless / capture / self-object_id cases")
     void constructLambdaShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_lambda_engine");
+        var tempDir = workspace.resolve("construct_lambda_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -67,7 +70,7 @@ final class ConstructLambdaInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -92,8 +95,7 @@ final class ConstructLambdaInsnGenEngineTest {
             return;
         }
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "LambdaNode",
@@ -103,8 +105,6 @@ final class ConstructLambdaInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
         assertTrue(combinedOutput.contains("captureless lambda check passed."), combinedOutput);
@@ -123,12 +123,9 @@ final class ConstructLambdaInsnGenEngineTest {
         // on its signal-wait edge (the one-shot connection's custom Callable holds the self state
         // reference, spec §3.6), resume when the signal fires, and read its typed capture frame
         // fields — proving the per-call frame copy outlives the capture block.
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_coroutine_lambda_engine");
+        var tempDir = workspace.resolve("construct_coroutine_lambda_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -136,7 +133,7 @@ final class ConstructLambdaInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -159,8 +156,7 @@ final class ConstructLambdaInsnGenEngineTest {
             return;
         }
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CoroLambdaNode",
@@ -170,8 +166,6 @@ final class ConstructLambdaInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(coroutineTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
         assertTrue(combinedOutput.contains("coroutine lambda survives Callable release check passed."), combinedOutput);
@@ -247,10 +241,6 @@ final class ConstructLambdaInsnGenEngineTest {
                         push_error("coroutine lambda survives Callable release check failed: result=%s" % [target.result])
                     sig_holder.free()
                 """;
-    }
-
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newLambdaEngineClass() {

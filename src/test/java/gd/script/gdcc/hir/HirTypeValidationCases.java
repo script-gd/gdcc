@@ -1,5 +1,8 @@
 package gd.script.gdcc.hir;
 
+import gd.script.gdcc.hir.verify.HirTypeVerifier;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
 import gd.script.gdcc.exception.InvalidHirFunctionException;
 import gd.script.gdcc.hir.verify.HirVerificationView;
 import gd.script.gdcc.hir.verify.HirVerifierAssertions;
@@ -95,6 +98,13 @@ interface HirTypeValidationCases {
                 new GdPackedVectorArrayType(new GdColorType()));
         assertMatchingTypes("PackedStringArray", GdPackedStringArrayType.PACKED_STRING_ARRAY,
                 new GdPackedStringArrayType());
+    }
+
+    @Test
+    default void differingDimensionsObjectNamesAndCallableStatesDoNotMatch() {
+        assertFalse(HirTypeVerifier.sameShape(new GdFloatVectorType(2), new GdFloatVectorType(3)));
+        assertFalse(HirTypeVerifier.sameShape(new GdObjectType("Outer__sub__Inner"), new GdObjectType("Inner")));
+        assertFalse(HirTypeVerifier.sameShape(new GdCallableType(), callable(new GdVoidType(), List.of(), false)));
     }
 
     @Test
@@ -223,6 +233,7 @@ interface HirTypeValidationCases {
 
 
     private static void assertMatchingTypes(String label, GdType expected, GdType actual) {
+        assertTrue(HirTypeVerifier.sameShape(expected, actual), label);
         assertDoesNotThrow(() -> HirVerifierAssertions.validateStructure(valueView(expected, actual, expected)), label);
     }
 

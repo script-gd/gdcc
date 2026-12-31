@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.CallMethodInsn;
@@ -35,14 +36,14 @@ import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdPackedNumericArrayType;
 import gd.script.gdcc.type.GdPackedStringArrayType;
 import gd.script.gdcc.type.GdPackedVectorArrayType;
-import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdStringNameType;
+import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdTransform2DType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -54,18 +55,19 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class CConstructInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     @DisplayName("construct insns should generate runnable typed container and builtin constructors in real engine")
     void constructInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_engine");
+        var tempDir = workspace.resolve("construct_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -73,7 +75,7 @@ class CConstructInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -99,8 +101,7 @@ class CConstructInsnGenEngineTest {
                 "Typed dictionary constructor call should be generated in C source."
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ConstructNode",
@@ -110,8 +111,6 @@ class CConstructInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -127,12 +126,9 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("construct_array packed insns should generate runnable Packed*Array constructors across all supported packed types")
     void constructPackedArrayInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_engine_packed_all");
+        var tempDir = workspace.resolve("construct_engine_packed_all");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -140,7 +136,7 @@ class CConstructInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -170,8 +166,7 @@ class CConstructInsnGenEngineTest {
             );
         }
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ConstructNode",
@@ -181,8 +176,6 @@ class CConstructInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(packedTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -202,12 +195,9 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("construct_object should support engine and gdcc object lifecycles across refcounted and non-refcounted routes")
     void constructObjectInsnsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_engine_object");
+        var tempDir = workspace.resolve("construct_engine_object");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -215,7 +205,7 @@ class CConstructInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -269,28 +259,21 @@ class CConstructInsnGenEngineTest {
                 countedCreateInstanceBody.contains("gdcc_ref_counted_init_raw("),
                 "RefCounted GDCC create_instance itself should remain raw; external C callers own init.\n" + countedCreateInstanceBody
         );
-        assertFalse(
-                engineNodeConstructorBody.contains("try_destroy_object($node);"),
-                "Engine non-ref local should not be auto-destroyed."
-        );
+        GeneratedCAssertions.assertNoCleanup(engineNodeConstructorBody, "$node");
         assertTrue(
                 engineRefConstructorBody.contains("release_object(gdcc_RefCounted_fat_ptr_live_object($ref_counted));")
                         || engineRefConstructorBody.contains("release_object($ref_counted);"),
                 "Engine RefCounted local release path should be emitted.\n" + engineRefConstructorBody
         );
-        assertFalse(
-                resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_make_gdcc_plain_object_label")
-                        .contains("try_destroy_object(gdcc_GDConstructRuntimePlainObject_fat_ptr_live_object($plain_object));"),
-                "GDCC plain-object local should not be auto-destroyed."
-        );
+        GeneratedCAssertions.assertNoCleanup(
+                resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_make_gdcc_plain_object_label"), "$plain_object");
         assertTrue(
                 resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_measure_gdcc_counted_worker_reference_count")
                         .contains("release_object(gdcc_GDConstructRuntimeCountedWorker_fat_ptr_live_object($worker));"),
                 "GDCC RefCounted local release path should be emitted."
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ConstructObjectNode",
@@ -300,8 +283,6 @@ class CConstructInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(objectConstructTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -331,12 +312,9 @@ class CConstructInsnGenEngineTest {
     @Test
     @DisplayName("default property init path should generate and run Packed*Array field init functions in real engine")
     void defaultPackedPropertyInitShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/construct_engine_packed_property_init");
+        var tempDir = workspace.resolve("construct_engine_packed_property_init");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -344,7 +322,7 @@ class CConstructInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -378,8 +356,7 @@ class CConstructInsnGenEngineTest {
             );
         }
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ConstructNode",
@@ -389,8 +366,6 @@ class CConstructInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(packedPropertyInitTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -401,10 +376,6 @@ class CConstructInsnGenEngineTest {
             );
         }
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
-    }
-
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newConstructEngineClass() {

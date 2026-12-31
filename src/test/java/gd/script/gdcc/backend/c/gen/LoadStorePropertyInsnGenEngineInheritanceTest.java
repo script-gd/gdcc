@@ -5,9 +5,10 @@ import gd.script.gdcc.backend.c.build.CBuildResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.LiteralIntInsn;
@@ -24,36 +25,39 @@ import gd.script.gdcc.lir.LirPropertyDef;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdIntType;
-import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdObjectType;
+import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVoidType;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class LoadStorePropertyInsnGenEngineInheritanceTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("LOAD_PROPERTY should run ENGINE child receiver -> ENGINE parent property path in real engine")
     void loadPropertyEngineChildReceiverShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/load_property_engine_inheritance_child");
+        var tempDir = workspace.resolve("load_property_engine_inheritance_child");
         Files.createDirectories(tempDir);
 
         var hostClass = newEngineChildLoadHostClass();
@@ -85,12 +89,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("STORE_PROPERTY should run ENGINE child receiver -> ENGINE parent property path in real engine")
     void storePropertyEngineChildReceiverShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/store_property_engine_inheritance_child");
+        var tempDir = workspace.resolve("store_property_engine_inheritance_child");
         Files.createDirectories(tempDir);
 
         var hostClass = newEngineChildStoreHostClass();
@@ -122,12 +123,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("LOAD_PROPERTY should run GDCC receiver -> ENGINE owner property path in real engine")
     void loadPropertyGdccReceiverToEngineOwnerShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/load_property_gdcc_to_engine_owner");
+        var tempDir = workspace.resolve("load_property_gdcc_to_engine_owner");
         Files.createDirectories(tempDir);
 
         var hostClass = newGdccBridgeLoadHostClass();
@@ -160,12 +158,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("STORE_PROPERTY should run GDCC receiver -> ENGINE owner property path in real engine")
     void storePropertyGdccReceiverToEngineOwnerShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/store_property_gdcc_to_engine_owner");
+        var tempDir = workspace.resolve("store_property_gdcc_to_engine_owner");
         Files.createDirectories(tempDir);
 
         var hostClass = newGdccBridgeStoreHostClass();
@@ -198,12 +193,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("getter-self on engine-inherited class should run in real engine with correct object lifecycle order")
     void getterSelfOnEngineInheritedClassShouldRunWithObjectLifecycleOrder() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/getter_self_engine_inheritance");
+        var tempDir = workspace.resolve("getter_self_engine_inheritance");
         Files.createDirectories(tempDir);
 
         var hostClass = newSelfAccessorEngineInheritanceHostClass();
@@ -215,33 +207,12 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 entrySource,
                 "GDSelfAccessorEngineInheritanceNode__field_getter_obj"
         );
-        assertTrue(
-                getterSource.contains("gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj")
-                        || getterSource.contains("$self->obj"),
-                "Getter-self should read backing field via live_ptr or direct field.\n" + getterSource
-        );
         assertFalse(
                 getterSource.contains("GDSelfAccessorEngineInheritanceNode__field_getter_obj($self)"),
                 "Getter-self path should not recurse into getter call."
         );
-        assertTrue(
-                getterSource.contains("__gdcc_tmp_old_obj_"),
-                "Second getter-self write should capture old object value."
-        );
-        var fieldRead = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
-        if (!getterSource.contains(fieldRead)) {
-            fieldRead = "$self->obj";
-        }
-        var firstAssignIndex = getterSource.indexOf("$tmp = " + fieldRead);
-        if (firstAssignIndex < 0) {
-            firstAssignIndex = getterSource.indexOf(fieldRead);
-        }
-        var secondAssignIndex = getterSource.indexOf(fieldRead, firstAssignIndex + 1);
-        assertTrue(firstAssignIndex >= 0, "Getter-self should assign target from backing field.\n" + getterSource);
-        assertTrue(secondAssignIndex > firstAssignIndex, "Getter-self test should execute field load twice.");
-        assertTrue(getterSource.contains("own_object("), "BORROWED field read should be owned after assignment.");
-        assertTrue(getterSource.contains("release_object(__gdcc_tmp_old_obj_") || getterSource.contains("release_object(gdcc_"),
-                "Captured old value should be released.");
+        var field = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
+        assertRefCountedWrites(getterSource, "$tmp", getterSource.contains(field) ? field : "$self->obj", 2);
 
         var runResult = runWithSceneAndScript(
                 buildResult.artifacts(),
@@ -261,12 +232,9 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
     @Test
     @DisplayName("setter-self on engine-inherited class should run in real engine with correct object lifecycle order")
     void setterSelfOnEngineInheritedClassShouldRunWithObjectLifecycleOrder() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/setter_self_engine_inheritance");
+        var tempDir = workspace.resolve("setter_self_engine_inheritance");
         Files.createDirectories(tempDir);
 
         var hostClass = newSelfAccessorEngineInheritanceHostClass();
@@ -282,19 +250,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 setterSource.contains("GDSelfAccessorEngineInheritanceNode__field_setter_obj($self, $value)"),
                 "Setter-self path should not recurse into setter call."
         );
-        assertTrue(setterSource.contains("__gdcc_tmp_old_obj_"), "Setter-self should capture old slot value.");
-        var fieldWrite = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj = $value;";
-        var assignIndex = setterSource.indexOf(fieldWrite);
-        if (assignIndex < 0) {
-            fieldWrite = "$self->obj = $value;";
-            assignIndex = setterSource.indexOf(fieldWrite);
-        }
-        assertTrue(assignIndex >= 0, "Setter-self should write directly to backing field.\n" + setterSource);
-        assertTrue(setterSource.substring(0, assignIndex).contains("->obj") || setterSource.substring(0, assignIndex).contains("$self->obj"),
-                "Setter-self should capture old value before overwrite.");
-        assertTrue(setterSource.indexOf("own_object(", assignIndex) > assignIndex, "Setter-self should own BORROWED value after assignment.");
-        assertTrue(setterSource.contains("release_object(__gdcc_tmp_old_obj_") || setterSource.contains("release_object(gdcc_"),
-                "Setter-self should release captured old value last.");
+        var field = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
+        assertRefCountedWrites(setterSource, setterSource.contains(field) ? field : "$self->obj", "$value", 1);
 
         var runResult = runWithSceneAndScript(
                 buildResult.artifacts(),
@@ -313,7 +270,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
 
     @Test
     void virtualAccessorsReachRawStorageThroughTwoAncestorLevels() throws IOException, InterruptedException {
-        Assumptions.assumeFalse(isZigUnavailable(), "Zig not found; skipping integration test");
+        GodotProjectFixture.requireNativeCompiler();
         var base = new LirClassDef("GDAccessBase", "Node");
         var mid = new LirClassDef("GDAccessMid", base.getName());
         var leaf = new LirClassDef("GDAccessLeaf", mid.getName());
@@ -349,7 +306,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         entry.appendInstruction(ReturnInsn.lir("result"));
         base.addFunction(probe);
 
-        var dir = Path.of("tmp/test/property_virtual_raw");
+        var dir = workspace.resolve("property_virtual_raw");
         Files.createDirectories(dir);
         var built = buildProject(dir, "property_virtual_raw", new LirModule("property_virtual_raw", List.of(base, mid, leaf)));
         var run = runWithSceneAndScript(built.artifacts(), "AccessLeaf", leaf.getName(), """
@@ -366,10 +323,6 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         assertTrue(run.combinedOutput().contains("inherited raw storage passed"), run.combinedOutput());
     }
 
-    private static boolean isZigUnavailable() {
-        return ZigUtil.findZig() == null;
-    }
-
     private static CBuildResult buildProject(@NotNull Path tempDir,
                                              @NotNull String projectName,
                                              @NotNull LirModule module) throws IOException {
@@ -378,7 +331,7 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -393,17 +346,15 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         return buildResult;
     }
 
-    private static GodotGdextensionTestRunner.GodotRunResult runWithSceneAndScript(@NotNull List<Path> artifacts,
+    private GodotGdextensionTestRunner.GodotRunResult runWithSceneAndScript(@NotNull List<Path> artifacts,
                                                                                    @NotNull String sceneName,
                                                                                    @NotNull String className,
                                                                                    @NotNull String script) throws IOException, InterruptedException {
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        return GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 artifacts,
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(sceneName, className, ".", Map.of())),
                 new GodotGdextensionTestRunner.TestScriptSpec(script)
         ), TARGET);
-        return runner.run(true);
     }
 
     private static LirClassDef newEngineChildLoadHostClass() {
@@ -466,6 +417,25 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var clazz = new LirClassDef("GDGdccEnginePropertyBridgeChild", "Node");
         clazz.setSourceFile("property_gdcc_engine_bridge_child.gd");
         return clazz;
+    }
+
+    private static void assertRefCountedWrites(String body, String target, String value, int count) {
+        var assignment = target + " = " + value + ";";
+        assertEquals(count, body.lines().map(String::strip).filter(assignment::equals).count(), body);
+        var liveObject = "gdcc_RefCounted_fat_ptr_live_object(";
+        var capture = Pattern.compile("gdcc_RefCounted_fat_ptr (\\w+) = " + Pattern.quote(target) + ";");
+        var offset = 0;
+        for (var i = 0; i < count; i++) {
+            var write = body.indexOf(assignment, offset);
+            assertTrue(write >= offset, body);
+            var old = capture.matcher(body.substring(offset, write));
+            assertTrue(old.find(), body);
+            var own = body.indexOf("own_object(" + liveObject + target + "));", write);
+            assertTrue(own > write, body);
+            var release = body.indexOf("release_object(" + liveObject + old.group(1) + "));", offset);
+            assertTrue(release > own, body);
+            offset = release + 1;
+        }
     }
 
     private static LirClassDef newSelfAccessorEngineInheritanceHostClass() {

@@ -22,7 +22,6 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,7 +39,6 @@ public class LifecycleInstructionRestrictionValidatorTest {
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> validator.validateFunction(newContext(true), func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("UNKNOWN"));
         assertTrue(ex.getMessage().contains("value"));
     }
@@ -68,7 +66,6 @@ public class LifecycleInstructionRestrictionValidatorTest {
 
         var invalidEx = assertThrows(InvalidInsnException.class,
                 () -> validator.validateFunction(newContext(true), invalidFunc));
-        assertInstanceOf(InvalidInsnException.class, invalidEx);
         assertTrue(invalidEx.getMessage().contains("__finally__"));
 
         var validFunc = newFunction("valid_auto_generated");
@@ -100,7 +97,6 @@ public class LifecycleInstructionRestrictionValidatorTest {
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> validator.validateFunction(newContext(true), invalidFunc));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("namedVar"));
     }
 
@@ -124,7 +120,6 @@ public class LifecycleInstructionRestrictionValidatorTest {
 
         var ex = assertThrows(InvalidInsnException.class,
                 () -> validator.validateFunction(newContext(true), invalidFunc));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("__finally__"));
     }
 

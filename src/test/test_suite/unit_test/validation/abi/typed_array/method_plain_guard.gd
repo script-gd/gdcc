@@ -8,8 +8,8 @@ func _ready() -> void:
         push_error("Target node missing.")
         return
 
-    var exact: Array[Node] = [Node.new()]
-    if int(target.call("accept_payloads", exact)) != 11 or int(target.call("read_accept_calls")) != 1:
+    var exact: Array[Node] = [Node.new(), null]
+    if int(target.call("accept_payloads", exact)) != 12 or int(target.call("read_accept_calls")) != 1:
         push_error("Typed array plain-guard setup failed.")
         return
 

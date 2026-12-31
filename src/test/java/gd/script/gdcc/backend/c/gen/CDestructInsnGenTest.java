@@ -26,7 +26,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -190,9 +189,7 @@ public class CDestructInsnGenTest {
         var codegen = newCodegen(module, List.of(workerClass), api);
 
         var body = codegen.generateFuncBody(workerClass, func);
-        assertFalse(body.contains("try_destroy_object($node);"));
-        assertFalse(body.contains("release_object($node);"));
-        assertFalse(body.contains("try_release_object($node);"));
+        GeneratedCAssertions.assertNoCleanup(body, "$node");
     }
 
     @Test
@@ -293,7 +290,6 @@ public class CDestructInsnGenTest {
         var codegen = newCodegen(module, List.of(workerClass), emptyApi());
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test

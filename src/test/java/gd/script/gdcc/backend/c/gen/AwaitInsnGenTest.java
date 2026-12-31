@@ -46,13 +46,14 @@ class AwaitInsnGenTest {
         entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
+        var awaitResult = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_await_signal_out_");
         assertContainsAll(
                 body,
-                "gdcc_coro_await_signal(&$sig, &__gdcc_tmp_await_signal_out_0, _co, &_coro_state->_coro_header);",
+                "gdcc_coro_await_signal(&$sig, &" + awaitResult + ", _co, &_coro_state->_coro_header);",
                 "if (_coro_state->_coro_header.cancel) {",
                 "goto __finally__;",
-                "$res = godot_new_Variant_with_Variant(&__gdcc_tmp_await_signal_out_0);",
-                "godot_Variant_destroy(&__gdcc_tmp_await_signal_out_0);"
+                "$res = godot_new_Variant_with_Variant(&" + awaitResult + ");",
+                "godot_Variant_destroy(&" + awaitResult + ");"
         );
         // The cancel check must precede any read of the resume-value temp: a cancel-resume
         // leaves it unwritten.
@@ -77,10 +78,11 @@ class AwaitInsnGenTest {
         entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
+        var awaitResult = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_await_signal_out_");
         assertContainsAll(
                 body,
                 "gdcc_coro_await_signal(&$sig, ",
-                "$count = godot_new_int_with_Variant(&__gdcc_tmp_await_signal_out_0);"
+                "$count = godot_new_int_with_Variant(&" + awaitResult + ");"
         );
         assertOrdered(body, "_coro_state->_coro_header.cancel", "$count = godot_new_int_with_Variant(");
     }
@@ -159,11 +161,12 @@ class AwaitInsnGenTest {
         entry(func).setTerminator(ReturnInsn.lir(null));
 
         var body = generateBody(func);
+        var awaitResult = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_await_dynamic_out_");
         assertContainsAll(
                 body,
-                "gdcc_coro_await_dynamic(&$target, &__gdcc_tmp_await_dynamic_out_0, _co, &_coro_state->_coro_header);",
+                "gdcc_coro_await_dynamic(&$target, &" + awaitResult + ", _co, &_coro_state->_coro_header);",
                 "if (_coro_state->_coro_header.cancel) {",
-                "$res = godot_new_Variant_with_Variant(&__gdcc_tmp_await_dynamic_out_0);"
+                "$res = godot_new_Variant_with_Variant(&" + awaitResult + ");"
         );
         assertOrdered(body, "gdcc_coro_await_dynamic(", "_coro_state->_coro_header.cancel", "$res = godot_new_Variant_with_Variant(");
         // Same overwrite discipline as the signal path: old result value destroyed first.

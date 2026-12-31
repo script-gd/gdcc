@@ -76,6 +76,11 @@ class ApiCompileTaskTtlTest {
                 Duration.ofMillis(10)
         );
 
+        api.createModule("control", "TTL sweep control");
+        api.putFile("control", "/bad.gd", "func broken(:");
+        var expiredTask = api.compile("control");
+        assertEquals(CompileTaskSnapshot.State.FAILED, ApiCompileTestSupport.awaitTask(api, expiredTask).state());
+
         api.createModule("demo", "Running Compile Task TTL Demo");
         api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(tempDir.resolve("running-task-ttl-project")));
         api.putFile("demo", "/src/running_task_ttl_demo.gd", validSource("RunningCompileTaskTtlDemo"));
@@ -92,7 +97,7 @@ class ApiCompileTaskTtlTest {
         );
 
         clock.advance(Duration.ofMinutes(5));
-        ApiCompileTestSupport.sleepForProgressPolling();
+        awaitTaskExpiration(api, expiredTask);
         var runningTask = api.getCompileTask(taskId);
         assertEquals(CompileTaskSnapshot.State.RUNNING, runningTask.state());
         assertEquals(CompileTaskSnapshot.Stage.BUILDING_NATIVE, runningTask.stage());

@@ -9,19 +9,72 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 public class GodotGdextensionTestRunnerTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @TempDir
     private Path tempDir;
+
+    @Test
+    void nativeCompilerPreservesZigOnlyHostsWithoutHidingBundledCompilerFailures() {
+        assertEquals(CCompilerKind.ZIG_CC, GodotProjectFixture.nativeCompiler(TargetPlatform.LINUX_RISCV64));
+        assertEquals(CCompilerKind.ZIG_CC, GodotProjectFixture.nativeCompiler(TargetPlatform.WINDOWS_AARCH64));
+        for (var host : List.of(TargetPlatform.LINUX_X86_64, TargetPlatform.LINUX_AARCH64,
+                TargetPlatform.MACOS_X86_64, TargetPlatform.MACOS_AARCH64, TargetPlatform.WINDOWS_X86_64)) {
+            assertEquals(CCompilerKind.JUSTCLANG, GodotProjectFixture.nativeCompiler(host), host.name());
+        }
+    }
+
+    @Test
+    void startupTimeoutReapsAProcessThatAppearsAfterTheDeadline() throws Exception {
+        var process = new FakeProcess(0, "", true);
+        var release = new CountDownLatch(1);
+        try {
+            var failure = assertThrows(IOException.class, () ->
+                    GodotGdextensionTestRunner.startProcess(() -> {
+                        release.await();
+                        return process;
+                    }, Duration.ofMillis(50)));
+            assertTrue(failure.getMessage().contains("Timed out"));
+        } finally {
+            release.countDown();
+        }
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void concurrentProjectsHaveSeparateTemplatesAndUserHomes() throws Exception {
+        var first = GodotProjectFixture.create(tempDir);
+        var second = GodotProjectFixture.create(tempDir);
+        var script = Files.readString(second.resolve("root.gd"));
+        Files.writeString(first.resolve("root.gd"), "changed");
+        assertEquals(script, Files.readString(second.resolve("root.gd")));
+        assertFalse(Files.exists(second.resolve(".godot")));
+        assertFalse(Files.exists(second.resolve("bin")));
+
+        var a = new ProcessBuilder();
+        var b = new ProcessBuilder();
+        GodotProjectFixture.isolateUser(a, first.resolve(".home"));
+        GodotProjectFixture.isolateUser(b, second.resolve(".home"));
+        for (var key : List.of("HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME", "XDG_CACHE_HOME")) {
+            assertTrue(Path.of(a.environment().get(key)).startsWith(first));
+            assertTrue(Path.of(b.environment().get(key)).startsWith(second));
+        }
+    }
 
     @Test
     void completeOutputIncludesDiagnosticsAcrossTheStopMarker() throws Exception {
@@ -157,9 +210,14 @@ public class GodotGdextensionTestRunnerTest {
         var installedScript = projectDir.resolve("benchmark/interpreter/algorithm/int_loop.gd");
         assertEquals("extends Node\n", Files.readString(installedScript, StandardCharsets.UTF_8));
         var sceneText = Files.readString(projectDir.resolve("main.tscn"), StandardCharsets.UTF_8);
-        assertTrue(sceneText.contains("path=\"res://benchmark/interpreter/algorithm/int_loop.gd\""));
-        assertTrue(sceneText.contains("script = ExtResource(\"2_script\")"));
-        assertTrue(sceneText.contains("process_mode = 1"));
+        var resource = Pattern.compile(
+                "(?m)^\\[ext_resource [^]]*path=\"res://benchmark/interpreter/algorithm/int_loop\\.gd\" [^]]*id=\"([^\"]+)\"")
+                .matcher(sceneText);
+        assertTrue(resource.find(), sceneText);
+        var target = Pattern.compile("(?m)^\\[node name=\"InterpreterTarget\"[^]]*]([^\\[]*)").matcher(sceneText);
+        assertTrue(target.find(), sceneText);
+        assertTrue(target.group(1).contains("script = ExtResource(\"" + resource.group(1) + "\")"), sceneText);
+        assertTrue(target.group(1).contains("process_mode = 1"), sceneText);
         var gdextensionText = Files.readString(projectDir.resolve("GDExtensionTest.gdextension"), StandardCharsets.UTF_8);
         assertTrue(gdextensionText.contains("[libraries]"));
         assertTrue(gdextensionText.contains(".release = "), gdextensionText);
@@ -216,9 +274,9 @@ public class GodotGdextensionTestRunnerTest {
         var process = new FakeProcess(0, "", true);
         try (var runner = new GodotGdextensionTestRunner(tempDir, process)) {
             assertTrue(process.isAlive());
+            // The implicit second close on leaving the block checks idempotence.
             runner.close();
             assertFalse(process.isAlive(), "temporary project cleanup must not race a live Godot process");
-            runner.close();
         }
     }
 

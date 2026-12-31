@@ -107,16 +107,18 @@ final class WebExportProject {
         var args = new ArrayList<>(List.of("--gde", target.version));
         args.addAll(List.of(options));
         args.add(project.resolve("project.godot").toString());
-        assertEquals(0, GdccCommand.execute(args.toArray(String[]::new)), args::toString);
+        // The static CLI wrapper also toggles the JVM-wide console format.
+        assertEquals(0, new GdccCommand().commandLine().execute(args.toArray(String[]::new)), args::toString);
     }
 
     String godot(String... options) throws Exception {
         var args = new ArrayList<>(List.of(editor.toString(), "--headless", "--path", project.toString()));
+        args.addAll(List.of("--lsp-port", Integer.toString(GodotProjectFixture.editorPort())));
         args.addAll(List.of(options));
         var log = home.resolve("editor.log");
         var builder = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log.toFile());
+        GodotProjectFixture.isolateUser(builder, home);
         var env = builder.environment();
-        env.put("HOME", home.toString());
         env.put("XDG_DATA_HOME", home.resolve("data").toString());
         env.put("XDG_CONFIG_HOME", home.resolve("config").toString());
         env.put("XDG_CACHE_HOME", home.resolve("cache").toString());

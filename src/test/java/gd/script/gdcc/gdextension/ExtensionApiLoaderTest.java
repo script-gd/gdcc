@@ -4,7 +4,6 @@ import gd.script.gdcc.scope.PropertyDef;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -46,21 +45,18 @@ public class ExtensionApiLoaderTest {
 
     @Test
     void checkDefaultValueParsing() throws IOException {
-        var defaultValues = new HashSet<String>();
-        var api = ExtensionApiLoader.loadDefault();
-        for (var cls : api.classes()) {
-            for (var method : cls.methods()) {
-                for (var arg : method.arguments()) {
-                    if (arg.defaultValue() != null && !arg.defaultValue().isEmpty()) {
-                        defaultValues.add(arg.defaultValue());
-                        if (arg.defaultValue().equals("null")) {
-                            IO.println("Found (" + arg.getType() + ")null default value in " + cls.name() + "." + method.name());
-                        }
-                    }
-                }
-            }
-        }
-        IO.println(defaultValues);
+        var arguments = ExtensionApiLoader.loadDefault().classes().stream()
+                .filter(cls -> cls.name().equals("PhysicsBody2D"))
+                .flatMap(cls -> cls.methods().stream())
+                .filter(method -> method.name().equals("test_move"))
+                .findFirst().orElseThrow().arguments();
+        assertEquals(List.of("from", "motion", "collision", "safe_margin", "recovery_as_collision"),
+                arguments.stream().map(ExtensionFunctionArgument::name).toList());
+        assertNull(arguments.getFirst().defaultValue());
+        assertNull(arguments.get(1).defaultValue());
+        assertEquals("null", arguments.get(2).defaultValue());
+        assertEquals("0.08", arguments.get(3).defaultValue());
+        assertEquals("false", arguments.getLast().defaultValue());
     }
 
     @Test
