@@ -308,9 +308,25 @@ class TinyCcBundleTest {
     }
 
     @Test
+    void windowsInstallsNonInheritableBuildBesideSameVersionLegacyCache(@TempDir Path tempDir) throws IOException {
+        var platform = TinyCcBundle.WINDOWS_X86_64_KEY;
+        var legacyKey = VERSION + "-tinycc-" + TinyCcBundle.TINYCC_PINNED_COMMIT + "-" + platform;
+        var cache = tempDir.resolve("cache");
+        var legacy = cache.resolve(legacyKey);
+        writeWindowsBundleFixture(legacy);
+        Files.writeString(legacy.resolve(TinyCcBundle.READY_MARKER_NAME), "");
+        var embedded = tempDir.resolve("embedded");
+        writeWindowsBundleFixture(embedded);
+
+        var installed = TinyCcBundle.requireBundleRoot(null, cache, directorySource(embedded), platform, VERSION);
+        assertEquals(cache.resolve(legacyKey + "-noinherit-v1"), installed);
+        assertEquals(installed, TinyCcBundle.requireBundleRoot(null, cache, failingSource(), platform, VERSION));
+        assertEquals(legacy, TinyCcBundle.requireBundleRoot(legacy.toString(), cache, failingSource(), platform, VERSION));
+    }
+
+    @Test
     void otherPlatformCacheKeysStayUnchanged() {
-        for (var platform : List.of(TinyCcBundle.WINDOWS_X86_64_KEY, TinyCcBundle.LINUX_AARCH64_KEY,
-                TinyCcBundle.MACOS_AARCH64_KEY)) {
+        for (var platform : List.of(TinyCcBundle.LINUX_AARCH64_KEY, TinyCcBundle.MACOS_AARCH64_KEY)) {
             assertEquals(VERSION + "-tinycc-" + TinyCcBundle.TINYCC_PINNED_COMMIT + "-" + platform,
                     TinyCcBundle.bundleKey(VERSION, platform));
         }

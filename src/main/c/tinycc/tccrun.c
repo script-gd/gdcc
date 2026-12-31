@@ -250,7 +250,7 @@ LIBTCCAPI int tcc_run(TCCState *s1, int argc, char **argv)
      * free fd, which is 0 after the initial fclose in freopen. windows too.
      * to set stdin to the tty, use /dev/tty (posix) or con (windows).
      */
-    if (s1->run_stdin && !freopen(s1->run_stdin, "r", stdin)) {
+    if (s1->run_stdin && !freopen(s1->run_stdin, "r" TCC_NOINHERIT, stdin)) {
         tcc_error_noabort("failed to reopen stdin from '%s'", s1->run_stdin);
         return -1;
     }

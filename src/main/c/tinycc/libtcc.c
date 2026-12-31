@@ -127,6 +127,18 @@ static void tcc_add_systemdir(TCCState *s)
 /* for tcc -E : On windows (depending on compiler) a FILE*
    must be created by the same module where it is used. */
 PUB_FUNC FILE *tcc_fopen(const char *f, const char *m) {
+#ifdef LIBTCC_AS_DLL
+    /* A mode can end in ",ccs=UNICODE"; its N is not a mode flag. */
+    size_t flags = strcspn(m, ",N");
+    if (m[flags] != 'N') {
+        size_t len = strlen(m);
+        char *mode = alloca(len + 2);
+        memcpy(mode, m, flags);
+        mode[flags] = 'N';
+        memcpy(mode + flags + 1, m + flags, len - flags + 1);
+        m = mode;
+    }
+#endif
     return fopen(f, m);
 }
 PUB_FUNC int tcc_fclose(FILE *f) {
@@ -830,7 +842,7 @@ static int _tcc_open(TCCState *s1, const char *filename)
     if (strcmp(filename, "-") == 0)
         fd = 0, filename = "<stdin>";
     else
-        fd = open(filename, O_RDONLY | O_BINARY);
+        fd = open(filename, O_RDONLY | TCC_O_BINARY);
     if ((s1->verbose == 2 && fd >= 0) || s1->verbose == 3)
         printf("%s %*s%s\n", fd < 0 ? "nf":"->",
                (int)(s1->include_stack_ptr - s1->include_stack), "", filename);
@@ -1930,7 +1942,7 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv)
         r = argv[optind];
         if (r[0] == '@' && r[1] != '\0') { /* read @listfile */
             int fd; char *p;
-            fd = open(++r, O_RDONLY | O_BINARY);
+            fd = open(++r, O_RDONLY | TCC_O_BINARY);
             if (fd < 0)
                 return tcc_error_noabort("listfile '%s' not found", r);
             p = tcc_load_text(fd);

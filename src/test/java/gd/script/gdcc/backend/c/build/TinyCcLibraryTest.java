@@ -5,9 +5,12 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -96,6 +99,46 @@ class TinyCcLibraryTest {
         // diagnostic (libtcc frees the native buffer when the callback returns), so it still
         // carries the full text here, after the downcall has completed.
         assertTrue(messages.getFirst().contains("error"), () -> "unexpected diagnostic text: " + messages);
+    }
+
+    @Test
+    void childStartedDuringCompilationDoesNotKeepInputsOpen(@TempDir Path tempDir) throws Exception {
+        var header = Files.writeString(tempDir.resolve("probe.h"), "#warning launch_child_here\n#define VALUE 1\n");
+        var source = Files.writeString(tempDir.resolve("probe.c"), "#include \"probe.h\"\nint value = VALUE;\n");
+        var host = TargetPlatform.getNativePlatform();
+        var jar = Path.of(System.getProperty("java.home"), "bin", host.isWindows() ? "jar.exe" : "jar");
+        var child = new AtomicReference<Process>();
+        try (var arena = Arena.ofConfined()) {
+            var tcc = TinyCcFfmNative.create(bundleRoot, host, arena);
+            var state = tcc.newState();
+            assertNotNull(state);
+            try {
+                tcc.setLibPath(state, bundleRoot.toString());
+                assertEquals(0, tcc.setOutputType(state, TinyCcLibrary.TCC_OUTPUT_OBJ));
+                tcc.setErrorHandler(state, message -> {
+                    // The synchronous upcall pins both open inputs. jar --list waits on its stdin pipe.
+                    if (message.contains("launch_child_here") && child.get() == null) {
+                        try {
+                            child.set(new ProcessBuilder(jar.toString(), "--list").start());
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    }
+                });
+                assertEquals(0, tcc.addFile(state, source.toString()));
+                assertNull(tcc.callbackFailure());
+            } finally {
+                tcc.delete(state);
+            }
+            assertNotNull(child.get(), "the header diagnostic must launch the child");
+            Files.delete(source);
+            Files.delete(header);
+            assertTrue(child.get().isAlive(), "deletion must succeed before the child exits");
+        } finally {
+            if (child.get() != null) {
+                child.get().destroyForcibly().waitFor();
+            }
+        }
     }
 
     @Test
