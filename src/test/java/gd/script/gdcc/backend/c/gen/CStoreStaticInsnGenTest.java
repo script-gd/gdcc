@@ -34,7 +34,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,7 +59,6 @@ class CStoreStaticInsnGenTest {
         codegen.prepare(newContext(api), module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(clazz, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Unsupported static store"));
     }
 

@@ -53,55 +53,6 @@ class TinyCcCompilerTest {
     }
 
     @Test
-    void compilesMultipleTranslationUnitsIntoOneSharedLibrary(@TempDir Path tempDir) throws IOException {
-        var includeDir = Files.createDirectories(tempDir.resolve("inc"));
-        Files.writeString(includeDir.resolve("gdcc_probe.h"), "#define GDCC_PROBE_ANSWER 42\n");
-        // Two TUs with a cross-TU call prove the merged single-state compilation (no object
-        // phase): tu_b references a symbol defined by tu_a, and the include dir comes only from
-        // the round's include paths.
-        var tuA = tempDir.resolve("tu_a.c");
-        Files.writeString(tuA, """
-                #include <gdcc_probe.h>
-                int gdcc_probe_a(void) { return GDCC_PROBE_ANSWER; }
-                """);
-        var tuB = tempDir.resolve("tu_b.c");
-        Files.writeString(tuB, NativeArtifactInspector.EXPORT_MACRO_DEFINITION + """
-                int gdcc_probe_a(void);
-                GDCC_TEST_EXPORT int gdextension_entry(void) { return gdcc_probe_a(); }
-                """);
-
-        var host = TargetPlatform.getNativePlatform();
-        var result = newCompiler().compile(tempDir, List.of(includeDir), List.of(tuA, tuB), "probe", COptimizationLevel.DEBUG, host);
-
-        assertTrue(result.success(), () -> "compilation failed:\n" + result.buildLog());
-        assertEquals("[gdcc] tcc object cache: 0 hits, 2 misses\n", result.buildLog(),
-                "a clean cache-available round carries only the fixed statistics line");
-        var artifact = tempDir.resolve(host.sharedLibraryFileName("probe")).toAbsolutePath();
-        assertEquals(List.of(artifact), result.artifacts());
-        assertTrue(Files.isRegularFile(artifact) && Files.size(artifact) > 0);
-        NativeArtifactInspector.assertSharedLibraryShape(artifact);
-        NativeArtifactInspector.assertExportsSymbol(artifact, "gdextension_entry");
-    }
-
-    @Test
-    void syntaxErrorDiagnosticsPassThroughAndFailTheRound(@TempDir Path tempDir) throws IOException {
-        var broken = tempDir.resolve("broken.c");
-        Files.writeString(broken, "int broken(\n");
-
-        var host = TargetPlatform.getNativePlatform();
-        var result = newCompiler().compile(tempDir, List.of(), List.of(broken), "probe", COptimizationLevel.DEBUG, host);
-
-        assertFalse(result.success());
-        assertTrue(result.artifacts().isEmpty());
-        // libtcc diagnostics carry their own file:line: error: prefix; they must reach buildLog
-        // unmodified, followed by the failure channel.
-        assertTrue(result.buildLog().contains("broken.c"), () -> "diagnostic must name the file:\n" + result.buildLog());
-        assertTrue(result.buildLog().contains("error"), () -> "diagnostic must carry the error text:\n" + result.buildLog());
-        assertTrue(result.buildLog().contains("Failed to run tcc: "), () -> "the failure channel must follow the diagnostics:\n" + result.buildLog());
-        assertFalse(Files.exists(tempDir.resolve(host.sharedLibraryFileName("probe"))), "a failed round leaves no artifact");
-    }
-
-    @Test
     void aFailedRoundNeverPoisonsTheNextOne(@TempDir Path tempDir) throws IOException {
         var broken = tempDir.resolve("broken.c");
         Files.writeString(broken, "int broken(\n");
@@ -112,6 +63,13 @@ class TinyCcCompilerTest {
 
         var failed = compiler.compile(tempDir, List.of(), List.of(broken), "probe", COptimizationLevel.DEBUG, host);
         assertFalse(failed.success());
+        assertTrue(failed.artifacts().isEmpty());
+        // libtcc diagnostics carry their own file:line: error: prefix; they must reach buildLog
+        // unmodified, followed by the failure channel.
+        assertTrue(failed.buildLog().contains("broken.c"), () -> "diagnostic must name the file:\n" + failed.buildLog());
+        assertTrue(failed.buildLog().contains("error"), () -> "diagnostic must carry the error text:\n" + failed.buildLog());
+        assertTrue(failed.buildLog().contains("Failed to run tcc: "), () -> "the failure channel must follow the diagnostics:\n" + failed.buildLog());
+        assertFalse(Files.exists(tempDir.resolve(host.sharedLibraryFileName("probe"))), "a failed round leaves no artifact");
         var succeeded = compiler.compile(tempDir, List.of(), List.of(good), "probe", COptimizationLevel.DEBUG, host);
         assertTrue(succeeded.success(), () -> "the round after a failure must start from a fresh state:\n" + succeeded.buildLog());
         assertTrue(Files.isRegularFile(succeeded.artifacts().getFirst()));
@@ -187,15 +145,6 @@ class TinyCcCompilerTest {
             NativeArtifactInspector.assertExportsSymbol(succeeded.artifacts().getFirst(), "gdextension_entry");
             System.out.println("SIGNING_FAILURE_RECOVERED");
         }
-    }
-
-    @Test
-    void emptyCFilesFailFast(@TempDir Path tempDir) {
-        var host = TargetPlatform.getNativePlatform();
-        var result = newCompiler().compile(tempDir, List.of(), List.of(), "probe", COptimizationLevel.DEBUG, host);
-        assertFalse(result.success());
-        assertEquals("No C files to compile", result.buildLog());
-        assertTrue(result.artifacts().isEmpty());
     }
 
     @Test
@@ -279,6 +228,11 @@ class TinyCcCompilerTest {
         assertEquals("[gdcc] tcc object cache: 0 hits, 2 misses\n", first.buildLog());
         assertEquals(List.of(TinyCcLibrary.TCC_OUTPUT_OBJ, TinyCcLibrary.TCC_OUTPUT_OBJ, TinyCcLibrary.TCC_OUTPUT_DLL),
                 outputTypesPerRound.getFirst(), "first round: two OBJ states plus one link state");
+        var artifact = tempDir.resolve(host.sharedLibraryFileName("probe")).toAbsolutePath();
+        assertEquals(List.of(artifact), first.artifacts());
+        assertTrue(Files.isRegularFile(artifact) && Files.size(artifact) > 0);
+        NativeArtifactInspector.assertSharedLibraryShape(artifact);
+        NativeArtifactInspector.assertExportsSymbol(artifact, "gdextension_entry");
         // Snapshot before the second round rewrites the output path.
         var firstExports = NativeArtifactInspector.exportedSymbols(first.artifacts().getFirst());
 

@@ -1,5 +1,8 @@
 package gd.script.gdcc.util;
 
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,18 +42,19 @@ public class FileUtilTest {
     public void retryExhaustionRethrowsLastAccessDenied() {
         var attempts = new AtomicInteger();
 
-        assertThrows(
+        var last = new AccessDeniedException("last");
+        var failure = assertThrows(
                 AccessDeniedException.class,
                 () -> FileUtil.retryOnAccessDenied(
                         () -> {
-                            attempts.incrementAndGet();
-                            throw new AccessDeniedException("locked");
+                            throw attempts.incrementAndGet() == 3 ? last : new AccessDeniedException("locked");
                         },
                         3,
                         1
                 )
         );
         assertEquals(3, attempts.get());
+        assertSame(last, failure);
     }
 
     @Test
@@ -84,16 +88,20 @@ public class FileUtilTest {
     public void interruptDuringBackoffFailsFastAndPreservesInterruptFlag() {
         Thread.currentThread().interrupt();
         try {
-            assertThrows(
+            var attempts = new AtomicInteger();
+            var failure = assertThrows(
                     IOException.class,
                     () -> FileUtil.retryOnAccessDenied(
                             () -> {
+                                attempts.incrementAndGet();
                                 throw new AccessDeniedException("locked");
                             },
                             5,
                             60_000
                     )
             );
+            assertEquals(1, attempts.get());
+            assertInstanceOf(InterruptedException.class, failure.getCause());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             // Do not leak the interrupt flag into the shared JUnit worker thread.

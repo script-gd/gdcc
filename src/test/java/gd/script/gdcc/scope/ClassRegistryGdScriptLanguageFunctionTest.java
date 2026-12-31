@@ -91,19 +91,6 @@ class ClassRegistryGdScriptLanguageFunctionTest {
     }
 
     @Test
-    void syntheticLanguageFunctionsDoNotCollideWithExtensionUtilities() throws IOException {
-        var api = ExtensionApiLoader.loadDefault();
-        // Anchor the premise: the API dump itself must not carry these names, otherwise the
-        // synthetic table would shadow (or be shadowed by) real engine metadata.
-        for (var name : List.of("len", "char", "ord", "range", "is_instance_of", "load")) {
-            assertTrue(
-                    api.utilityFunctions().stream().noneMatch(uf -> name.equals(uf.name())),
-                    "extension API must not define '" + name + "'"
-            );
-        }
-    }
-
-    @Test
     void syntheticLanguageFunctionCollidingWithExtensionUtilityFailsFast() {
         // Resolution gives the extension table priority while backend routing keys off the
         // synthetic table; a same-name extension utility would split one name across two

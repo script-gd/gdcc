@@ -829,15 +829,15 @@ class CallMethodInsnGenEngineTest {
     }
 
     private static LirFunctionDef newEngineVarargDiscardCallFunction(GdObjectType selfType) {
-        var func = newMethod("call_engine_vararg_discard_has_method", GdIntType.INT, selfType);
+        var func = newMethod("call_engine_vararg_discard_set_name", GdIntType.INT, selfType);
         func.addParameter(new LirParameterDef("node", new GdObjectType("Node"), null, func));
         func.createAndAddVariable("dispatchMethod", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("argMethodName", GdStringNameType.STRING_NAME);
         func.createAndAddVariable("argMethodNameVariant", GdVariantType.VARIANT);
         func.createAndAddVariable("result", GdIntType.INT);
 
-        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "has_method"));
-        entry(func).appendInstruction(LiteralStringNameInsn.lir("argMethodName", "queue_free"));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("dispatchMethod", "set_name"));
+        entry(func).appendInstruction(LiteralStringNameInsn.lir("argMethodName", "Tagged"));
         entry(func).appendInstruction(PackVariantInsn.lir("argMethodNameVariant", "argMethodName"));
         entry(func).appendInstruction(CallMethodInsn.lir(
                 null,
@@ -1085,17 +1085,19 @@ class CallMethodInsnGenEngineTest {
                     else:
                         push_error("engine vararg call_group_flags check failed.")
                 
-                    var discard_count = int(target.call("call_engine_vararg_discard_has_method", probe))
-                    if discard_count == 0:
+                    var discard_count = int(target.call("call_engine_vararg_discard_set_name", probe))
+                    if discard_count == 0 and probe.name == &"Tagged":
                         print("engine vararg discard call_method check passed.")
                     else:
                         push_error("engine vararg discard call_method check failed.")
                 
+                    probe.add_child(Node.new())
                     var error_count = int(target.call("call_engine_vararg_missing_method_and_continue", probe))
-                    if error_count == 0:
+                    if error_count == 1:
                         print("engine vararg error-path check passed.")
                     else:
                         push_error("engine vararg error-path check failed.")
+                    probe.free()
                 """;
     }
 

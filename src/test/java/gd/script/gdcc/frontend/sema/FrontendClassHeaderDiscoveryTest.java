@@ -124,6 +124,7 @@ class FrontendClassHeaderDiscoveryTest {
         assertNull(registry.findGdccClass("Outer__sub__SharedInner__sub__HiddenChild"));
     }
 
+    @Test
     void buildRejectsInnerInheritanceCycleAndDependentsWhileKeepingStableSiblings() throws IOException {
         var parserService = new GdScriptParserService();
         var diagnostics = new DiagnosticManager();

@@ -1,5 +1,12 @@
 package gd.script.gdcc.rpc;
 
+import gd.script.gdcc.api.ApiCompileTestSupport;
+import gd.script.gdcc.api.task.CompileTaskHooks;
+import gd.script.gdcc.backend.c.build.CCompileResult;
+import gd.script.gdcc.backend.c.build.CProjectBuilder;
+import java.time.Clock;
+import java.time.Duration;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -30,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Pins the JSON-RPC envelope rules and the exception-to-error-code mapping against a real `API`
-/// instance (constructed plainly, without the api-package test support). Covers both directions:
+/// instance. Covers both directions:
 /// well-formed flows produce result envelopes, and every documented failure mode produces its
 /// pinned error code.
 class JsonRpcDispatcherTest {
@@ -500,23 +507,36 @@ class JsonRpcDispatcherTest {
     }
 
     @Test
-    void listEventsDefaultsMaxCountToFullPageAndRejectsZero() {
-        api.createModule("demo", "Demo");
-        api.putFile("demo", "/src/main.gd", "class_name PageDefaultDemo\nextends RefCounted\n");
-        var taskId = api.compile("demo");
-        awaitTaskTerminal(taskId);
-
-        // Omitted `maxCount` must bind to the full page size (a zero-default would fail the API's
-        // range check instead of succeeding).
-        var defaulted = dispatcher.dispatch(request(
-                "compile.listEvents", params("taskId", taskId), new JsonPrimitive(1)
-        ));
-        assertTrue(defaulted.get("result").isJsonArray());
-
-        var zero = dispatcher.dispatch(request(
-                "compile.listEvents", params("taskId", taskId, "maxCount", 0), new JsonPrimitive(2)
-        ));
-        assertEquals(JsonRpcDispatcher.INVALID_PARAMS, zero.getAsJsonObject("error").get("code").getAsInt());
+    void listEventsDefaultsMaxCountToFullPageAndRejectsZero(@TempDir Path tempDir) {
+        var pageSize = API.MAX_COMPILE_TASK_EVENT_PAGE_SIZE;
+        var builder = new CProjectBuilder((_, _, _, _, _, _) -> {
+            for (var i = 0; i <= pageSize; i++) {
+                assertTrue(API.recordCurrentCompileTaskEvent("build", "event " + i));
+            }
+            return new CCompileResult(false, "stop after emitting events", List.of());
+        });
+        builder.setIgnoreSharedInclude(true);
+        try (var eventApi = ApiCompileTestSupport.newApi(builder, CompileTaskHooks.none(), Clock.systemUTC(),
+                Duration.ofMinutes(5), Duration.ofSeconds(10))) {
+            var eventDispatcher = new JsonRpcDispatcher(eventApi);
+            eventApi.createModule("demo", "Demo");
+            eventApi.setCompileOptions("demo", compileOptions(tempDir));
+            eventApi.putFile("demo", "/src/main.gd", "class_name PageDefaultDemo\nextends RefCounted\n");
+            var taskId = eventApi.compile("demo");
+            awaitTaskTerminal(eventApi, taskId);
+            assertEquals(pageSize + 1, eventApi.listCompileTaskEvents(taskId).size());
+            var defaulted = eventDispatcher.dispatch(request(
+                    "compile.listEvents", params("taskId", taskId), new JsonPrimitive(1)
+            ));
+            var events = defaulted.getAsJsonArray("result");
+            assertEquals(pageSize, events.size());
+            assertEquals(0, events.get(0).getAsJsonObject().get("index").getAsLong());
+            assertEquals(pageSize - 1, events.get(pageSize - 1).getAsJsonObject().get("index").getAsLong());
+            var zero = eventDispatcher.dispatch(request(
+                    "compile.listEvents", params("taskId", taskId, "maxCount", 0), new JsonPrimitive(2)
+            ));
+            assertEquals(JsonRpcDispatcher.INVALID_PARAMS, zero.getAsJsonObject("error").get("code").getAsInt());
+        }
     }
 
     @Test
@@ -641,6 +661,19 @@ class JsonRpcDispatcherTest {
             assertEquals(kind, api.getCompileOptions("demo").cCompilerKind());
         }
 
+        var before = api.getCompileOptions("demo");
+        // Unknown wire value: the strict enum adapter fails binding as invalid params.
+        var unknownKind = optionsSetParams();
+        unknownKind.getAsJsonObject("compileOptions").addProperty("cCompilerKind", "GCC");
+        unknownKind.getAsJsonObject("compileOptions").addProperty("strictMode", true);
+        var rejected = dispatcher.dispatch(request("options.set", unknownKind, new JsonPrimitive(3)));
+        assertEquals(
+                JsonRpcDispatcher.INVALID_PARAMS,
+                rejected.getAsJsonObject("error").get("code").getAsInt()
+        );
+        // The rejected set never reached the module: the previously stored snapshot is intact.
+        assertEquals(before, api.getCompileOptions("demo"));
+
         // Missing member: binds as "auto" (null) and serializes back as an explicit null.
         var withoutKind = optionsSetParams();
         var autoEcho = dispatcher.dispatch(request("options.set", withoutKind, new JsonPrimitive(2)));
@@ -649,17 +682,6 @@ class JsonRpcDispatcherTest {
                 JsonNull.INSTANCE,
                 autoEcho.getAsJsonObject("result").get("cCompilerKind")
         );
-        assertNull(api.getCompileOptions("demo").cCompilerKind());
-
-        // Unknown wire value: the strict enum adapter fails binding as invalid params.
-        var unknownKind = optionsSetParams();
-        unknownKind.getAsJsonObject("compileOptions").addProperty("cCompilerKind", "GCC");
-        var rejected = dispatcher.dispatch(request("options.set", unknownKind, new JsonPrimitive(3)));
-        assertEquals(
-                JsonRpcDispatcher.INVALID_PARAMS,
-                rejected.getAsJsonObject("error").get("code").getAsInt()
-        );
-        // The rejected set never reached the module: the previously stored snapshot is intact.
         assertNull(api.getCompileOptions("demo").cCompilerKind());
     }
 
@@ -759,6 +781,10 @@ class JsonRpcDispatcherTest {
     }
 
     private void awaitTaskTerminal(long taskId) {
+        awaitTaskTerminal(api, taskId);
+    }
+
+    private static void awaitTaskTerminal(API api, long taskId) {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         while (System.nanoTime() < deadline) {
             if (api.getCompileTask(taskId).completed()) {

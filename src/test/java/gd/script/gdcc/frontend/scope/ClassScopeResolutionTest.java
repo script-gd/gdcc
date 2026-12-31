@@ -114,6 +114,7 @@ public class ClassScopeResolutionTest {
         var parentClass = FrontendScopeTestSupport.createClass(
                 "Outer__sub__Shared",
                 "Object",
+                java.util.List.of(FrontendScopeTestSupport.createSignal("changed", GdStringType.STRING)),
                 java.util.List.of(FrontendScopeTestSupport.createProperty("hp", GdIntType.INT)),
                 java.util.List.of(parentPing)
         );
@@ -132,6 +133,10 @@ public class ClassScopeResolutionTest {
         assertNotNull(property);
         assertEquals(GdIntType.INT, property.type());
 
+        var inheritedSignal = classScope.resolveValueHere("changed", ResolveRestriction.instanceContext());
+        assertTrue(inheritedSignal.isAllowed());
+        assertEquals(ScopeValueKind.SIGNAL, inheritedSignal.requireValue().kind());
+
         var inheritedFunctions = classScope.resolveFunctionsHere("ping");
         assertEquals(1, inheritedFunctions.size());
         assertEquals(parentPing, inheritedFunctions.getFirst());
@@ -144,6 +149,7 @@ public class ClassScopeResolutionTest {
         var parentClass = FrontendScopeTestSupport.createClass(
                 "Outer__sub__Shared",
                 "Object",
+                java.util.List.of(FrontendScopeTestSupport.createSignal("changed", GdStringType.STRING)),
                 java.util.List.of(FrontendScopeTestSupport.createProperty("hp", GdIntType.INT)),
                 java.util.List.of(parentPing)
         );
@@ -159,6 +165,8 @@ public class ClassScopeResolutionTest {
         var classScope = new ClassScope(registry, registry, childClass);
 
         assertThrows(ScopeLookupException.class, () -> classScope.resolveValueHere("hp"));
+        assertThrows(ScopeLookupException.class,
+                () -> classScope.resolveValueHere("changed", ResolveRestriction.instanceContext()));
         assertThrows(ScopeLookupException.class, () -> classScope.resolveFunctionsHere("ping"));
         assertEquals(
                 new GdObjectType("Outer__sub__Shared"),

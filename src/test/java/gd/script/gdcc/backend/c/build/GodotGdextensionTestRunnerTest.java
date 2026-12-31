@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -157,9 +158,14 @@ public class GodotGdextensionTestRunnerTest {
         var installedScript = projectDir.resolve("benchmark/interpreter/algorithm/int_loop.gd");
         assertEquals("extends Node\n", Files.readString(installedScript, StandardCharsets.UTF_8));
         var sceneText = Files.readString(projectDir.resolve("main.tscn"), StandardCharsets.UTF_8);
-        assertTrue(sceneText.contains("path=\"res://benchmark/interpreter/algorithm/int_loop.gd\""));
-        assertTrue(sceneText.contains("script = ExtResource(\"2_script\")"));
-        assertTrue(sceneText.contains("process_mode = 1"));
+        var resource = Pattern.compile(
+                "(?m)^\\[ext_resource [^\\]]*path=\"res://benchmark/interpreter/algorithm/int_loop\\.gd\" [^\\]]*id=\"([^\"]+)\"")
+                .matcher(sceneText);
+        assertTrue(resource.find(), sceneText);
+        var target = Pattern.compile("(?m)^\\[node name=\"InterpreterTarget\"[^\\]]*\\]([^\\[]*)").matcher(sceneText);
+        assertTrue(target.find(), sceneText);
+        assertTrue(target.group(1).contains("script = ExtResource(\"" + resource.group(1) + "\")"), sceneText);
+        assertTrue(target.group(1).contains("process_mode = 1"), sceneText);
         var gdextensionText = Files.readString(projectDir.resolve("GDExtensionTest.gdextension"), StandardCharsets.UTF_8);
         assertTrue(gdextensionText.contains("[libraries]"));
         assertTrue(gdextensionText.contains(".release = "), gdextensionText);

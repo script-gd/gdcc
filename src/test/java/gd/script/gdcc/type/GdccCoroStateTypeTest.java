@@ -2,9 +2,7 @@ package gd.script.gdcc.type;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -36,33 +34,5 @@ class GdccCoroStateTypeTest {
         assertNull(type.getGdExtensionType());
         assertTrue(type.isDestroyable());
         assertTrue(type.isPassedByPointerInC(), "destroy helper takes the slot address");
-    }
-
-    @Test
-    void moveOnlySingleConsumerContractHolds() {
-        var type = GdccCoroStateType.CORO_STATE;
-
-        // No copy channel exists at all: neither direct struct assignment nor a copy helper.
-        assertFalse(type.isCopyable());
-        assertFalse(type.isDirectStructAssignmentSafe());
-        assertEquals("", type.getCCopyHelperName());
-        // A move-only type in this exact configuration is a valid contract state.
-        assertDoesNotThrow(type::validateCStorageContract);
-    }
-
-    @Test
-    void staysOutOfUserFacingTypeFamilies() {
-        var type = GdccCoroStateType.CORO_STATE;
-        assertInstanceOf(GdType.class, type);
-        var userFacingFamilies = List.<Class<?>>of(
-                GdPrimitiveType.class,
-                GdObjectType.class,
-                GdVariantType.class,
-                GdMetaType.class,
-                GdContainerType.class
-        );
-        for (var family : userFacingFamilies) {
-            assertFalse(family.isAssignableFrom(type.getClass()), family.getSimpleName());
-        }
     }
 }

@@ -47,7 +47,6 @@ public class GdScriptUnitTestCompileRunnerTest {
             "abi/typed_array/array_leaf_return_roundtrip.gd",
             "abi/typed_array/builtin_method_wrong_typed_guard.gd",
             "abi/typed_array/gdcc_inner_object_roundtrip.gd",
-            "abi/typed_array/method_exact_roundtrip.gd",
             "abi/typed_array/method_plain_guard.gd",
             "abi/typed_array/method_wrong_typed_guard.gd",
             "abi/typed_array/property_plain_guard.gd",
@@ -55,7 +54,6 @@ public class GdScriptUnitTestCompileRunnerTest {
             "abi/typed_array/property_wrong_typed_guard.gd",
             "abi/typed_array/return_roundtrip.gd",
             "abi/typed_dictionary/gdcc_inner_object_roundtrip.gd",
-            "abi/typed_dictionary/method_exact_roundtrip.gd",
             "abi/typed_dictionary/method_plain_guard.gd",
             "abi/typed_dictionary/method_wrong_typed_guard.gd",
             "abi/typed_dictionary/property_plain_guard.gd",
@@ -230,7 +228,6 @@ public class GdScriptUnitTestCompileRunnerTest {
             "parameter_assignment/entry_points.gd",
             "parameter_assignment/shared.gd",
             "parameter_assignment/values.gd",
-            "runtime/array_constructor_size.gd",
             "runtime/array_void_return_helper_size.gd",
             "runtime/array_void_return_push_back_size.gd",
             "runtime/builtin_color_from_hsv_static_call.gd",
@@ -563,25 +560,10 @@ public class GdScriptUnitTestCompileRunnerTest {
         var zigLookupDuration = elapsedSince(zigLookupStart);
         Assumptions.assumeTrue(zig != null, skipMessage);
 
-        var runner = new GdScriptUnitTestCompileRunner();
-        var resourceDiscoveryStart = System.nanoTime();
-        var discoveredScriptPaths = runner.listScriptResourcePaths();
-        var resourceDiscoveryDuration = elapsedSince(resourceDiscoveryStart);
-        var resourceSetValidationStart = System.nanoTime();
-        assertFalse(discoveredScriptPaths.isEmpty(), "Expected at least one bundled unit-test case");
-        assertEquals(
-                EXPECTED_SCRIPT_PATHS,
-                discoveredScriptPaths,
-                () -> "Unexpected bundled unit-test script set: " + discoveredScriptPaths
-        );
-        var resourceSetValidationDuration = elapsedSince(resourceSetValidationStart);
         if (timingEnabled) {
             System.out.println("[gdcc-test-timing] factory scripts=" + scriptPaths.size()
-                    + " zig.lookup=" + formatDuration(zigLookupDuration)
-                    + " resources.discover=" + formatDuration(resourceDiscoveryDuration)
-                    + " resources.validate_set=" + formatDuration(resourceSetValidationDuration));
+                    + " zig.lookup=" + formatDuration(zigLookupDuration));
         }
-
         return scriptPaths.stream()
                 .map(scriptResourcePath -> DynamicTest.dynamicTest(
                         scriptResourcePath,

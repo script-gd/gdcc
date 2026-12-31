@@ -1765,23 +1765,21 @@ class EditorAddonScriptLanguageEngineTest {
                     _step("lsp_endpoint", _steer_lsp_client(port))
                     _step("lsp_ready", await _wait_lsp_ready(45.0))
                 
-                    # White-box pins: the server decides WHICH kinds it emits, so the mapping
-                    # table itself is anchored directly (Snippet→KIND_NODE_PATH is
-                    # the recorded deviation for the server's node-path options).
-                    _step("kind_mapping", lang._completion_kind(7) == 0 and lang._completion_kind(2) == 1 \\
-                            and lang._completion_kind(3) == 1 and lang._completion_kind(4) == 1 \\
-                            and lang._completion_kind(23) == 2 and lang._completion_kind(6) == 3 \\
-                            and lang._completion_kind(5) == 3 and lang._completion_kind(10) == 4 \\
-                            and lang._completion_kind(13) == 5 and lang._completion_kind(21) == 6 \\
-                            and lang._completion_kind(20) == 6 and lang._completion_kind(12) == 6 \\
-                            and lang._completion_kind(15) == 7 and lang._completion_kind(17) == 8 \\
-                            and lang._completion_kind(19) == 8 and lang._completion_kind(1) == 9 \\
-                            and lang._completion_kind(0) == 9 and lang._completion_kind(99) == 9)
-                    var it_ok: bool = lang._completion_insert_text({"label": "lab", "textEdit": {"newText": "te"}}, "lab") == "te"
-                    it_ok = it_ok and lang._completion_insert_text({"label": "lab", "insertText": "it"}, "lab") == "it"
-                    it_ok = it_ok and lang._completion_insert_text({"label": "lab"}, "lab") == "lab"
-                    it_ok = it_ok and lang._completion_insert_text({"label": "lab", "insertText": ""}, "lab") == "lab"
-                    _step("insert_text_priority", it_ok)
+                    # Probe the final options, including kinds the live server rarely emits.
+                    var kinds := {7: 0, 2: 1, 3: 1, 4: 1, 23: 2, 6: 3, 5: 3, 10: 4, 13: 5, 21: 6, 20: 6, 12: 6, 15: 7, 17: 8, 19: 8, 1: 9, 0: 9, 99: 9}
+                    var kind_ok := true
+                    for kind in kinds:
+                        var mapped: Array = lang._completion_options([{"label": "symbol", "kind": kind}])
+                        kind_ok = kind_ok and mapped.size() == 1 and mapped[0].kind == kinds[kind]
+                    _step("kind_mapping", kind_ok)
+                    var insertions: Array = lang._completion_options({"items": [
+                        {"label": "lab", "textEdit": {"newText": "te"}, "insertText": "it"},
+                        {"label": "lab", "textEdit": {"newText": ""}, "insertText": "it"},
+                        {"label": "lab", "insertText": "it"},
+                        {"label": "lab"},
+                        {"label": "lab", "insertText": ""},
+                    ]})
+                    _step("insert_text_priority", insertions.map(func(item): return item.insert_text) == ["te", "it", "it", "lab", "lab"])
                 
                     # SignatureHelp mapping: the active signature is selected, the complete
                     # active parameter span (including type/default) is wrapped in the editor's
@@ -2213,21 +2211,17 @@ class EditorAddonScriptLanguageEngineTest {
                     dock._refresh_status()
                     await get_tree().process_frame
                     await get_tree().process_frame
-                    var status_row: Control = dock._status_label.get_parent()
-                    var dock_controls := 0
-                    for child in dock.get_children():
-                        if child is Control:
-                            dock_controls += 1
-                    _step("dock_layout", dock_controls == 3 and dock.get_child(0) == status_row \\
-                            and dock.get_child(1) == dock._log_output and status_row.get_child_count() == 2 \\
-                            and status_row.get_child(1) == dock._clear_button and dock._clear_button.icon != null \\
-                            and dock.find_children("*", "Button", true, false).size() == 3 \\
+                    var status_rect: Rect2 = dock._status_label.get_global_rect()
+                    var clear_rect: Rect2 = dock._clear_button.get_global_rect()
+                    var log_rect: Rect2 = dock._log_output.get_global_rect()
+                    _step("dock_layout", dock._status_label.visible and dock._clear_button.visible \\
+                            and status_rect.end.x <= clear_rect.position.x and dock._clear_button.icon != null \\
+                            and status_rect.end.y <= log_rect.position.y and clear_rect.end.y <= log_rect.position.y \\
                             and not dock._disconnected.visible and dock._log_output.visible \\
                             and dock._status_label.autowrap_mode == TextServer.AUTOWRAP_OFF \\
                             and not dock._status_label.text.contains("\\n") and not dock._log_output.editable \\
                             and dock._log_output.size_flags_vertical == Control.SIZE_EXPAND_FILL \\
-                            and abs(dock._log_output.size.y + status_row.size.y \\
-                            + dock.get_theme_constant("separation") - dock.size.y) <= 1.0)
+                            and abs(log_rect.end.y - dock.get_global_rect().end.y) <= 1.0)
                     var previous_log: String = dock._log_output.text
                     dock._log_output.text = ("wide log ".repeat(300) + "\\n").repeat(6)
                     await get_tree().process_frame
@@ -2416,7 +2410,7 @@ class EditorAddonScriptLanguageEngineTest {
                             and toolbar._build_button.tooltip_text == "No compilation backend available" \\
                             and toolbar._backend.item_count == 1 and toolbar._warning_row.visible \\
                             and toolbar._warning_label.text == "No compilation backends are available." \\
-                            and toolbar._warning_row.get_child(0) == toolbar._warning_icon \\
+                            and toolbar._warning_icon.get_global_rect().end.x <= toolbar._warning_label.get_global_rect().position.x \\
                             and toolbar._warning_icon.texture != null \\
                             and toolbar._warning_label.get_theme_color("font_color") \\
                             == toolbar.get_theme_color("warning_color", "Editor")

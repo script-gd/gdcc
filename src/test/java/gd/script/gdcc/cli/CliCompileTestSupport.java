@@ -1,5 +1,7 @@
 package gd.script.gdcc.cli;
 
+import gd.script.gdcc.api.ApiCompileTestSupport;
+
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.CompileResult;
 import gd.script.gdcc.api.CompileTaskEvent;
@@ -9,14 +11,12 @@ import gd.script.gdcc.backend.c.build.CCompiler;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -49,33 +49,7 @@ final class CliCompileTestSupport {
     }
 
     static @NotNull API newApi(@NotNull CProjectBuilder projectBuilder, @NotNull CompileTaskHooks hooks) {
-        try {
-            var constructor = API.class.getDeclaredConstructor(
-                    Clock.class,
-                    GdScriptParserService.class,
-                    CProjectBuilder.class,
-                    CompileTaskHooks.class,
-                    Duration.class,
-                    Duration.class
-            );
-            constructor.setAccessible(true);
-            return constructor.newInstance(
-                    Clock.systemUTC(),
-                    new GdScriptParserService(),
-                    projectBuilder,
-                    hooks,
-                    COMPLETED_TASK_TTL,
-                    TASK_SWEEP_INTERVAL
-            );
-        } catch (InvocationTargetException exception) {
-            var cause = exception.getCause();
-            if (cause instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-            throw new AssertionError("Failed to create test API", cause);
-        } catch (ReflectiveOperationException exception) {
-            throw new AssertionError("Failed to create test API", exception);
-        }
+        return ApiCompileTestSupport.newApi(projectBuilder, hooks, Clock.systemUTC(), COMPLETED_TASK_TTL, TASK_SWEEP_INTERVAL);
     }
 
     private static @NotNull CProjectBuilder isolatedBuilder(@NotNull CCompiler compiler) {

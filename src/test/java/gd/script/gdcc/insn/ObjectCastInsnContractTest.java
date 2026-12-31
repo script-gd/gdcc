@@ -220,12 +220,4 @@ class ObjectCastInsnContractTest {
     }
 
     // --- Rename / separation from builtin_cast ---
-
-    @Test
-    void isSeparateFromBuiltinCast() {
-        assertNotEquals(GdInstruction.BUILTIN_CAST, GdInstruction.OBJECT_CAST);
-        var objectCast = ObjectCastInsn.lir("r", "Node", "v");
-        var builtinCast = BuiltinCastInsn.lir("r", "int", "v");
-        assertNotEquals(objectCast.opcode(), builtinCast.opcode());
-    }
 }

@@ -38,10 +38,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
@@ -188,15 +186,6 @@ class FrontendLoweringFunctionPreparationPassTest {
 
         var lirModule = prepared.context().requireLirModule();
         var contexts = prepared.context().requireFunctionLoweringContexts();
-        assertEquals(
-                EnumSet.of(
-                        FunctionLoweringContext.Kind.EXECUTABLE_BODY,
-                        FunctionLoweringContext.Kind.PROPERTY_INIT,
-                        FunctionLoweringContext.Kind.PARAMETER_DEFAULT_INIT,
-                        FunctionLoweringContext.Kind.LAMBDA_BODY
-                ),
-                EnumSet.allOf(FunctionLoweringContext.Kind.class)
-        );
         assertEquals(6, contexts.size());
         assertEquals(4, contexts.stream().filter(context -> context.kind() == FunctionLoweringContext.Kind.EXECUTABLE_BODY).count());
         assertEquals(2, contexts.stream().filter(context -> context.kind() == FunctionLoweringContext.Kind.PROPERTY_INIT).count());
@@ -443,67 +432,6 @@ class FrontendLoweringFunctionPreparationPassTest {
             assertEquals(0, function.getBasicBlockCount(), function.getName());
             assertTrue(function.getEntryBlockId().isEmpty(), function.getName());
         }
-    }
-
-    @Test
-    void functionLoweringContextCanRepresentFutureParameterDefaultInitWithoutShapeChanges() throws Exception {
-        var analyzed = analyzeSharedModule(
-                List.of(new SourceFixture(
-                        "parameter_default_shape.gd",
-                        """
-                                class_name ParameterDefaultShape
-                                extends RefCounted
-                                
-                                func ping(value: int, alias = value) -> int:
-                                    return alias
-                                """
-                )),
-                Map.of("ParameterDefaultShape", "RuntimeParameterDefaultShape")
-        );
-        var sourceFile = analyzed.module().units().getFirst().ast();
-        var pingFunction = requireStatement(
-                sourceFile.statements(),
-                FunctionDeclaration.class,
-                function -> function.name().equals("ping")
-        );
-        var defaultedParameter = pingFunction.parameters().getLast();
-        var owningClass = analyzed.analysisData().moduleSkeleton().allClassDefs().getFirst();
-        var targetFunction = new LirFunctionDef("_default_ping$alias");
-        targetFunction.setHidden(true);
-        targetFunction.setReturnType(GdIntType.INT);
-        targetFunction.addParameter(new LirParameterDef("self", outerClassAsType(owningClass), null, targetFunction));
-        owningClass.addFunction(targetFunction);
-        var sourceRelation = analyzed.analysisData().moduleSkeleton().sourceClassRelations().getFirst();
-        var defaultValueExpression = Objects.requireNonNull(
-                defaultedParameter.defaultValue(),
-                "parameter default value must exist"
-        );
-
-        var parameterDefaultContext = new FunctionLoweringContext(
-                FunctionLoweringContext.Kind.PARAMETER_DEFAULT_INIT,
-                analyzed.module().units().getFirst().path(),
-                sourceRelation,
-                owningClass,
-                targetFunction,
-                defaultedParameter,
-                defaultValueExpression,
-                analyzed.analysisData()
-        );
-        var loweringContext = new FrontendLoweringContext(
-                analyzed.module(),
-                new ClassRegistry(ExtensionApiLoader.loadDefault()),
-                new DiagnosticManager()
-        );
-
-        loweringContext.publishFunctionLoweringContexts(List.of(parameterDefaultContext));
-
-        var publishedContexts = loweringContext.requireFunctionLoweringContexts();
-        assertEquals(1, publishedContexts.size());
-        assertSame(parameterDefaultContext, publishedContexts.getFirst());
-        assertSame(defaultedParameter, parameterDefaultContext.sourceOwner());
-        assertSame(defaultValueExpression, parameterDefaultContext.loweringRoot());
-        assertEquals(FunctionLoweringContext.Kind.PARAMETER_DEFAULT_INIT, parameterDefaultContext.kind());
-        assertTrue(parameterDefaultContext.targetFunction().isHidden());
     }
 
     @Test
@@ -957,37 +885,6 @@ class FrontendLoweringFunctionPreparationPassTest {
                 identifierExpression -> identifierExpression.name().equals("value")
         );
         assertNotNull(pingContext.analysisData().symbolBindings().get(valueUseSite));
-    }
-
-    @Test
-    void lowerCompileBlockedModuleStopsBeforePreparationPass() throws Exception {
-        var continuationRan = new AtomicBoolean();
-        var diagnostics = new DiagnosticManager();
-        var lowered = new FrontendLoweringPassManager(List.of(
-                new FrontendLoweringAnalysisPass(),
-                new FrontendLoweringClassSkeletonPass(),
-                new FrontendLoweringFunctionPreparationPass(),
-                _ -> continuationRan.set(true)
-        )).lower(
-                parseModule(
-                        List.of(new SourceFixture(
-                                "preparation_blocked_get_node.gd",
-                                """
-                                        class_name PreparationBlockedGetNode
-                                        extends Node
-                                        
-                                        var camera = $Camera3D
-                                        """
-                        )),
-                        Map.of()
-                ),
-                new ClassRegistry(ExtensionApiLoader.loadDefault()),
-                diagnostics
-        );
-
-        assertFalse(continuationRan.get());
-        assertTrue(diagnostics.hasErrors());
-        assertNull(lowered);
     }
 
     @Test

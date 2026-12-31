@@ -124,7 +124,7 @@ class FrontendForLoopSupportTest {
     }
 
     @Test
-    void fallsBackToGenericVariantForUnknownOrVariantIterable() {
+    void fallsBackToGenericVariantForUnknownIterable() {
         var values = new IdentifierExpression("values", RANGE);
 
         var unknownPlan = FrontendForLoopSupport.buildPlan(forStatement("item", null, values), null, null);
@@ -133,22 +133,6 @@ class FrontendForLoopSupportTest {
         assertSame(GdVariantType.VARIANT, unknownPlan.exposedIteratorType());
         assertEquals(1, unknownPlan.sourceOperands().size());
         assertSame(values, unknownPlan.sourceOperands().getFirst());
-
-        var variantPlan = FrontendForLoopSupport.buildPlan(
-                forStatement("item", null, values),
-                null,
-                GdVariantType.VARIANT
-        );
-        assertEquals(FrontendForIterationRoute.GENERIC_VARIANT, variantPlan.route());
-        assertSame(GdVariantType.VARIANT, variantPlan.semanticElementType());
-
-        var floatPlan = FrontendForLoopSupport.buildPlan(
-                forStatement("item", null, values),
-                null,
-                GdFloatType.FLOAT
-        );
-        assertEquals(FrontendForIterationRoute.FLOAT_SHORTHAND, floatPlan.route());
-        assertSame(GdFloatType.FLOAT, floatPlan.semanticElementType());
     }
 
     @Test

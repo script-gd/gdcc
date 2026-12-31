@@ -11912,7 +11912,7 @@ class FrontendLoweringBodyInsnPassTest {
     }
 
     @Test
-    void runRejectsNodePathLiteralWhereStringIsExpected() throws Exception {
+    void typeCheckRejectsNodePathLiteralWhereStringIsExpected() throws Exception {
         // The NodePath conversion matrix stays unchanged: no implicit NodePath -> String route.
         var prepared = prepareContext(
                 "body_insn_node_path_string_mismatch.gd",
@@ -11927,10 +11927,11 @@ class FrontendLoweringBodyInsnPassTest {
                 true
         );
 
-        assertTrue(
-                prepared.diagnostics().hasErrors(),
-                "returning a NodePath literal from a String function must stay a type error"
-        );
+        var diagnostics = prepared.diagnostics().snapshot();
+        assertTrue(diagnostics.hasErrors());
+        assertTrue(diagnostics.asList().stream().anyMatch(d -> d.category().equals("sema.type_check")
+                && d.message().contains("Return value type 'NodePath' is not assignable to callable return slot type 'String'")),
+                diagnostics::toString);
     }
 
     @Test
@@ -12255,53 +12256,6 @@ class FrontendLoweringBodyInsnPassTest {
                 () -> assertEquals(LirInstructionOps.resultId(packInsn), onlyVariableOperandId(globalInsn.args())),
                 () -> assertEquals(LirInstructionOps.resultId(globalInsn), LirSlot.useId(unpackInsn.variant())),
                 () -> assertEquals(LirInstructionOps.resultId(unpackInsn), LirSlot.useId(returnInsn.returnValue()))
-        );
-    }
-
-    @Test
-    void runLowersSingletonReceiverPropertyInitializerIntoExecutableInitFunction() throws Exception {
-        var prepared = prepareContext(
-                "body_insn_property_singleton_receiver_call.gd",
-                """
-                        class_name BodyInsnPropertySingletonReceiverCall
-                        extends RefCounted
-                        
-                        var frames: int = Engine.get_frames_drawn()
-                        
-                        func ping() -> int:
-                            return frames
-                        """,
-                Map.of(
-                        "BodyInsnPropertySingletonReceiverCall",
-                        "RuntimeBodyInsnPropertySingletonReceiverCall"
-                ),
-                true
-        );
-        var initContext = requireContext(
-                prepared.context().requireFunctionLoweringContexts(),
-                FunctionLoweringContext.Kind.PROPERTY_INIT,
-                "RuntimeBodyInsnPropertySingletonReceiverCall",
-                "_field_init_frames"
-        );
-
-        new FrontendLoweringBodyInsnPass().run(prepared.context());
-
-        var initFunction = initContext.targetFunction();
-        var instructions = allInstructions(initFunction);
-        var receiverLoad = requireOnlyInstruction(initFunction, LoadStaticInsn.class, typedInstruction -> (LoadStaticInsn<Lir>) typedInstruction);
-        var methodCall = requireOnlyInstruction(initFunction, CallMethodInsn.class, typedInstruction -> (CallMethodInsn<Lir>) typedInstruction);
-        var returnInsn = requireOnlyReturnInsn(initFunction);
-
-        assertAll(
-                () -> assertFalse(prepared.diagnostics().hasErrors()),
-                () -> assertEquals("seq_0", initFunction.getEntryBlockId()),
-                () -> assertTrue(initFunction.getBasicBlockCount() > 0),
-                () -> assertEquals("@GlobalScope", receiverLoad.className()),
-                () -> assertEquals("Engine", receiverLoad.staticName()),
-                () -> assertEquals("get_frames_drawn", methodCall.methodName()),
-                () -> assertEquals(LirInstructionOps.resultId(receiverLoad), LirSlot.useId(methodCall.object())),
-                () -> assertEquals(LirInstructionOps.resultId(methodCall), LirSlot.useId(returnInsn.returnValue())),
-                () -> assertEquals(0, countInstructions(instructions, CallGlobalInsn.class))
         );
     }
 
@@ -12656,7 +12610,11 @@ class FrontendLoweringBodyInsnPassTest {
         var function = pingContext.targetFunction();
         var init = forRangeIntrinsics(function, "init");
 
+        var initArgs = intrinsicArgSlotIds(init.getFirst());
         assertAll(
+                () -> assertEquals(1L, requireIntConstant(function, initArgs.getFirst())),
+                () -> assertEquals(5L, requireIntConstant(function, initArgs.get(1))),
+                () -> assertEquals(2L, requireIntConstant(function, initArgs.getLast())),
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(3, init.getFirst().args().size()),
                 // all three bounds come from source operands, so no lowering-owned constant temps are declared
@@ -12694,6 +12652,8 @@ class FrontendLoweringBodyInsnPassTest {
         var initArgs = intrinsicArgSlotIds(init.getFirst());
 
         assertAll(
+                () -> assertEquals(1L, requireIntConstant(function, initArgs.getFirst())),
+                () -> assertEquals(5L, requireIntConstant(function, initArgs.get(1))),
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(3, initArgs.size()),
                 // only the missing step is materialized as a fresh constant 1; start/end come from operands
@@ -14473,7 +14433,7 @@ class FrontendLoweringBodyInsnPassTest {
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(GodotOperator.IN, inInsn.op()),
-                () -> assertTrue(LirInstructionOps.resultId(inInsn).startsWith("cfg_writable_not_in_positive_")),
+                () -> assertNotEquals(LirInstructionOps.resultId(inInsn), LirInstructionOps.resultId(notInsn)),
                 () -> assertEquals(GdBoolType.BOOL, requireVariableType(function, LirInstructionOps.resultId(inInsn))),
                 () -> assertEquals(GodotOperator.NOT, notInsn.op()),
                 () -> assertEquals(LirInstructionOps.resultId(inInsn), LirSlot.useId(notInsn.operand())),
@@ -14515,7 +14475,7 @@ class FrontendLoweringBodyInsnPassTest {
         assertAll(
                 () -> assertFalse(prepared.diagnostics().hasErrors()),
                 () -> assertEquals(GodotOperator.IN, inInsn.op()),
-                () -> assertTrue(LirInstructionOps.resultId(inInsn).startsWith("cfg_writable_not_in_positive_")),
+                () -> assertNotEquals(LirInstructionOps.resultId(inInsn), LirInstructionOps.resultId(notInsn)),
                 () -> assertEquals(GdBoolType.BOOL, requireVariableType(function, LirInstructionOps.resultId(inInsn))),
                 () -> assertEquals(GodotOperator.NOT, notInsn.op()),
                 () -> assertEquals(LirInstructionOps.resultId(inInsn), LirSlot.useId(notInsn.operand())),

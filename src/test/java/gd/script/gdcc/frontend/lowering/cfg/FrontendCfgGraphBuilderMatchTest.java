@@ -299,7 +299,13 @@ class FrontendCfgGraphBuilderMatchTest {
                 build.graph().requireNode(region.sections().getFirst().bodyEntryId())
         );
         assertInstanceOf(MatchBindItem.class, bindSequence.items().getFirst());
-        assertNotEquals(region.sections().getLast().testEntryId(), bindSequence.nextId());
+        var next = build.graph().requireNode(bindSequence.nextId());
+        if (next instanceof FrontendCfgGraph.SequenceNode condition) {
+            next = build.graph().requireNode(condition.nextId());
+        }
+        var guard = assertInstanceOf(FrontendCfgGraph.BranchNode.class, next);
+        assertEquals(region.sections().getLast().testEntryId(), guard.falseTargetId());
+        assertNotEquals(guard.trueTargetId(), guard.falseTargetId());
     }
 
     @Test
@@ -450,8 +456,8 @@ class FrontendCfgGraphBuilderMatchTest {
         var keyOnly = pattern.entries().getFirst();
         var binding = pattern.entries().getLast();
         assertNull(keyOnly.value());
-        var firstValue = new GdConstantValue.StringValue("a");
-        var secondValue = new GdConstantValue.StringValue("b");
+        var firstValue = new GdConstantValue.StringValue(seedFacts ? "published-first" : "a");
+        var secondValue = new GdConstantValue.StringValue(seedFacts ? "published-second" : "b");
         var keyFacts = analyzed.analysisData().constantFacts();
         if (seedFacts) {
             // Isolate CFG consumption from semantic key evaluation.

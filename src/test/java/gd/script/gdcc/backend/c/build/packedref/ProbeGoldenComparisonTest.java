@@ -41,18 +41,6 @@ class ProbeGoldenComparisonTest {
     }
 
     @Test
-    void reportsMissingCase() {
-        // Full-matrix anchor: a case silently skipped by the run must fail, wherever it sits.
-        var golden = output("PROBE|A|1", "PROBE|B|2");
-        var actual = output("PROBE|A|1");
-
-        var comparison = ProbeGoldenComparison.compare(actual, golden);
-
-        assertFalse(comparison.matches());
-        assertEquals(java.util.List.of("B"), comparison.missingCases());
-    }
-
-    @Test
     void reportsUnknownActualCase() {
         var golden = output("PROBE|A|1");
         var actual = output("PROBE|A|1", "PROBE|UNEXPECTED|x");

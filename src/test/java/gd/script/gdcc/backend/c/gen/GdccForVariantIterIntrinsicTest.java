@@ -30,7 +30,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -192,7 +191,6 @@ class GdccForVariantIterIntrinsicTest {
                 intrinsic.generateCCode(fixture.builder(), resultVar, argVars)
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains(expectedMessage), ex.getMessage());
         assertTrue(ex.getMessage().contains(intrinsic.name()), ex.getMessage());
     }

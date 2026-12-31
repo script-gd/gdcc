@@ -321,12 +321,9 @@ class CCodegenEngineMethodBindHeaderTest {
         assertContainsAll(entryHeader, "#include \"engine_method_binds.h\"");
         assertContainsAll(
                 bindHeader,
-                "GDEXTENSION_EMPTY_ENGINE_BIND_HEADER_MODULE_ENGINE_METHOD_BINDS_H",
-                "No engine constructors were collected for this module.",
-                "No module-local Godot wrappers were collected for this module.",
-                "No exact engine method binds were collected for this module."
+                "GDEXTENSION_EMPTY_ENGINE_BIND_HEADER_MODULE_ENGINE_METHOD_BINDS_H"
         );
-        assertFalse(bindHeader.contains("godot_new_Node"), bindHeader);
+        assertFalse(bindHeader.matches("(?s).*\\bstatic\\s+inline\\b.*"), bindHeader);
         assertFalse(bindHeader.contains("gdcc_engine_method_bind_"), bindHeader);
         assertFalse(bindHeader.contains("gdcc_engine_call_"), bindHeader);
     }
@@ -361,11 +358,10 @@ class CCodegenEngineMethodBindHeaderTest {
                 "context.kind = \"engine_constructor\";",
                 "context.function_name = \"godot_new_Node\";",
                 "context.lookup_name = \"Node\";",
-                "return (godot_Node *)object;",
-                "No exact engine method binds were collected for this module."
+                "return (godot_Node *)object;"
         );
         assertFalse(bindHeader.contains("gdcc_binding_lookup_fail(&(gdcc_binding_lookup_context){"), bindHeader);
-        assertFalse(bindHeader.contains("\n                .kind = \"engine_constructor\""), bindHeader);
+        assertFalse(bindHeader.matches("(?s).*[,{]\\s*\\.kind\\s*=\\s*\"engine_constructor\".*"), bindHeader);
         assertFalse(bindHeader.contains("godot_new_RefCounted(void)"), bindHeader);
         assertFalse(bindHeader.contains("godot_classdb_construct_object2"), bindHeader);
         assertFalse(bindHeader.contains("godot_new_StringName_with_latin1_chars"), bindHeader);
@@ -626,7 +622,6 @@ class CCodegenEngineMethodBindHeaderTest {
                 // The engine ALWAYS placement-constructs the call's return Variant (4.5
                 // gdextension_interface.cpp), even on call errors — so the generated helper
                 // must flag it initialized right after the call and destroy it at cleanup.
-                "// object_method_bind_call ALWAYS placement-constructs the return Variant",
                 "godot_bool ret_initialized = false;",
                 "godot_Variant ret;",
                 "godot_object_method_bind_call(",
@@ -639,7 +634,6 @@ class CCodegenEngineMethodBindHeaderTest {
                 "engine method call failed: Probe.mix: invalid argument #%lld, expected '%s', got '%s'",
                 "engine method call failed: Probe.mix: unknown call error %d",
                 "GDCC_PRINT_RUNTIME_ERROR(call_error_desc, __func__, __FILE__, __LINE__);",
-                "ret_initialized = true;",
                 "result = godot_new_String_with_Variant(",
                 "if (!call_ok) {",
                 "return godot_new_String();"

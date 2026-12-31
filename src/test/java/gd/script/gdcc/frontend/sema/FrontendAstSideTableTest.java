@@ -42,7 +42,7 @@ class FrontendAstSideTableTest {
         var other = new FrontendAstSideTable<String>();
         other.put(typedKey, "typed");
 
-        sideTable.put(mapKey, "mapped");
+        sideTable.putAll(Map.of(mapKey, "mapped"));
         sideTable.putAll(other);
 
         assertEquals("mapped", sideTable.get(mapKey));

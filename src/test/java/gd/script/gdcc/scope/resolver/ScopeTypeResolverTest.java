@@ -134,24 +134,24 @@ class ScopeTypeResolverTest {
     }
 
     @Test
-    void classRegistryDeclaredTypeResolutionDelegatesToSharedResolver() throws IOException {
+    void classRegistryResolvesDeclaredTypesAndCustomFallback() throws IOException {
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         registry.addGdccClass(new LirClassDef("InventoryItem", "Object"));
 
         assertEquals(
-                ScopeTypeResolver.tryResolveDeclaredType(registry, "InventoryItem"),
+                new GdObjectType("InventoryItem"),
                 registry.tryResolveDeclaredType("InventoryItem")
         );
         assertEquals(
-                ScopeTypeResolver.tryResolveDeclaredType(registry, "Array[InventoryItem]"),
+                new GdArrayType(new GdObjectType("InventoryItem")),
                 registry.tryResolveDeclaredType("Array[InventoryItem]")
         );
         assertEquals(
-                ScopeTypeResolver.tryResolveDeclaredType(registry, "Dictionary[String, InventoryItem]"),
+                new GdDictionaryType(GdStringType.STRING, new GdObjectType("InventoryItem")),
                 registry.tryResolveDeclaredType("Dictionary[String, InventoryItem]")
         );
         assertEquals(
-                ScopeTypeResolver.tryResolveDeclaredType(registry, "FutureEnemy", this::recoverUnresolvedType),
+                new GdObjectType("Recovered_FutureEnemy"),
                 registry.tryResolveDeclaredType("FutureEnemy", this::recoverUnresolvedType)
         );
     }

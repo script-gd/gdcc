@@ -228,7 +228,7 @@ public class GdccConstRuntimeSmokeTest {
                     ),
                     new GodotGdextensionTestRunner.TestScriptSpec(constValidationScript())
             ), TARGET);
-            runResult = runner.run(true);
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         }
         var combinedOutput = runResult.combinedOutput();
         var godotLog = tempDir.resolve("godot.log");

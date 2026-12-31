@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,6 +62,33 @@ class ZigCcCompilerParallelTest {
                 () -> "outputs merge in slot order regardless of completion order:\n" + buildLog);
         assertTrue(launcher.startedProcesses().stream().noneMatch(FakeProcess::destroyForciblyCalled),
                 "a clean round must not destroy any process");
+    }
+
+    @Test
+    void tuParallelismIsCappedByTuCountAndAvailableProcessors(@TempDir Path tempDir) throws Exception {
+        var cores = Runtime.getRuntime().availableProcessors();
+        for (var count : List.of(1, cores + 1)) {
+            var names = IntStream.range(0, count).mapToObj(i -> "case_" + count + "_" + i + ".c")
+                    .toArray(String[]::new);
+            var sources = writeTuSources(tempDir, names);
+            var launcher = new FakeProcessLauncher().blockProcessesUntilDestroyed();
+            var thread = startCompileThread(launcher.newCompiler(), tempDir, sources,
+                    new AtomicReference<>(), new AtomicBoolean());
+            try {
+                var expected = Math.min(cores, count);
+                launcher.awaitStartedProcessCount(expected);
+                // A blocked worker cannot start another TU. Give any excess worker a chance to run.
+                var deadline = System.nanoTime() + Duration.ofMillis(250).toNanos();
+                while (launcher.startedProcesses().size() == expected && System.nanoTime() < deadline) {
+                    Thread.sleep(10);
+                }
+                assertEquals(expected, launcher.startedProcesses().size());
+                assertTrue(launcher.startedProcesses().stream().allMatch(FakeProcess::isAlive));
+            } finally {
+                thread.interrupt();
+                assertTrue(thread.join(Duration.ofSeconds(30)));
+            }
+        }
     }
 
     @Test

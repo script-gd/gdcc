@@ -37,6 +37,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -215,33 +218,12 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 entrySource,
                 "GDSelfAccessorEngineInheritanceNode__field_getter_obj"
         );
-        assertTrue(
-                getterSource.contains("gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj")
-                        || getterSource.contains("$self->obj"),
-                "Getter-self should read backing field via live_ptr or direct field.\n" + getterSource
-        );
         assertFalse(
                 getterSource.contains("GDSelfAccessorEngineInheritanceNode__field_getter_obj($self)"),
                 "Getter-self path should not recurse into getter call."
         );
-        assertTrue(
-                getterSource.contains("__gdcc_tmp_old_obj_"),
-                "Second getter-self write should capture old object value."
-        );
-        var fieldRead = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
-        if (!getterSource.contains(fieldRead)) {
-            fieldRead = "$self->obj";
-        }
-        var firstAssignIndex = getterSource.indexOf("$tmp = " + fieldRead);
-        if (firstAssignIndex < 0) {
-            firstAssignIndex = getterSource.indexOf(fieldRead);
-        }
-        var secondAssignIndex = getterSource.indexOf(fieldRead, firstAssignIndex + 1);
-        assertTrue(firstAssignIndex >= 0, "Getter-self should assign target from backing field.\n" + getterSource);
-        assertTrue(secondAssignIndex > firstAssignIndex, "Getter-self test should execute field load twice.");
-        assertTrue(getterSource.contains("own_object("), "BORROWED field read should be owned after assignment.");
-        assertTrue(getterSource.contains("release_object(__gdcc_tmp_old_obj_") || getterSource.contains("release_object(gdcc_"),
-                "Captured old value should be released.");
+        var field = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
+        assertRefCountedWrites(getterSource, "$tmp", getterSource.contains(field) ? field : "$self->obj", 2);
 
         var runResult = runWithSceneAndScript(
                 buildResult.artifacts(),
@@ -282,19 +264,8 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
                 setterSource.contains("GDSelfAccessorEngineInheritanceNode__field_setter_obj($self, $value)"),
                 "Setter-self path should not recurse into setter call."
         );
-        assertTrue(setterSource.contains("__gdcc_tmp_old_obj_"), "Setter-self should capture old slot value.");
-        var fieldWrite = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj = $value;";
-        var assignIndex = setterSource.indexOf(fieldWrite);
-        if (assignIndex < 0) {
-            fieldWrite = "$self->obj = $value;";
-            assignIndex = setterSource.indexOf(fieldWrite);
-        }
-        assertTrue(assignIndex >= 0, "Setter-self should write directly to backing field.\n" + setterSource);
-        assertTrue(setterSource.substring(0, assignIndex).contains("->obj") || setterSource.substring(0, assignIndex).contains("$self->obj"),
-                "Setter-self should capture old value before overwrite.");
-        assertTrue(setterSource.indexOf("own_object(", assignIndex) > assignIndex, "Setter-self should own BORROWED value after assignment.");
-        assertTrue(setterSource.contains("release_object(__gdcc_tmp_old_obj_") || setterSource.contains("release_object(gdcc_"),
-                "Setter-self should release captured old value last.");
+        var field = "gdcc_GDSelfAccessorEngineInheritanceNode_fat_ptr_live_ptr($self)->obj";
+        assertRefCountedWrites(setterSource, setterSource.contains(field) ? field : "$self->obj", "$value", 1);
 
         var runResult = runWithSceneAndScript(
                 buildResult.artifacts(),
@@ -466,6 +437,25 @@ class LoadStorePropertyInsnGenEngineInheritanceTest {
         var clazz = new LirClassDef("GDGdccEnginePropertyBridgeChild", "Node");
         clazz.setSourceFile("property_gdcc_engine_bridge_child.gd");
         return clazz;
+    }
+
+    private static void assertRefCountedWrites(String body, String target, String value, int count) {
+        var assignment = target + " = " + value + ";";
+        assertEquals(count, body.lines().map(String::strip).filter(assignment::equals).count(), body);
+        var liveObject = "gdcc_RefCounted_fat_ptr_live_object(";
+        var capture = Pattern.compile("gdcc_RefCounted_fat_ptr (\\w+) = " + Pattern.quote(target) + ";");
+        var offset = 0;
+        for (var i = 0; i < count; i++) {
+            var write = body.indexOf(assignment, offset);
+            assertTrue(write >= offset, body);
+            var old = capture.matcher(body.substring(offset, write));
+            assertTrue(old.find(), body);
+            var own = body.indexOf("own_object(" + liveObject + target + "));", write);
+            assertTrue(own > write, body);
+            var release = body.indexOf("release_object(" + liveObject + old.group(1) + "));", offset);
+            assertTrue(release > own, body);
+            offset = release + 1;
+        }
     }
 
     private static LirClassDef newSelfAccessorEngineInheritanceHostClass() {

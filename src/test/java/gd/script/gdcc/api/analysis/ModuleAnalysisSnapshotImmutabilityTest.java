@@ -1,9 +1,17 @@
 package gd.script.gdcc.api.analysis;
 
+import dev.superice.gdparser.frontend.ast.AwaitExpression;
+import dev.superice.gdparser.frontend.ast.IdentifierExpression;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.AnalysisResult;
+import gd.script.gdcc.frontend.sema.FrontendAwaitCallPending;
+import gd.script.gdcc.frontend.sema.FrontendAwaitCoroutineOwner;
+import gd.script.gdcc.frontend.sema.FrontendCallResolutionKind;
+import gd.script.gdcc.lir.LirFunctionDef;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,6 +89,14 @@ class ModuleAnalysisSnapshotImmutabilityTest {
         var snapshot = publishSnapshot();
         var analysisData = snapshot.analysisData();
         var registry = snapshot.classRegistry();
+        var unit = snapshot.module().units().getFirst();
+        var range = unit.ast().range();
+        var function = new LirFunctionDef("test");
+        var pending = new FrontendAwaitCallPending(
+                new AwaitExpression(new IdentifierExpression("test", range), range),
+                new FrontendAwaitCoroutineOwner.NamedFunction(function), function,
+                FrontendCallResolutionKind.INSTANCE_METHOD, unit.path());
+        var oldPendings = List.copyOf(analysisData.awaitCallPendings());
 
         assertAll(
                 () -> assertTrue(analysisData.isFrozen()),
@@ -93,18 +109,19 @@ class ModuleAnalysisSnapshotImmutabilityTest {
                 // operation time with the same guard exception).
                 () -> assertThrows(IllegalStateException.class,
                         () -> analysisData.skippedSubtreeRoots().entrySet().clear()),
-                // Whole-carrier mutators reject too (guards run before argument validation).
-                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateModuleSkeleton(null)),
-                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateDiagnostics(null)),
-                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateScopesByAst(null)),
+                // Whole-carrier mutators reject valid inputs too.
+                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateModuleSkeleton(analysisData.moduleSkeleton())),
+                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateDiagnostics(analysisData.diagnostics())),
+                () -> assertThrows(IllegalStateException.class, () -> analysisData.updateScopesByAst(analysisData.scopesByAst())),
                 () -> assertThrows(IllegalStateException.class, analysisData::drainAwaitCallPendings),
-                () -> assertThrows(IllegalStateException.class, () -> analysisData.addAwaitCallPending(null)),
+                () -> assertThrows(IllegalStateException.class, () -> analysisData.addAwaitCallPending(pending)),
                 // Registry mutation channels are closed.
                 () -> assertThrows(IllegalStateException.class, () -> registry.removeGdccClass("ImmutableDemo")),
                 () -> assertThrows(IllegalStateException.class,
                         () -> registry.addGdccClass(registry.findGdccClass("ImmutableDemo")))
         );
         // Reads stay open: the frozen generation still answers queries.
+        assertEquals(oldPendings, analysisData.awaitCallPendings());
         assertNotNull(registry.findGdccClass("ImmutableDemo"));
     }
 

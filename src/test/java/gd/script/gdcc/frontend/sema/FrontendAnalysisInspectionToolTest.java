@@ -280,23 +280,26 @@ class FrontendAnalysisInspectionToolTest {
 
     @Test
     void inspectSingleScriptKeepsCompileOnlyGateOutOfSharedInspectionPipeline() throws Exception {
-        var inspected = inspect(
-                "inspection_compile_gate_split.gd",
-                """
-                        class_name InspectionCompileGateSplit
-                        extends Node
-                        
-                        func ping():
-                            assert(1, "inspection stays on shared semantic facts")
-                            [1]
-                        """
-        );
+        var inspected = inspect("inspection_compile_gate_split.gd", """
+                class_name InspectionCompileGateSplit
+                extends Node
+                var camera = $Camera3D
 
-        assertFalse(inspected.analysisData().diagnostics().hasErrors());
-        assertTrue(inspected.analysisData().diagnostics().asList().stream().noneMatch(diagnostic ->
-                diagnostic.category().equals("sema.compile_check")
-        ));
+                func ping():
+                    assert(1, "inspection stays on shared semantic facts")
+                    [1]
+                """);
+        var diagnostics = inspected.analysisData().diagnostics();
+        assertFalse(diagnostics.hasErrors(), diagnostics::toString);
+        assertTrue(diagnostics.asList().stream().anyMatch(d -> d.severity() == FrontendDiagnosticSeverity.WARNING));
+        assertTrue(diagnostics.asList().stream().noneMatch(d -> d.category().equals("sema.compile_check")));
         assertFalse(inspected.report().contains("sema.compile_check"));
+
+        var compiled = new FrontendSemanticAnalyzer().analyzeForCompile(
+                FrontendModule.singleUnit("test_module", inspected.unit()), defaultRegistry(), new DiagnosticManager());
+        assertTrue(compiled.diagnostics().asList().stream().anyMatch(d ->
+                d.category().equals("sema.compile_check") && d.severity() == FrontendDiagnosticSeverity.ERROR),
+                compiled.diagnostics()::toString);
     }
 
     @Test
@@ -341,9 +344,7 @@ class FrontendAnalysisInspectionToolTest {
         ).report();
 
         assertTrue(report.contains("type.status = RESOLVED"), report);
-        assertTrue(report.contains("pattern-context node is intentionally not published as an ordinary value expression"), report);
-        assertFalse(report.contains("expression belongs to a subtree that is intentionally skipped, deferred, or unsupported")
-                && report.contains("`_`"));
+        assertPatternReason(report, "_");
     }
 
     @Test
@@ -364,9 +365,7 @@ class FrontendAnalysisInspectionToolTest {
                         """
         ).report();
 
-        assertTrue(report.contains("pattern-context node is intentionally not published as an ordinary value expression"), report);
-        assertFalse(report.contains("expression belongs to a subtree that is intentionally skipped, deferred, or unsupported")
-                && report.contains("`bound`"));
+        assertPatternReason(report, "bound");
     }
 
     @Test
@@ -387,11 +386,16 @@ class FrontendAnalysisInspectionToolTest {
                         """
         ).report();
 
-        assertTrue(report.contains("pattern-context node is intentionally not published as an ordinary value expression"), report);
-        assertFalse(report.contains("expression belongs to a subtree that is intentionally skipped, deferred, or unsupported")
-                && report.contains("`nested`"));
-        assertFalse(report.contains("expression belongs to a subtree that is intentionally skipped, deferred, or unsupported")
-                && report.contains("`_`"));
+        assertPatternReason(report, "nested");
+        assertPatternReason(report, "_");
+    }
+
+    private static void assertPatternReason(String report, String name) {
+        var suffix = name.equals("_") ? "IdentifierExpression `_`" : "PatternBindingExpression `var " + name + "`";
+        var fields = reportFields(report, "E", suffix);
+        assertTrue(fields.contains("type.status = UNPUBLISHED"), fields::toString);
+        assertTrue(fields.contains("type.reason = pattern-context node is intentionally not published as an ordinary value expression"),
+                fields::toString);
     }
 
     private static List<String> assertCallFields(

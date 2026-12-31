@@ -203,10 +203,12 @@ public class CProjectBuilderIntegrationTest {
         var entryC = Files.readString(tempDir.resolve("entry.c"));
         var createIdx = entryC.indexOf("GDExtensionObjectPtr LuPass_class_create_instance(");
         assertTrue(createIdx >= 0, "no LuPass create emitted");
-        var passCreate = entryC.substring(createIdx, entryC.indexOf("return obj;", createIdx));
+        var end = entryC.indexOf("\n}", createIdx);
+        assertTrue(end > createIdx, entryC);
+        var passCreate = entryC.substring(createIdx, end);
         assertTrue(passCreate.contains("&gdcc_LuMid_vtable_inst"), passCreate);
-        assertTrue(entryC.contains(
-                "{ &LuPass__gdcc_onready_class_name, &LuPass__gdcc_onready_apply_root },"), entryC);
+        assertTrue(entryC.replaceAll("\\s+", "").contains(
+                "{&LuPass__gdcc_onready_class_name,&LuPass__gdcc_onready_apply_root},"), entryC);
     }
 
     /// Instance properties named exactly like the lifecycle flag constants must compile:
@@ -414,90 +416,6 @@ public class CProjectBuilderIntegrationTest {
     }
 
     @Test
-    public void rangeIteratorZeroStepShouldTerminateInRealGodot() throws IOException, InterruptedException {
-        if (isZigUnavailable()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-        var tempDir = Path.of("tmp/test/for_range_iter_runtime");
-        Files.createDirectories(tempDir);
-
-        var projectInfo = new CProjectInfo("for_range_iter_runtime", TARGET, tempDir, COptimizationLevel.DEBUG, TargetPlatform.getNativePlatform());
-        var builder = new CProjectBuilder();
-        builder.initProject(projectInfo);
-
-        var api = ExtensionApiLoader.loadVersion(TARGET);
-        var context = new CodegenContext(projectInfo, new ClassRegistry(api));
-        var probeClass = new LirClassDef("GDForRangeIterProbe", "Node");
-        probeClass.setSourceFile("for_range_iter_probe.gd");
-        var probeType = new GdObjectType(probeClass.getName());
-        var checkFunction = new LirFunctionDef("should_continue", "entry");
-        checkFunction.setReturnType(GdBoolType.BOOL);
-        checkFunction.addParameter(new LirParameterDef("self", probeType, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("start", GdIntType.INT, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("end", GdIntType.INT, null, checkFunction));
-        checkFunction.addParameter(new LirParameterDef("step", GdIntType.INT, null, checkFunction));
-        checkFunction.createAndAddVariable("iter", GdccForRangeIterType.FOR_RANGE_ITER);
-        checkFunction.createAndAddVariable("result", GdBoolType.BOOL);
-        var entryBlock = new LirBasicBlock("entry");
-        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
-                "iter",
-                "gdcc.for_range_iter.init",
-                List.of(
-                        new LirSlot("start"),
-                        new LirSlot("end"),
-                        new LirSlot("step")
-                )
-        ));
-        entryBlock.appendInstruction(CallIntrinsicInsn.lir(
-                "result",
-                "gdcc.for_range_iter.should_continue",
-                List.of(new LirSlot("iter"))
-        ));
-        entryBlock.appendInstruction(ReturnInsn.lir("result"));
-        checkFunction.addBasicBlock(entryBlock);
-        probeClass.addFunction(checkFunction);
-
-        var codegen = new CCodegen();
-        codegen.prepare(context, new LirModule("for_range_iter_module", List.of(probeClass)));
-        var buildResult = builder.buildProject(projectInfo, codegen);
-        assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
-
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "ForRangeIterProbe",
-                        probeClass.getName(),
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec("""
-                        extends Node
-                        
-                        func _ready() -> void:
-                            var probe = get_parent().get_node_or_null("ForRangeIterProbe")
-                            if probe == null:
-                                push_error("For-range iterator probe missing.")
-                                return
-                        
-                            var forward = bool(probe.call("should_continue", 0, 5, 0))
-                            var backward = bool(probe.call("should_continue", 5, 0, 0))
-                            if not forward and not backward:
-                                print("Zero-step range iterator check passed.")
-                            else:
-                                push_error("Zero-step range iterator check failed.")
-                        """)
-        ), TARGET);
-        var runResult = runner.run(true);
-        var combinedOutput = runResult.combinedOutput();
-
-        assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
-        assertTrue(combinedOutput.contains("Zero-step range iterator check passed."), "Missing zero-step success marker.\nOutput:\n" + combinedOutput);
-        assertFalse(combinedOutput.contains("Zero-step range iterator check failed."), "Zero-step check should not fail.\nOutput:\n" + combinedOutput);
-    }
-
-    @Test
     public void rangeIteratorBoundaryDirectionShouldProduceZeroIterationsInRealGodot() throws IOException, InterruptedException {
         if (isZigUnavailable()) {
             Assumptions.abort("Zig not found; skipping integration test");
@@ -565,22 +483,14 @@ public class CProjectBuilderIntegrationTest {
                                 push_error("For-range boundary probe missing.")
                                 return
                         
-                            var positive_reverse = bool(probe.call("should_continue", 5, 0, 1))
-                            var negative_forward = bool(probe.call("should_continue", 0, 5, -1))
-                            var positive_forward = bool(probe.call("should_continue", 0, 5, 1))
-                            var negative_reverse = bool(probe.call("should_continue", 5, 0, -1))
-                            var equal_bounds_pos = bool(probe.call("should_continue", 3, 3, 1))
-                            var equal_bounds_neg = bool(probe.call("should_continue", 3, 3, -1))
-                        
-                            if not positive_reverse and not negative_forward \
-                                    and positive_forward and negative_reverse \
-                                    and not equal_bounds_pos and not equal_bounds_neg:
-                                print("Boundary direction check passed.")
-                            else:
-                                push_error("Boundary direction check failed: +%d -%d +%s -%s =%s =%s" % [
-                                    positive_reverse, negative_forward,
-                                    positive_forward, negative_reverse,
-                                    equal_bounds_pos, equal_bounds_neg])
+                            for row in [[5, 0, 1, false], [0, 5, -1, false], [0, 5, 1, true],
+                                        [5, 0, -1, true], [3, 3, 1, false], [3, 3, -1, false],
+                                        [0, 5, 0, false], [5, 0, 0, false]]:
+                                var actual = probe.call("should_continue", row[0], row[1], row[2])
+                                if actual != row[3]:
+                                    push_error("Boundary direction check failed: %s returned %s" % [row, actual])
+                                    return
+                            print("Boundary direction check passed.")
                         """)
         ), TARGET);
         var runResult = runner.run(true);

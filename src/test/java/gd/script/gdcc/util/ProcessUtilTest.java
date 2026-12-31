@@ -1,5 +1,9 @@
 package gd.script.gdcc.util;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -58,22 +62,31 @@ class ProcessUtilTest {
     }
 
     @Test
-    void joinThreadAfterInterruptRestoresCallerInterruptStatus() throws InterruptedException {
-        var joinedThread = new Thread(() -> {
-        });
-        joinedThread.start();
-        joinedThread.join();
-
-        try {
-            Thread.currentThread().interrupt();
-            ProcessUtil.joinThreadAfterInterrupt(joinedThread, Duration.ofMillis(1));
-
-            assertTrue(Thread.currentThread().isInterrupted());
-        } finally {
-            if (Thread.currentThread().isInterrupted()) {
-                assertTrue(Thread.interrupted());
+    void joinThreadAfterInterruptRestoresCallerInterruptStatus() throws Exception {
+        var release = new CountDownLatch(1);
+        var joined = Thread.ofPlatform().start(() -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
+        });
+        var caller = new FutureTask<>(() -> {
+            Thread.currentThread().interrupt();
+            ProcessUtil.joinThreadAfterInterrupt(joined, Duration.ofSeconds(10));
+            return Thread.currentThread().isInterrupted() && !joined.isAlive();
+        });
+        var thread = Thread.ofPlatform().start(caller);
+        try {
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!caller.isDone() && thread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+            assertEquals(Thread.State.TIMED_WAITING, thread.getState());
+        } finally {
+            release.countDown();
         }
+        assertTrue(caller.get(10, TimeUnit.SECONDS));
     }
 
     private static final class InterruptingProcess extends Process {

@@ -39,7 +39,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -222,7 +221,6 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Input", "MOUSE_MODE_MISSING"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("Input"));
     }
@@ -237,7 +235,6 @@ class CLoadStaticInsnGenTest {
                         setupLoadStaticFunction(GdccForRangeIterType.FOR_RANGE_ITER, LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton"))
                 )
         );
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into static load result target variable 'out'"), ex.getMessage());
     }
 
@@ -247,7 +244,6 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Vector3", "AXIS_MISSING"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("Vector3"));
     }
@@ -258,7 +254,6 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "Input", "MOUSE_MODE_VISIBLE"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
 
@@ -268,7 +263,6 @@ class CLoadStaticInsnGenTest {
         var api = inheritedEngineStaticFixtureApi();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "ChildInput", "MISSING_STATIC"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not found"));
         assertTrue(ex.getMessage().contains("ChildInput"));
     }
@@ -279,7 +273,6 @@ class CLoadStaticInsnGenTest {
         var api = inheritedEngineStaticFixtureApi();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdStringType.STRING, LoadStaticInsn.lir("out", "ChildInput", "PARENT_MOUSE_MODE"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
 
@@ -364,7 +357,6 @@ class CLoadStaticInsnGenTest {
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Node", "NOT_INT"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not an integer literal"));
     }
 
@@ -402,7 +394,6 @@ class CLoadStaticInsnGenTest {
 
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "BadStaticChild", "NOT_INT"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not an integer literal"));
         assertTrue(ex.getMessage().contains("BadStaticParent"));
     }
@@ -413,7 +404,6 @@ class CLoadStaticInsnGenTest {
         var api = ExtensionApiLoader.loadDefault();
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "Vector3", "BACK"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable"));
     }
 
@@ -425,7 +415,6 @@ class CLoadStaticInsnGenTest {
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "@GlobalScope", "GameSingleton"))
         ));
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("not assignable from singleton type 'Node'"));
     }
 
@@ -446,7 +435,6 @@ class CLoadStaticInsnGenTest {
         );
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(api,
                 setupLoadStaticFunction(GdIntType.INT, LoadStaticInsn.lir("out", "@GlobalScope", "MISSING"))));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Global constant 'MISSING' not found"));
     }
 
@@ -471,7 +459,6 @@ class CLoadStaticInsnGenTest {
         codegen.prepare(newContext(api), module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(clazz, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("cannot be a reference"));
     }
 

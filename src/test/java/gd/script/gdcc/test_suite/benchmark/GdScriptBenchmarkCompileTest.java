@@ -1,5 +1,7 @@
 package gd.script.gdcc.test_suite.benchmark;
 
+import gd.script.gdcc.backend.c.build.CCompilerKind;
+import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.JustClangCompiler;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import org.junit.jupiter.api.Assumptions;
@@ -7,8 +9,10 @@ import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestFactory;
 
+import java.nio.file.Files;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,14 +31,17 @@ class GdScriptBenchmarkCompileTest {
         return scriptPaths.stream().map(scriptPath -> DynamicTest.dynamicTest(
                 scriptPath,
                 () -> {
-                    var result = new GdScriptBenchmarkRunner().compileBenchmarkCase(scriptPath);
+                    var caseRunner = new GdScriptBenchmarkRunner();
+                    assertEquals(CCompilerKind.JUSTCLANG, caseRunner.compilerKind());
+                    var result = caseRunner.compileBenchmarkCase(scriptPath);
                     assertTrue(result.buildResult().success(), () -> "Expected successful release build for " + scriptPath);
-                    assertTrue(result.buildResult().buildLog().startsWith("[gdcc] clang object cache"),
-                            result.buildResult()::buildLog);
+                    assertEquals(COptimizationLevel.RELEASE, result.projectSetup().optimizationLevel());
+                    var library = result.requireDynamicLibraryArtifact();
+                    assertTrue(Files.isRegularFile(library) && Files.size(library) > 0, library::toString);
                     assertTrue(
-                            result.requireDynamicLibraryArtifact().getFileName().toString().contains("_release_"),
+                            library.getFileName().toString().contains("_release_"),
                             () -> "Benchmark artifact should encode release optimization in filename: "
-                                    + result.requireDynamicLibraryArtifact().getFileName()
+                                    + library.getFileName()
                     );
                 }
         ));

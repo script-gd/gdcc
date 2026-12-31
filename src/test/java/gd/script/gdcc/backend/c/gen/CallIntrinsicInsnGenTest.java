@@ -35,7 +35,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -303,7 +302,6 @@ class CallIntrinsicInsnGenTest {
     private static @NotNull InvalidInsnException assertInvalidInsn(@NotNull CallIntrinsicInsn<Phase.Lir> insn,
                                                                    @NotNull List<VariableSpec> variables) {
         var ex = assertThrows(InvalidInsnException.class, () -> generateBody(insn, variables));
-        assertInstanceOf(InvalidInsnException.class, ex);
         return ex;
     }
 

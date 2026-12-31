@@ -413,9 +413,9 @@ class FrontendLambdaIdentityAnalyzerTest {
                 
                 func arm():
                     sig_a.connect(func(value: int):
-                        pass)
+                        print(value + 1))
                     sig_a.connect(func(value: int):
-                        pass)
+                        print(value + 2))
                 """);
         var v2 = analyze("""
                 class_name LambdaContextSameForm
@@ -424,12 +424,17 @@ class FrontendLambdaIdentityAnalyzerTest {
                 
                 func arm():
                     sig_a.connect(func(value: int):
-                        pass)
+                        print(value + 2))
                     sig_a.connect(func(value: int):
-                        pass)
+                        print(value + 1))
                 """);
-        assertEquals(v1.getFirst().sourceIdentityKey(), v2.getFirst().sourceIdentityKey());
-        assertEquals(v1.getFirst().callSiteContext(), v2.getFirst().callSiteContext());
+        assertEquals(2, v1.size());
+        assertEquals(2, v2.size());
+        for (var i = 0; i < v1.size(); i++) {
+            assertEquals(v1.get(i).sourceIdentityKey(), v2.get(i).sourceIdentityKey());
+            assertEquals("call(base=sig_a, method=connect, arg=0)", v1.get(i).callSiteContext());
+            assertEquals(v1.get(i).callSiteContext(), v2.get(i).callSiteContext());
+        }
     }
 
     @Test

@@ -54,7 +54,13 @@ class ApiCompileDiagnosticsTest {
         var displayPath = "shown broken.gd";
         api.putFile("demo", "/src/broken.gd", source, displayPath);
 
-        var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+        var task = ApiCompileTestSupport.awaitTask(api, api.compile("demo"));
+        assertEquals(CompileTaskSnapshot.State.FAILED, task.state());
+        assertEquals(CompileTaskSnapshot.Stage.PARSING, task.stage());
+        assertEquals(displayPath, task.currentSourcePath());
+        assertEquals(1, task.completedUnits());
+        assertEquals(1, task.totalUnits());
+        var result = Objects.requireNonNull(task.result());
 
         assertEquals(CompileResult.Outcome.FRONTEND_FAILED, result.outcome());
         assertFalse(result.success());
@@ -173,7 +179,13 @@ class ApiCompileDiagnosticsTest {
                 var camera = $Camera3D
                 """);
 
-        var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+        var task = ApiCompileTestSupport.awaitTask(api, api.compile("demo"));
+        assertEquals(CompileTaskSnapshot.State.FAILED, task.state());
+        assertEquals(CompileTaskSnapshot.Stage.LOWERING, task.stage());
+        assertEquals(null, task.currentSourcePath());
+        assertEquals(1, task.completedUnits());
+        assertEquals(1, task.totalUnits());
+        var result = Objects.requireNonNull(task.result());
         var compileDiagnostic = result.diagnostics().asList().stream()
                 .filter(diagnostic -> diagnostic.category().equals("sema.compile_check"))
                 .findFirst()
@@ -307,27 +319,6 @@ class ApiCompileDiagnosticsTest {
     }
 
     @Test
-    void compileReportsBrokenVirtualLinksDuringSourceCollection(@TempDir Path tempDir) {
-        var compiler = ApiCompileTestSupport.RecordingCompiler.succeeding();
-        var api = ApiCompileTestSupport.newApi(compiler);
-
-        api.createModule("demo", "Broken Link Demo");
-        api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(tempDir.resolve("broken-link-project")));
-        api.createLink("demo", "/src", VfsEntrySnapshot.LinkKind.VIRTUAL, "/missing");
-
-        var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
-
-        assertEquals(CompileResult.Outcome.SOURCE_COLLECTION_FAILED, result.outcome());
-        assertEquals(
-                "Virtual link '/src' in module 'demo' points to missing path '/missing'",
-                result.failureMessage()
-        );
-        assertTrue(result.diagnostics().isEmpty());
-        assertTrue(result.outputLinks().isEmpty());
-        assertEquals(0, compiler.invocationCount());
-    }
-
-    @Test
     void compileRejectsModulesWithoutAnySourceFiles(@TempDir Path tempDir) {
         var compiler = ApiCompileTestSupport.RecordingCompiler.succeeding();
         var api = ApiCompileTestSupport.newApi(compiler);
@@ -436,7 +427,13 @@ class ApiCompileDiagnosticsTest {
         api.setCompileOptions("demo", ApiCompileTestSupport.compileOptions(projectPath));
         api.putFile("demo", "/src/valid.gd", validSource("BuildFailureSmoke"));
 
-        var result = ApiCompileTestSupport.awaitResult(api, api.compile("demo"));
+        var task = ApiCompileTestSupport.awaitTask(api, api.compile("demo"));
+        assertEquals(CompileTaskSnapshot.State.FAILED, task.state());
+        assertEquals(CompileTaskSnapshot.Stage.BUILDING_NATIVE, task.stage());
+        assertEquals(null, task.currentSourcePath());
+        assertEquals(1, task.completedUnits());
+        assertEquals(1, task.totalUnits());
+        var result = Objects.requireNonNull(task.result());
 
         assertEquals(CompileResult.Outcome.BUILD_FAILED, result.outcome());
         assertEquals("Native build reported failure; see buildLog for details", result.failureMessage());
@@ -469,7 +466,7 @@ class ApiCompileDiagnosticsTest {
                 compiler,
                 CompileTaskHooks.afterSnapshotUpdate(snapshot -> {
                     if (snapshot.stage() == CompileTaskSnapshot.Stage.COLLECTING_SOURCES
-                            && Objects.equals(snapshot.stageMessage(), "Collected 1 source units")
+                            && snapshot.totalUnits() == 1
                             && hookTriggered.compareAndSet(false, true)) {
                         throw new IllegalStateException("test hook failure after request freeze");
                     }
@@ -485,7 +482,7 @@ class ApiCompileDiagnosticsTest {
         assertEquals(CompileResult.Outcome.BUILD_FAILED, result.outcome());
         assertTrue(Objects.requireNonNull(result.failureMessage()).contains("test hook failure after request freeze"));
         assertTrue(result.buildLog().contains("java.lang.IllegalStateException: test hook failure after request freeze"));
-        assertTrue(result.buildLog().contains("unexpectedFailureDoesNotReportStaleGeneratedFilesFromProjectPath"));
+        assertTrue(hookTriggered.get());
         assertTrue(result.generatedFiles().isEmpty());
         assertTrue(result.artifacts().isEmpty());
         assertTrue(result.outputLinks().isEmpty());

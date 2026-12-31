@@ -269,20 +269,14 @@ class CConstructInsnGenEngineTest {
                 countedCreateInstanceBody.contains("gdcc_ref_counted_init_raw("),
                 "RefCounted GDCC create_instance itself should remain raw; external C callers own init.\n" + countedCreateInstanceBody
         );
-        assertFalse(
-                engineNodeConstructorBody.contains("try_destroy_object($node);"),
-                "Engine non-ref local should not be auto-destroyed."
-        );
+        GeneratedCAssertions.assertNoCleanup(engineNodeConstructorBody, "$node");
         assertTrue(
                 engineRefConstructorBody.contains("release_object(gdcc_RefCounted_fat_ptr_live_object($ref_counted));")
                         || engineRefConstructorBody.contains("release_object($ref_counted);"),
                 "Engine RefCounted local release path should be emitted.\n" + engineRefConstructorBody
         );
-        assertFalse(
-                resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_make_gdcc_plain_object_label")
-                        .contains("try_destroy_object(gdcc_GDConstructRuntimePlainObject_fat_ptr_live_object($plain_object));"),
-                "GDCC plain-object local should not be auto-destroyed."
-        );
+        GeneratedCAssertions.assertNoCleanup(
+                resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_make_gdcc_plain_object_label"), "$plain_object");
         assertTrue(
                 resolveFunctionBody(entrySource, "GDConstructObjectEngineNode_measure_gdcc_counted_worker_reference_count")
                         .contains("release_object(gdcc_GDConstructRuntimeCountedWorker_fat_ptr_live_object($worker));"),

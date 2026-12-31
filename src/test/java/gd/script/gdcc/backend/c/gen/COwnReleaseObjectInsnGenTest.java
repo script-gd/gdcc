@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -103,9 +102,7 @@ public class COwnReleaseObjectInsnGenTest {
 
         var body = codegen.generateFuncBody(workerClass, func);
         assertFalse(body.contains("own_object("));
-        assertFalse(body.contains("try_own_object("));
         assertFalse(body.contains("release_object("));
-        assertFalse(body.contains("try_release_object("));
     }
 
     @Test
@@ -127,7 +124,6 @@ public class COwnReleaseObjectInsnGenTest {
         codegen.prepare(newContext(new ExtensionAPI(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()), List.of(workerClass)), module);
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test

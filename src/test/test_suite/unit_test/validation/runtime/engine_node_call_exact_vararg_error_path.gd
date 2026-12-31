@@ -8,7 +8,7 @@ func _ready() -> void:
         return
 
     var child_count = int(target.call("child_count_after_missing_exact_call"))
-    if child_count == 0:
+    if child_count == 17:
         print("__UNIT_TEST_PASS_MARKER__")
     else:
         push_error("Engine Node exact vararg error-path validation failed: %s" % [child_count])

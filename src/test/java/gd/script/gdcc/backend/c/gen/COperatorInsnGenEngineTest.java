@@ -70,6 +70,15 @@ class COperatorInsnGenEngineTest {
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
         var entrySource = Files.readString(tempDir.resolve("entry.c"));
+        var start = entrySource.indexOf("godot_bool GDOperatorEngineNode_variant_equal_to_bool(");
+        var end = entrySource.indexOf("\n}", start);
+        assertTrue(start >= 0 && end > start, entrySource);
+        var equality = entrySource.substring(start, end);
+        assertTrue(equality.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL"), equality);
+        assertTrue(equality.contains("gdcc_check_variant_type_builtin"), equality);
+        assertTrue(equality.contains("GDEXTENSION_VARIANT_TYPE_BOOL"), equality);
+        assertTrue(equality.contains("godot_new_bool_with_Variant"), equality);
+
         assertTrue(entrySource.contains("pow("), entrySource);
         assertTrue(entrySource.contains("pow_int("), entrySource);
         assertTrue(entrySource.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_ADD"), entrySource);
@@ -184,28 +193,6 @@ class COperatorInsnGenEngineTest {
                 invalidInsn.getMessage().contains("Binary operator metadata is missing for signature (Array, IN, int)"),
                 invalidInsn.getMessage()
         );
-    }
-
-    @Test
-    @DisplayName("variant_evaluate should compile non-Variant result and emit runtime unpack type check")
-    void variantEvaluateShouldCompileNonVariantResultWithRuntimeUnpackCheck() throws IOException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
-
-        var tempDir = Path.of("tmp/test/operator_engine_variant_type_guard");
-        Files.createDirectories(tempDir);
-
-        var operatorClass = newVariantToBoolClass();
-        var buildResult = buildProject(tempDir, "operator_engine_variant_type_guard", operatorClass);
-        assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
-
-        var entrySource = Files.readString(tempDir.resolve("entry.c"));
-        assertTrue(entrySource.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL"), entrySource);
-        assertTrue(entrySource.contains("gdcc_check_variant_type_builtin"), entrySource);
-        assertTrue(entrySource.contains("GDEXTENSION_VARIANT_TYPE_BOOL"), entrySource);
-        assertTrue(entrySource.contains("godot_new_bool_with_Variant"), entrySource);
     }
 
     private static boolean isZigMissing() {
@@ -469,24 +456,6 @@ class COperatorInsnGenEngineTest {
                 rightName,
                 rightType,
                 operator
-        ));
-        return clazz;
-    }
-
-    private static @NotNull LirClassDef newVariantToBoolClass() {
-        var clazz = new LirClassDef("GDOperatorEngineVariantTypeGuardNode", "Node");
-        clazz.setSourceFile("operator_engine_variant_type_guard.gd");
-        var selfType = new GdObjectType(clazz.getName());
-        clazz.addFunction(newPackedVariantBinaryMethod(
-                "variant_equal_to_bool",
-                GdBoolType.BOOL,
-                selfType,
-                "left",
-                GdIntType.INT,
-                "right",
-                GdIntType.INT,
-                GodotOperator.EQUAL,
-                true
         ));
         return clazz;
     }

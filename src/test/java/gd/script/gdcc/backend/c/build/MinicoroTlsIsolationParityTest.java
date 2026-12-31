@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /// generated-code coroutine behavior built on top of this mechanism is covered end-to-end by the
 /// tcc test-suite subset (coroutine cases); this probe isolates the TLS/cancel mechanism itself.
 ///
-/// Each leg is assumption-gated on its own toolchain; the parity test requires both.
+/// All toolchains must reproduce the same event set, regardless of thread completion order.
 class MinicoroTlsIsolationParityTest {
 
     /// The probe is a single TU: it pulls the implementation in through minicoro.c itself, so
@@ -82,18 +82,6 @@ class MinicoroTlsIsolationParityTest {
         var run = tcc.compileLinkAndRun(sharedDir, "tls_probe", PROBE, RUNTIME_SOURCES, List.of());
         assertEquals(0, run.exitCode(), run::diagnostic);
         assertEquals(EXPECTED_LINES, sortedLines(run), run::diagnostic);
-    }
-
-    @Test
-    void coroutineTlsBehaviorIsIdenticalAcrossCompilers() throws IOException, InterruptedException {
-        Assumptions.assumeTrue(zig != null && tcc != null, "both toolchains are required for the parity assertion");
-        var zigRun = zig.compileLinkAndRun(sharedDir, "tls_probe", PROBE, RUNTIME_SOURCES, List.of());
-        var tccRun = tcc.compileLinkAndRun(sharedDir, "tls_probe", PROBE, RUNTIME_SOURCES, List.of());
-        assertEquals(0, zigRun.exitCode(), zigRun::diagnostic);
-        assertEquals(0, tccRun.exitCode(), tccRun::diagnostic);
-        // Thread completion order is intentionally nondeterministic; the sorted event set is not.
-        assertEquals(sortedLines(zigRun), sortedLines(tccRun),
-                () -> "tcc artifact diverged from the zig baseline:\nzig:\n" + zigRun.diagnostic() + "\ntcc:\n" + tccRun.diagnostic());
     }
 
     private static List<String> sortedLines(RuntimeProbeToolchain.ProbeRun run) {

@@ -1092,6 +1092,11 @@ class FrontendSuiteResolverTest {
 
         resolveWithDefaultOwnerProcedures(phaseInput);
 
+        var operands = requireValue(phaseInput.analysisData().forIterationPlans().get(forStatement)).sourceOperands();
+        assertEquals(rangeCall.arguments().size(), operands.size());
+        for (var i = 0; i < operands.size(); i++) {
+            assertSame(rangeCall.arguments().get(i), operands.get(i));
+        }
         assertAll(
                 () -> assertEquals(3, rangeCall.arguments().size()),
                 () -> assertNotNull(phaseInput.analysisData().expressionTypes().get(rangeCall.arguments().getFirst())),
@@ -1177,40 +1182,6 @@ class FrontendSuiteResolverTest {
                         "some_range(3) call root must have expression type via ordinary pipeline"),
                 () -> assertNotNull(phaseInput.analysisData().resolvedCalls().get(someRangeCall),
                         "some_range(3) must produce resolved call via ordinary pipeline")
-        );
-    }
-
-    @Test
-    void ordinaryIterableReadsPrefixOverlayAndBodyEnters() throws Exception {
-        var phaseInput = phaseInput("suite_d0_ordinary_iterable.gd", """
-                class_name SuiteD0OrdinaryIterable
-                extends Node
-                
-                func ping():
-                    var limit := 3
-                    for i in limit:
-                        var x := i
-                """);
-        var pingFunction = findStatement(
-                phaseInput.unit().ast().statements(),
-                FunctionDeclaration.class,
-                functionDeclaration -> functionDeclaration.name().equals("ping")
-        );
-        var forStatement = findStatement(pingFunction.body().statements(), ForStatement.class, _ -> true);
-        var fromFor = findStatement(
-                forStatement.body().statements(),
-                VariableDeclaration.class,
-                variableDeclaration -> variableDeclaration.name().equals("x")
-        );
-
-        resolveWithDefaultOwnerProcedures(phaseInput);
-
-        var iterableType = requireValue(phaseInput.analysisData().expressionTypes().get(forStatement.iterable()));
-        assertAll(
-                () -> assertEquals(GdIntType.INT, requireType(iterableType.publishedType()),
-                        "limit must be stabilized to int"),
-                () -> assertEquals(GdIntType.INT, phaseInput.analysisData().slotTypes().get(fromFor),
-                        "body local x is int because iterator i is refined to int by D1")
         );
     }
 

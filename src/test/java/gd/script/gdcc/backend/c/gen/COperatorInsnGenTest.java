@@ -42,7 +42,6 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -79,7 +78,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Primitive compare metadata is missing"), ex.getMessage());
     }
 
@@ -224,7 +222,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Object comparison supports only == and !="), ex.getMessage());
     }
 
@@ -340,7 +337,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Operator result type 'bool' is not assignable"), ex.getMessage());
     }
 
@@ -360,7 +356,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("cannot be a reference"), ex.getMessage());
     }
 
@@ -494,7 +489,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Operator result type 'bool' is not assignable"), ex.getMessage());
     }
 
@@ -514,7 +508,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Binary operator metadata is missing for signature (String, GREATER, int)"), ex.getMessage());
     }
 
@@ -534,7 +527,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Binary operator metadata is missing for signature (String, SUBTRACT, int)"), ex.getMessage());
     }
 
@@ -554,7 +546,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Binary operator metadata is missing for signature (String, IN, int)"), ex.getMessage());
     }
 
@@ -574,7 +565,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Binary operator metadata is missing for signature (String, GREATER, int)"), ex.getMessage());
     }
 
@@ -643,7 +633,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into operator result target variable 'result'"), ex.getMessage());
     }
 
@@ -932,7 +921,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Primitive fast path metadata is missing"), ex.getMessage());
     }
 
@@ -1065,7 +1053,6 @@ class COperatorInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("Binary operator metadata is missing for signature (int, IN, Dictionary[String, int])"), ex.getMessage());
     }
 

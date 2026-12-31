@@ -1,5 +1,9 @@
 package gd.script.gdcc.frontend.sema.analyzer;
 
+import dev.superice.gdparser.frontend.ast.ForStatement;
+import gd.script.gdcc.frontend.sema.FrontendForIterationRoute;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.PreloadExpression;
@@ -239,6 +243,12 @@ class FrontendGdScriptLanguageFunctionSemaTest {
                         """
         );
 
+        var loop = findNode(analyzed.ast(), ForStatement.class, _ -> true);
+        var plan = analyzed.analysisData().forIterationPlans().get(loop);
+        assertNotNull(plan);
+        assertEquals(FrontendForIterationRoute.RANGE_CALL, plan.route());
+        assertNull(analyzed.analysisData().resolvedCalls().get(loop.iterable()));
+        assertNull(analyzed.analysisData().expressionTypes().get(loop.iterable()));
         assertEquals(
                 List.of(),
                 errorDiagnostics(analyzed),

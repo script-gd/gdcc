@@ -71,7 +71,6 @@ import dev.superice.gdparser.frontend.ast.LambdaExpression;
 import dev.superice.gdparser.frontend.ast.LiteralExpression;
 import dev.superice.gdparser.frontend.ast.MatchStatement;
 import dev.superice.gdparser.frontend.ast.PassStatement;
-import dev.superice.gdparser.frontend.ast.Point;
 import dev.superice.gdparser.frontend.ast.Range;
 import dev.superice.gdparser.frontend.ast.ReturnStatement;
 import dev.superice.gdparser.frontend.ast.SelfExpression;
@@ -109,7 +108,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrontendCfgGraphBuilderTest {
-    private static final Range SYNTHETIC_RANGE = new Range(0, 1, new Point(0, 0), new Point(0, 1));
 
     @Test
     void buildExecutableBodyEmitsMinimumIntegerWithoutMaterializingItsMagnitude() {
@@ -1131,7 +1129,12 @@ class FrontendCfgGraphBuilderTest {
         var helperCallValue = assertInstanceOf(CallItem.class, items.get(2));
         var outerCallValue = assertInstanceOf(CallItem.class, items.get(3));
 
+        var payload = outerCallValue.writableRoutePayloadOrNull();
+        assertNotNull(payload);
         assertAll(
+                () -> assertEquals(FrontendWritableRoutePayload.RootKind.DIRECT_SLOT, payload.root().kind()),
+                () -> assertEquals(FrontendWritableRoutePayload.LeafKind.DIRECT_SLOT, payload.leaf().kind()),
+                () -> assertTrue(payload.reverseCommitSteps().isEmpty()),
                 () -> assertFalse(analyzed.diagnostics().hasErrors()),
                 () -> assertEquals(4, items.size()),
                 () -> assertSame(receiver, receiverValue.expression()),
@@ -1194,43 +1197,6 @@ class FrontendCfgGraphBuilderTest {
                         FrontendWritableRoutePayload.LeafKind.DIRECT_SLOT,
                         payload.leaf().kind()
                 ),
-                () -> assertTrue(payload.reverseCommitSteps().isEmpty())
-        );
-    }
-
-    @Test
-    void buildExecutableBodyKeepsCommitStepsEmptyForAliasPublishedReceiverCall() throws Exception {
-        var analyzed = analyzeFunction(
-                "cfg_builder_identifier_receiver_alias_writeback.gd",
-                """
-                        class_name CfgBuilderIdentifierReceiverAliasWriteback
-                        extends RefCounted
-                        
-                        func ping(values: PackedInt32Array, seed: int) -> void:
-                            values.push_back(seed)
-                        """,
-                "ping",
-                Map.of(
-                        "CfgBuilderIdentifierReceiverAliasWriteback",
-                        "RuntimeCfgBuilderIdentifierReceiverAliasWriteback"
-                )
-        );
-
-        var rootBlock = analyzed.function().body();
-        var build = new FrontendCfgGraphBuilder().buildExecutableBody(rootBlock, analyzed.analysisData());
-        var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode("seq_0"));
-        var callValue = entryNode.items().stream()
-                .filter(CallItem.class::isInstance)
-                .map(CallItem.class::cast)
-                .filter(item -> item.callableName().equals("push_back"))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing push_back CallItem"));
-        var payload = callValue.writableRoutePayloadOrNull();
-
-        assertAll(
-                () -> assertFalse(analyzed.diagnostics().hasErrors()),
-                () -> assertNotNull(payload),
-                () -> assertTrue(entryNode.items().stream().anyMatch(DirectSlotAliasValueItem.class::isInstance)),
                 () -> assertTrue(payload.reverseCommitSteps().isEmpty())
         );
     }
@@ -1365,54 +1331,6 @@ class FrontendCfgGraphBuilderTest {
         assertEquals(FrontendBindingKind.CAPTURE, analyzed.analysisData().symbolBindings().get(payload.root().anchor()).kind());
         assertFalse(items.stream().anyMatch(DirectSlotAliasValueItem.class::isInstance));
         assertTrue(payload.reverseCommitSteps().isEmpty());
-    }
-
-    @Test
-    void buildExecutableBodySkipsDirectSlotCommitStepForPackedParameterReceiver() throws Exception {
-        var analyzed = analyzeFunction(
-                "cfg_builder_parameter_receiver_nested_call_writeback.gd",
-                """
-                        class_name CfgBuilderParameterReceiverNestedCallWriteback
-                        extends RefCounted
-                        
-                        func helper(value: int) -> int:
-                            return value + 1
-                        
-                        func ping(values: PackedInt32Array, seed: int) -> void:
-                            values.push_back(helper(seed))
-                        """,
-                "ping",
-                Map.of(
-                        "CfgBuilderParameterReceiverNestedCallWriteback",
-                        "RuntimeCfgBuilderParameterReceiverNestedCallWriteback"
-                )
-        );
-
-        var rootBlock = analyzed.function().body();
-        var build = new FrontendCfgGraphBuilder().buildExecutableBody(rootBlock, analyzed.analysisData());
-        var entryNode = assertInstanceOf(FrontendCfgGraph.SequenceNode.class, build.graph().requireNode("seq_0"));
-        var outerCallValue = entryNode.items().stream()
-                .filter(CallItem.class::isInstance)
-                .map(CallItem.class::cast)
-                .filter(item -> item.callableName().equals("push_back"))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Missing outer push_back CallItem"));
-        var payload = outerCallValue.writableRoutePayloadOrNull();
-
-        // The snapshot shares the Packed holder with the parameter slot inside this function.
-        assertAll(
-                () -> assertFalse(analyzed.diagnostics().hasErrors()),
-                () -> assertNotNull(payload),
-                () -> assertEquals(
-                        FrontendWritableRoutePayload.RootKind.DIRECT_SLOT,
-                        payload.root().kind()
-                ),
-                () -> assertEquals(
-                        FrontendWritableRoutePayload.LeafKind.DIRECT_SLOT,
-                        payload.leaf().kind()
-                ),
-                () -> assertTrue(payload.reverseCommitSteps().isEmpty())
-        );
     }
 
     @Test
@@ -2230,16 +2148,6 @@ class FrontendCfgGraphBuilderTest {
     }
 
     @Test
-    void classifyDirectSlotAliasArgumentsRequiresSnapshotForAssignmentExpression() throws Exception {
-        var assignmentExpression = new AssignmentExpression("=", identifier("values"), identifier("other"), SYNTHETIC_RANGE);
-
-        assertEquals(
-                "REQUIRES_SNAPSHOT",
-                invokeAliasArgumentSafety(List.of(assignmentExpression))
-        );
-    }
-
-    @Test
     void buildExecutableBodyKeepsNonMutatingDirectSlotReceiverOnOpaqueValueSurface() throws Exception {
         var analyzed = analyzeFunction(
                 "cfg_builder_non_mutating_receiver_call.gd",
@@ -2450,10 +2358,37 @@ class FrontendCfgGraphBuilderTest {
                 """, "run", Map.of("BranchingAssignment", "RuntimeBranchingAssignment"));
         assertFalse(analyzed.diagnostics().hasErrors(), () -> analyzed.diagnostics().snapshot().toString());
         var graph = new FrontendCfgGraphBuilder().buildExecutableBody(analyzed.function().body(), analyzed.analysisData()).graph();
-        var items = graph.nodes().values().stream().filter(FrontendCfgGraph.SequenceNode.class::isInstance)
-                .map(FrontendCfgGraph.SequenceNode.class::cast).flatMap(node -> node.items().stream()).toList();
-        assertEquals(2, items.stream().filter(AssignmentItem.class::isInstance).count());
-        assertEquals(2, items.stream().filter(MemberLoadItem.class::isInstance).count());
+        var items = collectReachableItemsBeforeTargets(graph, graph.entryNodeId(), Set.of());
+        var writes = items.stream().filter(AssignmentItem.class::isInstance).map(AssignmentItem.class::cast).toList();
+        var reads = items.stream().filter(MemberLoadItem.class::isInstance).map(MemberLoadItem.class::cast).toList();
+        assertEquals(2, writes.size());
+        assertEquals(2, reads.size());
+        for (var statement : analyzed.function().body().statements()) {
+            var assignment = assertInstanceOf(AssignmentExpression.class,
+                    assertInstanceOf(ExpressionStatement.class, statement).expression());
+            var target = assertInstanceOf(AttributeExpression.class, assignment.left());
+            var subscript = assertInstanceOf(AttributeSubscriptStep.class, target.steps().getLast());
+            var write = writes.stream().filter(it -> it.writableRoutePayload().routeAnchor() == assignment)
+                    .findFirst().orElseThrow();
+            var read = reads.stream().filter(it -> target.steps().stream().anyMatch(step -> step == it.anchor()))
+                    .findFirst().orElseThrow();
+            var leaf = write.writableRoutePayload().leaf();
+            assertEquals("flags", read.memberName());
+            assertEquals(read.resultValueId(), leaf.containerValueIdOrNull());
+            assertEquals(1, leaf.operandValueIds().size());
+            assertMergedValue(items, subscript.arguments().getFirst(), leaf.operandValueIds().getFirst());
+            assertMergedValue(items, assignment.right(), write.rhsValueId());
+        }
+    }
+
+    private static void assertMergedValue(List<SequenceItem> items, Expression expression, String expectedId) {
+        var arms = items.stream().filter(MergeValueItem.class::isInstance).map(MergeValueItem.class::cast)
+                .filter(item -> item.mergeAnchor() == expression).toList();
+        assertEquals(2, arms.size());
+        assertNotEquals(arms.getFirst().sourceValueId(), arms.getLast().sourceValueId());
+        for (var arm : arms) {
+            assertEquals(expectedId, arm.resultValueId());
+        }
     }
 
     @Test
@@ -3697,7 +3632,6 @@ class FrontendCfgGraphBuilderTest {
                 () -> assertEquals(2, entryNode.items().size()),
                 () -> assertEquals("local", declaration.declaration().name()),
                 () -> assertTrue(declaration.operandValueIds().isEmpty()),
-                () -> assertEquals(List.of(), declaration.operandValueIds()),
                 () -> assertEquals("v0", returnValue.resultValueId())
         );
     }
@@ -5192,18 +5126,6 @@ class FrontendCfgGraphBuilderTest {
         }
         assertEquals(1, matches.size(), () -> "Expected exactly one " + itemType.getSimpleName());
         return matches.getFirst();
-    }
-
-    private static @NotNull String invokeAliasArgumentSafety(
-            @NotNull List<? extends Expression> arguments
-    ) throws Exception {
-        var method = FrontendCfgGraphBuilder.class.getDeclaredMethod("classifyDirectSlotAliasArguments", List.class);
-        method.setAccessible(true);
-        return ((Enum<?>) method.invoke(new FrontendCfgGraphBuilder(), arguments)).name();
-    }
-
-    private static @NotNull IdentifierExpression identifier(@NotNull String name) {
-        return new IdentifierExpression(name, SYNTHETIC_RANGE);
     }
 
     private static @NotNull AnalyzedFunction analyzeFunction(

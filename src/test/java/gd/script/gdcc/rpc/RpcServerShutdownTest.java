@@ -16,7 +16,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -55,22 +55,12 @@ class RpcServerShutdownTest {
         });
         assertFalse(shutdown.consumeServingExchange(), "fresh latch must not report a serving mark");
 
-        var requesterServed = new AtomicBoolean();
-        var requesterServedTwice = new AtomicBoolean(true);
-        var requesterRan = new CountDownLatch(1);
-        var requester = Thread.ofPlatform().start(() -> {
-            shutdown.requestExit();
-            requesterServed.set(shutdown.consumeServingExchange());
-            requesterServedTwice.set(shutdown.consumeServingExchange());
-            requesterRan.countDown();
-        });
-        assertTrue(requesterRan.await(10, TimeUnit.SECONDS));
-        assertTrue(requesterServed.get(), "the requesting thread must observe its own serving mark");
-        assertFalse(requesterServedTwice.get(), "the serving mark must be consumed exactly once");
-        assertFalse(shutdown.consumeServingExchange(),
-                "an unrelated thread must never observe the serving mark");
+        shutdown.requestExit();
+        var unrelated = CompletableFuture.supplyAsync(shutdown::consumeServingExchange);
+        assertFalse(unrelated.get(10, TimeUnit.SECONDS), "an unrelated thread must not consume the pending mark");
+        assertTrue(shutdown.consumeServingExchange(), "the requesting thread must observe its own serving mark");
+        assertFalse(shutdown.consumeServingExchange(), "the serving mark must be consumed exactly once");
         assertTrue(shutdown.isExitRequested());
-        requester.join(10_000);
     }
 
     @Test
@@ -135,6 +125,20 @@ class RpcServerShutdownTest {
             assertTrue(JsonParser.parseString(repeated.body()).getAsJsonObject()
                     .getAsJsonObject("result").keySet().isEmpty());
             assertEquals(1, exitCalls.get(), "exit action must run exactly once");
+        }
+    }
+
+    @Test
+    void shutdownNotificationAloneTriggersExit() throws Exception {
+        var exit = new CountDownLatch(1);
+        var shutdown = RpcServerShutdown.forTesting(exit::countDown);
+        try (var api = new API();
+             var server = JsonRpcServer.start(new JsonRpcDispatcher(api, shutdown),
+                     "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
+            var response = post(server, SHUTDOWN_NOTIFICATION);
+            assertEquals(204, response.statusCode());
+            assertEquals("", response.body());
+            assertTrue(exit.await(10, TimeUnit.SECONDS), "notification must trigger exit without a prior request");
         }
     }
 

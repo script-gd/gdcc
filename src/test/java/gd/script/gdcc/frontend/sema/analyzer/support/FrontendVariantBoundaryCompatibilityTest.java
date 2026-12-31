@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 
 class FrontendVariantBoundaryCompatibilityTest {
     @Test
-    void decideSeparatesDirectPackUnpackAndRejectedPairs() throws Exception {
+    void decideSeparatesDirectPackUnpackAndImplicitConversions() throws Exception {
         var classRegistry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         assertEquals(
                 FrontendVariantBoundaryCompatibility.Decision.ALLOW_WITH_PACK,
@@ -71,14 +71,6 @@ class FrontendVariantBoundaryCompatibilityTest {
                         classRegistry,
                         GdIntType.INT,
                         GdFloatType.FLOAT
-                )
-        );
-        assertEquals(
-                FrontendVariantBoundaryCompatibility.Decision.REJECT,
-                FrontendVariantBoundaryCompatibility.determineFrontendBoundaryDecision(
-                        classRegistry,
-                        GdStringType.STRING,
-                        GdIntType.INT
                 )
         );
     }

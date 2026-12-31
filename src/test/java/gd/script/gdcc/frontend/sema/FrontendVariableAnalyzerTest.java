@@ -744,7 +744,26 @@ class FrontendVariableAnalyzerTest {
             "func probe():\n    match 2:\n        var seed:\n            var mid := func():\n                var cb := func(): return seed\n                var seed := 1"
     })
     void rejectsLaterLambdaDeclarationWithoutLosingEarlierCapture(String source) throws Exception {
-        requireLambdaNameConflict(analyzeLambdaNames(source));
+        var analysis = analyzeLambdaNames(source);
+        requireLambdaNameConflict(analysis);
+        var function = assertInstanceOf(FunctionDeclaration.class, analysis.sourceUnits().getFirst().ast().statements().getLast());
+        var first = function.body().statements().getFirst();
+        Node expected = switch (first) {
+            case VariableDeclaration local -> local;
+            case ForStatement loop -> loop;
+            case MatchStatement match -> match.sections().getFirst().patterns().getFirst();
+            case ReturnStatement ret -> {
+                var outer = assertInstanceOf(LambdaExpression.class, ret.value());
+                yield outer.parameters().isEmpty() ? function.parameters().getFirst() : outer.parameters().getFirst();
+            }
+            default -> throw new AssertionError(first);
+        };
+        var captures = analysis.lambdaPlans().values().stream().flatMap(plan -> plan.captures().stream())
+                .filter(capture -> capture.name().equals("seed")).toList();
+        assertFalse(captures.isEmpty());
+        for (var capture : captures) {
+            assertSame(expected, capture.sourceDeclaration());
+        }
     }
 
     @Test

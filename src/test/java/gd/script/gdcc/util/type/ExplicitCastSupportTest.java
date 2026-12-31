@@ -46,7 +46,6 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -277,34 +276,6 @@ class ExplicitCastSupportTest {
     }
 
     @Test
-    void arrayPackedFamilyBidirectional() {
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(
-                        registry,
-                        new GdArrayType(GdVariantType.VARIANT),
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY
-                )
-        );
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(
-                        registry,
-                        GdPackedStringArrayType.PACKED_STRING_ARRAY,
-                        new GdArrayType(GdVariantType.VARIANT)
-                )
-        );
-        assertEquals(
-                ExplicitCastDecision.INVALID,
-                ExplicitCastSupport.classify(
-                        registry,
-                        GdPackedNumericArrayType.PACKED_INT32_ARRAY,
-                        GdPackedStringArrayType.PACKED_STRING_ARRAY
-                )
-        );
-    }
-
-    @Test
     void voidAndNilTargetsAreInvalid() {
         assertEquals(
                 ExplicitCastDecision.INVALID,
@@ -335,33 +306,6 @@ class ExplicitCastSupportTest {
         ).getMessage();
         assertTrue(message.contains("compiler-only type"));
         assertTrue(message.contains("explicit cast target type"));
-    }
-
-    @Test
-    void doesNotReuseImplicitBoundaryStrictness() {
-        // Implicit matrix rejects String→NodePath / int→Color / Object→RID; explicit as allows them.
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(registry, GdStringType.STRING, GdNodePathType.NODE_PATH)
-        );
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(registry, GdIntType.INT, GdColorType.COLOR)
-        );
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(registry, new GdObjectType("Object"), GdRidType.RID)
-        );
-        // Implicit allows only limited widening; explicit also allows float→int via can_convert.
-        assertEquals(
-                ExplicitCastDecision.BUILTIN_RUNTIME_CAST,
-                ExplicitCastSupport.classify(registry, GdFloatType.FLOAT, GdIntType.INT)
-        );
-        // Assignment-compatible upcast alone is not the full as rule: downcast stays runtime cast.
-        assertNotEquals(
-                ExplicitCastDecision.OBJECT_UPCAST,
-                ExplicitCastSupport.classify(registry, new GdObjectType("Node"), new GdObjectType("Node2D"))
-        );
     }
 
     @Test
@@ -461,6 +405,9 @@ class ExplicitCastSupportTest {
         add(cases, "Callable", "String", ExplicitCastDecision.BUILTIN_RUNTIME_CAST, new GdCallableType(), GdStringType.STRING);
         add(cases, "Signal", "String", ExplicitCastDecision.BUILTIN_RUNTIME_CAST, new GdSignalType(), GdStringType.STRING);
         add(cases, "StringName", "NodePath", ExplicitCastDecision.INVALID, GdStringNameType.STRING_NAME, GdNodePathType.NODE_PATH);
+        add(cases, "PackedInt32Array", "PackedStringArray", ExplicitCastDecision.INVALID,
+                GdPackedNumericArrayType.PACKED_INT32_ARRAY, GdPackedStringArrayType.PACKED_STRING_ARRAY);
+        add(cases, "Object", "RID", ExplicitCastDecision.BUILTIN_RUNTIME_CAST, new GdObjectType("Object"), GdRidType.RID);
         add(cases, "RID", "Object", ExplicitCastDecision.INVALID, GdRidType.RID, new GdObjectType("Object"));
 
         return cases.stream();

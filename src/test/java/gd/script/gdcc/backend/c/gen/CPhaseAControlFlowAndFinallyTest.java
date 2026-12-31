@@ -61,7 +61,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         var body = codegen.generateFuncBody(clazz, func);
 
         assertTrue(body.contains("goto __finally__;"));
-        assertTrue(body.contains("__finally__: // __finally__"));
+        assertTrue(body.contains("__finally__:"));
         assertTrue(body.contains("return;"));
     }
 
@@ -112,7 +112,6 @@ public class CPhaseAControlFlowAndFinallyTest {
         var body = codegen.generateFuncBody(clazz, func);
 
         assertTrue(body.contains("return _return_val;"));
-        assertFalse(body.contains("Return value variable ID _return_val does not exist"));
     }
 
     @Test
@@ -164,7 +163,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertTrue(body.contains("_return_val = $obj;"), body);
         assertTrue(body.contains("$obj = (gdcc_RefCounted_fat_ptr){ 0 };"), body);
         assertTrue(body.contains("release_object(gdcc_RefCounted_fat_ptr_live_object($obj));"), body);
-        assertFalse(body.contains("release_object(_return_val);"), body);
+        GeneratedCAssertions.assertNoCleanup(body, "_return_val");
         assertTrue(body.contains("return _return_val;"), body);
         assertTrue(
                 body.indexOf("$obj = (gdcc_RefCounted_fat_ptr){ 0 };")
@@ -189,7 +188,6 @@ public class CPhaseAControlFlowAndFinallyTest {
 
         var codegen = newCodegen(new LirModule("test_module", List.of(clazz)), List.of(clazz));
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(clazz, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
     }
 
     @Test
@@ -301,8 +299,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         assertTrue(body.contains(
                 "release_object(gdcc_TestClass_fat_ptr_live_object($managedLocal));"
         ), body);
-        assertFalse(body.contains("release_object(_return_val);"), body);
-        assertFalse(body.contains("try_release_object(_return_val);"), body);
+        GeneratedCAssertions.assertNoCleanup(body, "_return_val");
     }
 
     @Test

@@ -10,8 +10,9 @@ func _ready() -> void:
 
     var exact: Dictionary[StringName, Node] = {
         &"root": Node.new(),
+        &"leaf": null,
     }
-    if int(target.call("accept_payloads", exact)) != 11 or int(target.call("read_accept_calls")) != 1:
+    if int(target.call("accept_payloads", exact)) != 12 or int(target.call("read_accept_calls")) != 1:
         push_error("Typed dictionary plain-guard setup failed.")
         return
 

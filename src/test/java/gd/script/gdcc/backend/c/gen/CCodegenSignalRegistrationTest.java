@@ -39,7 +39,6 @@ class CCodegenSignalRegistrationTest {
 
         assertContainsAll(
                 bindBody,
-                "// Signals",
                 "godot_classdb_register_extension_class_signal(class_library, class_name, GD_STATIC_SN(u8\"pinged\"), NULL, 0);"
         );
         assertFalse(bindBody.contains("signal_args"), bindBody);
@@ -70,7 +69,6 @@ class CCodegenSignalRegistrationTest {
 
         assertContainsAll(
                 bindBody,
-                "// Signals",
                 "GDExtensionPropertyInfo signal_args[] = {",
                 "gdcc_make_property_full(GDEXTENSION_VARIANT_TYPE_INT, GD_STATIC_SN(u8\"count\"), godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_DEFAULT)",
                 "gdcc_make_property_full(GDEXTENSION_VARIANT_TYPE_NIL, GD_STATIC_SN(u8\"data\"), godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_DEFAULT | godot_PROPERTY_USAGE_NIL_IS_VARIANT)",
@@ -130,7 +128,6 @@ class CCodegenSignalRegistrationTest {
 
         var bindBody = generateBindMethodsBody(host, "PlainHost");
 
-        assertTrue(bindBody.contains("// Signals"), bindBody);
         assertFalse(bindBody.contains("godot_classdb_register_extension_class_signal"), bindBody);
     }
 

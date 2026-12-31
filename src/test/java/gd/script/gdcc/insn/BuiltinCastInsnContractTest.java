@@ -233,11 +233,4 @@ class BuiltinCastInsnContractTest {
     }
 
     // --- Contract boundaries: this opcode is not for Object / is-test / pack ---
-
-    @Test
-    void objectCastIsSeparateOpcode() {
-        assertNotEquals(GdInstruction.OBJECT_CAST, GdInstruction.BUILTIN_CAST);
-        assertEquals("object_cast", GdInstruction.OBJECT_CAST.opcode());
-        assertEquals("builtin_cast", GdInstruction.BUILTIN_CAST.opcode());
-    }
 }

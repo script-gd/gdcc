@@ -75,7 +75,7 @@ class GodotBindingToolAbiSupportTest {
                 () -> assertTrue(abi.contains("godot_Node_INTERNAL_MODE_BACK = 2")),
                 () -> assertTrue(enums.contains("godot_PROPERTY_HINT_ARRAY_TYPE = 31")),
                 () -> assertTrue(enums.contains("godot_METHOD_FLAG_STATIC = 32")),
-                () -> assertTrue(constants.contains("Godot 4.5.1 exports no standalone global constants")),
+                () -> assertFalse(constants.matches("(?s).*#define\\s+godot_\\w+.*"), constants),
                 () -> assertTrue(sizes.contains("#error \"GDCC C backend supports only single-precision Godot real_t builds\"")),
                 () -> assertTrue(sizes.contains("#define GDCC_GODOT_BUILD_FLOAT_64")),
                 () -> assertTrue(sizes.contains("#define GDCC_GODOT_SIZE_Variant 24")),

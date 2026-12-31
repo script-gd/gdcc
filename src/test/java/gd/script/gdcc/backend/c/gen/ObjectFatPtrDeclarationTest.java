@@ -274,6 +274,7 @@ class ObjectFatPtrDeclarationTest {
             assertEquals("GDExtensionObjectPtr", helper.renderObjectReceiverType(ENGINE_NODE));
 
             assertEquals("GdccWorker *", helper.renderObjectRawPointerType(GDCC_WORKER));
+            assertEquals("GDExtensionObjectPtr", helper.renderObjectReceiverType(GDCC_WORKER));
             assertEquals("gdcc_GdccWorker_fat_ptr", helper.renderObjectFatPtrStorageType(GDCC_WORKER));
         }
 
@@ -316,7 +317,7 @@ class ObjectFatPtrDeclarationTest {
             var header = generateFile(List.of(workerClass, gdccWorkerClass), "object_fat_ptr_types.h");
 
             var workerForwardDecl = header.indexOf("typedef struct Worker Worker;");
-            var fatPtrBlock = header.indexOf("// Object fat pointer declarations");
+            var fatPtrBlock = header.indexOf("typedef struct gdcc_");
             assertTrue(workerForwardDecl >= 0, header);
             assertTrue(fatPtrBlock > workerForwardDecl, header);
 
@@ -356,10 +357,7 @@ class ObjectFatPtrDeclarationTest {
             assertTrue(forwardDecl >= 0, header);
             assertTrue(objectFatPtrTypesInclude > forwardDecl, header);
             assertTrue(structDef > objectFatPtrTypesInclude, header);
-            assertFalse(header.contains("// Object fat pointer declarations"), header);
-            assertFalse(header.contains("// Object fat pointer helpers"), header);
-            assertFalse(header.contains("// Object fat pointer upcast helpers"), header);
-            assertFalse(header.contains("typedef struct gdcc_Worker_fat_ptr"), header);
+            assertFalse(header.matches("(?s).*\\b(?:typedef struct|static inline) [^;{]*_fat_ptr.*"), header);
         }
 
         @Test
@@ -375,7 +373,7 @@ class ObjectFatPtrDeclarationTest {
 
             var objectFatPtrTypesInclude = header.indexOf("#include \"object_fat_ptr_types.h\"");
             var engineBindsInclude = header.indexOf("#include \"engine_method_binds.h\"");
-            var bindingHelpers = header.indexOf("// Method binding helpers");
+            var bindingHelpers = header.indexOf("static void call_Worker_");
             assertTrue(objectFatPtrTypesInclude >= 0, header);
             assertTrue(engineBindsInclude > objectFatPtrTypesInclude, header);
             assertTrue(engineBindsInclude < bindingHelpers, header);
@@ -386,7 +384,7 @@ class ObjectFatPtrDeclarationTest {
         void objectFatPtrTypesHeaderOmitsFatPtrBlockWhenNoObjectSpecs() {
             var header = generateFile(List.of(), "object_fat_ptr_types.h");
 
-            assertFalse(header.contains("// Object fat pointer declarations"), header);
+            assertFalse(header.contains("_fat_ptr"), header);
         }
 
         @Test
@@ -430,7 +428,6 @@ class ObjectFatPtrDeclarationTest {
 
             var header = generateFile(List.of(workerClass, newClass("GdccWorker")), "object_fat_ptr_types.h");
 
-            assertTrue(header.contains("// Object fat pointer helpers"), header);
             assertContainsOnce(header, "static inline gdcc_Node_fat_ptr gdcc_Node_fat_ptr_from_raw(GDExtensionObjectPtr raw)");
             assertContainsOnce(header, "static inline gdcc_Node_fat_ptr gdcc_Node_fat_ptr_from_variant(const godot_Variant *value)");
             assertContainsOnce(header, "static inline GDExtensionObjectPtr gdcc_Node_fat_ptr_live_object(gdcc_Node_fat_ptr value)");
@@ -504,14 +501,6 @@ class ObjectFatPtrDeclarationTest {
             ), header);
             assertTrue(header.contains("result.instance_id = value.instance_id;"), header);
             assertFalse(header.contains("gdcc_RefCounted_fat_ptr_upcast_to_GdccWorker"), header);
-        }
-
-        @Test
-        @DisplayName("modules without object specs emit no per-type helpers")
-        void noSpecsNoHelpers() {
-            var header = generateFile(List.of(), "object_fat_ptr_types.h");
-
-            assertFalse(header.contains("// Object fat pointer helpers"), header);
         }
     }
 

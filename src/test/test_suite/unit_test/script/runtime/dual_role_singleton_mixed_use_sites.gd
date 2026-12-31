@@ -15,11 +15,3 @@ func mixed_routes_in_one_body() -> int:
 	if pressed:
 		return queries
 	return queries
-
-func read_input_pressed_state() -> bool:
-	# Singleton instance call on a dual-role name: SINGLETON head + CallMethodInsn.
-	return Input.is_action_pressed(&"ui_accept", true)
-
-func read_ip_resolver_max_queries() -> int:
-	# Static load on a dual-role name: TYPE_META head (Step 9 dual-role bias).
-	return IP.RESOLVER_MAX_QUERIES

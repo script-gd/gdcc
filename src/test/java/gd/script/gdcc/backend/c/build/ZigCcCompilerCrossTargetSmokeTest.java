@@ -2,7 +2,6 @@ package gd.script.gdcc.backend.c.build;
 
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
@@ -14,7 +13,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -66,17 +64,6 @@ public class ZigCcCompilerCrossTargetSmokeTest {
         for (var zigTarget : List.of("x86_64-linux-android", "aarch64-linux-android", "wasm32-emscripten")) {
             assertEquals(CLtoMode.THIN, ZigCcCompiler.resolveLtoMode(zigTarget, false, COptimizationLevel.RELEASE), zigTarget);
             assertEquals(CLtoMode.NONE, ZigCcCompiler.resolveLtoMode(zigTarget, false, COptimizationLevel.DEBUG), zigTarget);
-        }
-    }
-
-    @Test
-    @Disabled("gdcc rejects Web builds with Zig; use JustClang. Android linking requires the NDK and Bionic.")
-    public void webAndAndroidRealBuildsRemainKnownLimitations(@TempDir Path tempDir) throws IOException {
-        for (var target : List.of(TargetPlatform.WEB_WASM32, TargetPlatform.ANDROID_X86_64, TargetPlatform.ANDROID_AARCH64)) {
-            var projectDir = Files.createDirectories(tempDir.resolve(target.name().toLowerCase(Locale.ROOT)));
-            var result = compileProbe(projectDir, target);
-            assertTrue(result.success(), () -> target + " release link failed:\n" + result.buildLog());
-            assertTrue(Files.isRegularFile(result.artifacts().getFirst()));
         }
     }
 

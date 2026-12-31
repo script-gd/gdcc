@@ -1,5 +1,7 @@
 package gd.script.gdcc.rpc;
 
+import org.junit.jupiter.api.TestInstance;
+
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import gd.script.gdcc.api.API;
@@ -37,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// with JustClang, and registration and virtual dispatch in Godot. The probes live under
 /// `src/test/resources/editor_addon_probe/` so they never ship with the plugin.
 @Tag("editor_addon")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EditorAddonIntegrationProbeTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -64,6 +67,9 @@ class EditorAddonIntegrationProbeTest {
             extends SceneTree
 
             var _steps: Array = []
+
+            func _empty_typed_array(value: Variant, element_type: int) -> bool:
+                return value is Array and value.is_empty() and value.is_typed() and value.get_typed_builtin() == element_type
 
             func _initialize() -> void:
                 _run()
@@ -156,10 +162,10 @@ class EditorAddonIntegrationProbeTest {
                     var templates: Variant = found._get_built_in_templates(&"Object")
                     var docs: Variant = script._get_documentation()
                     var members: Variant = script._get_members()
-                    typed_ok = pub_funcs is Array and pub_funcs.is_empty()
-                    typed_ok = typed_ok and templates is Array and templates.is_empty()
-                    typed_ok = typed_ok and docs is Array and docs.is_empty()
-                    typed_ok = typed_ok and members is Array and members.is_empty()
+                    typed_ok = _empty_typed_array(pub_funcs, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(templates, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(docs, TYPE_DICTIONARY)
+                    typed_ok = typed_ok and _empty_typed_array(members, TYPE_STRING_NAME)
                     typed_detail = str(typeof(pub_funcs)) + "/" + str(typeof(templates)) \\
                             + "/" + str(typeof(docs)) + "/" + str(typeof(members))
                 _step("typed_array_virtuals", typed_ok, typed_detail)
@@ -193,14 +199,23 @@ class EditorAddonIntegrationProbeTest {
         assertEquals(expectedPaths, result.sourcePaths());
     }
 
+    private CompileResult probeBuild;
+
+    private CompileResult requireProbeBuild() throws IOException {
+        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
+        if (probeBuild == null) {
+            var result = compileProbeModule(CASE_ROOT.resolve("probe-build"));
+            assertEquals(CompileResult.Outcome.SUCCESS, result.outcome(),
+                    () -> "probe module native build failed: " + result.failureMessage() + "\nbuild log:\n" + result.buildLog());
+            probeBuild = result;
+        }
+        return probeBuild;
+    }
+
     @Test
     void probeModuleCompilesNatively() throws IOException {
-        Assumptions.assumeTrue(EditorAddonProjectInstaller.supportsNativeTests(), "Unsupported JustClang host");
 
-        var compileResult = compileProbeModule(CASE_ROOT.resolve("probe-build"));
-        assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
-                () -> "probe module native build failed: " + compileResult.failureMessage()
-                        + "\nbuild log:\n" + compileResult.buildLog());
+        var compileResult = requireProbeBuild();
         // Auxiliary artifacts (e.g. PDB files on Windows) may legally accompany the library;
         // only the loadable dynamic library count is contractual.
         var loadableLibraries = compileResult.artifacts().stream()
@@ -220,10 +235,7 @@ class EditorAddonIntegrationProbeTest {
         }
 
         // 1) Compile the probe module natively through the public API.
-        var compileResult = compileProbeModule(CASE_ROOT.resolve("probe-build"));
-        assertEquals(CompileResult.Outcome.SUCCESS, compileResult.outcome(),
-                () -> "probe module native build failed: " + compileResult.failureMessage()
-                        + "\nbuild log:\n" + compileResult.buildLog());
+        var compileResult = requireProbeBuild();
 
         // 2) Minimal project (no addon project copy needed: the probe extension stands alone)
         //    plus the compiled library installed as a loadable GDExtension.

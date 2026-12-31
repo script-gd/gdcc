@@ -543,7 +543,7 @@ class EditorAddonSetupEngineTest {
                 var dialog := Setup.new()
                 dialog.setup(manager)
                 owner.add_child(dialog)
-                check_step("timeline", dialog._java_step is LinkButton and dialog._exit_button is LinkButton and dialog._compiler_step.disabled and dialog._tabs.get_tab_count() == 2 and dialog._exit_button.get_parent() == dialog._java_step.get_parent().get_parent())
+                check_step("timeline", dialog._java_step is LinkButton and dialog._exit_button is LinkButton and dialog._compiler_step.disabled and dialog._tabs.get_tab_count() == 2 and not dialog._exit_button.disabled and dialog._exit_button.visible and dialog._java_step.visible)
                 dialog._busy = true
                 dialog.open_setup()
                 await get_tree().process_frame
@@ -571,8 +571,15 @@ class EditorAddonSetupEngineTest {
                 var resumed: Variant = await Setup.await_result(operation)
                 var immediate: Variant = service.check_java(config["java"] + "-missing")
                 check_step("native_coroutine_bridge", suspended and resumed == 7 and immediate is bool and not (await Setup.await_result(immediate)))
+                var settings := EditorInterface.get_editor_settings()
+                var old_host = settings.get_setting("network/http_proxy/host")
+                var old_proxy_port = settings.get_setting("network/http_proxy/port")
+                settings.set_setting("network/http_proxy/host", "127.0.0.1")
+                settings.set_setting("network/http_proxy/port", 7890)
                 await Setup.await_result(service.initialize_proxy())
-                check_step("proxy_initialization", service._proxies is Dictionary)
+                settings.set_setting("network/http_proxy/host", old_host)
+                settings.set_setting("network/http_proxy/port", old_proxy_port)
+                check_step("proxy_initialization", service._proxies.get("http") == ["127.0.0.1", 7890] and service._proxies.get("https") == ["127.0.0.1", 7890])
                 service._proxies = {} # Local HTTP fixtures must not depend on the machine's proxy.
                 check_step("java_parser", GdccInstallUtil.java_major('openjdk 25.0.2 2026-01-20') == 25 and GdccInstallUtil.java_major('java version "21.0.1"') == 21 and GdccInstallUtil.java_major("garbage 99") == 0)
                 var java_result: bool = await Setup.await_result(service.check_java(config["java"]))

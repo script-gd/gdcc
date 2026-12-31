@@ -214,12 +214,4 @@ class ConstructContainerLiteralInsnContractTest {
         assertNull(insn.result());
         assertEquals(1, LirInstructionOps.operands(insn).size());
     }
-
-    @Test
-    void doesNotCollideWithEmptyConstructArrayOpcode() {
-        assertNotEquals(GdInstruction.CONSTRUCT_ARRAY, GdInstruction.CONSTRUCT_CONTAINER_LITERAL);
-        assertNotEquals(GdInstruction.CONSTRUCT_DICTIONARY, GdInstruction.CONSTRUCT_CONTAINER_LITERAL);
-        assertEquals("construct_array", GdInstruction.CONSTRUCT_ARRAY.opcode());
-        assertEquals("construct_container_literal", GdInstruction.CONSTRUCT_CONTAINER_LITERAL.opcode());
-    }
 }

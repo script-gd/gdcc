@@ -67,10 +67,6 @@ class CProcessRegistryTest {
 
     @Test
     void registerRacingWithCancelLandsExactlyInSnapshotOrDestroyed() throws InterruptedException {
-        // Deterministic two-phase race: phase-A workers fully register their batch and signal
-        // completion; phase-B workers are held back until the registry is closed. The cancel
-        // therefore provably interleaves with registration — phase A must land in the snapshot
-        // exactly, phase B must be destroyed by the closed register calls.
         var phaseAWorkers = 2;
         var phaseBWorkers = 2;
         var processesPerWorker = 100;
@@ -79,7 +75,10 @@ class CProcessRegistryTest {
         var phaseBProcesses = Collections.synchronizedList(new ArrayList<FakeProcess>());
         var phaseADone = new CountDownLatch(phaseAWorkers);
         var releasePhaseB = new CountDownLatch(1);
-        var executor = Executors.newFixedThreadPool(phaseAWorkers + phaseBWorkers);
+        var racing = new ArrayList<FakeProcess>();
+        var go = new CountDownLatch(1);
+        var ready = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(phaseAWorkers + phaseBWorkers + 1);
         List<Process> snapshot;
         try (executor) {
             for (var w = 0; w < phaseAWorkers; w++) {
@@ -108,15 +107,33 @@ class CProcessRegistryTest {
                 });
             }
 
-            assertTrue(phaseADone.await(30, TimeUnit.SECONDS), "phase-A registrations must complete before the cancel");
-            // phaseADone.await returning establishes happens-before: every phase-A register
-            // call is visible to this cancel, so the snapshot must contain exactly phase A.
-            snapshot = registry.cancelAndSnapshot();
-            releasePhaseB.countDown();
+            executor.submit(() -> {
+                ready.countDown();
+                go.await();
+                for (var i = 0; i < processesPerWorker; i++) {
+                    var process = new FakeProcess(0, "");
+                    racing.add(process);
+                    registry.register(process);
+                }
+                return null;
+            });
+            try {
+                assertTrue(phaseADone.await(30, TimeUnit.SECONDS));
+                assertTrue(ready.await(30, TimeUnit.SECONDS));
+                go.countDown();
+                snapshot = registry.cancelAndSnapshot();
+            } finally {
+                go.countDown();
+                releasePhaseB.countDown();
+            }
         }
 
-        assertEquals(phaseAWorkers * processesPerWorker, snapshot.size(),
-                "the snapshot contains exactly the phase-A batch — no phase-B process may leak in");
+        assertEquals(processesPerWorker, racing.size());
+        for (var process : racing) {
+            assertEquals(!process.destroyForciblyCalled(), snapshot.contains(process));
+        }
+        assertEquals(phaseAWorkers * processesPerWorker + racing.stream().filter(snapshot::contains).count(),
+                snapshot.size());
         assertTrue(snapshot.containsAll(phaseAProcesses));
         assertTrue(phaseBProcesses.stream().noneMatch(snapshot::contains));
         assertEquals(phaseBWorkers * processesPerWorker, phaseBProcesses.size());

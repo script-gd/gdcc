@@ -359,9 +359,10 @@ public class CVtableCodegenTest {
         // Call site (owner GeB != introducer GeA): the receiver is materialized once as the
         // introducer fat self, then callee + first arg both read the temp.
         var callSiteBody = resolveFunctionBodyByPrefix(cCode, "GeHost_call_foo_on_mid(");
+        var receiverTemp = GeneratedCAssertions.requireTemp(callSiteBody, "__gdcc_tmp_vt_recv_");
         assertOrdered(callSiteBody,
-                "gdcc_GeA_fat_ptr __gdcc_tmp_vt_recv_0 = gdcc_GeB_fat_ptr_upcast_to_GeA($child);",
-                "GeA_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(__gdcc_tmp_vt_recv_0, $value)");
+                "gdcc_GeA_fat_ptr " + receiverTemp + " = gdcc_GeB_fat_ptr_upcast_to_GeA($child);",
+                "GeA_class_vtable(" + receiverTemp + ".ptr)->m_foo(" + receiverTemp + ", $value)");
         assertFalse(callSiteBody.contains("GeB_foo("), callSiteBody);
         assertFalse(callSiteBody.contains("GeA_foo("), callSiteBody);
 

@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import static gd.script.gdcc.backend.c.gen.GeneratedCAssertions.assertRegisteredClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -110,7 +111,7 @@ public class FrontendVoidReturnCallIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeVoidReturnCallEdgeSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeVoidReturnCallEdgeSmoke");
         assertTrue(entrySource.contains("godot_new_Node()"), entrySource);
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));

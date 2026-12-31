@@ -580,18 +580,18 @@ class FrontendConstantMaterializationTest {
     void materializedValueFeedsExistingVariantBoundaryPath() throws Exception {
         var session = prepareSession();
         var block = new LirBasicBlock("entry");
-        session.ensureVariable("variant_slot", GdVariantType.VARIANT);
 
         session.materializeConstantValue(
                 block,
                 GdConstantValue.BuiltinValue.ofFloats(GdFloatVectorType.VECTOR2, 1.0, 2.0),
                 "scratch_vector"
         );
-        block.appendNonTerminatorInstruction(PackVariantInsn.lir("variant_slot", "scratch_vector"));
+        var packed = session.materializeFrontendBoundaryValue(
+                block, "scratch_vector", GdFloatVectorType.VECTOR2, GdVariantType.VARIANT, "call_arg");
 
         var packInsn = assertLirType(PackVariantInsn.class, block.getNonTerminatorInstructions().getLast(), typedInstruction -> (PackVariantInsn<Lir>) typedInstruction);
         assertAll(
-                () -> assertEquals("variant_slot", LirInstructionOps.resultId(packInsn)),
+                () -> assertEquals(packed, LirInstructionOps.resultId(packInsn)),
                 () -> assertEquals("scratch_vector", LirSlot.useId(packInsn.value())),
                 () -> assertFalse(session.targetFunction().getVariableById("scratch_vector").ref())
         );

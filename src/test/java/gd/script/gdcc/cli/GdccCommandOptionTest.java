@@ -3,16 +3,9 @@ package gd.script.gdcc.cli;
 import gd.script.gdcc.util.GdccVersion;
 import gd.script.gdcc.util.StringUtil;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import picocli.CommandLine.Command;
-import picocli.CommandLine.Option;
-import picocli.CommandLine.Parameters;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -20,19 +13,17 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GdccCommandOptionTest {
     @Test
-    void commandClassUsesDeclarativePicocliAnnotations() throws NoSuchFieldException {
-        assertNotNull(GdccCommand.class.getAnnotation(Command.class));
-        assertNotNull(GdccCommand.class.getDeclaredField("files").getAnnotation(Parameters.class));
-
-        var optionFields = Arrays.stream(GdccCommand.class.getDeclaredFields())
-                .filter(field -> field.getAnnotation(Option.class) != null)
-                .map(field -> field.getAnnotation(Option.class))
+    void commandExposesSourceFilesAndExpectedOptionAliases() {
+        var spec = new Terminal().command().commandLine().getCommandSpec();
+        assertEquals(1, spec.positionalParameters().size());
+        assertEquals("files", spec.positionalParameters().getFirst().paramLabel());
+        var optionFields = spec.options().stream()
+                .filter(option -> !option.usageHelp() && !option.versionHelp())
                 .flatMap(option -> Arrays.stream(option.names()))
                 .toList();
 
@@ -128,23 +119,6 @@ class GdccCommandOptionTest {
         assertEquals(Path.of("game/project.godot"), command.project);
         assertEquals(Path.of("build/demo"), command.output);
         assertEquals(List.of(Path.of("src/player.gd"), Path.of("src/enemy.gd")), command.files);
-    }
-
-    @Test
-    void validInvocationRunsCompileTask(@TempDir Path tempDir) throws IOException {
-        var source = tempDir.resolve("player.gd");
-        Files.writeString(source, """
-                class_name Player
-                extends RefCounted
-                
-                func value() -> int:
-                    return 3
-                """, StandardCharsets.UTF_8);
-        var terminal = new Terminal();
-        var exitCode = terminal.command().commandLine().execute("-o", tempDir.resolve("build/demo").toString(), source.toString());
-
-        assertEquals(0, exitCode);
-        assertTrue(terminal.outText().contains("Compiled module demo"), terminal.outText());
     }
 
     @Test

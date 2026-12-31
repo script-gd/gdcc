@@ -185,7 +185,8 @@ class FrontendSuperCallSemanticsTest {
         org.junit.jupiter.api.Assertions.assertAll(
                 () -> assertEquals(FrontendCallResolutionStatus.FAILED, resolvedCall.status()),
                 () -> assertEquals(FrontendCallResolutionKind.SUPER_METHOD, resolvedCall.callKind()),
-                () -> assertFalse(diagnosticsByCategory(analyzed.analysisData(), "sema.call_resolution").isEmpty())
+                () -> assertTrue(diagnosticsByCategory(analyzed.analysisData(), "sema.call_resolution").stream()
+                        .anyMatch(d -> d.message().contains("'missing' was not found on the superclass chain of")))
         );
     }
 
@@ -793,32 +794,6 @@ class FrontendSuperCallSemanticsTest {
                 unsupported.stream().anyMatch(diagnostic -> diagnostic.message().contains("'super'")),
                 () -> "Expected a property-initializer boundary diagnostic, got: "
                         + analyzed.analysisData().diagnostics().asList()
-        );
-    }
-
-    @Test
-    void superCallReportsReadableMessageWhenMethodMissing() throws Exception {
-        var analyzed = analyze(
-                "super_missing_message.gd",
-                """
-                        class_name SuperMissingMessage
-                        extends Node
-
-                        class Base:
-                            func known():
-                                pass
-
-                        class Child extends Base:
-                            func probe():
-                                super.missing()
-                        """
-        );
-
-        var callDiagnostics = diagnosticsByCategory(analyzed.analysisData(), "sema.call_resolution");
-        assertTrue(
-                callDiagnostics.stream().anyMatch(diagnostic ->
-                        diagnostic.message().contains("'missing' was not found on the superclass chain of")),
-                () -> "Expected a readable missing-method message, got: " + callDiagnostics
         );
     }
 

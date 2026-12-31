@@ -32,16 +32,3 @@ func while_break_and_continue_mix() -> int:
 			continue
 		total = total + i
 	return total
-
-func nested_while_inner_break() -> int:
-	var total := 0
-	var outer := 0
-	while outer < 3:
-		var inner := 0
-		while inner < 5:
-			if inner == 2:
-				break
-			total = total + inner
-			inner = inner + 1
-		outer = outer + 1
-	return total

@@ -43,7 +43,6 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -171,7 +170,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into index load result target variable 'result'"), ex.getMessage());
     }
 
@@ -189,7 +187,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("missing required result variable ID"), ex.getMessage());
     }
 
@@ -208,7 +205,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("cannot be a reference"), ex.getMessage());
     }
 
@@ -226,7 +222,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("self operand variable ID 'missing_self'"), ex.getMessage());
     }
 
@@ -244,7 +239,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("key operand variable ID 'missing_key'"), ex.getMessage());
     }
 
@@ -383,7 +377,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("must be StringName"), ex.getMessage());
     }
 
@@ -401,6 +394,7 @@ class IndexLoadInsnGenTest {
 
         assertTrue(body.contains("godot_variant_get_indexed(&$self, (GDExtensionInt)$idx"), body);
         assertTrue(body.contains("if (__gdcc_tmp_idx_oob_"), body);
+        assertTrue(body.contains("variant_get_indexed index out of bounds: index=$idx"), body);
         assertReadCleanup(body);
     }
 
@@ -475,22 +469,6 @@ class IndexLoadInsnGenTest {
     }
 
     @Test
-    @DisplayName("variant_get_indexed should emit r_oob check and runtime error branch")
-    void variantGetIndexedEmitsOobCheck() {
-        var body = generateBody(
-                VariantGetIndexedInsn.lir("result", "self", "idx"),
-                List.of(
-                        new VariableSpec("self", GdVariantType.VARIANT, false),
-                        new VariableSpec("idx", GdIntType.INT, false),
-                        new VariableSpec("result", GdVariantType.VARIANT, false)
-                )
-        );
-
-        assertTrue(body.contains("if (__gdcc_tmp_idx_oob_"), body);
-        assertTrue(body.contains("variant_get_indexed index out of bounds: index=$idx"), body);
-    }
-
-    @Test
     @DisplayName("variant_get_indexed oob branch should destroy return then self temp")
     void variantGetIndexedOobDestroyOrder() {
         var body = generateBody(
@@ -526,7 +504,6 @@ class IndexLoadInsnGenTest {
                 )
         );
 
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("must be int"), ex.getMessage());
     }
 

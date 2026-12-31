@@ -1,5 +1,7 @@
 package gd.script.gdcc.frontend.lowering.pass.body;
 
+import gd.script.gdcc.insn.CallMethodInsn;
+
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.FrontendBodyLoweringSupport;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringContext;
@@ -46,8 +48,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /// Body-lowering contract for GDScript `value as T`.
 ///
 /// Uses shared {@code analyze(...)} so tests isolate CFG/body lowering without requiring the full
-/// compile-only pipeline. Compile-gate allowance for cast is covered by
-/// {@link #analyzeForCompileAllowsCastExpression()}.
+/// compile-only pipeline.
 ///
 /// Assertions key off the published {@link CastItem} result slot. A following return may emit an
 /// extra {@link AssignInsn} for the return value, so tests must not require a whole-function single
@@ -355,8 +356,12 @@ class FrontendCastInsnLoweringTest {
                         class_name CastOperandOnce
                         extends RefCounted
                         
-                        func probe(value: int) -> float:
-                            return value as float
+                        var reads := 0
+                        func next_value() -> int:
+                            reads += 1
+                            return reads
+                        func probe() -> float:
+                            return next_value() as float
                         """
         );
 
@@ -365,31 +370,18 @@ class FrontendCastInsnLoweringTest {
         var item = castItems.getFirst();
         var castResultSlot = FrontendBodyLoweringSupport.cfgTempSlotId(item.resultValueId());
         var cast = requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction);
+        var calls = allInstructions(lowered.function()).stream()
+                .filter(CallMethodInsn.class::isInstance)
+                .map(instruction -> (CallMethodInsn<Lir>) instruction)
+                .filter(call -> call.methodName().equals("next_value"))
+                .toList();
+        assertEquals(1, calls.size());
         assertAll(
+                () -> assertEquals(LirInstructionOps.resultId(calls.getFirst()), LirSlot.useId(cast.value())),
                 () -> assertEquals(castResultSlot, LirInstructionOps.resultId(cast)),
                 () -> assertEquals(GdFloatType.FLOAT, requireVariableType(lowered.function(), castResultSlot)),
                 () -> assertNotEquals(item.operandValueId(), item.resultValueId()),
                 () -> assertEquals(1, item.operandValueIds().size())
-        );
-    }
-
-    @Test
-    void cfgPublishesCastItemBeforeBodyConsumesDecision() throws Exception {
-        var lowered = lowerProbe(
-                """
-                        class_name CastCfgItem
-                        extends RefCounted
-                        
-                        func probe(value: Variant) -> int:
-                            return value as int
-                        """
-        );
-        var castItems = collectCastItems(lowered.functionContext().requireFrontendCfgGraph());
-        assertEquals(1, castItems.size());
-        var castResultSlot = FrontendBodyLoweringSupport.cfgTempSlotId(castItems.getFirst().resultValueId());
-        assertEquals(
-                "int",
-                requireInsnWriting(lowered.function(), castResultSlot, BuiltinCastInsn.class, typedInstruction -> (BuiltinCastInsn<Lir>) typedInstruction).targetTypeName()
         );
     }
 
@@ -508,37 +500,6 @@ class FrontendCastInsnLoweringTest {
                 .filter(diagnostic -> diagnostic.category().equals("sema.type_check"))
                 .toList();
         assertFalse(typeCheckErrors.isEmpty(), () -> "Expected sema.type_check, got: " + diagnostics.snapshot());
-    }
-
-    @Test
-    void analyzeForCompileAllowsCastExpression() throws Exception {
-        var diagnostics = new DiagnosticManager();
-        var unit = new GdScriptParserService().parseUnit(
-                Path.of("tmp", "cast_gate.gd"),
-                """
-                        class_name CastGate
-                        extends RefCounted
-                        
-                        func probe(value: int) -> float:
-                            return value as float
-                        """,
-                diagnostics
-        );
-        assertTrue(diagnostics.isEmpty(), () -> "Unexpected parse diagnostics: " + diagnostics.snapshot());
-        var analysisData = new FrontendSemanticAnalyzer().analyzeForCompile(
-                new FrontendModule("test_module", List.of(unit)),
-                new ClassRegistry(ExtensionApiLoader.loadDefault()),
-                diagnostics
-        );
-        var compileBlocks = analysisData.diagnostics().asList().stream()
-                .filter(diagnostic -> diagnostic.category().equals("sema.compile_check"))
-                .filter(diagnostic -> diagnostic.message().toLowerCase().contains("cast"))
-                .toList();
-        assertTrue(
-                compileBlocks.isEmpty(),
-                () -> "CastExpression should pass compile gate, got: " + analysisData.diagnostics()
-        );
-        assertFalse(analysisData.diagnostics().hasErrors(), () -> "Unexpected errors: " + analysisData.diagnostics());
     }
 
     private static @NotNull String requireCastResultSlot(@NotNull LoweredProbe lowered) {

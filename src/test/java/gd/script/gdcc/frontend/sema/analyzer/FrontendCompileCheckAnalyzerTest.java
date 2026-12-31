@@ -10,6 +10,8 @@ import org.jetbrains.annotations.NotNull;
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.superice.gdparser.frontend.ast.*;
 import dev.superice.gdparser.frontend.gdscript.DiagnosticCodes;
@@ -1232,10 +1234,6 @@ class FrontendCompileCheckAnalyzerTest {
 
         var compileDiagnostics = diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check");
         var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
-        // ARRAY is compile-ready: the match body joins the compile surface, and the nested
-        // get-node is published RESOLVED(Node) — proof the body was actually scanned, since the
-        // fact only exists for expressions the walker released. The match root itself, the nested
-        // preload, and the assert stay clean.
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, getNodeType.status());
@@ -1273,9 +1271,6 @@ class FrontendCompileCheckAnalyzerTest {
         runCompileCheck(preparedInput);
 
         var compileDiagnostics = diagnosticsByCategory(preparedInput.analysisData().diagnostics(), "sema.compile_check");
-        // The ready match route releases its body onto the compile surface; the get-node inside
-        // carries a published RESOLVED(Node) fact, which proves the body was actually scanned and
-        // is lowering-ready.
         var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
@@ -1305,9 +1300,6 @@ class FrontendCompileCheckAnalyzerTest {
                         || diagnostic.category().equals("sema.unsupported_binding_subtree")
                         || diagnostic.category().equals("sema.compile_check")
         ));
-        // The generic Variant for route releases its body onto the compile surface; the get-node
-        // inside carries a published RESOLVED(Node) fact, which proves the body was actually
-        // scanned and is lowering-ready.
         var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
@@ -1367,9 +1359,6 @@ class FrontendCompileCheckAnalyzerTest {
         var preparedInput = prepareCompileCheckInput("compile_check_for_range_body_scanned.gd", source);
         runCompileCheck(preparedInput);
 
-        // The released range loop body is scanned like any other compile surface; the get-node
-        // inside carries a published RESOLVED(Node) fact, which proves the scan reached it and
-        // that the fact is lowering-ready.
         var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
@@ -1377,31 +1366,6 @@ class FrontendCompileCheckAnalyzerTest {
         assertEquals(new GdObjectType("Node"), getNodeType.publishedType());
         var compileDiagnostics = diagnosticsByCategory(preparedInput.analysisData().diagnostics(), "sema.compile_check");
         assertTrue(compileDiagnostics.isEmpty(), compileDiagnostics::toString);
-    }
-
-    @Test
-    void analyzeForCompileDoesNotReWrapUpstreamErrorOnForRouteNotReady() throws Exception {
-        var preparedInput = prepareCompileCheckInput("compile_check_for_upstream_error.gd", """
-                class_name CompileCheckForUpstreamError
-                extends Node
-                
-                func ping(values):
-                    for item in values:
-                        var copy := item
-                """);
-        var forStatement = findNode(preparedInput.unit().ast(), ForStatement.class, _ -> true);
-        preparedInput.diagnosticManager().error(
-                "sema.synthetic",
-                "synthetic upstream error owning the for statement anchor",
-                preparedInput.unit().path(),
-                FrontendRange.fromAstRange(forStatement.range())
-        );
-        preparedInput.analysisData().updateDiagnostics(preparedInput.diagnosticManager().snapshot());
-
-        runCompileCheck(preparedInput);
-
-        assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.compile_check").isEmpty());
-        assertEquals(1, diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.synthetic").size());
     }
 
     @Test
@@ -2606,9 +2570,8 @@ class FrontendCompileCheckAnalyzerTest {
                 ),
                 compiled.diagnostics().asList()::toString
         );
-        assertTrue(diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check").isEmpty()
-                        || compiled.diagnostics().asList().stream().anyMatch(diagnostic ->
-                        diagnostic.message().contains("new") || diagnostic.message().contains("Node.new")),
+        assertTrue(diagnosticsByCategory(compiled.diagnostics(), "sema.compile_check").stream()
+                .noneMatch(diagnostic -> diagnostic.range().equals(FrontendRange.fromAstRange(ctorStep.range()))),
                 compiled.diagnostics().asList()::toString);
     }
 
@@ -2806,8 +2769,6 @@ class FrontendCompileCheckAnalyzerTest {
                 diagnostic.category().equals("sema.deferred_expression_resolution")
                         || diagnostic.category().equals("sema.compile_check")
         ), shared.diagnostics()::toString);
-        // The lambda body's get-node publishes RESOLVED(Node) — the leading self capture supplies
-        // the receiver — which proves the body was actually scanned and is lowering-ready.
         var getNode = findNode(preparedInput.unit().ast(), GetNodeExpression.class, _ -> true);
         var getNodeType = preparedInput.analysisData().expressionTypes().get(getNode);
         assertNotNull(getNodeType);
@@ -3225,49 +3186,52 @@ class FrontendCompileCheckAnalyzerTest {
         assertFalse(compiled.diagnostics().hasErrors(), compiled.diagnostics()::toString);
     }
 
-    @Test
-    void analyzeForCompileDoesNotReWrapUpstreamErrorOnMatchRouteNotReady() throws Exception {
-        var preparedInput = prepareCompileCheckInput("compile_check_match_upstream_error.gd", """
-                class_name CompileCheckMatchUpstreamError
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "match value:\n    [1, var bound]:\n        var result = delayed()",
+            "match value:\n    var bound when bound > 0:\n        var result = delayed()",
+            "for item in value:\n    var result = delayed()",
+            "for i in range(3):\n    var result = delayed()",
+            "var callback = func():\n    var result = delayed()"
+    })
+    void compileCheckVisitsReleasedBodies(String body) throws Exception {
+        var prepared = prepareBodyWithCoroutineCall(body);
+        var call = findNode(prepared.unit().ast(), CallExpression.class,
+                candidate -> candidate.callee() instanceof IdentifierExpression id && id.name().equals("delayed"));
+        runCompileCheck(prepared);
+        var errors = diagnosticsByCategory(prepared.diagnosticManager().snapshot(), "sema.compile_check");
+        assertEquals(1, errors.size(), errors::toString);
+        var error = errors.getFirst();
+        assertEquals(FrontendRange.fromAstRange(call.range()), error.range());
+        assertEquals(FrontendDiagnosticSeverity.ERROR, error.severity());
+        assertTrue(error.message().contains("Function 'delayed' is a coroutine"), error::message);
+    }
+
+    private static PreparedCompileCheckInput prepareBodyWithCoroutineCall(String body) throws Exception {
+        var prepared = prepareCompileCheckInput("compile_surface.gd", """
+                class_name CompileSurface
                 extends Node
-                
+                signal tick
+
+                func delayed() -> int:
+                    await tick
+                    return 1
+
                 func ping(value):
-                    match value:
-                        [1]:
-                            pass
-                """);
-        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, _ -> true);
-        preparedInput.diagnosticManager().error(
-                "sema.synthetic",
-                "synthetic upstream error owning the match statement anchor",
-                preparedInput.unit().path(),
-                FrontendRange.fromAstRange(matchStatement.range())
-        );
-        preparedInput.analysisData().updateDiagnostics(preparedInput.diagnosticManager().snapshot());
-
-        runCompileCheck(preparedInput);
-
-        assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.compile_check").isEmpty());
-        assertEquals(1, diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.synthetic").size());
+                """ + body.indent(4));
+        var diagnostics = prepared.diagnosticManager().snapshot();
+        assertFalse(diagnostics.hasErrors(), diagnostics::toString);
+        return prepared;
     }
 
     @Test
     void analyzeForCompileKeepsMatchWithoutPublishedPlanFailClosedWithoutCompileCheck() throws Exception {
-        var preparedInput = prepareCompileCheckInput("compile_check_match_missing_plan.gd", """
-                class_name CompileCheckMatchMissingPlan
-                extends Node
-                
-                func ping(value):
-                    match value:
-                        1:
-                            pass
-                """);
-        var matchStatement = findNode(preparedInput.unit().ast(), MatchStatement.class, _ -> true);
-        preparedInput.analysisData().matchPlans().remove(matchStatement);
-
-        runCompileCheck(preparedInput);
-
-        assertTrue(diagnosticsByCategory(preparedInput.diagnosticManager().snapshot(), "sema.compile_check").isEmpty());
+        var prepared = prepareBodyWithCoroutineCall("match value:\n    [1, var bound]:\n        var result = delayed()");
+        var match = findNode(prepared.unit().ast(), MatchStatement.class, _ -> true);
+        assertNotNull(prepared.analysisData().matchPlans().get(match));
+        prepared.analysisData().matchPlans().remove(match);
+        runCompileCheck(prepared);
+        assertTrue(diagnosticsByCategory(prepared.diagnosticManager().snapshot(), "sema.compile_check").isEmpty());
     }
 
     @Test

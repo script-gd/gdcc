@@ -10,7 +10,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -355,7 +354,7 @@ class ApiAnalyzeTest {
 
     @Test
     void analyzeRunsConcurrentlyAcrossIndependentModules() throws InterruptedException {
-        var api = ApiCompileTestSupport.newApi(ApiCompileTestSupport.RecordingCompiler.succeeding());
+        var api = ApiAnalysisSnapshotConcurrencyTest.newOverlappingAnalysisApi();
 
         api.createModule("first", "First Concurrent Demo");
         api.putFile("first", "/src/first.gd", lambdaSource("AnalyzeConcurrentFirst"));
@@ -364,13 +363,11 @@ class ApiAnalyzeTest {
 
         // Module gates are independent, so both analyses really can overlap; each request must
         // still observe its own fresh semantic analyzer state.
-        var startGate = new CountDownLatch(1);
         var firstResult = new AtomicReference<AnalysisResult>();
         var secondResult = new AtomicReference<AnalysisResult>();
         var firstFailure = new AtomicReference<Throwable>();
         var secondFailure = new AtomicReference<Throwable>();
         var firstThread = Thread.ofVirtual().start(() -> {
-            await(startGate);
             try {
                 firstResult.set(api.analyze("first", new AnalyzeOptions(true)));
             } catch (Throwable throwable) {
@@ -378,14 +375,12 @@ class ApiAnalyzeTest {
             }
         });
         var secondThread = Thread.ofVirtual().start(() -> {
-            await(startGate);
             try {
                 secondResult.set(api.analyze("second", new AnalyzeOptions(true)));
             } catch (Throwable throwable) {
                 secondFailure.set(throwable);
             }
         });
-        startGate.countDown();
         firstThread.join(TimeUnit.SECONDS.toMillis(30));
         secondThread.join(TimeUnit.SECONDS.toMillis(30));
         assertFalse(firstThread.isAlive());
@@ -516,15 +511,6 @@ class ApiAnalyzeTest {
         assertNotNull(range);
         assertEquals(startByte, range.startByte());
         assertEquals(endByte, range.endByte());
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            latch.await();
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError("Interrupted while waiting for test start gate", exception);
-        }
     }
 
     private static String lambdaSource(String className) {

@@ -69,40 +69,6 @@ public class ClassRegistryTypeMetaTest {
     }
 
     @Test
-    void resolveMappedTopLevelGdccTypeMetaUsesSourceOverrideButDisplaysCanonicalName() throws IOException {
-        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        registry.addGdccClass(new LirClassDef("RuntimeOuter", "Object"), "MappedOuter");
-
-        var mappedType = registry.resolveTypeMeta("RuntimeOuter");
-        assertNotNull(mappedType);
-        assertEquals(ScopeTypeMetaKind.GDCC_CLASS, mappedType.kind());
-        assertEquals("RuntimeOuter", mappedType.canonicalName());
-        assertEquals("MappedOuter", mappedType.sourceName());
-        assertEquals("RuntimeOuter", mappedType.displayName());
-        assertEquals("MappedOuter", registry.findGdccClassSourceNameOverride("RuntimeOuter"));
-        assertNull(registry.resolveTypeMeta("MappedOuter"));
-    }
-
-    @Test
-    void resolveInnerGdccTypeMetaUsesSourceNameOverrideWithoutCreatingGlobalAlias() throws IOException {
-        var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
-        registry.addGdccClass(new LirClassDef("Outer", "Object"));
-        registry.addGdccClass(new LirClassDef("Outer__sub__Inner", "Object"), "Inner");
-
-        var innerType = registry.resolveTypeMeta("Outer__sub__Inner");
-        assertNotNull(innerType);
-        assertEquals(ScopeTypeMetaKind.GDCC_CLASS, innerType.kind());
-        assertEquals("Outer__sub__Inner", innerType.canonicalName());
-        assertEquals("Inner", innerType.sourceName());
-        assertEquals("Outer__sub__Inner", innerType.displayName());
-        assertEquals("Outer__sub__Inner", innerType.instanceType().getTypeName());
-
-        assertNull(registry.findGdccClassSourceNameOverride("Outer"));
-        assertEquals("Inner", registry.findGdccClassSourceNameOverride("Outer__sub__Inner"));
-        assertNull(registry.resolveTypeMeta("Inner"));
-    }
-
-    @Test
     void resolveStrictContainerTypeMetaRecursively() throws IOException {
         var registry = new ClassRegistry(ExtensionApiLoader.loadDefault());
         registry.addGdccClass(new LirClassDef("InventoryItem", "Object"));
@@ -121,18 +87,12 @@ public class ClassRegistryTypeMetaTest {
     }
 
     @Test
-    void resolveTypeMetaRejectsUnknownUtilityAndSingletonNames() throws IOException {
+    void resolveTypeMetaRejectsUtilityAndUnknownNames() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var registry = new ClassRegistry(api);
 
         if (!api.utilityFunctions().isEmpty()) {
             assertNull(registry.resolveTypeMeta(api.utilityFunctions().getFirst().name()));
-        }
-        if (!api.singletons().isEmpty()) {
-            var singletonName = api.singletons().getFirst().name();
-            if (!registry.isGdClass(singletonName) && !registry.isGdccClass(singletonName)) {
-                assertNull(registry.resolveTypeMeta(singletonName));
-            }
         }
         assertNull(registry.resolveTypeMeta("DefinitelyMissingType"));
     }

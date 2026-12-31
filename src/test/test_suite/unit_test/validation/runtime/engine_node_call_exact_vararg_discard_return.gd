@@ -7,8 +7,8 @@ func _ready() -> void:
         push_error("Target node missing.")
         return
 
-    var child_count = int(target.call("child_count_after_discarded_exact_call"))
-    if child_count == 0:
+    var observed = target.call("name_after_discarded_exact_call")
+    if observed == &"Tagged":
         print("__UNIT_TEST_PASS_MARKER__")
     else:
-        push_error("Engine Node exact vararg discard-return validation failed: %s" % [child_count])
+        push_error("Engine Node exact vararg discard-return validation failed: %s" % [observed])

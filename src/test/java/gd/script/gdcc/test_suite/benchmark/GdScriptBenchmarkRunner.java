@@ -271,6 +271,10 @@ public final class GdScriptBenchmarkRunner {
         return WORK_ROOT.resolve("runtime").resolve(sanitizeCaseName(stripExtension(scriptResourcePath)));
     }
 
+    @Nullable CCompilerKind compilerKind() {
+        return compilerKind;
+    }
+
     boolean usesZig() {
         return compilerKind == CCompilerKind.ZIG_CC;
     }

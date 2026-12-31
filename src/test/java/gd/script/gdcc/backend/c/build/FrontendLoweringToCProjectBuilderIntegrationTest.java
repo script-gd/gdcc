@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import static gd.script.gdcc.backend.c.gen.GeneratedCAssertions.assertRegisteredClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -85,8 +86,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(Files.exists(projectDir.resolve("entry.c")));
         assertTrue(Files.exists(projectDir.resolve("engine_method_binds.h")));
         assertTrue(Files.exists(projectDir.resolve("entry.h")));
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeFrontendBuildSmoke\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"FrontendBuildSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeFrontendBuildSmoke");
         assertTrue(entryHeader.contains("#include \"engine_method_binds.h\""), entryHeader);
         assertTrue(
                 buildResult.artifacts().stream()
@@ -227,10 +227,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(entrySource.contains("RuntimeParamDefaultSmoke__default_s_sping$count("), entrySource);
         assertTrue(entryHeader.contains("RuntimeParamDefaultSmoke__default_ping$count("), entryHeader);
 
-        // The bind registration channel stays empty — no bind-time default Variants and
-        // no default_N_value formals anywhere in the generated registration surface.
-        assertFalse(entryHeader.contains("default_argument_count"), entryHeader);
-        assertFalse(entryHeader.contains("default_0_value"), entryHeader);
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -453,14 +449,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 entryHeader.contains("gdcc_new_String_from_call_arg_variant"),
                 () -> "String call wrapper should use the wrapper-local materializer.\nHeader:\n" + entryHeader
         );
-        assertTrue(
-                entryHeader.contains("arg0_type == GDEXTENSION_VARIANT_TYPE_STRING_NAME || arg0_type == GDEXTENSION_VARIANT_TYPE_STRING"),
-                () -> "StringName call wrapper gate should accept exact and String payloads.\nHeader:\n" + entryHeader
-        );
-        assertTrue(
-                entryHeader.contains("arg0_type == GDEXTENSION_VARIANT_TYPE_STRING || arg0_type == GDEXTENSION_VARIANT_TYPE_STRING_NAME"),
-                () -> "String call wrapper gate should accept exact and StringName payloads.\nHeader:\n" + entryHeader
-        );
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -551,8 +539,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeBuiltinChainWritebackSmoke\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"BuiltinChainWritebackSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeBuiltinChainWritebackSmoke");
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -682,8 +669,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 .filter(classDef -> classDef.getName().equals("RuntimePropertyInitWorker"))
                 .findFirst()
                 .orElseThrow();
-        assertEquals("RuntimePropertyInitSmoke", loweredClass.getName());
-        assertEquals("RuntimePropertyInitWorker", loweredWorkerClass.getName());
+        assertEquals("RefCounted", loweredWorkerClass.getSuperName());
         assertEquals(7, loweredClass.getProperties().size());
         assertTrue(
                 loweredClass.getProperties().stream()
@@ -718,37 +704,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertTrue(Files.exists(projectDir.resolve("entry.c")));
         assertTrue(Files.exists(projectDir.resolve("entry.h")));
-        assertTrue(
-                entrySource.contains("self->ready_value = RuntimePropertyInitSmoke__field_init_ready_value(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_angle = RuntimePropertyInitSmoke__field_init_ready_angle(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_flag = RuntimePropertyInitSmoke__field_init_ready_flag(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_node = RuntimePropertyInitSmoke__field_init_ready_node(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_obj = RuntimePropertyInitSmoke__field_init_ready_obj(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_ref = RuntimePropertyInitSmoke__field_init_ready_ref(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertTrue(
-                entrySource.contains("self->ready_worker = RuntimePropertyInitSmoke__field_init_ready_worker(gdcc_RuntimePropertyInitSmoke_fat_ptr_from_raw(RuntimePropertyInitSmoke_object_ptr(self)));"),
-                entrySource
-        );
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"_field_init_ready_value\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"_field_init_ready_angle\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"_field_init_ready_flag\")"), entrySource);
+        for (var property : loweredClass.getProperties()) {
+            assertFalse(entrySource.contains("GD_STATIC_SN(u8\"" + property.getInitFunc() + "\")"), entrySource);
+        }
         assertTrue(
                 buildResult.artifacts().stream()
                         .anyMatch(artifact -> artifact.getFileName().toString().equals(expectedArtifactName)),
@@ -1166,8 +1124,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeCompoundAssignmentSmoke\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"CompoundAssignmentSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeCompoundAssignmentSmoke");
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1258,8 +1215,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeDynamicCallSmoke\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"DynamicCallSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeDynamicCallSmoke");
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1362,25 +1318,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
 
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entryHeader = Files.readString(projectDir.resolve("entry.h"));
-
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(
-                entryHeader.contains("godot_PROPERTY_USAGE_DEFAULT | godot_PROPERTY_USAGE_NIL_IS_VARIANT"),
-                () -> "Variant method binding metadata should publish the NIL_IS_VARIANT flag.\nHeader:\n" + entryHeader
-        );
-        assertTrue(
-                entryHeader.contains("GDExtensionPropertyInfo return_info = gdcc_make_property_full(GDEXTENSION_VARIANT_TYPE_NIL, GD_STATIC_SN(u8\"\"), godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_DEFAULT | godot_PROPERTY_USAGE_NIL_IS_VARIANT);"),
-                () -> "Variant return info should use outward NIL metadata plus NIL_IS_VARIANT usage.\nHeader:\n" + entryHeader
-        );
-        assertFalse(
-                entryHeader.contains("expected = GDEXTENSION_VARIANT_TYPE_NIL;"),
-                () -> "Variant parameters must not keep the exact NIL runtime gate.\nHeader:\n" + entryHeader
-        );
-        assertTrue(
-                entryHeader.contains("expected = GDEXTENSION_VARIANT_TYPE_INT;"),
-                () -> "Non-Variant parameters must keep their exact runtime gate.\nHeader:\n" + entryHeader
-        );
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1557,21 +1495,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
 
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
-        var entrySource = Files.readString(projectDir.resolve("entry.c"));
-
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(
-                entrySource.contains("gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"payload\"), GDEXTENSION_VARIANT_TYPE_NIL, godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_NO_EDITOR | godot_PROPERTY_USAGE_NIL_IS_VARIANT,"),
-                () -> "Non-export Variant property should publish NIL + NO_EDITOR | NIL_IS_VARIANT with an empty property class_name slot.\nSource:\n" + entrySource
-        );
-        assertTrue(
-                entrySource.contains("gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"visible_payload\"), GDEXTENSION_VARIANT_TYPE_NIL, godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_DEFAULT | godot_PROPERTY_USAGE_NIL_IS_VARIANT,"),
-                () -> "Export Variant property should publish NIL + DEFAULT | NIL_IS_VARIANT with an empty property class_name slot.\nSource:\n" + entrySource
-        );
-        assertTrue(
-                entrySource.contains("gdcc_bind_property_full(class_name, GD_STATIC_SN(u8\"score\"), GDEXTENSION_VARIANT_TYPE_INT, godot_PROPERTY_HINT_NONE, GD_STATIC_S(u8\"\"), GD_STATIC_SN(u8\"\"), godot_PROPERTY_USAGE_NO_EDITOR,"),
-                () -> "Non-Variant property should keep its metadata shape with an empty property class_name slot.\nSource:\n" + entrySource
-        );
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -1685,7 +1609,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeDynamicVariantWritebackSmoke\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeDynamicVariantWritebackSmoke");
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -2113,12 +2037,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeComplexMappedCoordinator\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeComplexAlpha\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeComplexBeta\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"ComplexMappedCoordinator\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"Alpha\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"Beta\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeComplexMappedCoordinator",
+                "RuntimeComplexAlpha",
+                "RuntimeComplexBeta");
 
         var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
@@ -2257,13 +2178,10 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedInnerRuntimeProbe\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedInnerRuntimeProbe__sub__Shared\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedInnerRuntimeProbe__sub__Leaf\")"), entrySource);
-        assertTrue(entrySource.contains("GD_STATIC_SN(u8\"RuntimeMappedInnerRuntimeProbe__sub__SceneChild\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"MappedInnerRuntimeProbe__sub__Shared\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"MappedInnerRuntimeProbe__sub__Leaf\")"), entrySource);
-        assertFalse(entrySource.contains("GD_STATIC_SN(u8\"MappedInnerRuntimeProbe__sub__SceneChild\")"), entrySource);
+        assertRegisteredClasses(entrySource, "RuntimeMappedInnerRuntimeProbe",
+                "RuntimeMappedInnerRuntimeProbe__sub__Shared",
+                "RuntimeMappedInnerRuntimeProbe__sub__Leaf",
+                "RuntimeMappedInnerRuntimeProbe__sub__SceneChild");
         assertTrue(entrySource.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL"), entrySource);
         assertFalse(entrySource.contains("godot_new_Variant_with_Nil"), entrySource);
 
@@ -2569,6 +2487,16 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         push_error("Target node missing.")
                         return
                 
+                    var pending = ["ping", "sping", "multi", "marker_default", "append_probe"]
+                    for method in target.get_method_list():
+                        if method.name in pending:
+                            if not method.default_args.is_empty():
+                                push_error("Defaults must be evaluated on each call")
+                                return
+                            pending.erase(method.name)
+                    if not pending.is_empty():
+                        push_error("Missing default argument methods")
+                        return
                     var exact_result = int(target.call("run_exact_checks"))
                     if exact_result == 323:
                         print("parameter default exact-route check passed.")
@@ -2874,6 +2802,21 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         push_error("Target node missing.")
                         return
                 
+                    var methods = {}
+                    for method in target.get_method_list():
+                        methods[method.name] = method
+                    for name in ["accept_variant", "echo_variant"]:
+                        var arg = methods[name].args[0]
+                        if arg.type != TYPE_NIL or not (arg.usage & PROPERTY_USAGE_NIL_IS_VARIANT):
+                            push_error("Missing Variant parameter metadata: " + name)
+                            return
+                    var ret = methods["echo_variant"]["return"]
+                    if ret.type != TYPE_NIL or not (ret.usage & PROPERTY_USAGE_NIL_IS_VARIANT):
+                        push_error("Missing Variant return metadata")
+                        return
+                    if methods["accept_int"].args[0].type != TYPE_INT:
+                        push_error("Expected integer parameter metadata")
+                        return
                     var accepted = int(target.call("accept_variant", PackedInt32Array([4, 5])))
                     var variant_calls = int(target.call("read_variant_calls"))
                     if accepted == TYPE_PACKED_INT32_ARRAY * 10 + 1 and variant_calls == 1:
@@ -2923,6 +2866,18 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                         push_error("Target node missing.")
                         return
                 
+                    var properties = {}
+                    for prop in target.get_property_list():
+                        properties[prop.name] = prop
+                    for name in ["payload", "visible_payload", "score"]:
+                        var info = properties[name]
+                        var variant_slot = name != "score"
+                        if info.type != (TYPE_NIL if variant_slot else TYPE_INT) or bool(info.usage & PROPERTY_USAGE_NIL_IS_VARIANT) != variant_slot:
+                            push_error("Unexpected property type metadata: " + name)
+                            return
+                        if bool(info.usage & PROPERTY_USAGE_EDITOR) != (name == "visible_payload") or not (info.usage & PROPERTY_USAGE_STORAGE) or info["class_name"] != &"":
+                            push_error("Unexpected property visibility or class: " + name)
+                            return
                     target.payload = PackedInt32Array([4, 5])
                     var payload = target.payload
                     var payload_size = int(target.call("read_payload_size"))

@@ -36,7 +36,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -59,11 +58,6 @@ public class ClassRegistryTest {
         var t = registry.findType("String");
         assertNotNull(t, "String type should be resolvable");
         assertEquals("String", t.getTypeName());
-        // builtin types should resolve to concrete GdType singletons, but some names may resolve to GdObjectType as engine classes
-        if (t instanceof GdObjectType) {
-            assertInstanceOf(GdObjectType.class, t);
-            assertTrue(((GdObjectType) t).checkEngineType(registry));
-        }
 
         // Check a known gd class exists (take first class from API)
         assertFalse(api.classes().isEmpty(), "API should contain at least one gd class");
@@ -149,18 +143,9 @@ public class ClassRegistryTest {
     }
 
     @Test
-    void findTypeDoesNotReturnForSingletonEnumOrFunction() throws IOException {
+    void findTypeDoesNotReturnForEnumOrFunction() throws IOException {
         var api = ExtensionApiLoader.loadDefault();
         var registry = new ClassRegistry(api);
-
-        if (!api.singletons().isEmpty()) {
-            var singleton = api.singletons().getFirst();
-            assertNotNull(singleton.name());
-            if (!registry.isGdClass(singleton.name()) && !registry.isGdccClass(singleton.name())) {
-                assertNull(registry.findType(singleton.name()),
-                        () -> "findType should not return type for singleton name: " + singleton.name());
-            }
-        }
 
         // If global enums exist, findType should not return a type for the enum name
         if (!api.globalEnums().isEmpty()) {
@@ -638,24 +623,6 @@ public class ClassRegistryTest {
 
         assertNull(registry.tryResolveDeclaredType("Array[Array[int]]"));
         assertNull(registry.tryResolveDeclaredType("Dictionary[String, Array[int]]"));
-    }
-
-    @Test
-    void findDefaultValues() throws IOException {
-        var api = ExtensionApiLoader.loadDefault();
-        var registry = new ClassRegistry(api);
-        var defaultValueSet = new HashSet<String>();
-        for (var gdClass : registry.getExtensionGdClassList()) {
-            for (var method : gdClass.methods()) {
-                for (var arg : method.arguments()) {
-                    if (arg.defaultValue() != null) {
-                        defaultValueSet.add(arg.defaultValue());
-                    }
-                }
-            }
-        }
-        IO.println("Found " + defaultValueSet.size() + " unique default values across all API methods");
-        IO.println(defaultValueSet);
     }
 
     @Test

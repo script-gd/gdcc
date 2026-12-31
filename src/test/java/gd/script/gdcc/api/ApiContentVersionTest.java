@@ -125,9 +125,9 @@ class ApiContentVersionTest {
             api.putFile("m", "/src/main.gd", "extends RefCounted\n");
             var baseline = api.getModuleContentVersion("m");
 
-            var afterMkdir = api.getModuleContentVersion("m");
             api.createDirectory("m", "/data");
-            assertNotEquals(baseline, api.getModuleContentVersion("m"), "real mkdir must bump");
+            var afterMkdir = api.getModuleContentVersion("m");
+            assertNotEquals(baseline, afterMkdir, "real mkdir must bump");
 
             api.createLink("m", "/data/alias", VfsEntrySnapshot.LinkKind.VIRTUAL, "/src");
             assertNotEquals(afterMkdir, api.getModuleContentVersion("m"), "link creation must bump");

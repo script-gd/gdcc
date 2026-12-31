@@ -46,7 +46,7 @@ class EditorAddonBootstrapEngineTest {
 
     /// Driver steps in execution order; the summary must contain exactly these, all `ok`.
     private static final List<String> EXPECTED_STEPS = List.of(
-            "config", "classdb_instantiate", "ping", "create_module", "put_file",
+            "config", "classdb_instantiate", "ping", "synchronous_failure", "create_module", "put_file",
             "options", "analyze", "compile", "last_result", "unknown_method");
 
     /// Interpreted driver script (gdcc feature limits do not apply to it). Written into the
@@ -110,6 +110,25 @@ class EditorAddonBootstrapEngineTest {
                 if not ping["ok"] or str(ping.get("result", "")) != "pong":
                     _finish()
                     return
+
+                # Outside the tree, HTTPRequest.request returns ERR_UNCONFIGURED synchronously.
+                var transport: HTTPRequest = client.http
+                client.remove_child(transport)
+                var failures: Array = []
+                var failed: Object = client.call_rpc("server.ping", {})
+                failed.completed.connect(func(response: Dictionary): failures.append(response))
+                for frame in range(6):
+                    await process_frame
+                    if not failures.is_empty():
+                        break
+                # Still detached during call_rpc: only a genuinely queued send can reach the server.
+                var queued: Object = client.call_rpc("server.ping", {})
+                client.add_child(transport)
+                var recovered: Dictionary = await queued.completed
+                await process_frame
+                _step("synchronous_failure", failures.size() == 1 and not failures[0].get("ok", true) \\
+                        and failures[0].get("error", {}).get("code") == -1 and recovered.get("result") == "pong",
+                        str([failures, recovered]))
 
                 var created: Dictionary = await client.create_module("demo", "Demo").completed
                 _step("create_module", created["ok"], str(created))

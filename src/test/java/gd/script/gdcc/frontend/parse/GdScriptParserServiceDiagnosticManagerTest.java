@@ -64,6 +64,9 @@ class GdScriptParserServiceDiagnosticManagerTest {
                 """, diagnostics);
 
         assertNotNull(unit.ast());
+        assertEquals(Path.of("tmp", "ok.gd"), unit.path());
+        assertFalse(unit.ast().statements().isEmpty());
+        assertTrue(diagnostics.snapshot().isEmpty());
         assertFalse(unit.parseFailed());
         assertTrue(unit.parseRecoveries().isEmpty());
         assertTrue(diagnostics.isEmpty());

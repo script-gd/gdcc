@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// class through the Variant boundary (method calls and a property read) and shuts down with
 /// exit code 0.
 ///
-/// Isolation contracts: the build runs in a per-test directory with the shared include tree
+/// Isolation contracts: the build runs in a class-scoped temporary directory with the shared include tree
 /// disabled (`setIgnoreSharedInclude(true)`), and the Godot project is a private copy of the
 /// `test_project` fixture conventions — the shared fixture directory is never written by this
 /// class. The compiler dispatch map is injected explicitly so the round selects the bundle found
@@ -44,31 +44,27 @@ import static org.junit.jupiter.api.Assertions.fail;
 class TinyCcCompilerIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
-
     private static final String PASS_MARKER = "TCCSMOKE_PASS";
     private static final String FAIL_MARKER = "TCCSMOKE_FAIL";
     /// Anchored twice: asserted against the lowered class def and mounted as the scene node class.
     private static final String RUNTIME_CLASS_NAME = "TccIntegrationProbe";
-    /// Base files of the `test_project` fixture that a private project copy needs; everything
-    /// else there (bin/, main.tscn, the .gdextension, test scripts) is regenerated per run.
-    private static final List<String> GODOT_FIXTURE_FILES = List.of(
-            "project.godot", "root.gd", "root.gd.uid", "icon.svg", "icon.svg.import");
 
     @TempDir
-    private Path tempDir;
+    private static Path tempDir;
+    private static PreparedProject prepared;
 
     private static Path bundleRoot;
 
     @BeforeAll
-    static void requireBundle() {
+    static void buildProject() throws IOException {
         bundleRoot = TinyCcCliTestSupport.findTinyCcBundleRoot();
         Assumptions.assumeTrue(bundleRoot != null,
                 "no tinycc bundle available (GDCC_TINYCC_HOME unset, no build/tinycc-bundle); skipping the tcc integration test");
+        prepared = buildAndPrepareProject();
     }
 
     @Test
     void fullPipelineCompilesAndGeneratesGdextension() throws Exception {
-        var prepared = buildAndPrepareProject();
 
         var artifact = prepared.buildResult().artifacts().getFirst();
         assertTrue(Files.isRegularFile(artifact) && Files.size(artifact) > 0, "the tcc artifact must exist");
@@ -97,22 +93,6 @@ class TinyCcCompilerIntegrationTest {
         var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         Assumptions.assumeTrue(godot != null,
                 "GODOT_BIN not found; skipping the Godot loading/shutdown leg (compile-only leg still runs)");
-        var prepared = buildAndPrepareProject();
-        var runner = new GodotGdextensionTestRunner(prepared.godotProjectDir());
-
-        // Leg 1: behavior — the engine loads the tcc artifact and the validation script passes.
-        var runResult = runner.run(true);
-        var combinedOutput = runResult.combinedOutput();
-        assertTrue(runResult.stopSignalSeen(),
-                () -> "Godot run should emit \"" + GodotGdextensionTestRunner.TEST_STOP_SIGNAL + "\".\nOutput:\n" + combinedOutput);
-        assertTrue(combinedOutput.contains(PASS_MARKER),
-                () -> "validation script did not pass.\nOutput:\n" + combinedOutput);
-        assertFalse(combinedOutput.contains(FAIL_MARKER),
-                () -> "validation script reported a failure.\nOutput:\n" + combinedOutput);
-
-        // Leg 2: shutdown — a full process exit with code 0 after the stop signal (the runner's
-        // fast path returns at the signal and may never observe the exit code). The shared
-        // process lifecycle helper carries the timeout/kill/converge discipline.
         var shutdown = RuntimeProbeToolchain.runProcess(List.of(
                 godot.toString(),
                 "--upwards",
@@ -124,6 +104,7 @@ class TinyCcCompilerIntegrationTest {
         assertEquals(0, shutdown.exitCode(), () -> "Godot must shut down cleanly.\nOutput:\n" + shutdown.output());
         assertTrue(shutdown.output().contains(GodotGdextensionTestRunner.TEST_STOP_SIGNAL), shutdown::output);
         assertTrue(shutdown.output().contains(PASS_MARKER), shutdown::output);
+        assertFalse(shutdown.output().contains(FAIL_MARKER), shutdown::output);
     }
 
     // ---------------------------------------------------------------------------
@@ -133,12 +114,11 @@ class TinyCcCompilerIntegrationTest {
 
     /// Builds the fixture module with the tcc backend and installs it into a private Godot
     /// project copy with the validation script mounted.
-    private @NotNull PreparedProject buildAndPrepareProject() throws IOException {
+    private static @NotNull PreparedProject buildAndPrepareProject() throws IOException {
         var buildDir = Files.createDirectories(tempDir.resolve("build"));
         var buildResult = buildFixtureModule(buildDir);
 
-        var godotProjectDir = Files.createDirectories(tempDir.resolve("godot_project"));
-        copyGodotFixture(godotProjectDir);
+        var godotProjectDir = GodotProjectFixture.create(tempDir);
         var runner = new GodotGdextensionTestRunner(godotProjectDir);
         runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
@@ -156,7 +136,7 @@ class TinyCcCompilerIntegrationTest {
     /// Real pipeline: parse -> lower -> codegen -> dispatching [CProjectBuilder] whose tcc slot is
     /// bound to the discovered bundle. The 6-arg [CProjectInfo] carries TINY_CC so the dispatch
     /// path itself is exercised (the zig slot stays untouched).
-    private @NotNull CBuildResult buildFixtureModule(@NotNull Path buildDir) throws IOException {
+    private static @NotNull CBuildResult buildFixtureModule(@NotNull Path buildDir) throws IOException {
         var parser = new GdScriptParserService();
         var parseDiagnostics = new DiagnosticManager();
         var sourcePath = buildDir.resolve("tcc_integration_probe.gd");
@@ -198,19 +178,6 @@ class TinyCcCompilerIntegrationTest {
         assertTrue(buildResult.success(), () -> "tcc pipeline build failed:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "the tcc build must produce the shared library artifact");
         return buildResult;
-    }
-
-    /// Copies the stable base of the shared `test_project` fixture into a private directory.
-    private static void copyGodotFixture(@NotNull Path godotProjectDir) throws IOException {
-        var fixtureRoot = Path.of("test_project").toAbsolutePath();
-        for (var name : GODOT_FIXTURE_FILES) {
-            var source = fixtureRoot.resolve(name);
-            if (Files.isRegularFile(source)) {
-                Files.copy(source, godotProjectDir.resolve(name));
-            }
-        }
-        assertTrue(Files.isRegularFile(godotProjectDir.resolve("project.godot")), "project.godot must be copied");
-        assertTrue(Files.isRegularFile(godotProjectDir.resolve("root.gd")), "root.gd must be copied");
     }
 
     /// The fixture keeps state transitions fully inside method calls (no `_ready` ordering

@@ -186,9 +186,14 @@ class FrontendMemberCollisionTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"signal key, func key(): pass", "var key: int, static func key(): pass"})
-    void sameClassConflictIsOnMethodRegardlessOfSourceOrder(String member, String method) throws IOException {
-        checkLeafConflict(module("pass", method + "\n" + member), 3, "Leaf", "key");
+    @CsvSource({
+            "func key(): pass, signal key, 3",
+            "signal key, func key(): pass, 4",
+            "static func key(): pass, var key: int, 3",
+            "var key: int, static func key(): pass, 4"
+    })
+    void sameClassConflictIsOnMethodRegardlessOfSourceOrder(String first, String second, int methodLine) throws IOException {
+        checkLeafConflict(module("pass", first + "\n" + second), methodLine, "Leaf", "key");
     }
 
     @Test

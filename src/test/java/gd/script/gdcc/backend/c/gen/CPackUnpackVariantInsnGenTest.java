@@ -33,7 +33,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -142,8 +141,8 @@ public class CPackUnpackVariantInsnGenTest {
     }
 
     @Test
-    @DisplayName("unpack_variant to RefCounted object should release and consume owned return")
-    void unpackVariantToRefCountedObjectShouldReleaseAndConsumeOwnedReturn() {
+    @DisplayName("unpack_variant must retain the borrowed RefCounted value once before releasing the old slot")
+    void unpackVariantToRefCountedObjectRetainsBorrowedValueOnce() {
         var workerClass = new LirClassDef("Worker", "RefCounted", false, false, Map.of(), List.of(), List.of(), List.of());
         var func = new LirFunctionDef("unpack_object");
         func.setReturnType(GdVoidType.VOID);
@@ -172,21 +171,7 @@ public class CPackUnpackVariantInsnGenTest {
         var codegen = newCodegen(module, api, List.of(workerClass));
 
         var body = codegen.generateFuncBody(workerClass, func);
-        assertTrue(body.contains("__gdcc_tmp_old_obj_"), "Should capture old object into temp before overwriting");
-        assertTrue(body.contains("= $result;"), "Captured old temp should be initialized from result slot");
-        assertTrue(body.contains("$result = gdcc_RefCounted_fat_ptr_from_variant(&$variant);"), body);
-        assertFalse(body.contains("own_object($result)"), "OWNED return should not be owned again");
-        assertTrue(
-                body.contains("release_object(gdcc_RefCounted_fat_ptr_live_object(__gdcc_tmp_old_obj_")
-                        || body.contains("release_object(__gdcc_tmp_old_obj_"),
-                "Should release captured old value:\n" + body
-        );
-
-        var captureIndex = body.indexOf("= $result;");
-        var assignIndex = body.indexOf("$result = gdcc_RefCounted_fat_ptr_from_variant(&$variant);");
-        var releaseOldIndex = body.indexOf("release_object(");
-        assertTrue(captureIndex < assignIndex, "Capture should happen before assignment");
-        assertTrue(assignIndex < releaseOldIndex, "Assignment should happen before release of old value");
+        GeneratedCAssertions.assertBorrowedUnpack(body, "RefCounted");
     }
 
     @Test
@@ -339,7 +324,6 @@ public class CPackUnpackVariantInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into Variant pack source variable 'value'"), ex.getMessage());
     }
 
@@ -363,7 +347,6 @@ public class CPackUnpackVariantInsnGenTest {
         var codegen = newCodegen(module, emptyApi(), List.of(workerClass));
 
         var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(workerClass, func));
-        assertInstanceOf(InvalidInsnException.class, ex);
         assertTrue(ex.getMessage().contains("compiler-only type leaked into Variant unpack target: GdccForRangeIter"), ex.getMessage());
     }
 

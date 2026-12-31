@@ -124,14 +124,16 @@ public class CBodyBuilderLiteralValueTest {
         builder.callVoid("use_string", List.of(temp));
         builder.destroyTempVar(temp);
 
+        var body = builder.build();
+        var tempName = GeneratedCAssertions.requireTemp(body, "__gdcc_tmp_string_");
         var expected = """
-                godot_String __gdcc_tmp_string_0;
-                __gdcc_tmp_string_0 = godot_new_String_with_String(GD_STATIC_S(u8"init"));
-                godot_String_destroy(&__gdcc_tmp_string_0);
-                __gdcc_tmp_string_0 = make_string();
-                use_string(&__gdcc_tmp_string_0);
-                godot_String_destroy(&__gdcc_tmp_string_0);
-                """;
-        assertEquals(expected, builder.build());
+                godot_String %1$s;
+                %1$s = godot_new_String_with_String(GD_STATIC_S(u8"init"));
+                godot_String_destroy(&%1$s);
+                %1$s = make_string();
+                use_string(&%1$s);
+                godot_String_destroy(&%1$s);
+                """.formatted(tempName);
+        assertEquals(expected, body);
     }
 }

@@ -7,7 +7,8 @@ func take_float(v: float) -> float:
 func return_int_as_float() -> float:
     return 4
 
-func run() -> float:
+func run() -> Array:
     var ratio: float = 1
+    var initial := ratio
     ratio = 2
-    return ratio + take_float(3) + return_int_as_float()
+    return [initial, ratio, take_float(3), return_int_as_float()]

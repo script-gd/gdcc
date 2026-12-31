@@ -17,6 +17,7 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirFunctionDef;
 import gd.script.gdcc.insn.LirInstruction;
 import gd.script.gdcc.insn.LirSlot;
+import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.Phase.Lir;
 import gd.script.gdcc.lir.LirInstructionOps;
 import gd.script.gdcc.insn.CallIntrinsicInsn;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -62,7 +64,7 @@ class FrontendContainerLiteralInsnLoweringTest {
         var construct = requireOnlyConstruct(lowered.function());
         assertAll(
                 () -> assertEquals(wiring.resultSlotId(), LirInstructionOps.resultId(construct)),
-                () -> assertEquals(3, construct.elements().size()),
+                () -> assertEquals(List.of(1L, 2L, 3L), literalOperands(lowered.function(), construct)),
                 () -> assertEquals(
                         new GdArrayType(GdVariantType.VARIANT),
                         requireVariableType(lowered.function(), wiring.resultSlotId())
@@ -125,12 +127,24 @@ class FrontendContainerLiteralInsnLoweringTest {
         );
 
         var construct = requireOnlyConstruct(lowered.function());
-        assertEquals(4, construct.elements().size());
-        // Four distinct operand slots (key0,value0,key1,value1); order is structural.
-        var ids = construct.elements().stream()
-                .map(op -> ((LirSlot) op).id())
+        assertEquals(List.of(1L, 2L, 3L, 4L), literalOperands(lowered.function(), construct));
+    }
+
+    private static List<Long> literalOperands(LirFunctionDef function, ConstructContainerLiteralInsn<Lir> construct) {
+        var literals = new HashMap<String, Long>();
+        for (var instruction : allInstructions(function)) {
+            if (instruction == construct) {
+                break;
+            }
+            if (instruction instanceof LiteralIntInsn<Lir> literal) {
+                literals.put(LirInstructionOps.resultId(literal), literal.value());
+            } else if (instruction instanceof PackVariantInsn<Lir> pack) {
+                literals.put(LirInstructionOps.resultId(pack), literals.get(LirSlot.useId(pack.value())));
+            }
+        }
+        return construct.elements().stream()
+                .map(element -> literals.get(assertInstanceOf(LirSlot.class, element).id()))
                 .toList();
-        assertEquals(4, ids.stream().distinct().count());
     }
 
     @Test

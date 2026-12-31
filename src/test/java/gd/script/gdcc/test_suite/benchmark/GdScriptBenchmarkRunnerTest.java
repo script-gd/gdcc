@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GdScriptBenchmarkRunnerTest {
@@ -207,7 +209,7 @@ class GdScriptBenchmarkRunnerTest {
                 """
                         class_name FrontendErrorCompiled
                         extends Node
-
+                        
                         func benchmark() -> int:
                             var total: int = "invalid"
                             return total
@@ -562,15 +564,18 @@ class GdScriptBenchmarkRunnerTest {
     }
 
     @Test
-    void parseBenchmarkConfigShouldCaptureRaisedIterationsFromBundledShortBenchmarks(@TempDir Path tempDir) throws Exception {
-        var artifact = tempDir.resolve("compiled_release_x86_64.so");
-        Files.writeString(artifact, "binary", StandardCharsets.UTF_8);
-        var compiler = new RecordingCompiler(new CCompileResult(true, "release build ok", List.of(artifact)));
-        var runner = new GdScriptBenchmarkRunner(getClass().getClassLoader(), compiler);
-
-        assertEquals(50_000, runner.compileBenchmarkCase("collection/array_mutation.gd").config().iterations());
-        assertEquals(10_000, runner.compileBenchmarkCase("math/vector3_transform.gd").config().iterations());
-        assertEquals(20_000, runner.compileBenchmarkCase("runtime/stringname_roundtrip.gd").config().iterations());
+    void bundledShortBenchmarksDeclarePositiveIterationCounts() throws IOException {
+        var directive = Pattern.compile("(?m)^\\h*# gdcc-benchmark:\\h*iterations=\\h*(\\S+)\\h*$");
+        for (var path : List.of("collection/array_mutation.gd", "math/vector3_transform.gd", "runtime/stringname_roundtrip.gd")) {
+            var resource = GdScriptBenchmarkRunner.MEASUREMENT_RESOURCE_ROOT + "/" + path;
+            try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+                assertNotNull(input, resource);
+                var source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+                var iterations = GdScriptBenchmarkRunner.parseBenchmarkConfig(path, source).iterations();
+                assertTrue(iterations > 0, path);
+                assertTrue(directive.matcher(source).results().anyMatch(match -> Integer.parseInt(match.group(1)) == iterations), path);
+            }
+        }
     }
 
     @Test

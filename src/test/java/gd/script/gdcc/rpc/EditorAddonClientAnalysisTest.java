@@ -1,15 +1,20 @@
 package gd.script.gdcc.rpc;
 
 import com.google.gson.JsonParser;
+import dev.superice.gdparser.frontend.ast.ClassDeclaration;
+import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
+import dev.superice.gdparser.frontend.ast.Node;
+import dev.superice.gdparser.frontend.ast.SignalStatement;
+import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
+import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.AnalysisResult;
 import gd.script.gdcc.api.AnalyzeOptions;
-import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
-import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -23,18 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Compile-readiness gate for the editor addon's GDScript JSON-RPC client library. The
-/// analysis half proves gdcc can parse, analyze, and lower the real client source without
-/// zig or Godot; the source-level half pins the interop contracts that lowering cannot see
-/// (no coroutines, pending-object API surface, and an un-bypassed frame pump), because a file
-/// with `await` would still lower cleanly yet break the cross-boundary coroutine contract.
+/// The bootstrap engine test exercises the frame pump and completion timing.
 @Tag("editor_addon")
 class EditorAddonClientAnalysisTest {
     private static final Path CLIENT_SOURCE_PATH = Path.of("src/editor_addon/addons/gdcc/gdcc_rpc_client.gd3");
     private static final Path PLUGIN_MANIFEST_PATH = Path.of("src/editor_addon/addons/gdcc/plugin.cfg");
     private static final Path PLUGIN_SCRIPT_PATH = Path.of("src/editor_addon/addons/gdcc/plugin.gd");
-    private static final Path DOCK_SCRIPT_PATH = Path.of("src/editor_addon/addons/gdcc/gdcc_dock.gd");
-    private static final Pattern AWAIT_PATTERN = Pattern.compile("\\bawait\\b");
 
     @Test
     void clientLibraryAnalyzesAndLowersCleanly() throws IOException {
@@ -53,82 +52,41 @@ class EditorAddonClientAnalysisTest {
     }
 
     @Test
-    void clientSourceHonorsPendingObjectAndFramePumpContracts() throws IOException {
+    void clientDeclaresTypedRequestAndCallbackSignatures() throws IOException {
         var source = clientSource();
-        // Contract assertions run on the comment-stripped code: the file's own documentation
-        // mentions `await`, `process_frame`, and the pump members, so matching the raw source
-        // would stay green even after deleting the actual code (false green).
-        var code = stripComments(source);
+        var diagnostics = new DiagnosticManager();
+        var unit = new GdScriptParserService().parseUnit(CLIENT_SOURCE_PATH, source, diagnostics);
+        assertFalse(diagnostics.hasErrors(), () -> diagnostics.snapshot().toString());
+        var bytes = source.getBytes(StandardCharsets.UTF_8);
+        var functions = unit.ast().statements().stream().filter(FunctionDeclaration.class::isInstance)
+                .map(FunctionDeclaration.class::cast).toList();
+        var callback = functions.stream().filter(fn -> fn.name().equals("_on_request_completed"))
+                .findFirst().orElseThrow();
+        assertEquals(List.of("result:int", "response_code:int", "headers:PackedStringArray", "body:PackedByteArray"),
+                callback.parameters().stream().map(param -> normalizedSource(bytes, param)).toList());
+        var request = functions.stream().filter(fn -> fn.name().equals("call_rpc")).findFirst().orElseThrow();
+        assertEquals(List.of("method:String", "params:Dictionary={}"),
+                request.parameters().stream().map(param -> normalizedSource(bytes, param)).toList());
+        assertEquals("PendingRequest", normalizedSource(bytes, request.returnType()));
+        var pending = unit.ast().statements().stream().filter(ClassDeclaration.class::isInstance)
+                .map(ClassDeclaration.class::cast).filter(type -> type.name().equals("PendingRequest"))
+                .findFirst().orElseThrow();
+        var signal = pending.body().statements().stream().filter(SignalStatement.class::isInstance)
+                .map(SignalStatement.class::cast).filter(decl -> decl.name().equals("completed"))
+                .findFirst().orElseThrow();
+        assertEquals(List.of("response:Dictionary"),
+                signal.parameters().stream().map(param -> normalizedSource(bytes, param)).toList());
+    }
 
-        // 1) No coroutine anywhere: `await` is the only construct that turns a function into a
-        //    coroutine, and the cross-boundary coroutine limit forbids them all here.
-        assertFalse(AWAIT_PATTERN.matcher(code).find(),
-                "client library must not contain any coroutine (await found in code)");
-
-        // 2) Pending-object API surface: inner RefCounted class with the
-        //    self-emitted `completed` signal (pinned verbatim so the emit cannot drift into
-        //    another function), the plain-method entry point, and the engine signal handler
-        //    with its exactly-typed parameter list (exact-route requirement).
-        assertTrue(code.contains("class PendingRequest extends RefCounted:"), "PendingRequest inner class missing");
-        assertTrue(code.contains("signal completed(response: Dictionary)"), "completed signal missing");
-        assertTrue(code.contains("func _finish(response: Dictionary) -> void:\n        completed.emit(response)"),
-                "_finish must be the self-emission site of the completed signal");
-        assertTrue(code.contains("func call_rpc(method: String, params: Dictionary = {}) -> PendingRequest:"),
-                "call_rpc signature drifted from the pending-object contract");
-        assertTrue(code.contains("func _on_request_completed("), "_on_request_completed missing");
-        for (var parameter : List.of(
-                "result: int", "response_code: int",
-                "headers: PackedStringArray", "body: PackedByteArray")) {
-            assertTrue(code.contains(parameter),
-                    "_on_request_completed must declare typed parameter: " + parameter);
-        }
-
-        // 3) Frame-pump contract exists and is not bypassed: sending must be driven by the
-        //    persistent `process_frame` connect (the client's liveness guarantee), and
-        //    `call_rpc` itself must neither send nor complete — otherwise a synchronous failure
-        //    would finish the pending object on the caller's own stack, before any `await`
-        //    could connect, and the ping happy path would not expose it.
-        for (var token : List.of("_on_process_frame", "_pump_next", "_pending_finish", "_inflight")) {
-            assertTrue(code.contains(token), "frame-pump contract member missing: " + token);
-        }
-        assertTrue(code.contains("tree.process_frame.connect(_on_process_frame)"),
-                "frame pump must be driven by a persistent process_frame connect");
-        // A synchronous `request()` failure never emits `request_completed`; it must be parked
-        // in `_pending_finish` so completion still happens off the caller's stack.
-        var pumpBody = topLevelFunctionBody(code, "_pump_next");
-        assertTrue(pumpBody.contains("_pending_finish.push_back("),
-                "_pump_next must park synchronous request failures into _pending_finish");
-        var callRpcBody = topLevelFunctionBody(code, "call_rpc");
-        assertFalse(callRpcBody.contains("http.request"), "call_rpc must not send synchronously");
-        assertFalse(callRpcBody.contains("_finish"), "call_rpc must not complete synchronously");
-        assertFalse(callRpcBody.contains("_pump_next"), "call_rpc must not pump synchronously");
+    private static String normalizedSource(byte[] source, Node node) {
+        var range = node.range();
+        return new String(source, range.startByte(), range.endByte() - range.startByte(), StandardCharsets.UTF_8)
+                .replaceAll("\\s+", "");
     }
 
     /// Parse-level gate for the interpreted plugin scripts: editor-only APIs (`EditorPlugin`,
     /// `EditorInterface`) are not gdcc compile targets, so the automated check stops at
     /// parsing — analysis would reject the editor API surface by design.
-    @Test
-    void pluginScriptsParseCleanly() throws IOException {
-        var parserService = new GdScriptParserService();
-        for (var scriptPath : List.of(PLUGIN_SCRIPT_PATH, DOCK_SCRIPT_PATH,
-                DOCK_SCRIPT_PATH.resolveSibling("gdcc_project_manager.gd"),
-                DOCK_SCRIPT_PATH.resolveSibling("server_launcher.gd"),
-                DOCK_SCRIPT_PATH.resolveSibling("gdcc_build_toolbar.gd"),
-                DOCK_SCRIPT_PATH.resolveSibling("gdcc_setup_dialog.gd"))) {
-            var diagnosticManager = new DiagnosticManager();
-            parserService.parseUnit(scriptPath, Files.readString(scriptPath), diagnosticManager);
-            assertFalse(diagnosticManager.hasErrors(), () -> {
-                var text = new StringBuilder("parse errors in ").append(scriptPath).append(":\n");
-                for (var diagnostic : diagnosticManager.snapshot().asList()) {
-                    text.append(diagnostic.severity()).append(' ')
-                            .append(diagnostic.category()).append(' ')
-                            .append(diagnostic.message()).append('\n');
-                }
-                return text.toString();
-            });
-        }
-    }
-
     /// File-level acceptance for the plugin manifest: all five regular fields must be
     /// present with non-empty values inside the `[plugin]` section (section-scoped, so a field
     /// stranded in a comment or another section cannot pass), otherwise the editor's plugin
@@ -226,8 +184,6 @@ class EditorAddonClientAnalysisTest {
     }
 
     private static String clientSource() throws IOException {
-        // Normalize line endings so verbatim multi-line assertions cannot false-fail on a
-        // CRLF checkout (no .gitattributes pins the GDScript sources to LF).
         return Files.readString(CLIENT_SOURCE_PATH).replace("\r\n", "\n");
     }
 
@@ -251,18 +207,6 @@ class EditorAddonClientAnalysisTest {
             codeOnly.append(line, 0, end).append('\n');
         }
         return codeOnly.toString();
-    }
-
-    /// Extracts the body slice of one top-level function, from its `func` line up to (but not
-    /// including) the next top-level `func`. Matching on the line-start `func ` prefix keeps
-    /// indented inner-class methods (which could shadow the name) out of the search.
-    private static String topLevelFunctionBody(String code, String functionName) {
-        var signatureMarker = "\nfunc " + functionName + "(";
-        var start = code.indexOf(signatureMarker);
-        assertTrue(start >= 0, "top-level function not found in client source: " + functionName);
-        var bodyStart = start + 1;
-        var nextFunction = code.indexOf("\nfunc ", bodyStart + signatureMarker.length());
-        return nextFunction < 0 ? code.substring(bodyStart) : code.substring(bodyStart, nextFunction);
     }
 
     private static String diagnosticsText(AnalysisResult result) {

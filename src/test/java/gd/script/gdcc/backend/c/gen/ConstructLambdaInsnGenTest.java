@@ -4,7 +4,6 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.GeneratedFile;
 import gd.script.gdcc.backend.ProjectInfo;
 import gd.script.gdcc.backend.c.gen.insn.ConstructInsnGen;
-import gd.script.gdcc.enums.GdInstruction;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
@@ -39,12 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// `construct_lambda` emits `gdcc_new_lambda_callable` plus a capture heap block, and
 /// codegen fail-fasts when the lambda shell and operand list diverge.
 final class ConstructLambdaInsnGenTest {
-    @Test
-    @DisplayName("construct_lambda opcode is registered on ConstructInsnGen")
-    void constructLambdaOpcodeIsRegisteredForDispatch() {
-        assertTrue(new ConstructInsnGen().getInsnOpcodes().contains(GdInstruction.CONSTRUCT_LAMBDA));
-    }
-
     @Test
     @DisplayName("captureless construct_lambda uses NULL userdata and object_id 0")
     void capturelessConstructLambdaEmitsNullUserdataAndZeroObjectId() throws Exception {

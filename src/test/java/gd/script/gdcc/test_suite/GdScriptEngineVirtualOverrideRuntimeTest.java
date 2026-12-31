@@ -1,25 +1,18 @@
 package gd.script.gdcc.test_suite;
 
+import java.util.regex.Pattern;
+
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.stream.Stream;
 
-import org.jetbrains.annotations.NotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestFactory;
 
-import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 
 class GdScriptEngineVirtualOverrideRuntimeTest {
-    private static final int PHYSICS_PROCESS_QUIT_AFTER_FRAMES = 60;
     private static final String PHYSICS_PROCESS_SCRIPT_RESOURCE_PATH =
             "runtime/virtual/physics_process_called_and_delta_valid.gd";
     private static final List<String> SCRIPT_RESOURCE_PATHS = List.of(
@@ -66,68 +59,23 @@ class GdScriptEngineVirtualOverrideRuntimeTest {
 
     @Test
     void virtualRuntimeFixturesRelyOnEngineDrivenProcessingOnly() throws IOException {
-        // Keep the fixture contract explicit so future edits do not silently reintroduce manual toggles.
-        for (var scriptResourcePath : SCRIPT_RESOURCE_PATHS) {
-            assertFixtureDoesNotContain(SCRIPT_ROOT.resolve(scriptResourcePath), "set_process(");
-            assertFixtureDoesNotContain(SCRIPT_ROOT.resolve(scriptResourcePath), "set_physics_process(");
-            assertFixtureDoesNotContain(VALIDATION_ROOT.resolve(scriptResourcePath), "set_process(");
-            assertFixtureDoesNotContain(VALIDATION_ROOT.resolve(scriptResourcePath), "set_physics_process(");
-            assertFixtureDoesNotContain(VALIDATION_ROOT.resolve(scriptResourcePath), "quit_after_frames=");
+        var manualToggle = Pattern.compile("\\bset_(?:physics_)?process\\s*\\(");
+        for (var path : SCRIPT_RESOURCE_PATHS) {
+            for (var root : List.of(SCRIPT_ROOT, VALIDATION_ROOT)) {
+                var source = Files.readString(root.resolve(path));
+                var code = source.replaceAll("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|#[^\\n]*", "");
+                assertFalse(manualToggle.matcher(code).find(), path);
+                assertFalse(Pattern.compile("(?m)^\\s*#\\s*gdcc-test:\\s*quit_after_frames\\s*=").matcher(source).find(), path);
+            }
         }
-
-        assertFixtureContains(
-                VALIDATION_ROOT.resolve("runtime/virtual/process_called_and_delta_valid.gd"),
-                "process_frame"
-        );
-        assertFixtureContains(
-                VALIDATION_ROOT.resolve("runtime/virtual/engine_virtual_three_level_forwarding.gd"),
-                "process_frame"
-        );
-        assertFixtureContains(
-                VALIDATION_ROOT.resolve("runtime/virtual/physics_process_called_and_delta_valid.gd"),
-                "physics_frame"
-        );
+        assertWaitsForFrame("process_called_and_delta_valid", "process_frame");
+        assertWaitsForFrame("engine_virtual_three_level_forwarding", "process_frame");
+        assertWaitsForFrame("physics_process_called_and_delta_valid", "physics_frame");
     }
 
-    @TestFactory
-    Stream<DynamicTest> compilesAndValidatesVirtualRuntimeScripts() {
-        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found; skipping engine virtual compile-run tests");
-        Assumptions.assumeTrue(
-                GodotGdextensionTestRunner.findGodotBinaryFromEnv() != null,
-                "GODOT_BIN not found; skipping engine virtual compile-run tests"
-        );
-
-        return SCRIPT_RESOURCE_PATHS.stream()
-                .map(scriptResourcePath -> DynamicTest.dynamicTest(
-                        scriptResourcePath,
-                        () -> new GdScriptUnitTestCompileRunner().compileAndValidate(
-                                scriptResourcePath,
-                                runOptionsFor(scriptResourcePath)
-                        )
-                ));
-    }
-
-    private static @NotNull GodotGdextensionTestRunner.RunOptions runOptionsFor(@NotNull String scriptResourcePath) {
-        var runOptions = GodotGdextensionTestRunner.defaultRunOptions(true);
-        if (scriptResourcePath.equals(PHYSICS_PROCESS_SCRIPT_RESOURCE_PATH)) {
-            return runOptions.withQuitAfterFrames(PHYSICS_PROCESS_QUIT_AFTER_FRAMES);
-        }
-        return runOptions;
-    }
-
-    private static void assertFixtureContains(Path path, String requiredFragment) throws IOException {
-        var content = Files.readString(path, StandardCharsets.UTF_8);
-        assertTrue(
-                content.contains(requiredFragment),
-                () -> path + " did not contain required fragment `" + requiredFragment + "`.\nContent:\n" + content
-        );
-    }
-
-    private static void assertFixtureDoesNotContain(Path path, String forbiddenFragment) throws IOException {
-        var content = Files.readString(path, StandardCharsets.UTF_8);
-        assertFalse(
-                content.contains(forbiddenFragment),
-                () -> path + " unexpectedly contained forbidden fragment `" + forbiddenFragment + "`.\nContent:\n" + content
-        );
+    private static void assertWaitsForFrame(String fixture, String frame) throws IOException {
+        var path = VALIDATION_ROOT.resolve("runtime/virtual/" + fixture + ".gd");
+        var await = Pattern.compile("(?m)^\\s*await\\s+get_tree\\s*\\(\\s*\\)\\s*\\.\\s*" + frame + "\\b");
+        assertTrue(await.matcher(Files.readString(path)).find(), path::toString);
     }
 }

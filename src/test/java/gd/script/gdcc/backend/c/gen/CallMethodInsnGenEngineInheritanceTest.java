@@ -171,11 +171,12 @@ class CallMethodInsnGenEngineInheritanceTest {
         // Polymorphic call sites: indirect through the INTRODUCER accessor; the mid-typed
         // receiver is upcast to the root fat type at materialization (owner != introducer).
         var midCallBody = resolveFunctionBody(entrySource, "GDVtableCallHostNode_call_foo_as_mid(");
+        var midReceiver = GeneratedCAssertions.requireTemp(midCallBody, "__gdcc_tmp_vt_recv_");
         assertTrue(midCallBody.contains(
-                        "gdcc_GDVtableRootWorker_fat_ptr __gdcc_tmp_vt_recv_0 = gdcc_GDVtableMidWorker_fat_ptr_upcast_to_GDVtableRootWorker($mid);"),
+                        "gdcc_GDVtableRootWorker_fat_ptr " + midReceiver + " = gdcc_GDVtableMidWorker_fat_ptr_upcast_to_GDVtableRootWorker($mid);"),
                 midCallBody);
         assertTrue(midCallBody.contains(
-                        "GDVtableRootWorker_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_foo(__gdcc_tmp_vt_recv_0)"),
+                        "GDVtableRootWorker_class_vtable(" + midReceiver + ".ptr)->m_foo(" + midReceiver + ")"),
                 midCallBody);
         assertFalse(midCallBody.contains("GDVtableMidWorker_foo("), midCallBody);
 
@@ -193,8 +194,9 @@ class CallMethodInsnGenEngineInheritanceTest {
         // Pass-through chain: the A-typed call site reads A's accessor; pass-through B owns no
         // vtable symbol of any kind (its instances share the ancestor table at runtime).
         var barCallBody = resolveFunctionBody(entrySource, "GDVtableCallHostNode_call_bar_as_a(");
+        var barReceiver = GeneratedCAssertions.requireTemp(barCallBody, "__gdcc_tmp_vt_recv_");
         assertTrue(barCallBody.contains(
-                        "GDPassAWorker_class_vtable(__gdcc_tmp_vt_recv_0.ptr)->m_bar(__gdcc_tmp_vt_recv_0)"),
+                        "GDPassAWorker_class_vtable(" + barReceiver + ".ptr)->m_bar(" + barReceiver + ")"),
                 barCallBody);
         assertFalse(entrySource.contains("GDPassBWorker_class_vtable"), entrySource);
 

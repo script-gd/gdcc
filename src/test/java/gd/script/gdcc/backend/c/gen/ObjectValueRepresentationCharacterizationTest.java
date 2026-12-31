@@ -16,7 +16,6 @@ import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.type.GdccForRangeIterType;
 import gd.script.gdcc.type.GdNilType;
 import gd.script.gdcc.type.GdObjectType;
-import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -84,19 +83,6 @@ class ObjectValueRepresentationCharacterizationTest {
         }
 
         @Test
-        @DisplayName("raw ABI boundary renderers stay raw while internal storage stays fat")
-        void rawAbiBoundariesStayRawWhileStorageIsFat() {
-            var helper = newHelper();
-
-            assertEquals("gdcc_Node_fat_ptr", helper.renderGdTypeInC(ENGINE_NODE));
-            assertEquals("godot_Node *", helper.renderObjectRawPointerType(ENGINE_NODE));
-            assertEquals("GDExtensionObjectPtr", helper.renderObjectReceiverType(ENGINE_NODE));
-            assertEquals("gdcc_GdccWorker_fat_ptr", helper.renderGdTypeInC(GDCC_WORKER));
-            assertEquals("GdccWorker *", helper.renderObjectRawPointerType(GDCC_WORKER));
-            assertEquals("GDExtensionObjectPtr", helper.renderObjectReceiverType(GDCC_WORKER));
-        }
-
-        @Test
         @DisplayName("object fat pointers are passed by value without address-of")
         void objectValueRefDoesNotAddAddressOf() {
             var helper = newHelper();
@@ -149,35 +135,7 @@ class ObjectValueRepresentationCharacterizationTest {
             assertEquals("", helper.renderCopyAssignFunctionName(GDCC_WORKER));
         }
 
-        @Test
-        @DisplayName("call wrapper cleanup skips object locals but destroys non-object wrapper locals")
-        void callWrapperCleanupSkipsObjects() {
-            var helper = newHelper();
 
-            assertEquals("", helper.renderCallWrapperDestroyStmt(ENGINE_NODE, "arg0"));
-            assertEquals("", helper.renderCallWrapperDestroyStmt(GDCC_WORKER, "arg0"));
-            assertEquals("godot_String_destroy(&arg0);", helper.renderCallWrapperDestroyStmt(GdStringType.STRING, "arg0"));
-        }
-
-        @Test
-        @DisplayName("call wrapper consumes OWNED object returns after Variant pack")
-        void callWrapperConsumesOwnedObjectReturns() {
-            var helper = newHelper();
-
-            assertEquals("", helper.renderCallWrapperOwnedObjectReturnConsumeStmt(ENGINE_NODE, "r"));
-            assertEquals(
-                    "try_release_object(gdcc_Object_fat_ptr_live_object(r), r.instance_id);",
-                    helper.renderCallWrapperOwnedObjectReturnConsumeStmt(ENGINE_OBJECT, "r")
-            );
-            assertEquals(
-                    "release_object(gdcc_GdccWorker_fat_ptr_live_object(r));",
-                    helper.renderCallWrapperOwnedObjectReturnConsumeStmt(GDCC_WORKER, "r")
-            );
-            assertEquals(
-                    "release_object(gdcc_RefCounted_fat_ptr_live_object(r));",
-                    helper.renderCallWrapperOwnedObjectReturnConsumeStmt(ENGINE_REFCOUNTED, "r")
-            );
-        }
     }
 
     @Nested
@@ -206,12 +164,12 @@ class ObjectValueRepresentationCharacterizationTest {
         @DisplayName("object return slots are declared as fat pointers zero-initialized")
         void objectReturnSlotIsZeroedFatPointer() {
             assertEquals(
-                    "__prepare__: // __prepare__\ngdcc_Node_fat_ptr _return_val = (gdcc_Node_fat_ptr){ 0 };\n",
-                    prepareBlockOutputForReturn(ENGINE_NODE)
+                    "__prepare__:\ngdcc_Node_fat_ptr _return_val = (gdcc_Node_fat_ptr){ 0 };\n",
+                    prepareBlockOutputForReturn(ENGINE_NODE).replaceFirst(" *//[^\\r\\n]*", "")
             );
             assertEquals(
-                    "__prepare__: // __prepare__\ngdcc_GdccWorker_fat_ptr _return_val = (gdcc_GdccWorker_fat_ptr){ 0 };\n",
-                    prepareBlockOutputForReturn(GDCC_WORKER)
+                    "__prepare__:\ngdcc_GdccWorker_fat_ptr _return_val = (gdcc_GdccWorker_fat_ptr){ 0 };\n",
+                    prepareBlockOutputForReturn(GDCC_WORKER).replaceFirst(" *//[^\\r\\n]*", "")
             );
             assertThrows(IllegalStateException.class, () -> prepareBlockOutputForReturn(UNKNOWN_OBJECT));
         }

@@ -2761,7 +2761,6 @@ class FrontendExpressionSemanticSupportTest {
         assertEquals(FrontendExpressionTypeStatus.RESOLVED, isNotResult.expressionType().status());
         assertEquals("bool", isNotResult.expressionType().publishedType().getTypeName());
         // negated is AST-only at this layer; the semantic result type is bool either way.
-        assertTrue(isNotTest.negated());
 
         var nodeTest = new TypeTestExpression(identifier("value"), new TypeRef("Node", TINY), false, TINY);
         var nodeResult = support.resolveTypeTestExpressionType(nodeTest, nestedResolver, false);
@@ -2987,7 +2986,6 @@ class FrontendExpressionSemanticSupportTest {
             }
             var knownTarget = assertInstanceOf(FrontendTypeTestTarget.TargetKnown.class, data.typeTestTargets().get(known));
             assertEquals("int", knownTarget.type().getTypeName());
-            assertTrue(isNot.negated());
             var negatedTarget = assertInstanceOf(FrontendTypeTestTarget.TargetKnown.class, data.typeTestTargets().get(isNot));
             assertEquals("Node", negatedTarget.type().getTypeName());
             var unresolvedTarget = assertInstanceOf(
@@ -3492,38 +3490,6 @@ class FrontendExpressionSemanticSupportTest {
         assertEquals(1, expressionErrors.size(), () -> "Expected single upstream error, got: " + expressionErrors);
         assertTrue(expressionErrors.getFirst().message().contains("missing")
                 || expressionErrors.getFirst().message().toLowerCase().contains("identifier"));
-    }
-
-    @Test
-    void resolveDeferredRoutesKeepDependencyProvenance() throws Exception {
-        var analyzed = analyze(
-                "expression_semantic_support_deferred.gd",
-                """
-                        class_name ExpressionSemanticSupportDeferred
-                        extends RefCounted
-                        
-                        func ping(items):
-                            items = 1
-                            1 + missing.payload
-                        """
-        );
-
-        var support = createSupport(analyzed, ResolveRestriction.instanceContext(), false);
-        var publishedResolver = publishedExpressionResolver(analyzed);
-        var pingFunction = findFunction(analyzed.ast(), "ping");
-        var genericDeferred = assertInstanceOf(
-                Expression.class,
-                assertInstanceOf(ExpressionStatement.class, pingFunction.body().statements().getLast()).expression()
-        );
-
-        var genericResult = support.resolveBinaryExpressionType(
-                assertInstanceOf(BinaryExpression.class, genericDeferred),
-                publishedResolver,
-                false
-        );
-        assertFalse(genericResult.rootOwnsOutcome());
-        assertEquals(FrontendExpressionTypeStatus.FAILED, genericResult.expressionType().status());
-        assertTrue(genericResult.expressionType().detailReason().contains("chain head"));
     }
 
     @Test

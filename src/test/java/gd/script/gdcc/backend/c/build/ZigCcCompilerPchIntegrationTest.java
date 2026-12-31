@@ -228,6 +228,9 @@ public class ZigCcCompilerPchIntegrationTest {
                             extends Node
 
                             func _ready() -> void:
+                                if not GDExtensionManager.is_extension_loaded("res://GDExtensionTest.gdextension"):
+                                    push_error("PCH extension not loaded")
+                                    return
                                 print("Test stop.")
                             """)), TARGET);
             var runResult = runner.run(true);
