@@ -5,9 +5,10 @@ import gd.script.gdcc.backend.c.build.CBuildResult;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.InvalidInsnException;
@@ -34,9 +35,9 @@ import gd.script.gdcc.type.GdTransform2DType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,18 +52,19 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class COperatorInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     @DisplayName("operator insns should run E1/E2/E4/E5/E6/E7 and string/vector/matrix in real engine")
     void operatorInsnsShouldRunCoreEngineScenariosInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/operator_engine_runtime");
+        var tempDir = workspace.resolve("operator_engine_runtime");
         Files.createDirectories(tempDir);
         var operatorClass = newRuntimeOperatorEngineClass();
         var buildResult = buildProject(tempDir, "operator_engine_runtime", operatorClass);
@@ -92,22 +94,24 @@ class COperatorInsnGenEngineTest {
         assertTrue(entrySource.contains("godot_new_Vector2_with_Variant"), entrySource);
         assertFalse(entrySource.contains("gdcc_eval_binary_add_variant"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        "OperatorNode",
-                        operatorClass.getName(),
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(runtimeScript())
-        ), TARGET);
-        var metadata = Files.readString(runner.descriptorPath());
-        assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + TARGET.compatibilityMinimum + "\"")),
-                () -> "Wrong compatibility minimum for " + TARGET.version + ":\n" + metadata);
+        GodotGdextensionTestRunner.GodotRunResult runResult;
+        try (var runner = new GodotGdextensionTestRunner(GodotProjectFixture.create(workspace))) {
+            runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+                    buildResult.artifacts(),
+                    List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
+                            "OperatorNode",
+                            operatorClass.getName(),
+                            ".",
+                            Map.of()
+                    )),
+                    new GodotGdextensionTestRunner.TestScriptSpec(runtimeScript())
+            ), TARGET);
+            var metadata = Files.readString(runner.descriptorPath());
+            assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + TARGET.compatibilityMinimum + "\"")),
+                    () -> "Wrong compatibility minimum for " + TARGET.version + ":\n" + metadata);
 
-        var runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
+        }
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -142,7 +146,7 @@ class COperatorInsnGenEngineTest {
     @Test
     @DisplayName("E3 should fail-fast when original-order metadata is missing")
     void shouldFailFastWhenOriginalOrderMetadataIsMissing() throws IOException {
-        var tempDir = Path.of("tmp/test/operator_engine_e3");
+        var tempDir = workspace.resolve("operator_engine_e3");
         Files.createDirectories(tempDir);
 
         var operatorClass = newCompileFailClass(
@@ -170,7 +174,7 @@ class COperatorInsnGenEngineTest {
     @Test
     @DisplayName("E4 reverse IN should fail-fast and not use swapped metadata")
     void reverseInShouldFailFastWithoutSwapFallback() throws IOException {
-        var tempDir = Path.of("tmp/test/operator_engine_e4");
+        var tempDir = workspace.resolve("operator_engine_e4");
         Files.createDirectories(tempDir);
 
         var operatorClass = newCompileFailClass(
@@ -195,10 +199,6 @@ class COperatorInsnGenEngineTest {
         );
     }
 
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
-    }
-
     private static @NotNull CBuildResult buildProject(@NotNull Path tempDir,
                                                       @NotNull String projectName,
                                                       @NotNull LirClassDef operatorClass) throws IOException {
@@ -207,7 +207,7 @@ class COperatorInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -228,7 +228,7 @@ class COperatorInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder((_, _, _, _, _, _) -> {
             throw new AssertionError("Compiler should not be invoked for codegen fail-fast scenario");

@@ -11,8 +11,6 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,10 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 ///   extraction prevents it) degrades safely to no-PCH instead of failing the build;
 /// - the PCH-built artifact loads in Godot when `GODOT_BIN` is configured.
 ///
-/// CONCURRENT: each method pins its own cache root under the per-method `@TempDir`, and the
-/// Godot run below uses a unique project directory per invocation (never the shared
-/// `test_project` directory used by the sequential integration tests).
-@Execution(ExecutionMode.CONCURRENT)
+@EngineTest
 public class ZigCcCompilerPchIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -213,13 +208,12 @@ public class ZigCcCompilerPchIntegrationTest {
     /// Minimal Godot validation: the project carries the PCH-built library and a bare scene
     /// script; a broken library makes Godot log the dynamic-loader failure before the script
     /// ever prints the stop signal. The project is a private copy of the checked-in fixture so
-    /// a concurrent run never collides with the sequential tests' shared `test_project`.
+    /// no run can inherit generated files from another scenario.
     private static void runInGodotIfAvailable(@NotNull List<Path> artifacts, @NotNull Path projectBaseDir) throws IOException, InterruptedException {
         if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
             return;
         }
-        var projectDir = projectBaseDir.resolve("godot_project");
-        copyTestProjectFixture(projectDir);
+        var projectDir = GodotProjectFixture.create(projectBaseDir);
         try (var runner = new GodotGdextensionTestRunner(projectDir)) {
             runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
                     artifacts,
@@ -233,32 +227,10 @@ public class ZigCcCompilerPchIntegrationTest {
                                     return
                                 print("Test stop.")
                             """)), TARGET);
-            var runResult = runner.run(true);
+            var runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
             var output = runResult.combinedOutput();
             assertFalse(output.contains("Can't open dynamic library"), () -> "the PCH-built library failed to load:\n" + output);
             assertTrue(runResult.stopSignalSeen(), () -> "the Godot run did not complete:\n" + output);
-        }
-    }
-
-    /// Copies the checked-in `test_project` fixture except the generated parts (`bin/`
-    /// artifacts, the `.godot` import cache): `prepareProject` rewrites those anyway, and the
-    /// rest (`project.godot`, `root.gd`, icons, uid files) must exist for Godot to start.
-    private static void copyTestProjectFixture(@NotNull Path targetDir) throws IOException {
-        var source = Path.of("test_project");
-        try (var paths = Files.walk(source)) {
-            for (var path : paths.toList()) {
-                var relative = source.relativize(path);
-                if (relative.getNameCount() > 0
-                        && (relative.getName(0).toString().equals("bin") || relative.getName(0).toString().equals(".godot"))) {
-                    continue;
-                }
-                var target = targetDir.resolve(relative);
-                if (Files.isDirectory(path)) {
-                    Files.createDirectories(target);
-                } else {
-                    Files.copy(path, target);
-                }
-            }
         }
     }
 

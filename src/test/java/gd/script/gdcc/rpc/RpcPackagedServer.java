@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static gd.script.gdcc.rpc.RpcHttpTestClient.params;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,6 +31,11 @@ final class RpcPackagedServer {
     }
 
     static void run(Path tempDir, Scenario scenario) throws Exception {
+        run(tempDir, _ -> {
+        }, scenario);
+    }
+
+    static void run(Path tempDir, Consumer<ProcessBuilder> configure, Scenario scenario) throws Exception {
         var host = TargetPlatform.getNativePlatform();
         var jar = System.getProperty("gdcc.test.jar");
         Assumptions.assumeTrue(jar != null, "Run via Gradle to build the production jar");
@@ -60,6 +66,7 @@ final class RpcPackagedServer {
         environment.put("XDG_CACHE_HOME", xdgCache.toString());
         environment.put("GDCC_SHARED_C_COMPILER_CACHE", tempDir.resolve("compiler-cache").toString());
         environment.put("GDCC_SHARED_INCLUDE", tempDir.resolve("include-cache").toString());
+        configure.accept(builder);
         var process = builder.start();
         try {
             var rpc = new RpcHttpTestClient(URI.create("http://127.0.0.1:" + port + "/rpc"));

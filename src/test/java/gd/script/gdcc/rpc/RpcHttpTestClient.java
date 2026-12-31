@@ -28,6 +28,10 @@ final class RpcHttpTestClient {
         this.endpoint = endpoint;
     }
 
+    int port() {
+        return endpoint.getPort();
+    }
+
     /// Posts one request and returns the raw response envelope for explicit result/error asserts.
     JsonObject call(String method, JsonObject params) throws IOException, InterruptedException {
         var request = new JsonObject();

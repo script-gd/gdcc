@@ -8,6 +8,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -17,12 +18,15 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import static java.time.Duration.ofNanos;
 
 public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, CBuildResult> {
+    private static final Lock INCLUDE_EXTRACTION = new ReentrantLock();
     private static final String PROJECT_INCLUDE_DIR_NAME = "include";
     private static final String SHARED_INCLUDE_DIR_NAME = "shared-include";
     static final String SHARED_INCLUDE_ENV = "GDCC_SHARED_INCLUDE";
@@ -129,13 +133,40 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     @Override
     public void initProject(@NotNull CProjectInfo projectInfo) throws IOException {
         var projectPath = projectInfo.projectPath();
-        var includeRoot = resolveIncludeRoot(projectPath, projectInfo.godotVersion());
-        extractRuntimeIncludes(includeRoot, projectInfo.godotVersion());
+        var lock = CProjectBuildLock.require(projectPath);
+        lockInterruptibly(lock);
+        try {
+            var includeRoot = resolveIncludeRoot(projectPath, projectInfo.godotVersion());
+            extractRuntimeIncludes(includeRoot, projectInfo.godotVersion());
+        } finally {
+            lock.unlock();
+        }
     }
 
     @Override
     public CBuildResult buildProject(@NotNull CProjectInfo projectInfo, @NotNull CCodegen codegen) throws IOException {
         var totalStart = System.nanoTime();
+        // The compiler reenters this lock. No generated source may change between
+        // cache-key computation and the last native reader of this round.
+        var lock = CProjectBuildLock.require(projectInfo.projectPath());
+        lockInterruptibly(lock);
+        try {
+            return buildLocked(projectInfo, codegen, totalStart);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static void lockInterruptibly(Lock lock) throws InterruptedIOException {
+        try {
+            lock.lockInterruptibly();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted waiting for C project build lock");
+        }
+    }
+
+    private CBuildResult buildLocked(CProjectInfo projectInfo, CCodegen codegen, long totalStart) throws IOException {
         var projectPath = projectInfo.projectPath();
         var includeRoot = resolveIncludeRoot(projectPath, projectInfo.godotVersion());
         var includeStart = System.nanoTime();
@@ -148,12 +179,6 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
 
         var generatedFileWriteStart = System.nanoTime();
         var generatedFiles = new ArrayList<Path>(generated.size());
-        // These writes are deliberately outside the per-project build lock: the compiler's
-        // lock-held cache-key hashing assumes generated files do not change mid-round, which
-        // holds because a project output directory is built by one task at a time. Two tasks
-        // targeting the same projectPath concurrently could publish an object compiled from a
-        // newer write under the older content's cache key — an accepted risk, not guarded
-        // against.
         for (var gf : generated) {
             generatedFiles.add(gf.saveTo(projectPath));
         }
@@ -251,9 +276,15 @@ public class CProjectBuilder implements ProjectBuilder<CProjectInfo, CCodegen, C
     }
 
     private void extractRuntimeIncludes(@NotNull Path includeRoot, @NotNull GodotVersion version) throws IOException {
-        // Shared targets need separate destinations, but C sources see the same two include paths.
-        extractIncludeTree("include_common", GDCC_INCLUDE_DIR_NAME, includeRoot);
-        extractIncludeTree("include_" + version.getShortVersion(), GODOT_INCLUDE_DIR_NAME, includeRoot);
+        // Serialize first extraction: concurrent temp files would enter another
+        // project's include-tree hash. Subsequent identical extracts are read-only.
+        lockInterruptibly(INCLUDE_EXTRACTION);
+        try {
+            extractIncludeTree("include_common", GDCC_INCLUDE_DIR_NAME, includeRoot);
+            extractIncludeTree("include_" + version.getShortVersion(), GODOT_INCLUDE_DIR_NAME, includeRoot);
+        } finally {
+            INCLUDE_EXTRACTION.unlock();
+        }
     }
 
     private void extractIncludeTree(String resourceRoot, String tree, Path includeRoot) throws IOException {

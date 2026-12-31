@@ -4,8 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
-import gd.script.gdcc.enums.GodotVersion;
 import com.sun.net.httpserver.HttpServer;
+import gd.script.gdcc.EditorTestServer;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.ApiCompileTestSupport;
 import gd.script.gdcc.api.CompileResult;
@@ -13,27 +13,37 @@ import gd.script.gdcc.api.CompileTaskSnapshot;
 import gd.script.gdcc.api.task.CompileTaskHooks;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.build.WebCoroutineBudget;
 import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.cli.GdccCommand;
+import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,9 +64,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/// Engine acceptance of the .gd3 editor integration, gated on zig +
+/// Engine acceptance of the .gd3 editor integration, gated on JustClang +
 /// `GODOT_BIN`. Unlike the bootstrap/probe tests (`-s` script mode), these cases run a real
 /// headless EDITOR (`--headless --editor`), because the feature under test is editor
 /// integration: the addon project copy is launched with both the real `gdcc` plugin and an
@@ -86,11 +97,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// (`APPDATA` / `XDG_CONFIG_HOME` / `HOME`) into the case directory — the test never pollutes
 /// the developer's real editor settings.
 @Tag("editor_addon")
+@EngineTest
 class EditorAddonScriptLanguageEngineTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     private static final Path ADDON_PROJECT_DIR = Path.of("src/editor_addon");
-    private static final Path CASE_ROOT = Path.of("tmp/test/editor_addon_script_language");
+    @TempDir
+    private static Path addonBuildRoot;
+    @TempDir
+    private Path caseRoot;
     private static final String RESULT_MARKER = "GD3_TEST_RESULT: ";
     /// Pure fallback so a broken driver still terminates the editor reasonably fast; healthy
     /// cases quit through the driver long before this frame count.
@@ -408,7 +423,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var service := _service()
                     if service == null:
                         return false
-                    return service.install(EditorInterface, "127.0.0.1", port, "127.0.0.1", 6099) == OK
+                    return service.install(EditorInterface, "127.0.0.1", port, "127.0.0.1", int(_config["passive_port"])) == OK
                 
                 # Steers ONLY the client endpoint (repeat install writes endpoints back); the
                 # server's listen port is untouched. Used to aim the client at a closed port
@@ -417,7 +432,7 @@ class EditorAddonScriptLanguageEngineTest {
                     var service := _service()
                     if service == null:
                         return false
-                    return service.install(EditorInterface, "127.0.0.1", port, "127.0.0.1", 6099) == OK
+                    return service.install(EditorInterface, "127.0.0.1", port, "127.0.0.1", int(_config["passive_port"])) == OK
                 
                 # `min_epoch` proves a fresh handshake happened (reconnect), not just a steady
                 # READY state left over from before a server restart.
@@ -763,7 +778,8 @@ class EditorAddonScriptLanguageEngineTest {
                     # the spawn assertions).
                     ProjectSettings.set_setting("gdcc/compilation_server/host", "127.0.0.1")
                     ProjectSettings.set_setting("gdcc/compilation_server/port", port)
-                    ProjectSettings.set_setting("gdcc/compilation_server/launch_command", str(_config["launch_command"]))
+                    var launch_command := str(_config["launch_command"]).replace("{editor_pid}", str(OS.get_process_id()))
+                    ProjectSettings.set_setting("gdcc/compilation_server/launch_command", launch_command)
                     _step("configure", true)
                     # Re-enable so the plugin startup path runs with the command configured; the
                     # dock's auto-setup consults the launcher, which spawns the service.
@@ -801,7 +817,7 @@ class EditorAddonScriptLanguageEngineTest {
                         port = reservation.get_local_port()
                         ProjectSettings.set_setting("gdcc/compilation_server/port", port)
                         ProjectSettings.set_setting("gdcc/compilation_server/launch_command",
-                                str(_config["launch_command"]).replace(" -cp ", " -Dgdcc.setup.replacement=true -cp "))
+                                launch_command.replace(" -cp ", " -Dgdcc.setup.replacement=true -cp "))
                         reservation.stop()
                         var restart_error: int = await manager.restart_server(["127.0.0.1", previous_port])
                         ready_deadline = Time.get_ticks_msec() + 15000
@@ -6346,25 +6362,16 @@ class EditorAddonScriptLanguageEngineTest {
 
     @Test
     void launcherSpawnsAndStopsOwnedServer() throws Exception {
-        var port = findFreePort();
-        var javaBin = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")
-                        ? "java.exe" : "java");
-        // The launcher substitutes {host}/{port}; double quotes keep spaced paths tokenizable
-        // (the launcher tokenizes on whitespace with double-quote grouping).
-        var launchCommand = "\"" + javaBin + "\" -cp \""
-                + System.getProperty("java.class.path")
-                + "\" gd.script.gdcc.Main serve --host {host} --port {port}";
-        var config = new JsonObject();
+        var port = GodotProjectFixture.editorPort();
+        var config = launchConfig();
         config.addProperty("port", port);
-        config.addProperty("launch_command", launchCommand);
         runCase("launch", config);
     }
 
     @Test
     void configurationReplacesOwnedLauncherAndRebuildsDiagnostics() throws Exception {
-        var config = replacementLaunchConfig();
-        config.addProperty("port", findFreePort());
+        var config = launchConfig();
+        config.addProperty("port", GodotProjectFixture.editorPort());
         var output = runCase("launch_replace", config);
         assertFalse(output.contains("ERROR:"), output);
     }
@@ -6373,7 +6380,7 @@ class EditorAddonScriptLanguageEngineTest {
     void configurationStartsNewLauncherWithoutStoppingExternalServer() throws Exception {
         try (var server = JsonRpcServer.start(new JsonRpcDispatcher(new API()), "127.0.0.1", 0,
                 JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
-            var config = replacementLaunchConfig();
+            var config = launchConfig();
             config.addProperty("port", server.port());
             config.addProperty("external", true);
             var output = runCase("launch_replace", config);
@@ -6381,13 +6388,99 @@ class EditorAddonScriptLanguageEngineTest {
         }
     }
 
-    private static JsonObject replacementLaunchConfig() {
-        var javaBin = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java");
+    private static String javaBin() {
+        return Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java")
+                .toString();
+    }
+
+    private static String serverClassPath() throws URISyntaxException {
+        var jar = System.getProperty("gdcc.test.jar");
+        if (jar == null) {
+            return System.getProperty("java.class.path");
+        }
+        var classes = Path.of(EditorTestServer.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        return jar + File.pathSeparator + classes;
+    }
+
+    private static JsonObject launchConfig() throws URISyntaxException {
         var config = new JsonObject();
-        config.addProperty("launch_command", "\"" + javaBin + "\" -cp \"" + System.getProperty("java.class.path")
-                + "\" gd.script.gdcc.Main serve --host {host} --port {port}");
+        config.addProperty("launch_command", "\"" + javaBin() + "\" -cp \"" + serverClassPath() + "\" "
+                + EditorTestServer.class.getName() + " {editor_pid} serve --host {host} --port {port}");
         return config;
+    }
+
+    private static Process startCrashingEditor(int port, boolean waitForCrash) throws Exception {
+        var classPath = serverClassPath();
+        return new ProcessBuilder(javaBin(), "-cp", classPath, EditorTestServer.CrashingEditor.class.getName(),
+                javaBin(), classPath, Integer.toString(port), Boolean.toString(waitForCrash))
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
+    @Test
+    void spawnedServerExitsEvenIfEditorCrashesImmediately() throws Exception {
+        var editor = startCrashingEditor(GodotProjectFixture.editorPort(), false);
+        try {
+            assertTrue(editor.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(1, editor.exitValue());
+            var server = ProcessHandle.of(Long.parseLong(editor.inputReader().readLine()));
+            if (server.isPresent()) {
+                var child = server.get();
+                try {
+                    child.onExit().get(15, TimeUnit.SECONDS);
+                } finally {
+                    if (child.isAlive()) {
+                        child.destroyForcibly();
+                    }
+                }
+            }
+        } finally {
+            editor.destroyForcibly();
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void listeningServerExitsWhenEditorCrashesAfterPing() throws Exception {
+        var port = GodotProjectFixture.editorPort();
+        var editor = startCrashingEditor(port, true);
+        try {
+            var child = ProcessHandle.of(Long.parseLong(editor.inputReader().readLine())).orElseThrow();
+            try {
+                var rpc = new RpcHttpTestClient(URI.create("http://127.0.0.1:" + port + "/rpc"));
+                var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+                var ready = false;
+                while (child.isAlive() && System.nanoTime() < deadline) {
+                    try {
+                        assertEquals("pong", rpc.callForResult("server.ping", null).getAsString());
+                        ready = true;
+                        break;
+                    } catch (IOException _) {
+                        Thread.sleep(100);
+                    }
+                }
+                assertTrue(ready, "Packaged server did not answer server.ping");
+                assertTrue(editor.isAlive() && child.isAlive());
+
+                // Kill only the editor. The server must observe its death without a shutdown RPC.
+                editor.destroyForcibly();
+                assertTrue(editor.waitFor(15, TimeUnit.SECONDS));
+                child.onExit().get(15, TimeUnit.SECONDS);
+                assertFalse(child.isAlive());
+                try (var socket = new Socket()) {
+                    assertThrows(ConnectException.class,
+                            () -> socket.connect(new InetSocketAddress("127.0.0.1", port), 3000));
+                }
+            } finally {
+                if (child.isAlive()) {
+                    child.destroyForcibly();
+                    child.onExit().get(10, TimeUnit.SECONDS);
+                }
+            }
+        } finally {
+            editor.destroyForcibly();
+            assertTrue(editor.waitFor(10, TimeUnit.SECONDS));
+        }
     }
 
     /// A nonexistent launch executable must be reported without crashing the editor. The
@@ -6401,7 +6494,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void launcherReportsMissingExecutableWithoutCrashing() throws Exception {
         var config = new JsonObject();
-        config.addProperty("port", findFreePort());
+        config.addProperty("port", GodotProjectFixture.editorPort());
         config.addProperty("launch_command", "gdcc-definitely-missing-binary-xyz serve --port {port}");
         var output = runCase("launch_bad", config);
         var spawnRefused = output.contains("OS.create_process failed");
@@ -6413,7 +6506,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void launcherWithoutCommandKeepsPassiveFailure() throws Exception {
         var config = new JsonObject();
-        config.addProperty("port", findFreePort());
+        config.addProperty("port", GodotProjectFixture.editorPort());
         runCase("launch_none", config);
     }
 
@@ -6433,8 +6526,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspConnectsWithRetryAndReconnectsAfterDrops() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_connect", config);
     }
 
@@ -6444,8 +6537,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspDiagnosticsDriveValidate() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_validate", config);
     }
 
@@ -6454,7 +6547,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspDiagnosticsFollowGenerationFifo() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         runCase("lsp_fifo", config);
     }
 
@@ -6464,7 +6557,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspRuntimeEnableRefusesBlockingButKeepsAsyncDiagnostics() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         config.addProperty("gdcc_enabled_at_boot", false);
         runCase("lsp_runtime_enable", config);
     }
@@ -6477,7 +6570,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void gdccDiagnosticsMergeIntoValidate() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         // The hook-outage step needs an RPC endpoint that fails FAST: a closed port leaves
         // Godot's HTTPRequest hanging for the full 30s request timeout, while an HTTP 500
         // answer completes immediately as a transport failure. This blackhole server is not
@@ -6510,7 +6603,7 @@ class EditorAddonScriptLanguageEngineTest {
     void dockCompileCopiesDiagnosticsModule() throws Exception {
         var config = new JsonObject();
         config.addProperty("build_version", TARGET.version);
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         // Two real native builds run inside the editor; the default frame budget would cut the
         // editor off mid-compile (the wall-clock process timeout remains the backstop).
         config.addProperty("quit_after", 500000);
@@ -6576,7 +6669,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void legacyServerRejectingGodot48ExplainsHowToRecover() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         var normal = JsonRpcMethodRegistry.create(RpcServerShutdown.systemExit());
         var methods = new LinkedHashMap<String, JsonRpcMethodRegistry.RpcHandler>();
         methods.put("server.info", (_, _, _) -> new JsonRpcMethodRegistry.ServerInfo("0.0.3", "legacy", "test", 100));
@@ -6602,8 +6695,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void targetSwitchRevalidatesTheOpenTabAndBuildsForTheSelectedApi() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         var created = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var armed = new AtomicBoolean();
@@ -6662,7 +6755,7 @@ class EditorAddonScriptLanguageEngineTest {
             config.addProperty("rpc_port", fixture.port());
             config.addProperty("other_rpc_port", other.port());
             config.addProperty("control_port", control.port());
-            config.addProperty("lsp_port", findFreePort());
+            config.addProperty("lsp_port", GodotProjectFixture.editorPort());
             runCase("task_identity", config);
             assertEquals(0, fixture.cancelCount());
             assertEquals(0, other.cancelCount());
@@ -6715,7 +6808,7 @@ class EditorAddonScriptLanguageEngineTest {
         budgets.add(budgetSample(null, null));
         budgets.add(budgetSample(stack, buffer));
         budgets.add(budgetSample(stack - 1, buffer));
-        budgets.add(budgetSample(stack, buffer - 1));
+        budgets.add(budgetSample(stack, WebCoroutineBudget.MIN_ASYNCIFY_KIB - 1));
         budgets.add(budgetSample(max - buffer, buffer));
         budgets.add(budgetSample(max - buffer + 1, buffer));
         budgets.add(budgetSample(stack, max - stack));
@@ -6729,17 +6822,17 @@ class EditorAddonScriptLanguageEngineTest {
         var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         Assumptions.assumeTrue(godot != null);
         var version = TARGET.version;
-        var project = CASE_ROOT.resolve("platform_build/project/project.godot").toAbsolutePath().toString();
+        var project = caseRoot.resolve("platform_build/project/project.godot").toAbsolutePath().toString();
         var registry = new JsonRpcMethodRegistry(Map.of(
-                "test.publishWeb", (_, _, _) -> GdccCommand.execute(new String[]{"--target", "web-wasm32", "--gde", version, project}),
-                "test.publishNative", (_, _, _) -> GdccCommand.execute(new String[]{"--gde", version, project})));
+                "test.publishWeb", (_, _, _) -> new GdccCommand().commandLine().execute("--target", "web-wasm32", "--gde", version, project),
+                "test.publishNative", (_, _, _) -> new GdccCommand().commandLine().execute("--gde", version, project)));
         try (var api = new API();
              var server = JsonRpcServer.start(new JsonRpcDispatcher(api), "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES);
              var cli = JsonRpcServer.start(new JsonRpcDispatcher(api, new RpcJsonCodec(), registry),
                      "127.0.0.1", 0, JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             config.addProperty("rpc_port", server.port());
             config.addProperty("cli_port", cli.port());
-            config.addProperty("lsp_port", findFreePort());
+            config.addProperty("lsp_port", GodotProjectFixture.editorPort());
             var output = runCase("platform_build", config);
             assertFalse(output.contains("No GDExtension library found"), output);
         }
@@ -6750,11 +6843,11 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void buildToolbarSharesProjectManagerAndNavigatesSettings() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         try (var server = JsonRpcServer.start(new JsonRpcDispatcher(new API()), "127.0.0.1", 0,
                 JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             config.addProperty("rpc_port", server.port());
-            config.addProperty("closed_port", findFreePort());
+            config.addProperty("closed_port", GodotProjectFixture.editorPort());
             runCase("build_toolbar", config);
         }
     }
@@ -6767,7 +6860,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void syncExclusionsKeepAddonFilesOutOfModule() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         try (var server = JsonRpcServer.start(new JsonRpcDispatcher(new API()), "127.0.0.1", 0,
                 JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             config.addProperty("rpc_port", server.port());
@@ -6785,8 +6878,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspCompletionMapsOptionsAndDegradesSafely() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_completion", config);
     }
 
@@ -6799,8 +6892,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void diagRevalidationSurfacesAfterAnalysis() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         try (var server = JsonRpcServer.start(new JsonRpcDispatcher(new API()), "127.0.0.1", 0,
                 JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             config.addProperty("rpc_port", server.port());
@@ -6819,7 +6912,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void classNameErasureSuppressesHidesNativeClass() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         try (var server = JsonRpcServer.start(new JsonRpcDispatcher(new API()), "127.0.0.1", 0,
                 JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES)) {
             config.addProperty("rpc_port", server.port());
@@ -6836,8 +6929,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspWorkspaceMirrorSyncsProjectGd3Set() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_workspace", config);
     }
 
@@ -7128,8 +7221,8 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lspOutlinePopulatesEditorMembers() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_outline", config);
     }
 
@@ -7144,8 +7237,8 @@ class EditorAddonScriptLanguageEngineTest {
         var version = GodotGdextensionTestRunner.engineVersion();
         Assumptions.assumeTrue(version.atLeast(4, 6), "LSP lookup requires Godot >= 4.6.0: " + version);
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
-        config.addProperty("closed_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
+        config.addProperty("closed_port", GodotProjectFixture.editorPort());
         runCase("lsp_lookup", config);
     }
 
@@ -7154,7 +7247,7 @@ class EditorAddonScriptLanguageEngineTest {
     @Test
     void lookupVersionGateKeepsScriptPathAndSaveWorking() throws Exception {
         var config = new JsonObject();
-        config.addProperty("lsp_port", findFreePort());
+        config.addProperty("lsp_port", GodotProjectFixture.editorPort());
         runCase("lookup_suspended", config);
     }
 
@@ -7180,8 +7273,9 @@ class EditorAddonScriptLanguageEngineTest {
         runCase("syntax_highlighter", new JsonObject());
     }
 
-    private static String runCase(String caseName, JsonObject config) throws Exception {
-        if (ZigUtil.findZig() == null) {
+    private String runCase(String caseName, JsonObject config) throws Exception {
+        GodotProjectFixture.requireJustClang();
+        if ((caseName.equals("dock_compile") || caseName.equals("class_name_erasure")) && ZigUtil.findZig() == null) {
             Assumptions.abort("Zig not found; skipping script language engine test");
             return "";
         }
@@ -7199,7 +7293,7 @@ class EditorAddonScriptLanguageEngineTest {
                 () -> "addon module native build failed: " + compileResult.failureMessage()
                         + "\nbuild log:\n" + compileResult.buildLog());
 
-        var caseDir = CASE_ROOT.resolve(caseName);
+        var caseDir = caseRoot.resolve(caseName);
         var projectDir = caseDir.resolve("project");
         EditorAddonProjectInstaller.copyProject(ADDON_PROJECT_DIR, projectDir);
         var platformCase = caseName.equals("platform_build") || caseName.equals("task_identity");
@@ -7244,6 +7338,8 @@ class EditorAddonScriptLanguageEngineTest {
         Files.createDirectories(driverDir);
         Files.writeString(driverDir.resolve("plugin.cfg"), DRIVER_MANIFEST);
         Files.writeString(driverDir.resolve("driver_plugin.gd"), DRIVER_PLUGIN);
+        var passivePort = GodotProjectFixture.editorPort();
+        config.addProperty("passive_port", passivePort);
         config.addProperty("mode", caseName);
         if (caseName.equals("dock_compile") || caseName.equals("publish_short_write")) {
             config.addProperty("version", TARGET.name());
@@ -7260,9 +7356,9 @@ class EditorAddonScriptLanguageEngineTest {
         // (runtime-enable cases); the driver remains enabled so it can flip it on later.
         var enableGdccAtBoot = !config.has("gdcc_enabled_at_boot")
                 || config.get("gdcc_enabled_at_boot").getAsBoolean();
-        prepareProjectSettings(projectDir, enableGdccAtBoot, platformCase);
+        prepareProjectSettings(projectDir, enableGdccAtBoot, platformCase, passivePort);
 
-        var lspPort = config.has("lsp_port") ? config.get("lsp_port").getAsInt() : -1;
+        var lspPort = config.has("lsp_port") ? config.get("lsp_port").getAsInt() : GodotProjectFixture.editorPort();
         // Cases driving real native builds inside the editor (the dock compile case) need a
         // much larger quit-after frame budget than interactive-speed cases; the 10-minute
         // process timeout stays the actual backstop.
@@ -7273,10 +7369,15 @@ class EditorAddonScriptLanguageEngineTest {
         return output;
     }
 
+    @AfterAll
+    static void releaseCompiledAddon() {
+        compiledAddon = null;
+    }
+
     private static synchronized CompileResult compileAddonOnce() throws IOException {
         if (compiledAddon == null) {
             compiledAddon = EditorAddonProjectInstaller.compileClientLibrary(
-                    CASE_ROOT.resolve("addon-build"), TargetPlatform.getNativePlatform(), TARGET);
+                    addonBuildRoot.resolve("addon-build"), TargetPlatform.getNativePlatform(), TARGET);
         }
         return compiledAddon;
     }
@@ -7362,7 +7463,7 @@ class EditorAddonScriptLanguageEngineTest {
 
     /// Only platform cases pin a target at startup. The dock exercises AUTO before any override.
     /// Keep gdcc first so load order matches real usage; `enableGdcc=false` keeps only the driver.
-    private static void prepareProjectSettings(Path projectDir, boolean enableGdcc, boolean selectBuildTarget) throws IOException {
+    private static void prepareProjectSettings(Path projectDir, boolean enableGdcc, boolean selectBuildTarget, int passivePort) throws IOException {
         var projectFile = projectDir.resolve("project.godot");
         var content = Files.readString(projectFile);
         var anchor = "enabled=PackedStringArray(\"res://addons/gdcc/plugin.cfg\")";
@@ -7372,6 +7473,8 @@ class EditorAddonScriptLanguageEngineTest {
         // Each case owns its endpoint and launch hook; never bootstrap the source project's
         // relative jar command before the driver installs those settings.
         content = content.replaceAll("(?m)^compilation_server/launch_command=.*$", "compilation_server/launch_command=\"\"");
+        content = content.replaceAll("(?m)^compilation_server/(port|host)=.*\\R?", "")
+                .replace("[gdcc]", "[gdcc]\ncompilation_server/host=\"127.0.0.1\"\ncompilation_server/port=" + passivePort);
         // Build cases start from defaults, independent of choices saved in the source project.
         content = content.replaceAll("(?m)^build/(optimization_level|strict_mode|c_compiler_kind|target_platform|godot_version|web_coro_stack_kib|web_coro_asyncify_kib)=.*\\R?", "");
         if (selectBuildTarget) {
@@ -7393,16 +7496,13 @@ class EditorAddonScriptLanguageEngineTest {
     private static String runEditor(Path godotBinary, Path projectDir, Path caseDir, int lspPort,
                                     int quitAfterFrames, boolean injectShortWrite)
             throws IOException, InterruptedException {
-        var isolatedConfig = Files.createDirectories(caseDir.resolve("config-home"));
         var command = new ArrayList<>(List.of(
                 godotBinary.toString(),
                 "--headless",
                 "--editor",
                 "--path", projectDir.toAbsolutePath().toString()));
-        if (lspPort > 0) {
-            command.add("--lsp-port");
-            command.add(String.valueOf(lspPort));
-        }
+        command.add("--lsp-port");
+        command.add(String.valueOf(lspPort));
         command.add("--quit-after");
         command.add(String.valueOf(quitAfterFrames));
         if (injectShortWrite) {
@@ -7410,21 +7510,14 @@ class EditorAddonScriptLanguageEngineTest {
             command.addAll(0, List.of("/usr/bin/env", "--ignore-signal=XFSZ"));
         }
         var processBuilder = new ProcessBuilder(command).directory(projectDir.toFile());
-        var environment = processBuilder.environment();
-        environment.put("APPDATA", isolatedConfig.toAbsolutePath().toString());
-        environment.put("XDG_CONFIG_HOME", isolatedConfig.toAbsolutePath().toString());
-        environment.put("HOME", isolatedConfig.toAbsolutePath().toString());
-        if (injectShortWrite) {
-            environment.put("XDG_DATA_HOME", isolatedConfig.toAbsolutePath().toString());
-            environment.put("XDG_CACHE_HOME", isolatedConfig.toAbsolutePath().toString());
-        }
+        GodotProjectFixture.isolateUser(processBuilder, caseDir.resolve("config-home"));
         var process = processBuilder.start();
         var stdout = new StringBuffer();
         var stderr = new StringBuffer();
         var stdoutReader = startLineReader(process.getInputStream(), stdout);
         var stderrReader = startLineReader(process.getErrorStream(), stderr);
         try {
-            if (!process.waitFor(PROCESS_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+            if (!GodotProjectFixture.waitForEditor(process, Duration.ofMinutes(PROCESS_TIMEOUT_MINUTES))) {
                 process.destroyForcibly();
                 process.waitFor(5, TimeUnit.SECONDS);
                 stdoutReader.join(5_000);
@@ -7490,9 +7583,4 @@ class EditorAddonScriptLanguageEngineTest {
         }
     }
 
-    private static int findFreePort() throws IOException {
-        try (var socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
-        }
-    }
 }

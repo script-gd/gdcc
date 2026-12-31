@@ -8,6 +8,7 @@ signal state_changed
 signal diagnostics_module_changed(module_id: String)
 signal no_build_scripts(message: String)
 signal missing_current_library(message: String)
+signal just_clang_restart_required(message: String)
 
 var build_timeout_msec := 600000
 var cancel_timeout_msec := 120000
@@ -30,6 +31,8 @@ const ARCHITECTURE_TAGS := ["x86_64", "x86_32", "arm64", "arm32", "rv64", "ppc64
 const SETTING_LAUNCH_COMMAND := "gdcc/compilation_server/launch_command"
 const SETTING_SERVER_HOST := "gdcc/compilation_server/host"
 const SETTING_SERVER_PORT := "gdcc/compilation_server/port"
+const SETTING_JUST_CLANG_PROCESSES := "gdcc/compilation_server/just_clang_processes"
+const UNCONFIRMED_PROCESS_LIMIT := -1
 const SETTING_OPTIMIZATION_LEVEL := "gdcc/build/optimization_level"
 const SETTING_GODOT_VERSION := "gdcc/build/godot_version"
 const GODOT_TARGETS := {"4.5.1": "V451", "4.8.0": "V480"}
@@ -74,6 +77,10 @@ var _version_busy: bool = false
 var available_c_compiler_kinds: Array[String] = []
 var _compiler_warning: String = ""
 var _server_refresh_msec: int = -5000
+var _process_request: Dictionary = {}
+var _process_update_pending := false
+var _process_limit: int = 0
+var _process_error: String = ""
 
 # A timed-out compile can outlive the endpoint and build settings currently selected in the editor.
 var _current_task: Dictionary = {}
@@ -155,7 +162,8 @@ func _refresh_diagnostics_module() -> void:
         _compiler_warning = ""
     state_changed.emit()
     if is_server_connected() and not _version_busy \
-            and (_version_endpoint.is_empty() or Time.get_ticks_msec() - _server_refresh_msec >= 5000):
+            and (_version_endpoint.is_empty() or _process_request != _current_process_request() \
+                    or Time.get_ticks_msec() - _server_refresh_msec >= 5000):
         refresh_server_version()
 
 
@@ -205,6 +213,12 @@ func build_warning() -> String:
         return tr("Compilation server is not connected.")
     if _version_endpoint != [_service.rpc_host(), _service.rpc_port()]:
         return tr("Checking compilation backends...")
+    var request := _current_process_request()
+    # An in-flight increase may already be effective even if the user reverted the setting.
+    if _process_update_pending or request != _process_request:
+        return tr("Applying the JustClang process limit...")
+    if not request.is_empty() and _process_error != "":
+        return tr(_process_error)
     if _compiler_warning != "":
         return tr(_compiler_warning)
     if available_c_compiler_kinds.is_empty():
@@ -1297,6 +1311,97 @@ func refresh_server_version() -> void:
 
 
 func _on_server_info_received(response: Dictionary, version_client: GdccRpcClient, endpoint: Array) -> void:
+    var request := _current_process_request()
+    if is_server_connected() and endpoint == server_endpoint() \
+            and (request != _process_request or _process_error != ""):
+        if _process_request.get("endpoint") != endpoint or _process_request.get("session") != _service.lifecycle().session():
+            _process_limit = 0
+        if request.is_empty():
+            # Only a lost update warrants a readback. An initial empty setting must work with older servers.
+            if _process_limit == UNCONFIRMED_PROCESS_LIMIT:
+                _process_update_pending = true
+                version_client.call_rpc("server.configureJustClangProcesses", {}).completed.connect(
+                        Callable(self, "_on_process_limit_received").bind(_process_request, response, version_client, true), CONNECT_ONE_SHOT)
+                return
+            if _process_limit > 1:
+                _notify_restart(tr("The current JustClang process limit is %d. If the inherited limit differs, restart the GDCC compilation server to apply it.") % _process_limit)
+            _process_request = {}
+            _process_limit = 0
+            _process_error = ""
+        elif request.limit < 1:
+            if request != _process_request:
+                _process_error = "JustClang processes must be an integer from 1 to 2147483647 or blank."
+                _log(_process_error)
+            _process_request = request
+        else:
+            _process_update_pending = true
+            version_client.call_rpc("server.configureJustClangProcesses", {"maxProcesses": request.limit}).completed.connect(
+                    Callable(self, "_on_process_limit_received").bind(request, response, version_client), CONNECT_ONE_SHOT)
+            return
+    _query_compiler_kinds(response, version_client, endpoint)
+
+
+# Keep this out of module options: one server owns the pool, including across module copies.
+func _current_process_request() -> Dictionary:
+    var raw: Variant = ProjectSettings.get_setting(SETTING_JUST_CLANG_PROCESSES, "")
+    if _service == null or (raw is String and raw.is_empty()):
+        return {}
+    var text := str(raw)
+    var count := -1
+    if (raw is String or raw is int) and text.is_valid_int() and not text.begins_with("-"):
+        var digits := text.trim_prefix("+").lstrip("0")
+        if not digits.is_empty() and digits.length() <= 10:
+            count = digits.to_int()
+    if count < 1 or count > 2147483647:
+        count = -1
+    return {"endpoint": server_endpoint(), "session": _service.lifecycle().session(), "limit": count}
+
+
+func _on_process_limit_received(reply: Dictionary, request: Dictionary, response: Dictionary,
+        version_client: GdccRpcClient, readback: bool = false) -> void:
+    _process_update_pending = false
+    if is_server_connected() and request.endpoint == server_endpoint() and request.session == _service.lifecycle().session():
+        var actual: Variant = reply.get("result")
+        var valid: bool = (actual is int or actual is float) and actual >= 1 and actual <= 2147483647 and actual == int(actual)
+        if readback:
+            # Settle the readback even on failure; never ask again for this cleared setting.
+            _process_limit = int(actual) if valid else 0
+            if not valid and _current_process_request().is_empty():
+                _notify_restart(tr("The JustClang process limit may have changed. Restart the GDCC compilation server to ensure the inherited limit is applied."))
+            _on_server_info_received(response, version_client, request.endpoint)
+            return
+        var repeated := _process_request == request
+        _process_request = request
+        _process_error = ""
+        if not reply["ok"]:
+            # A transport or malformed-response error does not mean the server rejected the change.
+            if reply["error"]["code"] in [-2, -3, -4]:
+                _process_limit = UNCONFIRMED_PROCESS_LIMIT
+            _process_error = "Could not apply the JustClang process limit. Check the server version and connection."
+            if not repeated:
+                _log_error("configure JustClang processes", reply)
+        elif not valid or actual < request.limit:
+            _process_limit = UNCONFIRMED_PROCESS_LIMIT
+            _process_error = "Invalid JustClang process limit returned by the server."
+            if not repeated:
+                _log(_process_error)
+        else:
+            _process_limit = int(actual)
+            if _process_limit > request.limit and request == _current_process_request():
+                _notify_restart(tr("The JustClang process limit is still %d. Restart the GDCC compilation server to lower it to %d.") \
+                        % [_process_limit, request.limit])
+        if request != _current_process_request():
+            _on_server_info_received(response, version_client, request.endpoint)
+            return
+    _query_compiler_kinds(response, version_client, request.endpoint)
+
+
+func _notify_restart(message: String) -> void:
+    log_message.emit(message)
+    just_clang_restart_required.emit(message)
+
+
+func _query_compiler_kinds(response: Dictionary, version_client: GdccRpcClient, endpoint: Array) -> void:
     version_client.call_rpc("server.availableCCompilerKinds", {}).completed.connect(
             Callable(self, "_on_compiler_kinds_received").bind(version_client, endpoint, response), CONNECT_ONE_SHOT)
 

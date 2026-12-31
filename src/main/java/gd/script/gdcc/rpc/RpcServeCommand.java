@@ -7,10 +7,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParameterException;
 import picocli.CommandLine.Spec;
-import picocli.CommandLine.Model.CommandSpec;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -45,6 +45,11 @@ public final class RpcServeCommand implements Callable<Integer> {
             + "(default: ${DEFAULT-VALUE}).")
     int maxRequestBytes = JsonRpcServer.DEFAULT_MAX_REQUEST_BYTES;
 
+    @Option(names = "--justclang-processes", paramLabel = "<count>",
+            description = "Maximum JustClang processes. 1 (default) compiles in-process; larger limits use persistent workers. "
+                    + "Increase online or restart the service to decrease.")
+    Integer justClangProcesses;
+
     public static int execute(@NotNull String[] args) {
         var previousPlainOutput = GdccLogger.isPlainOutput();
         GdccLogger.setPlainOutput(true);
@@ -65,6 +70,10 @@ public final class RpcServeCommand implements Callable<Integer> {
         // try-with-resources covers startup failures (e.g. bind errors); the shutdown hook covers
         // SIGINT; all closes are idempotent so paths may overlap.
         try (var api = new API()) {
+            // An editor may supply the first explicit value after connecting.
+            if (justClangProcesses != null) {
+                api.configureJustClangProcesses(justClangProcesses);
+            }
             try (var server = JsonRpcServer.start(new JsonRpcDispatcher(api), host, port, maxRequestBytes)) {
                 // The JVM waits for shutdown hooks before halting, so closing inside the hook is
                 // what makes the SIGINT stop graceful: first stop accepting requests, then let
@@ -91,6 +100,9 @@ public final class RpcServeCommand implements Callable<Integer> {
         }
         if (maxRequestBytes <= 0) {
             throw new ParameterException(spec.commandLine(), "--max-request-bytes must be positive");
+        }
+        if (justClangProcesses != null && justClangProcesses < 1) {
+            throw new ParameterException(spec.commandLine(), "--justclang-processes must be positive");
         }
     }
 }

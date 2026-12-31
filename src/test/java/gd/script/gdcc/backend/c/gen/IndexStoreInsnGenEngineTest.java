@@ -4,21 +4,22 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.LiteralIntInsn;
 import gd.script.gdcc.insn.PackVariantInsn;
 import gd.script.gdcc.insn.ReturnInsn;
 import gd.script.gdcc.insn.UnpackVariantInsn;
-import gd.script.gdcc.insn.VariantGetInsn;
 import gd.script.gdcc.insn.VariantGetIndexedInsn;
+import gd.script.gdcc.insn.VariantGetInsn;
 import gd.script.gdcc.insn.VariantGetKeyedInsn;
 import gd.script.gdcc.insn.VariantGetNamedInsn;
-import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.insn.VariantSetIndexedInsn;
+import gd.script.gdcc.insn.VariantSetInsn;
 import gd.script.gdcc.insn.VariantSetKeyedInsn;
 import gd.script.gdcc.insn.VariantSetNamedInsn;
 import gd.script.gdcc.lir.LirBasicBlock;
@@ -38,9 +39,9 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -52,19 +53,20 @@ import java.util.Objects;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class IndexStoreInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("index store ref semantics should read back correctly in real engine")
     void variantSetRefContainersShouldReadBackWithoutWritebackInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/index_store_engine_ref_container");
+        var tempDir = workspace.resolve("index_store_engine_ref_container");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -72,7 +74,7 @@ class IndexStoreInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -111,8 +113,7 @@ class IndexStoreInsnGenEngineTest {
         assertFalse(entrySource.contains("godot_new_PackedInt32Array_with_Variant"), entrySource);
         assertFalse(entrySource.contains("*$packed ="), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "IndexStoreNode",
@@ -122,8 +123,6 @@ class IndexStoreInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -135,10 +134,6 @@ class IndexStoreInsnGenEngineTest {
         assertTrue(combinedOutput.contains("index store dictionary string ref check passed."), "Dictionary string ref check should pass.\nOutput:\n" + combinedOutput);
         assertTrue(combinedOutput.contains("index store packed ref check passed."), "Packed array check should pass.\nOutput:\n" + combinedOutput);
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
-    }
-
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
     }
 
     private static @NotNull LirClassDef newIndexStoreEngineClass() {

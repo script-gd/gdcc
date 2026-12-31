@@ -3,10 +3,12 @@ package gd.script.gdcc.test_suite;
 import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.CBuildResult;
 import gd.script.gdcc.backend.c.build.CCompiler;
+import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
@@ -123,6 +125,15 @@ public final class GdScriptUnitTestCompileRunner {
             @NotNull GodotGdextensionTestRunner.RunOptions runOptions,
             @Nullable CCompiler forcedCompiler
     ) throws Exception {
+        return compileAndValidate(scriptResourcePath, runOptions, forcedCompiler, WORK_ROOT);
+    }
+
+    @NotNull CaseResult compileAndValidate(
+            @NotNull String scriptResourcePath,
+            @NotNull GodotGdextensionTestRunner.RunOptions runOptions,
+            @Nullable CCompiler forcedCompiler,
+            @NotNull Path parent
+    ) throws Exception {
         Objects.requireNonNull(scriptResourcePath);
         Objects.requireNonNull(runOptions);
         checkCompatibility(target, GodotGdextensionTestRunner.engineVersion());
@@ -144,8 +155,9 @@ public final class GdScriptUnitTestCompileRunner {
         var validationPrepareDuration = elapsedSince(validationPrepareStart);
 
         var caseName = sanitizeCaseName(stripExtension(scriptResourcePath));
-        var sourcePath = WORK_ROOT.resolve("sources").resolve(scriptResourcePath);
-        var projectDir = WORK_ROOT.resolve("build").resolve(caseName);
+        var workspace = Files.createTempDirectory(Files.createDirectories(parent), "script-");
+        var sourcePath = workspace.resolve("sources").resolve(scriptResourcePath);
+        var projectDir = workspace.resolve("build").resolve(caseName);
         var workDirectoryPrepareStart = System.nanoTime();
         Files.createDirectories(projectDir);
         var workDirectoryPrepareDuration = elapsedSince(workDirectoryPrepareStart);
@@ -162,24 +174,27 @@ public final class GdScriptUnitTestCompileRunner {
         var buildResult = nativeBuild.result();
         assertTrue(buildResult.success(), () -> "Native build failed for " + scriptResourcePath + ".\nBuild log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
         var projectPrepareStart = System.nanoTime();
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
-                buildResult.artifacts(),
-                List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
-                        TARGET_NODE_NAME,
-                        runtimeClassName,
-                        ".",
-                        Map.of()
-                )),
-                new GodotGdextensionTestRunner.TestScriptSpec(validation.script())
-        ), target);
-        var metadata = Files.readString(runner.descriptorPath());
-        assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + target.compatibilityMinimum + "\"")),
-                () -> "Wrong compatibility minimum for " + target.version + ":\n" + metadata);
-        var projectPrepareDuration = elapsedSince(projectPrepareStart);
+        Duration projectPrepareDuration;
+        GodotGdextensionTestRunner.GodotRunResult runResult;
+        try (var runner = new GodotGdextensionTestRunner(GodotProjectFixture.create(workspace))) {
+            runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+                    buildResult.artifacts(),
+                    List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
+                            TARGET_NODE_NAME,
+                            runtimeClassName,
+                            ".",
+                            Map.of()
+                    )),
+                    new GodotGdextensionTestRunner.TestScriptSpec(validation.script())
+            ), target);
+            var metadata = Files.readString(runner.descriptorPath());
+            assertTrue(metadata.lines().anyMatch(line -> line.equals("compatibility_minimum = \"" + target.compatibilityMinimum + "\"")),
+                    () -> "Wrong compatibility minimum for " + target.version + ":\n" + metadata);
+            projectPrepareDuration = elapsedSince(projectPrepareStart);
 
-        var runResult = runner.runWithCompleteOutput(runOptions);
+            runResult = runner.runWithCompleteOutput(runOptions);
+        }
         var outputValidationStart = System.nanoTime();
         var combinedOutput = runResult.combinedOutput();
         assertFalse(combinedOutput.contains("already has member"), () -> scriptResourcePath + ":\n" + combinedOutput);
@@ -265,7 +280,8 @@ public final class GdScriptUnitTestCompileRunner {
                 target,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                targetPlatform
+                targetPlatform,
+                forcedCompiler == null ? GodotProjectFixture.nativeCompiler() : CCompilerKind.TINY_CC
         );
         var projectInfoDuration = elapsedSince(projectInfoStart);
 

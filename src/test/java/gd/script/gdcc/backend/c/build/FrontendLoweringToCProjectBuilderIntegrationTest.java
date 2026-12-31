@@ -13,6 +13,7 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,17 +28,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 public class FrontendLoweringToCProjectBuilderIntegrationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void lowerFrontendModuleBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend-to-native Godot integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_lowering_build_smoke");
+        var tempDir = workspace.resolve("frontend_lowering_build_smoke");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -72,7 +74,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -95,8 +97,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         );
         assertTrue(buildResult.artifacts().stream().allMatch(Files::exists));
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "FrontendBuildSmokeNode",
@@ -106,8 +107,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -134,12 +133,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendParameterDefaultsBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping parameter-default integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_parameter_default");
+        var tempDir = workspace.resolve("frontend_parameter_default");
         Files.createDirectories(tempDir);
 
         // The gdcc module itself exercises the exact/static/bare caller routes with omitted
@@ -211,7 +207,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -220,7 +216,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var entrySource = Files.readString(projectDir.resolve("entry.c"));
         var entryHeader = Files.readString(projectDir.resolve("entry.h"));
 
-        // The raw `$` file-scope symbols must compile and link under zig cc; definition
+        // The raw `$` file-scope symbols must compile and link under the native compiler; definition
         // (entry.c), prototype (entry.h) and call sites share one spelling.
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertTrue(entrySource.contains("RuntimeParamDefaultSmoke__default_ping$count("), entrySource);
@@ -228,8 +224,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(entryHeader.contains("RuntimeParamDefaultSmoke__default_ping$count("), entryHeader);
 
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ParamDefaultSmokeNode",
@@ -239,8 +234,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(parameterDefaultTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -300,12 +293,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerVectorIToVectorBoundariesBuildConstructorIntrinsicAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping Vector*i-to-Vector integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_vectori_to_vector_boundary_runtime");
+        var tempDir = workspace.resolve("frontend_vectori_to_vector_boundary_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -350,7 +340,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -364,8 +354,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 () -> "Vector3i-to-Vector3 ordinary boundary should use the generated builtin constructor.\nSource:\n" + entrySource
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "VectorIToVectorBoundaryNode",
@@ -375,8 +364,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(vectorIToVectorBoundaryTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -395,12 +382,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerStringFamilyInboundCallWrapperBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping String/StringName inbound wrapper integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_string_family_inbound_wrapper_runtime");
+        var tempDir = workspace.resolve("frontend_string_family_inbound_wrapper_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -432,7 +416,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -450,8 +434,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 () -> "String call wrapper should use the wrapper-local materializer.\nHeader:\n" + entryHeader
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "StringFamilyInboundWrapperNode",
@@ -461,8 +444,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(stringFamilyInboundCallWrapperTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -489,12 +470,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendBuiltinChainedPropertyWritebackBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping builtin chained writeback integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_builtin_chained_writeback_runtime");
+        var tempDir = workspace.resolve("frontend_builtin_chained_writeback_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -530,7 +508,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -541,8 +519,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertRegisteredClasses(entrySource, "RuntimeBuiltinChainWritebackSmoke");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "BuiltinChainWritebackNode",
@@ -552,8 +529,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(builtinChainedWritebackTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -588,12 +563,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendPropertyInitializerModuleBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend property initializer integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_property_init_runtime");
+        var tempDir = workspace.resolve("frontend_property_init_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -692,7 +664,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -714,8 +686,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         );
         assertTrue(buildResult.artifacts().stream().allMatch(Files::exists));
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "PropertyInitSmokeNode",
@@ -725,8 +696,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(propertyInitTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -761,12 +730,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendConstructorRoutesBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend constructor integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_constructor_runtime");
+        var tempDir = workspace.resolve("frontend_constructor_runtime");
         Files.createDirectories(tempDir);
 
         var constructorSource = """
@@ -860,7 +826,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -881,8 +847,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(entrySource.contains("RuntimePlainWorker_class_create_instance(NULL, true)"), entrySource);
         assertTrue(entrySource.contains("RuntimeConstructorWorker__init(gdcc_RuntimeConstructorWorker_fat_ptr_from_raw(RuntimeConstructorWorker_object_ptr(self)));"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "FrontendConstructorNode",
@@ -892,8 +857,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(constructorTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -932,12 +895,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendBuiltinPropertyAbiModuleBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend builtin property ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_builtin_property_abi_runtime");
+        var tempDir = workspace.resolve("frontend_builtin_property_abi_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -985,7 +945,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1020,8 +980,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(entrySource.contains("godot_Vector3_get_y(&"), () -> "Constructed Vector3 receiver should pass an address.\nSource:\n" + entrySource);
         assertTrue(entrySource.contains("godot_Vector3_get_z(&"), () -> "Local Vector3 receiver should pass an address.\nSource:\n" + entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "BuiltinPropertyAbiProbeNode",
@@ -1031,8 +990,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(builtinPropertyAbiTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1067,12 +1024,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendCompoundAssignmentRoutesBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend compound-assignment integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_compound_assignment_runtime");
+        var tempDir = workspace.resolve("frontend_compound_assignment_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1115,7 +1069,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1126,8 +1080,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertRegisteredClasses(entrySource, "RuntimeCompoundAssignmentSmoke");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CompoundAssignmentSmokeNode",
@@ -1137,8 +1090,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(compoundAssignmentTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1165,12 +1116,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendDynamicInstanceCallRoutesBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend dynamic-call integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_dynamic_call_runtime");
+        var tempDir = workspace.resolve("frontend_dynamic_call_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1206,7 +1154,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1217,8 +1165,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertRegisteredClasses(entrySource, "RuntimeDynamicCallSmoke");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "DynamicCallSmokeNode",
@@ -1228,8 +1175,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(dynamicCallTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1264,12 +1209,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendVariantMethodAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping Variant method ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_variant_method_abi_runtime");
+        var tempDir = workspace.resolve("frontend_variant_method_abi_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1312,7 +1254,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1320,8 +1262,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "VariantMethodAbiSmokeNode",
@@ -1331,8 +1272,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantMethodAbiTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1367,12 +1306,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendNonVariantMethodGuardRejectsPackedArrayAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping non-Variant method guard integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_non_variant_method_guard_runtime");
+        var tempDir = workspace.resolve("frontend_non_variant_method_guard_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1403,7 +1339,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1412,8 +1348,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "NonVariantMethodGuardSmokeNode",
@@ -1423,8 +1358,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(nonVariantMethodGuardTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1443,12 +1376,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendVariantPropertyAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping Variant property ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_variant_property_abi_runtime");
+        var tempDir = workspace.resolve("frontend_variant_property_abi_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1489,7 +1419,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1497,8 +1427,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "VariantPropertyAbiSmokeNode",
@@ -1508,8 +1437,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantPropertyAbiTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1552,12 +1479,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendDynamicVariantReceiverWritebackBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping frontend dynamic Variant writeback integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_dynamic_variant_writeback_runtime");
+        var tempDir = workspace.resolve("frontend_dynamic_variant_writeback_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1600,7 +1524,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1611,8 +1535,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
         assertRegisteredClasses(entrySource, "RuntimeDynamicVariantWritebackSmoke");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "DynamicVariantWritebackSmokeNode",
@@ -1622,8 +1545,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(dynamicVariantWritebackTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1658,12 +1579,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendDirectSlotSnapshotWritebackBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping direct-slot snapshot writeback integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_direct_slot_snapshot_writeback_runtime");
+        var tempDir = workspace.resolve("frontend_direct_slot_snapshot_writeback_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1710,7 +1628,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1719,8 +1637,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "DirectSlotSnapshotWritebackSmokeNode",
@@ -1730,8 +1647,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(directSlotSnapshotWritebackTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1774,12 +1689,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendWritableRouteRuntimeEdgesBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping writable-route edge integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_writable_route_runtime_edges");
+        var tempDir = workspace.resolve("frontend_writable_route_runtime_edges");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -1836,7 +1748,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -1844,8 +1756,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "WritableRouteRuntimeEdgeNode",
@@ -1855,8 +1766,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(writableRouteRuntimeEdgeTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -1907,12 +1816,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendMappedCrossFileComplexControlFlowBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping mapped cross-file frontend integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_mapped_cross_file_complex_runtime");
+        var tempDir = workspace.resolve("frontend_mapped_cross_file_complex_runtime");
         Files.createDirectories(tempDir);
 
         var hostSource = """
@@ -2028,7 +1934,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -2041,8 +1947,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 "RuntimeComplexAlpha",
                 "RuntimeComplexBeta");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ComplexMappedCoordinatorNode",
@@ -2052,8 +1957,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(complexMappedCrossFileTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -2080,12 +1983,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendMappedTopLevelInnerClassBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping mapped top-level inner-class frontend integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_mapped_top_level_inner_runtime");
+        var tempDir = workspace.resolve("frontend_mapped_top_level_inner_runtime");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -2169,7 +2069,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -2185,8 +2085,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         assertTrue(entrySource.contains("godot_variant_evaluate(GDEXTENSION_VARIANT_OP_EQUAL"), entrySource);
         assertFalse(entrySource.contains("godot_new_Variant_with_Nil"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "MappedInnerRuntimeProbeNode",
@@ -2196,8 +2095,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(mappedTopLevelInnerClassRuntimeTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -2240,12 +2137,9 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendCrossFileInheritanceBuildsNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping cross-file inheritance frontend integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_cross_file_inheritance_runtime");
+        var tempDir = workspace.resolve("frontend_cross_file_inheritance_runtime");
         Files.createDirectories(tempDir);
 
         // The child source is listed before its base on purpose: module class order follows
@@ -2307,7 +2201,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -2332,8 +2226,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
         var childRegistrationIndex = entrySource.indexOf("RuntimeCrossFileChild_class_bind_methods();");
         assertTrue(baseRegistrationIndex >= 0 && childRegistrationIndex > baseRegistrationIndex, entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CrossFileInheritanceHostNode",
@@ -2343,8 +2236,6 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(crossFileInheritanceTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -3137,12 +3028,13 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendOnreadySyncLifecycleBuildsNativeLibraryAndRunsInGodot() throws Exception {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping onready sync lifecycle integration test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping onready sync lifecycle integration test");
             return;
         }
 
-        var tempParent = Path.of("tmp/test");
+        var tempParent = workspace;
         Files.createDirectories(tempParent);
         var tempDir = Files.createTempDirectory(tempParent, "onready_sync_runtime_");
         var projectDir = tempDir.resolve("project");
@@ -3270,7 +3162,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -3285,7 +3177,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadySyncLifecycleTestScript())
             ), TARGET);
-            runResult = runner.run(true);
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         }
         var combinedOutput = runResult.combinedOutput();
         var godotLog = tempDir.resolve("godot.log");
@@ -3407,10 +3299,10 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
     @Test
     void lowerFrontendOnreadyNodeLiteralGeneratesC() throws Exception {
         // Environment-independent gate: real frontend lowering plus `CCodegen.generate()`
-        // only — no Zig toolchain or Godot binary is required, so this test must never be
+        // only — no native toolchain or Godot binary is required, so this test must never be
         // skipped on missing dependencies. Anchors stay scoped per generated C function
         // body so same-named temps cannot satisfy another function's expectation.
-        var tempDir = Path.of("tmp/test/onready_node_literal_codegen");
+        var tempDir = workspace.resolve("onready_node_literal_codegen");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -3442,7 +3334,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 GodotVersion.V451,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -3533,12 +3425,13 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendOnreadyNodeLiteralBuildsNativeLibraryAndRunsInGodot() throws Exception {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping onready node literal integration test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping onready node literal integration test");
             return;
         }
 
-        var tempParent = Path.of("tmp/test");
+        var tempParent = workspace;
         Files.createDirectories(tempParent);
         var tempDir = Files.createTempDirectory(tempParent, "onready_node_literal_runtime_");
         var projectDir = tempDir.resolve("project");
@@ -3613,7 +3506,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -3631,7 +3524,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyNodeLiteralTestScript())
             ), TARGET);
-            runResult = runner.run(true);
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         }
         var combinedOutput = runResult.combinedOutput();
         var godotLog = tempDir.resolve("godot.log");
@@ -3817,12 +3710,13 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendOnreadyCoroutineLifecycleBuildsNativeLibraryAndRunsInGodot() throws Exception {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping onready coroutine lifecycle integration test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping onready coroutine lifecycle integration test");
             return;
         }
 
-        var tempParent = Path.of("tmp/test");
+        var tempParent = workspace;
         Files.createDirectories(tempParent);
         var tempDir = Files.createTempDirectory(tempParent, "onready_coro_runtime_");
         var projectDir = tempDir.resolve("project");
@@ -3888,7 +3782,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -3903,7 +3797,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     List.of(),
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyCoroutineLifecycleTestScript())
             ), TARGET);
-            runResult = runner.run(true);
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         }
         var combinedOutput = runResult.combinedOutput();
         var godotLog = tempDir.resolve("godot.log");
@@ -3978,12 +3872,13 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
 
     @Test
     void lowerFrontendOnreadyMixedScriptSuperUsesGdccRuntimeClassName() throws Exception {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping mixed onready class-name integration test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping mixed onready class-name integration test");
             return;
         }
 
-        var tempParent = Path.of("tmp/test");
+        var tempParent = workspace;
         Files.createDirectories(tempParent);
         var tempDir = Files.createTempDirectory(tempParent, "onready_mixed_runtime_");
         var projectDir = tempDir.resolve("project");
@@ -4039,7 +3934,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -4056,7 +3951,7 @@ public class FrontendLoweringToCProjectBuilderIntegrationTest {
                     new GodotGdextensionTestRunner.TestScriptSpec(onreadyMixedRuntimeTestScript()),
                     COptimizationLevel.DEBUG
             ), TARGET);
-            runResult = runner.run(true);
+            runResult = runner.runWithCompleteOutput(GodotGdextensionTestRunner.defaultRunOptions(true));
         }
         var combinedOutput = runResult.combinedOutput();
         var godotLog = tempDir.resolve("godot.log");

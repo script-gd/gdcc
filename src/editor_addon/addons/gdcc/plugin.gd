@@ -186,6 +186,13 @@ func _enter_tree() -> void:
         "hint": PROPERTY_HINT_PLACEHOLDER_TEXT,
         "hint_string": "gdcc serve --host {host} --port {port}",
     })
+    # Empty inherits the server configuration; explicit "1" must survive a project save.
+    var processes := ProjectManagerScript.SETTING_JUST_CLANG_PROCESSES
+    if not ProjectSettings.has_setting(processes):
+        ProjectSettings.set_setting(processes, "")
+    ProjectSettings.set_initial_value(processes, "")
+    ProjectSettings.add_property_info({"name": processes, "type": TYPE_STRING,
+            "hint": PROPERTY_HINT_PLACEHOLDER_TEXT, "hint_string": tr("Server default (normally 1)")})
     if migrated:
         push_warning(tr("GDCC: server settings migrated into this project's gdcc/compilation_server settings; save the project to persist them."))
     # Project-level sync exclusion globs: `String.match` patterns against res://-relative
@@ -244,6 +251,7 @@ func _enter_tree() -> void:
     _project_manager = ProjectManagerScript.new()
     _project_manager.name = "GdccProjectManager"
     _project_manager.setup(_client, _report_busy, _launcher, _service)
+    _project_manager.just_clang_restart_required.connect(_show_just_clang_restart)
     add_child(_project_manager)
     _dock = DockScript.new()
     _dock.setup(_project_manager)
@@ -660,6 +668,18 @@ func _on_project_settings_changed() -> void:
         _service.retarget_rpc_endpoint(endpoint[0], endpoint[1])
         _relayed_endpoint = endpoint
     _project_manager.refresh_godot_target()
+
+
+func _show_just_clang_restart(message: String) -> void:
+    # Project Settings may already be modal; use the editor's current exclusive window.
+    var notice := AcceptDialog.new()
+    notice.title = "GDCC"
+    notice.dialog_text = message
+    notice.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    notice.visibility_changed.connect(func() -> void:
+        if not notice.visible:
+            notice.queue_free())
+    EditorInterface.popup_dialog_centered_clamped(notice, Vector2i(Vector2(480, 160) * EditorInterface.get_editor_scale()))
 
 
 ## Registers the `.gd3` syntax highlighter template (auto-selected for every NEW `.gd3` tab by

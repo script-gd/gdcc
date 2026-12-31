@@ -70,6 +70,7 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -90,7 +91,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Targeted AOT smoke for `const` support: runs a multi-class module through the real
-/// frontend → lowering → C codegen → zig → Godot chain inside an isolated `tmp/` project,
+/// frontend → lowering → C codegen → native compiler → Godot chain inside an isolated `tmp/` project,
 /// and re-anchors the compile-level rules that cannot live in the positive-only test suite:
 ///
 /// - Lowered-region purity: const use sites emit only the frozen payload (literal chains and
@@ -105,7 +106,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 ///
 /// Godot-facing checks only read values through `target.call`/`ClassDB.class_call_static`;
 /// nothing reaches for an AOT "constant field", which does not exist by design.
+@EngineTest
 public class GdccConstRuntimeSmokeTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     private static final String PASS_MARKER = "GDCC_CONST_SMOKE_PASS";
@@ -157,12 +162,13 @@ public class GdccConstRuntimeSmokeTest {
 
     @Test
     void constsMaterializeAndRunInIsolatedGodotProject() throws Exception {
-        if (ZigUtil.findZig() == null || GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
-            Assumptions.abort("Zig or GODOT_BIN not found; skipping const runtime smoke test");
+        GodotProjectFixture.requireNativeCompiler();
+        if (GodotGdextensionTestRunner.findGodotBinaryFromEnv() == null) {
+            Assumptions.abort("GODOT_BIN not found; skipping const runtime smoke test");
             return;
         }
 
-        var tempParent = Path.of("tmp/test");
+        var tempParent = workspace;
         Files.createDirectories(tempParent);
         var tempDir = Files.createTempDirectory(tempParent, "const_runtime_");
         var projectDir = tempDir.resolve("project");
@@ -208,7 +214,7 @@ public class GdccConstRuntimeSmokeTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);

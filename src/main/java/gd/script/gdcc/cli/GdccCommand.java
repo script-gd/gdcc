@@ -1,5 +1,6 @@
 package gd.script.gdcc.cli;
 
+import dev.superice.gdparser.frontend.ast.ClassNameStatement;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.CompileResult;
@@ -24,7 +25,6 @@ import gd.script.gdcc.util.ConsoleOutputUtil;
 import gd.script.gdcc.util.FileLockGuard;
 import gd.script.gdcc.util.GdccVersion;
 import gd.script.gdcc.util.StringUtil;
-import dev.superice.gdparser.frontend.ast.ClassNameStatement;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine;
@@ -145,6 +145,10 @@ public final class GdccCommand implements Callable<Integer> {
     )
     String backend;
 
+    @Option(names = "--justclang-processes", paramLabel = "<count>",
+            description = "Maximum JustClang processes. 1 (default) compiles in-process; larger limits use persistent workers.")
+    Integer justClangProcesses;
+
     @Option(
             names = "--project",
             paramLabel = "<project.godot>",
@@ -199,6 +203,9 @@ public final class GdccCommand implements Callable<Integer> {
     @Override
     public @NotNull Integer call() {
         try {
+            if (justClangProcesses != null && justClangProcesses < 1) {
+                return failUsage("--justclang-processes must be positive");
+            }
             var projectPositionals = projectPositionalFiles();
             if (projectPositionals.size() > 1) {
                 return failUsage("Only one project.godot may be given per invocation: " + projectPositionals);
@@ -263,6 +270,9 @@ public final class GdccCommand implements Callable<Integer> {
             @Nullable GodotProjectInput publishProject
     ) throws IOException {
         var topLevelCanonicalNameMap = topLevelCanonicalNameMap(sourceInputs);
+        if (justClangProcesses != null || compileOptions.effectiveCCompilerKind() == CCompilerKind.JUSTCLANG) {
+            api.configureJustClangProcesses(justClangProcesses);
+        }
 
         try (var ignored = requireLock(
                 outputTarget.projectPath().resolve(OUTPUT_LOCK_FILE_NAME),

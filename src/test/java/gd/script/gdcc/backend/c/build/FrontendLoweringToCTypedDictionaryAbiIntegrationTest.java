@@ -11,7 +11,6 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@EngineTest
 public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -35,11 +35,11 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
     private CBuildResult methodBuild;
     private CBuildResult propertyBuild;
 
-    private CBuildResult requireMethodBuild() throws Exception {
+    private synchronized CBuildResult requireMethodBuild() throws Exception {
         if (methodBuild != null) {
             return methodBuild;
         }
-        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found");
+        GodotProjectFixture.requireNativeCompiler();
 
         var tempDir = buildRoot.resolve("frontend_typed_dictionary_method_abi_runtime");
         Files.createDirectories(tempDir);
@@ -63,7 +63,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -78,11 +78,11 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
         return buildResult;
     }
 
-    private CBuildResult requirePropertyBuild() throws Exception {
+    private synchronized CBuildResult requirePropertyBuild() throws Exception {
         if (propertyBuild != null) {
             return propertyBuild;
         }
-        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found");
+        GodotProjectFixture.requireNativeCompiler();
 
         var tempDir = buildRoot.resolve("frontend_typed_dictionary_property_abi_runtime");
         Files.createDirectories(tempDir);
@@ -106,7 +106,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -197,10 +197,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryScalarMethodAbiAcceptsExactAndRejectsPlainDictionaryAtRuntime() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary scalar method ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
         var tempDir = buildRoot.resolve("frontend_typed_dictionary_scalar_method_abi_runtime");
         Files.createDirectories(tempDir);
@@ -224,7 +221,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -271,10 +268,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryScalarMethodAbiNoTouchRuntimeProbe() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary scalar no-touch probe");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
         var tempDir = buildRoot.resolve("frontend_typed_dictionary_scalar_method_no_touch_runtime");
         Files.createDirectories(tempDir);
@@ -298,7 +292,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -325,10 +319,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
 
     @Test
     void lowerFrontendTypedDictionaryReturnAbiBuildNativeLibraryAndRunInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed dictionary return ABI integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
         var tempDir = buildRoot.resolve("frontend_typed_dictionary_return_abi_runtime");
         Files.createDirectories(tempDir);
@@ -352,7 +343,7 @@ public class FrontendLoweringToCTypedDictionaryAbiIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);

@@ -1,6 +1,8 @@
 package gd.script.gdcc.backend.c.build;
 
 import gd.script.gdcc.enums.GodotVersion;
+import gd.script.gdcc.util.FileUtil;
+import gd.script.gdcc.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Assumptions;
@@ -20,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -31,16 +34,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-import gd.script.gdcc.util.FileUtil;
-import gd.script.gdcc.util.StringUtil;
-
 import static java.time.Duration.ofNanos;
 
-/// Prepares and runs the shared Godot GDExtension test project for Java integration tests.
+/// Prepares and runs a private Godot GDExtension project for a Java integration test.
 ///
 /// The runner has two separate responsibilities:
 ///
-/// - `prepareProject` rewrites `test_project` so the generated native library is installed
+/// - `prepareProject` rewrites the fixture copy so the generated native library is installed
 ///   through a `.gdextension` file and the requested test nodes are present in `main.tscn`.
 /// - `run` launches Godot, watches stdout/stderr for `TEST_STOP_SIGNAL`, and returns as soon
 ///   as the test contract has enough output to validate the case.
@@ -55,7 +55,7 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     /// Output marker printed by `test_project/root.gd` during Godot tree shutdown.
     ///
     /// Runtime tests treat this as the Java-side completion signal. Validation scripts still
-    /// provide their own pass markers; this signal only proves Godot reached the shared project
+    /// provide their own pass markers; this signal only proves Godot reached the project
     /// shutdown path.
     public static final String TEST_STOP_SIGNAL = "Test stop.";
 
@@ -231,8 +231,9 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
 
         var processBuilder = new ProcessBuilder(command);
         processBuilder.directory(testProjectDir.toFile());
+        GodotProjectFixture.isolateUser(processBuilder, testProjectDir.resolve(".home"));
         var processStart = System.nanoTime();
-        var process = startProcess(processBuilder, options.processTimeout());
+        var process = startProcess(processBuilder::start, options.processTimeout());
         activeProcess = process;
         var processStartDuration = elapsedSince(processStart);
         var processStartedAt = System.nanoTime();
@@ -354,15 +355,15 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
     /// Process creation is normally quick, but keeping it off the caller thread makes the launcher
     /// follow the same timeout shape as the rest of the Godot lifecycle. A failure to spawn is
     /// reported as `IOException`, matching `ProcessBuilder.start`.
-    private static @NotNull Process startProcess(
-            @NotNull ProcessBuilder processBuilder,
+    static @NotNull Process startProcess(
+            @NotNull Callable<Process> launch,
             @NotNull Duration timeout
     ) throws IOException, InterruptedException {
         var started = new CompletableFuture<Process>();
         Thread.ofVirtual().name("gdcc-godot-start-", 0).start(() -> {
             try {
-                started.complete(processBuilder.start());
-            } catch (IOException e) {
+                started.complete(launch.call());
+            } catch (Exception e) {
                 started.completeExceptionally(e);
             }
         });
@@ -374,7 +375,12 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
                 throw ioException;
             }
             throw new IOException("Godot process start failed", cause);
-        } catch (TimeoutException e) {
+        } catch (TimeoutException | InterruptedException e) {
+            // The native spawn may finish after the caller has abandoned the future.
+            started.thenAccept(Process::destroyForcibly);
+            if (e instanceof InterruptedException interrupted) {
+                throw interrupted;
+            }
             throw new IOException("Timed out while starting Godot process", e);
         }
     }
@@ -811,7 +817,7 @@ public final class GodotGdextensionTestRunner implements AutoCloseable {
         }
     }
 
-    /// Setup data used to update `test_project` assets before running Godot.
+    /// Setup data used to update the project assets before running Godot.
     ///
     /// `artifacts` are copied into `bin/`, `sceneNodes` become runtime nodes in `main.tscn`, and
     /// `testScript` is optional validation logic executed by the Godot scene.

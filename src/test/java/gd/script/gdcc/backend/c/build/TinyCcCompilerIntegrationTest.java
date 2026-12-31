@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /// `test_project` fixture conventions — the shared fixture directory is never written by this
 /// class. The compiler dispatch map is injected explicitly so the round selects the bundle found
 /// by [TinyCcCliTestSupport#findTinyCcBundleRoot] instead of relying on environment or cache.
+@EngineTest
 class TinyCcCompilerIntegrationTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -93,7 +94,7 @@ class TinyCcCompilerIntegrationTest {
         var godot = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         Assumptions.assumeTrue(godot != null,
                 "GODOT_BIN not found; skipping the Godot loading/shutdown leg (compile-only leg still runs)");
-        var shutdown = RuntimeProbeToolchain.runProcess(List.of(
+        var shutdown = RuntimeProbeToolchain.runGodot(List.of(
                 godot.toString(),
                 "--upwards",
                 prepared.godotProjectDir().resolve("main.tscn").toAbsolutePath().toString(),

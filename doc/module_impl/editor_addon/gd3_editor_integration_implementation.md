@@ -728,7 +728,7 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
 3. 读取 LSP 端点（`network/language_server/remote_host`/`remote_port`，缺省
    127.0.0.1/6005）；暂存并设置 `network/language_server/use_thread = true`（持久化
    副作用与恢复义务见 §2.6/§4.1）。
-4. 注册项目设置 schema（`gdcc/compilation_server/host|port|launch_command`、
+4. 注册项目设置 schema（`gdcc/compilation_server/host|port|launch_command|just_clang_processes`、
    `gdcc/sync/excluded_globs`、`gdcc/build/optimization_level|strict_mode|
    c_compiler_kind|godot_version`）并做旧键一次性迁移（§3.7 配置项）；配置非法时 fail-closed
    回退默认值并 push_error。
@@ -781,6 +781,18 @@ lifecycle/reconciler/scheduler/mirror/outline）、LSP 通道门面与对外公�
   值仍从原键播种（遗留 EditorSettings 键保留不删，便于降级回退）。launcher 每次
   拉起前重新读取（不缓存），项目设置对话框的编辑对下次拉起即生效。机器相关的可执行
   文件路径若不便提交，可把命令留空、改用外部启动的服务（被动连接行为不变）。
+- 在项目设置的 **GDCC → 编译服务器 → JustClang 最大进程数**
+  （`gdcc/compilation_server/just_clang_processes`）输入 1..2147483647 的整数，留空沿用
+  服务器配置（通常为 `1`）。`1` 在进程内编译，大于 `1` 时按需复用常驻工作进程。
+  连接、重连或修改设置后，项目管理器通过独立的服务信息客户端调用
+  `server.configureJustClangProcesses`，确认生效值后才允许构建；即使等待响应时改回原值或
+  清空，也要等响应并核对最新设置。未配置时不要求服务支持此方法。可选正号和前导零不影响数值。
+  同一服务的项目共用上限。显式调小时提示须重启 **GDCC 编译服务器**；改为留空时，
+  只有继承配置与当前上限不同时才需要重启。插件不会停止正在运行的编译。
+  若扩容请求的响应丢失且设置已清空，插件在同一端点和会话上补查一次实际上限。
+  查值期间仍禁止构建；若仍无法确认，提示上限可能已改变，不沿用旧缓存值。初始留空不查。
+  外部服务须单独重启，启动命令中若写有更大的
+  `--justclang-processes`，也需同步修改。不要仅关闭项目并重新连接原服务。
 - 命令模板：支持 `{host}` / `{port}` 占位符，拉起前替换为目标端点；典型值使用 zig
   启动器 `gdcc serve --host {host} --port {port}`（zig 启动器原样转发参数给 jar，
   `json_rpc_service_implementation.md`；非 PATH 安装时写启动器的完整路径，如

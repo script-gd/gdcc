@@ -7,14 +7,14 @@ import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
 import gd.script.gdcc.frontend.lowering.FrontendLoweringPassManager;
 import gd.script.gdcc.frontend.parse.FrontendModule;
 import gd.script.gdcc.frontend.parse.GdScriptParserService;
-import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.lir.LirClassDef;
 import gd.script.gdcc.lir.LirModule;
+import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,7 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// Both `token.bump` and `Callable(token, &"bump")` must work in the creating scope
 /// and fail on a null instance after the receiver dies. The explicit constructor
 /// also exercises the object upcast at a fixed call argument.
+@EngineTest
 public class CustomReceiverCallableGapTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     /// Minimal shape: an inner custom class with a method, converted to a Callable via both
@@ -84,12 +88,9 @@ public class CustomReceiverCallableGapTest {
 
     @Test
     void customReceiverCallablesMatchOfficialRuntimeSemantics() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping custom-receiver Callable runtime probe");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/custom_receiver_callable_runtime");
+        var tempDir = workspace.resolve("custom_receiver_callable_runtime");
         Files.createDirectories(tempDir);
 
         var lowered = lowerModule(
@@ -106,15 +107,14 @@ public class CustomReceiverCallableGapTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, lowered.classRegistry()), lowered.module());
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallableGapNode",
@@ -145,8 +145,6 @@ public class CustomReceiverCallableGapTest {
                                 print("callable %s gap reproduced: result=%d" % [label, result])
                         """)
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
         assertTrue(
                 runResult.stopSignalSeen(),
@@ -177,10 +175,10 @@ public class CustomReceiverCallableGapTest {
 
     /// The explicit `Callable(Object, StringName)` constructor
     /// with a custom-class receiver lowers cleanly and passes C code generation. A fake
-    /// compiler keeps this off the Zig path.
+    /// compiler keeps this off the native build path.
     @Test
     void explicitCallableConstructionFromCustomInstanceBuilds() throws Exception {
-        var tempDir = Path.of("tmp/test/custom_receiver_callable_explicit_build");
+        var tempDir = workspace.resolve("custom_receiver_callable_explicit_build");
         Files.createDirectories(tempDir);
 
         var lowered = lowerModule(
@@ -197,7 +195,7 @@ public class CustomReceiverCallableGapTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, lowered.classRegistry()), lowered.module());

@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotOperator;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
@@ -38,9 +39,9 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,19 +52,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class CallMethodInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("CALL_METHOD should keep exact engine vararg success, discard and error paths stable in real engine")
     void callMethodEngineVarargShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine_vararg");
+        var tempDir = workspace.resolve("call_method_engine_vararg");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -71,7 +73,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -98,8 +100,7 @@ class CallMethodInsnGenEngineTest {
         assertTrue(entrySource.contains("__gdcc_tmp_argv_"), "Engine vararg dispatch should still emit caller-owned argv/argc.");
         assertFalse(entrySource.contains("godot_Object_call((godot_Object*)$node, &$dispatchMethod, __gdcc_tmp_argv_"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallMethodVarargNode",
@@ -109,8 +110,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(varargTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -135,12 +134,9 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should execute the ResourceLoader.load singleton call pair in real engine")
     void callMethodResourceLoaderLoadShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_resource_loader_load_engine");
+        var tempDir = workspace.resolve("call_method_resource_loader_load_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -148,7 +144,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -163,8 +159,7 @@ class CallMethodInsnGenEngineTest {
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ResourceLoaderLoadNode",
@@ -174,8 +169,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(resourceLoaderTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         // The script compares against the engine's own `load` global as the semantic oracle; the
@@ -196,12 +189,9 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should support static GDCC dispatch across different GDCC classes in real engine")
     void callMethodBetweenDifferentGdccClassesShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine_gdcc_cross");
+        var tempDir = workspace.resolve("call_method_engine_gdcc_cross");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -209,7 +199,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -230,8 +220,7 @@ class CallMethodInsnGenEngineTest {
         assertFalse(entrySource.contains("godot_Object_call("), "GDCC cross-class call should not fallback to OBJECT_DYNAMIC.");
         assertFalse(entrySource.contains("godot_Variant_call("), "GDCC cross-class call should not fallback to VARIANT_DYNAMIC.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "GdccCrossCallNode",
@@ -241,8 +230,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccCrossCallTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -253,12 +240,9 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should emit OBJECT_DYNAMIC for parent-typed GDCC receiver and run in real engine")
     void callMethodParentTypedGdccReceiverShouldUseObjectDynamicAndRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine_parent_dynamic");
+        var tempDir = workspace.resolve("call_method_engine_parent_dynamic");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -266,7 +250,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -294,8 +278,7 @@ class CallMethodInsnGenEngineTest {
         );
         assertFalse(entrySource.contains("godot_Variant_call("), "Parent-typed receiver should use OBJECT_DYNAMIC, not VARIANT_DYNAMIC.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "GdccParentDynamicNode",
@@ -305,8 +288,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccParentDynamicTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -317,12 +298,9 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should run GDCC receiver to engine owner static dispatch with safe pointer conversion")
     void callMethodGdccReceiverToEngineOwnerShouldRunWithSafePointerConversion() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine_owner_bridge");
+        var tempDir = workspace.resolve("call_method_engine_owner_bridge");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -330,7 +308,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -353,8 +331,7 @@ class CallMethodInsnGenEngineTest {
         );
         assertFalse(entrySource.contains("godot_Node_get_child_count("), "Generated exact-engine route should stop calling the legacy wrapper.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "GdccEngineOwnerBridgeNode",
@@ -364,8 +341,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(gdccEngineOwnerBridgeTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -376,12 +351,9 @@ class CallMethodInsnGenEngineTest {
     @Test
     @DisplayName("CALL_METHOD should run builtin/exact-engine/object-dynamic/variant-dynamic routes in real engine")
     void callMethodPathsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine");
+        var tempDir = workspace.resolve("call_method_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -389,7 +361,7 @@ class CallMethodInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -427,8 +399,7 @@ class CallMethodInsnGenEngineTest {
         assertTrue(entrySource.contains("godot_Variant_call("), "VARIANT_DYNAMIC dispatch should be generated.");
         assertTrue(entrySource.contains("\"call_method_engine.gd(assemble)\""), "VARIANT_DYNAMIC fallback source location should be generated.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallMethodNode",
@@ -438,8 +409,6 @@ class CallMethodInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -459,10 +428,6 @@ class CallMethodInsnGenEngineTest {
         );
         assertTrue(combinedOutput.contains("variant dynamic call_method check passed."), "VARIANT_DYNAMIC path should pass.\nOutput:\n" + combinedOutput);
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
-    }
-
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
     }
 
     private static LirClassDef newCallMethodEngineClass() {

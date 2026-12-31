@@ -1,28 +1,31 @@
 package gd.script.gdcc.test_suite;
 
+import gd.script.gdcc.backend.c.build.EngineTest;
+import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
+import gd.script.gdcc.enums.GodotVersion;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 import java.time.Duration;
-
-import static java.time.Duration.ofNanos;
-
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static java.time.Duration.ofNanos;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.DynamicTest;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestFactory;
-
-import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
-import gd.script.gdcc.backend.c.build.ZigUtil;
-import gd.script.gdcc.enums.GodotVersion;
-
+@EngineTest
 public class GdScriptUnitTestCompileRunnerTest {
+    @TempDir
+    private Path workspace;
+
     @Test
     void targetSelectionDoesNotSilentlyDowngradeOrSkipIncompatibleEngines() {
         assertEquals(GodotVersion.V480, GdScriptUnitTestCompileRunner.requireTarget(null));
@@ -367,202 +370,129 @@ public class GdScriptUnitTestCompileRunnerTest {
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesAbiScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                ABI_SCRIPT_PATHS,
-                "Zig not found; skipping ABI GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesAbiScripts() {
+        return compileAndValidateBundledUnitScripts(ABI_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesAccessorScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                ACCESSOR_SCRIPT_PATHS,
-                "Zig not found; skipping ACCESSOR GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesAccessorScripts() {
+        return compileAndValidateBundledUnitScripts(ACCESSOR_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesCastScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                CAST_SCRIPT_PATHS,
-                "Zig not found; skipping cast GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesCastScripts() {
+        return compileAndValidateBundledUnitScripts(CAST_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesAlgorithmScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                ALGORITHM_SCRIPT_PATHS,
-                "Zig not found; skipping algorithm GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesAlgorithmScripts() {
+        return compileAndValidateBundledUnitScripts(ALGORITHM_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesAnnotationScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                ANNOTATION_SCRIPT_PATHS,
-                "Zig not found; skipping annotation GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesAnnotationScripts() {
+        return compileAndValidateBundledUnitScripts(ANNOTATION_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesCollectionScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                COLLECTION_SCRIPT_PATHS,
-                "Zig not found; skipping collection GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesCollectionScripts() {
+        return compileAndValidateBundledUnitScripts(COLLECTION_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesConstScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                CONST_SCRIPT_PATHS,
-                "Zig not found; skipping const GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesConstScripts() {
+        return compileAndValidateBundledUnitScripts(CONST_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesConstructorScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                CONSTRUCTOR_SCRIPT_PATHS,
-                "Zig not found; skipping constructor GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesConstructorScripts() {
+        return compileAndValidateBundledUnitScripts(CONSTRUCTOR_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesControlFlowScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                CONTROL_FLOW_SCRIPT_PATHS,
-                "Zig not found; skipping control-flow GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesControlFlowScripts() {
+        return compileAndValidateBundledUnitScripts(CONTROL_FLOW_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesCoroutineScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                COROUTINE_SCRIPT_PATHS,
-                "Zig not found; skipping coroutine GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesCoroutineScripts() {
+        return compileAndValidateBundledUnitScripts(COROUTINE_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesDefaultArgsScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                DEFAULT_ARGS_SCRIPT_PATHS,
-                "Zig not found; skipping default-argument GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesDefaultArgsScripts() {
+        return compileAndValidateBundledUnitScripts(DEFAULT_ARGS_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesEnumScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                ENUM_SCRIPT_PATHS,
-                "Zig not found; skipping enum GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesEnumScripts() {
+        return compileAndValidateBundledUnitScripts(ENUM_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesInitializerScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                INITIALIZER_SCRIPT_PATHS,
-                "Zig not found; skipping initializer GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesInitializerScripts() {
+        return compileAndValidateBundledUnitScripts(INITIALIZER_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesLambdaScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                LAMBDA_SCRIPT_PATHS,
-                "Zig not found; skipping lambda GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesLambdaScripts() {
+        return compileAndValidateBundledUnitScripts(LAMBDA_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesMemberScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                MEMBER_SCRIPT_PATHS,
-                "Zig not found; skipping member GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesMemberScripts() {
+        return compileAndValidateBundledUnitScripts(MEMBER_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesParameterAssignmentScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                PARAMETER_ASSIGNMENT_SCRIPT_PATHS,
-                "Zig not found; skipping parameter assignment GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesParameterAssignmentScripts() {
+        return compileAndValidateBundledUnitScripts(PARAMETER_ASSIGNMENT_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesRuntimeScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                RUNTIME_SCRIPT_PATHS,
-                "Zig not found; skipping runtime GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesRuntimeScripts() {
+        return compileAndValidateBundledUnitScripts(RUNTIME_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesSceneScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                SCENE_SCRIPT_PATHS,
-                "Zig not found; skipping scene GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesSceneScripts() {
+        return compileAndValidateBundledUnitScripts(SCENE_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesSmokeScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                SMOKE_SCRIPT_PATHS,
-                "Zig not found; skipping smoke GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesSmokeScripts() {
+        return compileAndValidateBundledUnitScripts(SMOKE_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesStringFormatScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                STRING_FORMAT_SCRIPT_PATHS,
-                "Zig not found; skipping string_format GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesStringFormatScripts() {
+        return compileAndValidateBundledUnitScripts(STRING_FORMAT_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesSubscriptScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                SUBSCRIPT_SCRIPT_PATHS,
-                "Zig not found; skipping subscript GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesSubscriptScripts() {
+        return compileAndValidateBundledUnitScripts(SUBSCRIPT_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesTernaryScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                TERNARY_SCRIPT_PATHS,
-                "Zig not found; skipping ternary GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesTernaryScripts() {
+        return compileAndValidateBundledUnitScripts(TERNARY_SCRIPT_PATHS);
     }
 
     @TestFactory
-    Stream<DynamicTest> compilesAndValidatesTypeTestScripts() throws Exception {
-        return compileAndValidateBundledUnitScripts(
-                TYPE_TEST_SCRIPT_PATHS,
-                "Zig not found; skipping type-test GDScript compile-run tests"
-        );
+    Stream<DynamicTest> compilesAndValidatesTypeTestScripts() {
+        return compileAndValidateBundledUnitScripts(TYPE_TEST_SCRIPT_PATHS);
     }
 
-    private static Stream<DynamicTest> compileAndValidateBundledUnitScripts(
-            List<String> scriptPaths,
-            String skipMessage
-    ) throws Exception {
+    private Stream<DynamicTest> compileAndValidateBundledUnitScripts(List<String> scriptPaths) {
         var timingEnabled = timingEnabled();
-        var zigLookupStart = System.nanoTime();
-        var zig = ZigUtil.findZig();
-        var zigLookupDuration = elapsedSince(zigLookupStart);
-        Assumptions.assumeTrue(zig != null, skipMessage);
+        var lookupStart = System.nanoTime();
+        GodotProjectFixture.requireNativeCompiler();
+        var lookupDuration = elapsedSince(lookupStart);
 
         if (timingEnabled) {
             System.out.println("[gdcc-test-timing] factory scripts=" + scriptPaths.size()
-                    + " zig.lookup=" + formatDuration(zigLookupDuration));
+                    + " compiler.lookup=" + formatDuration(lookupDuration));
         }
         return scriptPaths.stream()
                 .map(scriptResourcePath -> DynamicTest.dynamicTest(
@@ -570,7 +500,7 @@ public class GdScriptUnitTestCompileRunnerTest {
                         () -> {
                             var result = new GdScriptUnitTestCompileRunner().compileAndValidate(
                                     scriptResourcePath,
-                                    runOptionsFor(scriptResourcePath)
+                                    runOptionsFor(scriptResourcePath), null, workspace
                             );
                             if (timingEnabled) {
                                 System.out.println(result.timing().summaryLine(scriptResourcePath));

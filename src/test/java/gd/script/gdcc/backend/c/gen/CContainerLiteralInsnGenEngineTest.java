@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.ConstructContainerLiteralInsn;
@@ -31,9 +32,9 @@ import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -45,19 +46,20 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Engine integration for `construct_container_literal` fill paths.
+@EngineTest
 class CContainerLiteralInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("container literal fill should run in real Godot with typed metadata and value checks")
     void containerLiteralFillShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (!hasZig()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/container_literal_engine");
+        var tempDir = workspace.resolve("container_literal_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -65,7 +67,7 @@ class CContainerLiteralInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -86,8 +88,7 @@ class CContainerLiteralInsnGenEngineTest {
         assertTrue(entrySource.contains("godot_new_Array()"), entrySource);
         assertTrue(entrySource.contains("godot_new_Array_with_Array_int_StringName_Variant"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ContainerLiteralNode",
@@ -97,8 +98,6 @@ class CContainerLiteralInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -111,10 +110,6 @@ class CContainerLiteralInsnGenEngineTest {
         assertTrue(combinedOutput.contains("duplicate key overwrite check passed."), combinedOutput);
         assertTrue(combinedOutput.contains("nested array fill check passed."), combinedOutput);
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
-    }
-
-    private static boolean hasZig() {
-        return ZigUtil.findZig() != null;
     }
 
     private static LirClassDef newContainerLiteralEngineClass() {

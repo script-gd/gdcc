@@ -2,14 +2,17 @@ package gd.script.gdcc.test_suite.benchmark;
 
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.JustClangCompiler;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,7 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("throughput")
+@EngineTest
 class GdScriptBenchmarkCompileTest {
+    @TempDir
+    private Path workspace;
+
     @TestFactory
     Stream<DynamicTest> compilesBundledBenchmarkScriptsToReleaseArtifacts() throws Exception {
         Assumptions.assumeTrue(
@@ -33,7 +40,7 @@ class GdScriptBenchmarkCompileTest {
                 () -> {
                     var caseRunner = new GdScriptBenchmarkRunner();
                     assertEquals(CCompilerKind.JUSTCLANG, caseRunner.compilerKind());
-                    var result = caseRunner.compileBenchmarkCase(scriptPath);
+                    var result = caseRunner.compileBenchmarkCase(scriptPath, Files.createTempDirectory(workspace, "release-"));
                     assertTrue(result.buildResult().success(), () -> "Expected successful release build for " + scriptPath);
                     assertEquals(COptimizationLevel.RELEASE, result.projectSetup().optimizationLevel());
                     var library = result.requireDynamicLibraryArtifact();

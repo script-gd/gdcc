@@ -360,6 +360,33 @@ msgstr "未连接编译服务器。"
 msgid "Checking compilation backends..."
 msgstr "正在检查编译后端……"
 
+msgid "Server default (normally 1)"
+msgstr "使用服务器默认值（通常为 1）"
+
+msgid "Applying the JustClang process limit..."
+msgstr "正在应用 JustClang 最大进程数..."
+
+msgid "JustClang processes must be an integer from 1 to 2147483647 or blank."
+msgstr "JustClang 最大进程数必须是 1 到 2147483647 的整数，或留空。"
+
+msgid "Could not apply the JustClang process limit. Check the server version and connection."
+msgstr "无法应用 JustClang 最大进程数。请检查编译服务器版本和连接。"
+
+msgid "configure JustClang processes"
+msgstr "配置 JustClang 最大进程数"
+
+msgid "Invalid JustClang process limit returned by the server."
+msgstr "编译服务器返回的 JustClang 最大进程数无效。"
+
+msgid "The current JustClang process limit is %d. If the inherited limit differs, restart the GDCC compilation server to apply it."
+msgstr "已改为继承配置，当前 JustClang 最大进程数为 %d。若继承的上限不同，请重启 GDCC 编译服务器使其生效。"
+
+msgid "The JustClang process limit may have changed. Restart the GDCC compilation server to ensure the inherited limit is applied."
+msgstr "JustClang 最大进程数可能已改变。请重启 GDCC 编译服务器，确保继承的上限生效。"
+
+msgid "The JustClang process limit is still %d. Restart the GDCC compilation server to lower it to %d."
+msgstr "JustClang 最大进程数仍为 %d。请重启 GDCC 编译服务器，才能将上限降至 %d。"
+
 msgid "No compilation backends are available."
 msgstr "无可用编译后端。"
 

@@ -1,21 +1,19 @@
 package gd.script.gdcc.rpc;
 
-import gd.script.gdcc.api.ApiCompileTestSupport;
-import gd.script.gdcc.api.task.CompileTaskHooks;
-import gd.script.gdcc.backend.c.build.CCompileResult;
-import gd.script.gdcc.backend.c.build.CProjectBuilder;
-import java.time.Clock;
-import java.time.Duration;
-
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import gd.script.gdcc.api.API;
+import gd.script.gdcc.api.ApiCompileTestSupport;
 import gd.script.gdcc.api.CompileOptions;
 import gd.script.gdcc.api.CompileTaskSnapshot;
+import gd.script.gdcc.api.VfsEntrySnapshot;
+import gd.script.gdcc.api.task.CompileTaskHooks;
+import gd.script.gdcc.backend.c.build.CCompileResult;
 import gd.script.gdcc.backend.c.build.CCompilerKind;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.exception.ApiModuleNotFoundException;
@@ -24,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -389,7 +389,7 @@ class JsonRpcDispatcherTest {
     @Test
     void mapsBrokenLinkToError() {
         api.createModule("demo", "Demo");
-        api.createLink("demo", "/dangling", gd.script.gdcc.api.VfsEntrySnapshot.LinkKind.VIRTUAL, "/missing");
+        api.createLink("demo", "/dangling", VfsEntrySnapshot.LinkKind.VIRTUAL, "/missing");
 
         var response = dispatcher.dispatch(request(
                 "vfs.readFile", params("moduleId", "demo", "path", "/dangling"), new JsonPrimitive(1)
@@ -403,8 +403,8 @@ class JsonRpcDispatcherTest {
     @Test
     void mapsLinkCycleToError() {
         api.createModule("demo", "Demo");
-        api.createLink("demo", "/a", gd.script.gdcc.api.VfsEntrySnapshot.LinkKind.VIRTUAL, "/b");
-        api.createLink("demo", "/b", gd.script.gdcc.api.VfsEntrySnapshot.LinkKind.VIRTUAL, "/a");
+        api.createLink("demo", "/a", VfsEntrySnapshot.LinkKind.VIRTUAL, "/b");
+        api.createLink("demo", "/b", VfsEntrySnapshot.LinkKind.VIRTUAL, "/a");
 
         var response = dispatcher.dispatch(request(
                 "vfs.readFile", params("moduleId", "demo", "path", "/a"), new JsonPrimitive(1)
@@ -541,7 +541,7 @@ class JsonRpcDispatcherTest {
 
     @Test
     void allDocumentedMethodsAreRouted() {
-        assertEquals(28, JsonRpcMethodRegistry.create(RpcServerShutdown.forTesting(() -> {
+        assertEquals(29, JsonRpcMethodRegistry.create(RpcServerShutdown.forTesting(() -> {
         })).methodCount());
 
         api.createModule("demo", "Demo");
@@ -558,6 +558,7 @@ class JsonRpcDispatcherTest {
                 Map.entry("server.info", new JsonObject()),
                 Map.entry("server.shutdown", new JsonObject()),
                 Map.entry("server.availableCCompilerKinds", new JsonObject()),
+                Map.entry("server.configureJustClangProcesses", new JsonObject()),
                 Map.entry("module.create", params("moduleId", "second", "moduleName", "Second")),
                 Map.entry("module.get", params("moduleId", "demo")),
                 Map.entry("module.list", new JsonObject()),
@@ -583,7 +584,7 @@ class JsonRpcDispatcherTest {
                 Map.entry("compile.clearEvents", params("taskId", taskId)),
                 Map.entry("analyze.run", params("moduleId", "demo"))
         );
-        assertEquals(28, calls.size());
+        assertEquals(29, calls.size());
 
         long startedTask = 0;
         for (var entry : calls.entrySet()) {

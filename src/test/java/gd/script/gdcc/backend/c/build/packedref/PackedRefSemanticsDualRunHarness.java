@@ -6,8 +6,8 @@ import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
 import gd.script.gdcc.backend.c.build.GdextensionMetadataFile;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.backend.c.gen.CCodegen;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 /// - gdcc run: the identical library source is compiled by gdcc into a GDExtension library and
 ///   the same driver body instantiates the registered class instead.
 ///
-/// Raw transcripts of every run are written under `TRANSCRIPTS_DIR` for failure triage.
+/// Raw transcripts of every run are written under `transcriptsDir` for failure triage.
 ///
 /// This harness is a new dual-project comparison facility; it deliberately does not reuse the
 /// scene-based `GodotGdextensionTestRunner` (which targets `main.tscn` node fixtures) or the
@@ -58,9 +58,8 @@ public final class PackedRefSemanticsDualRunHarness {
     public static final @NotNull String PROBE_LIBRARY_RESOURCE = RESOURCE_DIR + "/packed_ref_probes.gd";
     public static final @NotNull String GOLDEN_RESOURCE = RESOURCE_DIR + "/packed_ref_semantics_golden.txt";
 
-    /// Fixed workspace for this harness (existing convention: deterministic, not cleaned up).
-    public static final @NotNull Path WORK_DIR = Path.of("tmp/test/packed_ref_semantics_dual_run").toAbsolutePath();
-    public static final @NotNull Path TRANSCRIPTS_DIR = WORK_DIR.resolve("transcripts");
+    private final Path workDir;
+    private final Path transcriptsDir;
 
     private static final @NotNull String DRIVER_SCRIPT_NAME = "driver.gd";
     private static final @NotNull Duration PROCESS_TIMEOUT = Duration.ofSeconds(60);
@@ -73,7 +72,9 @@ public final class PackedRefSemanticsDualRunHarness {
             "packed_ref_semantics.gdextension"
     );
 
-    private PackedRefSemanticsDualRunHarness() {
+    PackedRefSemanticsDualRunHarness(Path workDir) {
+        this.workDir = workDir;
+        transcriptsDir = workDir.resolve("transcripts");
     }
 
     /// One probe module: gdcc module name, registered class name, library resource, the driver
@@ -89,7 +90,7 @@ public final class PackedRefSemanticsDualRunHarness {
     ) {
     }
 
-    /// Outputs of one dual run. `gdccOutput`/`gdccStdout` are null when Zig was unavailable.
+    /// Outputs of one dual run. `gdccOutput`/`gdccStdout` are null when Zig is required but unavailable.
     public record DualRunResult(
             @NotNull ProbeOutput interpreterOutput,
             @NotNull String interpreterStdout,
@@ -107,8 +108,8 @@ public final class PackedRefSemanticsDualRunHarness {
     /// run fails, so timeout/crash triage always has the partial output; once the gdcc side has
     /// started, its transcript files are always rewritten so a stale previous run cannot be
     /// mistaken for the current one). The gdcc side is skipped (null result fields) when
-    /// `ZigUtil.findZig()` cannot locate a Zig toolchain.
-    public static @NotNull DualRunResult runBothSides(@NotNull Path godotBinary) throws IOException, InterruptedException {
+    /// Zig is required but unavailable.
+    public @NotNull DualRunResult runBothSides(@NotNull Path godotBinary) throws IOException, InterruptedException {
         Objects.requireNonNull(godotBinary, "godotBinary must not be null");
         var interpreterStdout = new StringBuilder();
         var interpreterStderr = new StringBuilder();
@@ -122,7 +123,7 @@ public final class PackedRefSemanticsDualRunHarness {
             var interpreterOutput = ProbeOutput.parse(interpreterStdout.toString());
 
             ProbeOutput gdccOutput = null;
-            if (ZigUtil.findZig() != null) {
+            if (GodotProjectFixture.nativeCompilerAvailable()) {
                 gdccStarted = true;
                 var gdccMain = runBuiltGdccModule(godotBinary, MAIN_MODULE, compileModuleChecked(MAIN_MODULE));
                 gdccStdout.append(gdccMain.stdout());
@@ -158,8 +159,8 @@ public final class PackedRefSemanticsDualRunHarness {
     }
 
     /// Assembles and runs the interpreter project for one module, returning its streams.
-    private static @NotNull ScriptProjectRun runInterpreterModule(@NotNull Path godotBinary, @NotNull ProbeModuleSpec spec) throws IOException, InterruptedException {
-        var projectDir = WORK_DIR.resolve("interpreter_" + spec.moduleName());
+    private @NotNull ScriptProjectRun runInterpreterModule(@NotNull Path godotBinary, @NotNull ProbeModuleSpec spec) throws IOException, InterruptedException {
+        var projectDir = workDir.resolve("interpreter_" + spec.moduleName());
         recreateDirectory(projectDir);
         Files.writeString(projectDir.resolve("project.godot"), projectGodotSource(), StandardCharsets.UTF_8);
         Files.writeString(projectDir.resolve(libraryFileName(spec)), loadResource(spec.libraryResource()), StandardCharsets.UTF_8);
@@ -168,7 +169,7 @@ public final class PackedRefSemanticsDualRunHarness {
     }
 
     /// Compiles one probe module and rejects an unsuccessful native build.
-    private static @NotNull CBuildResult compileModuleChecked(@NotNull ProbeModuleSpec spec) throws IOException {
+    private @NotNull CBuildResult compileModuleChecked(@NotNull ProbeModuleSpec spec) throws IOException {
         var buildResult = compileModule(spec);
         if (!buildResult.success()) {
             throw new IOException("gdcc native build failed for module " + spec.moduleName() + ". Build log:\n" + buildResult.buildLog());
@@ -177,8 +178,8 @@ public final class PackedRefSemanticsDualRunHarness {
     }
 
     /// Assembles the GDExtension project for an already-compiled module and runs it.
-    private static @NotNull ScriptProjectRun runBuiltGdccModule(@NotNull Path godotBinary, @NotNull ProbeModuleSpec spec, @NotNull CBuildResult buildResult) throws IOException, InterruptedException {
-        var projectDir = WORK_DIR.resolve("gdcc_" + spec.moduleName());
+    private @NotNull ScriptProjectRun runBuiltGdccModule(@NotNull Path godotBinary, @NotNull ProbeModuleSpec spec, @NotNull CBuildResult buildResult) throws IOException, InterruptedException {
+        var projectDir = workDir.resolve("gdcc_" + spec.moduleName());
         recreateDirectory(projectDir);
         Files.writeString(projectDir.resolve("project.godot"), projectGodotSource(), StandardCharsets.UTF_8);
         Files.writeString(projectDir.resolve(DRIVER_SCRIPT_NAME), gdccDriverSource(spec), StandardCharsets.UTF_8);
@@ -204,13 +205,13 @@ public final class PackedRefSemanticsDualRunHarness {
         return runScriptProject(godotBinary, projectDir);
     }
 
-    /// Compiles one probe module through the standard frontend -> C codegen -> Zig pipeline,
+    /// Compiles one probe module through the standard frontend -> C codegen -> native compiler pipeline,
     /// registering the compiled class under the same name the gdcc-side driver references.
-    static @NotNull CBuildResult compileModule(@NotNull ProbeModuleSpec spec) throws IOException {
+    @NotNull CBuildResult compileModule(@NotNull ProbeModuleSpec spec) throws IOException {
         var parser = new GdScriptParserService();
         var parseDiagnostics = new DiagnosticManager();
         var units = List.of(parser.parseUnit(
-                WORK_DIR.resolve(libraryFileName(spec)),
+                workDir.resolve(libraryFileName(spec)),
                 loadResource(spec.libraryResource()),
                 parseDiagnostics
         ));
@@ -226,14 +227,14 @@ public final class PackedRefSemanticsDualRunHarness {
             throw new IOException("Probe library lowering failed: " + diagnostics.snapshot());
         }
 
-        var buildDir = WORK_DIR.resolve("build_" + spec.moduleName());
+        var buildDir = workDir.resolve("build_" + spec.moduleName());
         Files.createDirectories(buildDir);
         var projectInfo = new CProjectInfo(
                 spec.moduleName(),
                 TARGET,
                 buildDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -252,7 +253,9 @@ public final class PackedRefSemanticsDualRunHarness {
                 "-s",
                 DRIVER_SCRIPT_NAME
         );
-        var process = new ProcessBuilder(command).directory(projectDir.toFile()).start();
+        var builder = new ProcessBuilder(command).directory(projectDir.toFile());
+        GodotProjectFixture.isolateUser(builder, projectDir.resolve(".home"));
+        var process = builder.start();
         // Virtual-thread readers (same approach as GodotGdextensionTestRunner): never the
         // common pool, so a pipe-full stream cannot starve the sibling reader and wedge the
         // Godot process on 1-2 core machines. InputStreamReader decodes UTF-8 across chunk
@@ -395,19 +398,19 @@ public final class PackedRefSemanticsDualRunHarness {
 
     /// Best-effort transcript write from `runBothSides`' finally path: transcript failures must
     /// never mask the primary run result.
-    private static void writeTranscriptsQuietly(
+    private void writeTranscriptsQuietly(
             @NotNull String interpreterStdout,
             @NotNull String interpreterStderr,
             @Nullable String gdccStdout,
             @Nullable String gdccStderr
     ) {
         try {
-            Files.createDirectories(TRANSCRIPTS_DIR);
-            Files.writeString(TRANSCRIPTS_DIR.resolve("interpreter_stdout.txt"), interpreterStdout, StandardCharsets.UTF_8);
-            Files.writeString(TRANSCRIPTS_DIR.resolve("interpreter_stderr.txt"), interpreterStderr, StandardCharsets.UTF_8);
+            Files.createDirectories(transcriptsDir);
+            Files.writeString(transcriptsDir.resolve("interpreter_stdout.txt"), interpreterStdout, StandardCharsets.UTF_8);
+            Files.writeString(transcriptsDir.resolve("interpreter_stderr.txt"), interpreterStderr, StandardCharsets.UTF_8);
             if (gdccStdout != null) {
-                Files.writeString(TRANSCRIPTS_DIR.resolve("gdcc_stdout.txt"), gdccStdout, StandardCharsets.UTF_8);
-                Files.writeString(TRANSCRIPTS_DIR.resolve("gdcc_stderr.txt"), gdccStderr != null ? gdccStderr : "", StandardCharsets.UTF_8);
+                Files.writeString(transcriptsDir.resolve("gdcc_stdout.txt"), gdccStdout, StandardCharsets.UTF_8);
+                Files.writeString(transcriptsDir.resolve("gdcc_stderr.txt"), gdccStderr != null ? gdccStderr : "", StandardCharsets.UTF_8);
             }
         } catch (IOException e) {
             System.err.println("[packed-ref-semantics harness] failed to write transcripts: " + e);

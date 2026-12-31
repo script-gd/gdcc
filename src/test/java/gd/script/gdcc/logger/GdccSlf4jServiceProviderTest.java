@@ -2,6 +2,7 @@ package gd.script.gdcc.logger;
 
 import gd.script.gdcc.util.StringUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
@@ -12,6 +13,7 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Isolated("Captures the process-wide console streams")
 class GdccSlf4jServiceProviderTest {
 
     @Test

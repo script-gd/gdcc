@@ -1,6 +1,6 @@
 # JustClang 编译后端（JustClangCompiler）
 
-> 本文档是进程内 Clang/LLD 编译后端与 C 编译器选择规则的事实源，记录当前架构、长期约定与维护边界。
+> 本文档是内置 Clang/LLD 编译后端与 C 编译器选择规则的事实源，记录当前架构、长期约定与维护边界。
 > 单个类的行为细节以代码及其注释为准；修改跨组件约定时同步修订本文。
 
 ## 文档状态
@@ -37,12 +37,12 @@
 ## 2. 架构
 
 - `JustClangCompiler`：编排单轮构建，逐翻译单元（TU）编译并经缓存复用，最后整体链接。
-- `JustClangSession`：进程级单例，持有引擎、引擎锁与失效状态。
+- `JustClangSession.PROCESS`：宿主 JVM 共享的调度入口。按生效上限使用进程内引擎或 `JustClangWorkerPool`。
 - `JustClangEngine`：native 调用的窄接口，也是单测的替换点。
 - `CObjectCache`：与 TinyCC 共用的内容寻址 TU 缓存。
 - `CCompilerKind`、`TargetPlatform`：选择规则与 justclang 目标映射。
 
-锁序固定为项目构建锁、再到引擎锁。引擎锁按次获取，不跨 TU 持有，使并发项目能交错推进；链接前的输出准备与该次链接处于同一临界区。
+先持项目构建锁，再逐次申请引擎。等待项目锁不占用工作进程。每个 TU 后释放调用许可，使并发项目能交错推进；链接必须先取得可用引擎，再检查磁盘空间和中断，最后处理旧输出与 PDB。
 
 ### 2.1 编译与链接
 
@@ -50,6 +50,7 @@
 - 语言参数与 zig 后端保持一致，不使用 PCH。
 - 不使用 LLD 的 ThinLTO 缓存，增量性能由 TU 缓存提供。大型工程的链接时间主要花在 `entry.c` 上，脚本改动总会改变它，LLD 缓存收益有限。
 - 默认保留便于回溯的符号信息：Windows 生成 PDB，Linux 保留符号表但没有 DWARF；需要源码级调试时改用 zig。`stripNativeSymbols` 用于缩小分发产物。
+- 桌面目标在进程内仍直接链接；分派给工作进程时，LLD 只写项目目录下的 `.gdcc-link-*` 私有目录，以免取消或超时强制退出时损坏已发布的库。保留库文件名以维持 Mach-O 安装名，用 `/pdbaltpath:` 指向最终 PDB。成功后检查所有输出和中断状态，再逐文件原子替换。DLL 与 PDB 不构成跨文件事务。
 - Linux 保留符号表依赖上游把调用方参数排在链接模板之后。
 - `WEB_WASM32` 使用 `WASM32_EMSCRIPTEN`，链接出 Godot Web 的动态侧模块，不使用 zig sysroot、emcc 或外部 `wasm-opt`。
   C 栈和 Asyncify 缓冲区大小作为编译参数参与每个 TU 的缓存键；最终模块不缓存。有协程（含仅 lambda 使用 `await`）才在
@@ -62,16 +63,27 @@
 - 切回已构建的平台时，只有输入未变的编译单元能命中缓存。CLI 每轮生成的 `entry.c` 含新的 `compiled_at` 时间戳，内容变化后会重新编译。
 - 修改与 TinyCC 共用的缓存部分时，不得使 TinyCC 的已有缓存失效。
 - 缓存是必需的：不缓存时每次构建都要花数秒重编绑定代码。缓存不可用时只降级，不使构建失败；不做淘汰。
-- 缓存可跨项目、跨进程共享，因此清理条目要保守。另一进程清理掉刚命中的条目时，本进程会遇到一次普通链接失败，重新构建即可恢复；这一风险已接受。
+- 任一 TU 失败时不再启动新的原生编译，也不链接；已完成且输出有效的其他 TU 仍可独立写入对象缓存。排队的分派任务获得许可后、借用工作进程前检查本轮是否已失败，握手后再检查一次。
+- 缓存可跨项目、跨进程共享。每轮链接只读私有临时文件：命中后复制，未命中则编译到私有路径，再通过缓存目录内的临时文件原子发布。复制期间条目消失时退回编译，不向链接器传递可能被另一轮失效清理的共享路径。原生目标临时对象在 `obj/justclang`，Web 临时对象在项目目录；结束后清理。
 - 成功结果和构建轮次内返回的失败结果，`buildLog` 首行是以 `[gdcc] clang object cache` 开头的缓存摘要，测试和插件打包据此确认使用的后端。进入构建轮次前的失败以及取消不带这一行。
 
-## 3. 进程内故障与取消
+### 2.3 进程数和常驻工作进程
+
+`JustClangProcesses.configureProcesses(Integer)` 返回当前上限。首次配置依次取显式正整数、系统属性 `gdcc.justclang.processes`、环境变量 `GDCC_JUSTCLANG_PROCESSES`、默认值 1；选中的值不在 1 至 2147483647 内时抛出 `IllegalArgumentException`。之后传 `null` 只查询；传更大值立即放宽上限，更小值仍返回原值。降低上限须重启宿主 JVM。设置上限不加载原生库，也不预建进程。
+
+- 1：保留宿主进程内的单引擎。扩容时已经取得许可的本地调用可完成，期间仍占一个名额；后续原生操作都走子进程。宿主已加载的库不卸载。
+- 大于 1：每个子进程串行执行请求。优先复用空闲进程，忙时按需启动，空闲约 5 分钟后回收但不降低上限。使用公平信号量控制整个宿主的调用数，等待可中断；每轮最多启动 `min(上限, 未命中 TU 数)` 个分派任务，按源文件顺序收集结果，全部成功才链接。Web 变换也复用同一池，模块检查、落盘及最终替换在宿主执行。
+- `ProcessBuilder` 直接调用 `java.home/bin/java`（Windows 用 `java.exe`），不查 PATH。classpath 由 GDCC、JustClang 和 Gson 类的来源组成，兼容 Gradle 测试 JVM 和分发 JAR；模块启动传递 `jdk.module.path` 并运行 `-m gdcc/…JustClangWorkerMain`。分别授予 `ALL-UNNAMED` 或 `gd.script.justclang` 原生访问权限。
+- 独立入口 `JustClangWorkerMain` 直接开引擎，不递归创建池。标准输入输出仅传版本握手和带序号、长度的 UTF-8 JSON 消息（单帧最多 16 MiB）。链接请求保留 `OutputKind`，既能构建扩展共享库，也能链接运行库探针的可执行文件。子进程使用绝对路径访问文件；标准错误持续读取，故障时最多带回前 8 KiB。
+
+## 3. 故障与取消
 
 上游故障分三档：普通失败（引擎可继续使用）、引擎失效（须重启 JVM）、进程直接终止（无法捕获）。已知会进入后两档的输入和配置都在实现中规避。新增 native 调用、链接参数或缓存能力前，须先确认它的失败落在哪一档。
 
-- native 崩溃没有进程隔离，属已接受的取舍。
-- native 调用在进程内串行执行且不可中断，取消只在调用边界生效。大型工程的 Release 链接可达约一分钟，其间其他项目排队；插件的构建与取消等待时限按此设定。
-- JVM 只有一个可用 CPU 时，native 调用占住唯一的虚拟线程载体，服务端在此期间不响应 RPC。
+- 进程内模式：native 崩溃没有隔离，失效须重启；串行调用本身不可中断，取消只在调用边界生效。大型工程的 Release 链接可达约一分钟。JVM 只有一个可用 CPU 时，native 调用占住唯一的虚拟线程载体，服务端在此期间可能不响应 RPC。
+- 进程池模式：普通错误保留工作进程。`canRunAgain() == false`、进程退出、协议错误或超时（启动握手 2 分钟，单次工具调用 15 分钟）使本轮失败，只淘汰出错的工作进程，下次按需补位，不重放请求，不回退进程内。连续 3 次失败后，1 秒内拒绝再启动。
+- 取消时终止该请求独占的工作进程，不影响其他项目。失败或中断均先等本轮在途写入完成或进程退出，再清理并释放项目锁。宿主退出时停止接单并回收进程；子进程也监听父进程退出以及管道 EOF。关闭单个项目不关闭共享池。
+- 上游 0.2.4 在打开引擎和首次解析目标工具链时均可能解压资源。若此时进程被强制终止，用户缓存可能遗留未发布的 `generation-*` 目录。GDCC 不自行清理：`current` 以外的目录也可能是仍被其他进程使用的已发布版本。
 
 ## 4. 宿主要求
 
@@ -96,11 +108,13 @@
 
 ```bash
 script/run-gradle-targeted-tests.sh --tests JustClangCompilerTest,CObjectCacheTest
+script/run-gradle-targeted-tests.sh --tests JustClangWorkerPoolTest,JustClangProcessesTest
 script/run-gradle-targeted-tests.sh --tests JustClangCompilerIntegrationTest,JustClangRuntimeTest,MinicoroTlsUnloadReclaimTest
 script/run-gradle-targeted-tests.sh --tests RpcPackagedJustClangIntegrationTest
 ```
 
 - `JustClangCompilerTest`（假引擎）与 `CObjectCacheTest`：参数、失败、取消和缓存约定。
+- `JustClangWorkerPoolTest`：跨项目上限、单项目并行、失效恢复、取消与回收。`JustClangProcessesTest` 用独立 JVM 验证首次配置、分发 JAR 和模块路径下的进程内与子进程切换。
 - `JustClangCompilerIntegrationTest`、`JustClangRuntimeTest`：真实编译、交叉产物和运行库。部分格式检查需要本机的 LLVM 工具，缺失时跳过。
 - `RpcPackagedJustClangIntegrationTest`：在没有 zig 的环境中用打包产物走默认后端；固定系统路径装有 zig 时会跳过。
 - 编辑器热重载：`GodotEditorHotReloadIntegrationTest` 中的 `justClang*` 用例。

@@ -5,11 +5,11 @@ import dev.superice.gdparser.frontend.ast.ClassDeclaration;
 import dev.superice.gdparser.frontend.ast.FunctionDeclaration;
 import dev.superice.gdparser.frontend.ast.Node;
 import dev.superice.gdparser.frontend.ast.SignalStatement;
-import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
-import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import gd.script.gdcc.api.API;
 import gd.script.gdcc.api.AnalysisResult;
 import gd.script.gdcc.api.AnalyzeOptions;
+import gd.script.gdcc.frontend.diagnostic.DiagnosticManager;
+import gd.script.gdcc.frontend.parse.GdScriptParserService;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,7 +68,9 @@ class EditorAddonClientAnalysisTest {
         var request = functions.stream().filter(fn -> fn.name().equals("call_rpc")).findFirst().orElseThrow();
         assertEquals(List.of("method:String", "params:Dictionary={}"),
                 request.parameters().stream().map(param -> normalizedSource(bytes, param)).toList());
-        assertEquals("PendingRequest", normalizedSource(bytes, request.returnType()));
+        var returnType = request.returnType();
+        assertNotNull(returnType);
+        assertEquals("PendingRequest", normalizedSource(bytes, returnType));
         var pending = unit.ast().statements().stream().filter(ClassDeclaration.class::isInstance)
                 .map(ClassDeclaration.class::cast).filter(type -> type.name().equals("PendingRequest"))
                 .findFirst().orElseThrow();
@@ -163,9 +166,10 @@ class EditorAddonClientAnalysisTest {
                 assertFalse(translated.isBlank(), "empty property translation: " + name);
             }
         }
-        assertEquals(Set.of("Gdcc", "Compilation Server", "Launch Command", "Build",
+        assertEquals(Set.of("Gdcc", "Compilation Server", "Launch Command", "Just Clang Processes", "Build",
                 "Godot Version", "Target Platform", "Web Coro Stack Kib", "Web Coro Asyncify Kib",
                 "Optimization Level", "Strict Mode", "C Compiler Kind", "Excluded Globs"), names.keySet());
+        assertEquals("JustClang 最大进程数", names.get("Just Clang Processes"));
         assertFalse(source.contains("msgctxt"), "native property names use an empty translation context");
         assertFalse(names.containsKey("Host"), "do not override Godot's built-in property translations");
         assertFalse(names.containsKey("Port"), "do not override Godot's built-in property translations");

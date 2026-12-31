@@ -2,7 +2,8 @@
 
 ## Overview
 
-The `test_suite` package provides a resource-driven end-to-end test harness for GDScript frontend and native build validation.
+The `test_suite` package provides a resource-driven end-to-end test harness for GDScript frontend and native build
+validation.
 
 Its current entry point is `gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner`, which:
 
@@ -12,7 +13,8 @@ Its current entry point is `gd.script.gdcc.test_suite.GdScriptUnitTestCompileRun
 4. Launches Godot through `GodotGdextensionTestRunner`.
 5. Executes the paired validation script under `unit_test/validation`.
 
-This suite is intended to verify the whole chain instead of one isolated compiler stage, but not what each test file specifically does.
+This suite is intended to verify the whole chain instead of one isolated compiler stage, but not what each test file
+specifically does.
 
 ## Directory Layout
 
@@ -98,14 +100,15 @@ Important details:
 
 ## Validation Script Contract
 
-Validation scripts are ordinary Godot GDScript files executed inside the shared `test_project`.
+Validation scripts are ordinary Godot GDScript files executed inside an isolated project built from the `test_project`
+template.
 
 Before a validation script is installed into the test project, the runner replaces two placeholders:
 
 - `__UNIT_TEST_TARGET_NODE_NAME__`
-  - Replaced with the scene node name of the compiled runtime class instance.
+    - Replaced with the scene node name of the compiled runtime class instance.
 - `__UNIT_TEST_PASS_MARKER__`
-  - Replaced with a unique success marker derived from the test-case resource path.
+    - Replaced with a unique success marker derived from the test-case resource path.
 
 Each validation script should:
 
@@ -148,7 +151,8 @@ Important details:
 
 - These directive lines are stripped before the validation script is copied into the Godot test project.
 - The ordinary `__UNIT_TEST_PASS_MARKER__` contract still applies.
-- For negative boundary tests, print the pass marker immediately before the intentionally failing call or assignment, then let the runner assert the emitted failure signal and the absence of an unreachable marker.
+- For negative boundary tests, print the pass marker immediately before the intentionally failing call or assignment,
+  then let the runner assert the emitted failure signal and the absence of an unreachable marker.
 
 Example:
 
@@ -176,18 +180,23 @@ func _ready() -> void:
 `GodotGdextensionTestRunner` rewrites the shared Godot test project before each runtime case:
 
 - Native artifacts are copied into `bin/`.
-- `GDExtensionTest.gdextension` declares `entry_symbol = "gdextension_entry"`, `reloadable = true`, the target's `compatibility_minimum` (see below), and the current platform library keys.
+- `GDExtensionTest.gdextension` declares `entry_symbol = "gdextension_entry"`, `reloadable = true`, the target's
+  `compatibility_minimum` (see below), and the current platform library keys.
 - `.godot/extension_list.cfg` is written with `res://GDExtensionTest.gdextension`.
 - `main.tscn` is regenerated with the compiled target node and the validation script node.
 
-The extension-list file is intentional. A plain runtime launch such as `godot --upwards main.tscn --headless` loads GDExtension entries from `.godot/extension_list.cfg`; it does not perform the editor filesystem scan that discovers `.gdextension` files. Editor/import runs can generate the file, but the test runner must not depend on an editor cache.
+The extension-list file is intentional. A plain runtime launch such as `godot --upwards main.tscn --headless` loads
+GDExtension entries from `.godot/extension_list.cfg`; it does not perform the editor filesystem scan that discovers
+`.gdextension` files. Editor/import runs can generate the file, but the test runner must not depend on an editor cache.
 
 `GdScriptUnitTestCompileRunner` checks the descriptor's minimum version before launch. For each run:
 
 1. Godot must reach `root.gd` shutdown and print `Test stop.`.
 2. Combined Godot output must contain the injected `UNIT_TEST_PASS::<resource path>` marker.
-3. Any `# gdcc-test:` output directives are checked after the pass marker contract; directives do not replace the marker.
-4. Combined output must not contain `already has member`. The runner reports `skipping registration of` warnings with the script path.
+3. Any `# gdcc-test:` output directives are checked after the pass marker contract; directives do not replace the
+   marker.
+4. Combined output must not contain `already has member`. The runner reports `skipping registration of` warnings with
+   the script path.
 
 The fixture runner uses `runWithCompleteOutput` to drain both stdout and stderr before
 checking diagnostics. The ordinary `GodotGdextensionTestRunner.run` may return as soon
@@ -198,7 +207,11 @@ after a run must use try-with-resources: `close()` terminates any remaining owne
 process and waits for process and output-reader termination before directory cleanup.
 This explicit teardown does not change the ordinary stop-signal fast-return behavior.
 
-`GdScriptUnitTestCompileRunner` uses the default runner options unless a test passes explicit `GodotGdextensionTestRunner.RunOptions`: headless mode, `--quit-after 10`, and no resource-level quit-frame directive. Tests that need a larger runtime budget should call `GodotGdextensionTestRunner.defaultRunOptions(...).withQuitAfterFrames(...)` from Java instead of adding fixture-side directives.
+`GdScriptUnitTestCompileRunner` uses the default runner options unless a test passes explicit
+`GodotGdextensionTestRunner.RunOptions`: headless mode, `--quit-after 10`, and no resource-level quit-frame directive.
+Tests that need a larger runtime budget should call
+`GodotGdextensionTestRunner.defaultRunOptions(...).withQuitAfterFrames(...)` from Java instead of adding fixture-side
+directives.
 
 ## Runtime and Build Prerequisites
 
@@ -206,10 +219,21 @@ This suite depends on the same external tools as the existing end-to-end native 
 
 Required:
 
-- `zig` must be available for native library build.
-- `GODOT_BIN` must point to a runnable Godot binary.
+- `GODOT_BIN` must point to a runnable Godot binary compatible with the selected target.
+- The main script factories and general native engine tests select bundled JustClang
+  on supported hosts. A missing bundled compiler or a failed build is an error,
+  not a fallback to Zig. On Linux RISC-V, where JustClang has no target mapping,
+  these tests use Zig and skip if it is unavailable.
+- The host-selection test checks compiler dispatch, not native builds on all seven
+  hosts. Windows ARM64 retains the test suite's Zig dispatch, **not** working native
+  extension support: the vendored minicoro AArch64 assembly uses ELF directives
+  rejected by the COFF assembler, including with Zig. See the
+  [JustClang target limitations](module_impl/backend/justclang_compiler_implementation.md).
+- Backend-specific cases retain their original prerequisites. For example, the TinyCC
+  script subset needs a native bundle, and the Zig PCH and Zig reload tests need Zig.
 
-If these prerequisites are not available, the JUnit wrapper test will be skipped by assumption rather than fail the whole suite.
+A missing engine skips the runtime tests by assumption, except where an explicit gate
+such as `GDCC_REQUIRE_WEB_TESTS=1` requires them to run.
 
 Gradle's `test` and `benchmark` tasks share native compiler caches and runtime headers across
 cases by default. They use absolute paths under the repository root:
@@ -232,11 +256,11 @@ it defaults to `4.8.0`; `4.8` is an alias
 for `4.8.0`. The script runner checks the engine against `compatibility_minimum`.
 This variable does not change the CLI default or tests that explicitly select an API.
 
-| API target | Engine | Minimum | What to verify |
-|---|---|---|---|
-| `4.8.0` | 4.8 | `4.8` | Development and CI: all script fixtures plus `Godot48TargetEngineTest` for new APIs, overrides, reload and language semantics |
-| `4.5.1` | 4.5.2 | `4.5` | Local legacy compatibility: engine and script tests |
-| `4.5.1` | 4.8 | `4.5` | Local compatibility of older builds with a newer engine, including method registration and hot reload |
+| API target | Engine | Minimum | What to verify                                                                                                                |
+|------------|--------|---------|-------------------------------------------------------------------------------------------------------------------------------|
+| `4.8.0`    | 4.8    | `4.8`   | Development and CI: all script fixtures plus `Godot48TargetEngineTest` for new APIs, overrides, reload and language semantics |
+| `4.5.1`    | 4.5.2  | `4.5`   | Local legacy compatibility: engine and script tests                                                                           |
+| `4.5.1`    | 4.8    | `4.5`   | Local compatibility of older builds with a newer engine, including method registration and hot reload                         |
 
 `Godot48TargetEngineTest` explicitly builds for 4.8.0 and skips older engines.
 It checks the [shared language semantics](module_impl/backend/multi_godot_target_implementation.md#5-语言语义与验证)
@@ -298,6 +322,44 @@ When one generated case fails, JUnit reports the failing resource path directly.
 Timing output is disabled by default so CI logs stay focused. Set `GDCC_TEST_TIMING=1`
 when profiling the suite; accepted enabled values are `1`, `true`, `yes`, and `on`.
 
+### Parallel execution and isolation
+
+`@EngineTest` opts the engine integration classes and script factories into one JUnit
+pool. The Gradle `test` task uses one test JVM. Parallelism and maximum pool size
+default to **8** locally. GitHub Actions sets both to **2** per runner, including
+the editor-addon and Web export jobs. Blocking calls cannot create extra test lanes.
+Methods, parameterized invocations and dynamic tests share this limit across classes.
+Tests without a concurrency opt-in retain the `same_thread` defaults. Existing `--tests`
+filters and the `editor_addon` and `throughput` tag gates are unchanged.
+
+Gradle sets `gdcc.justclang.processes` to the same limit at test JVM startup, before
+any test can initialize the shared, grow-only JustClang pool. The engine extension
+also requests this limit before each engine class. All lanes share one compiler
+pool. This is a test-host setting, not an override for separately launched CLI or
+editor services. Hot reload still allows at most four live editors at a time.
+Run with `-PengineParallelism=1` in a fresh test JVM for serial tests and in-process
+JustClang. Accepted values are 1 through 8. On Linux, pass Gradle properties through
+the environment when using the targeted helper, for example:
+
+```bash
+ORG_GRADLE_PROJECT_engineParallelism=1 script/run-gradle-targeted-tests.sh \
+  --tests GdScriptUnitTestCompileRunnerTest
+ORG_GRADLE_PROJECT_includeEditorAddonTest=true script/run-gradle-targeted-tests.sh \
+  --tests EditorAddonScriptLanguageEngineTest
+```
+
+Each script invocation owns its compiler frontend, build directory, project copy and
+Godot user directories. Only template inputs are read from `test_project`; generated
+libraries, scenes and import caches there are not inputs. Scenarios sharing a compiled
+fixture install it in separate projects. Keep mutable state out of shared fields,
+close runners before removing projects, and never edit shared headers during a build.
+Embedded CLI publishing uses a command instance without changing the process-wide
+log format. Tests that temporarily replace the console streams run in isolation.
+
+For overlap measurements, `-PengineTestTiming=true` logs `[engine-test]` followed by
+the start and end time in epoch milliseconds, class and test name for every selected
+leaf test. Include startup and class fixtures separately when measuring wall time.
+
 ## Adding a New Test Case
 
 To add a new end-to-end unit case:
@@ -308,24 +370,34 @@ To add a new end-to-end unit case:
 4. Keep the source script within currently supported frontend behavior.
 5. Make the validation script print `__UNIT_TEST_PASS_MARKER__` only on success.
 6. Use `push_error(...)` for failure paths so Godot output remains diagnosable.
-7. If the case intentionally expects a runtime ABI rejection, add `# gdcc-test:` directives and print the pass marker immediately before the guarded bad call or property set.
-8. Keep frontend compile-fail declaration diagnostics, including bad engine virtual override signatures, in focused frontend tests instead of this suite.
+7. If the case intentionally expects a runtime ABI rejection, add `# gdcc-test:` directives and print the pass marker
+   immediately before the guarded bad call or property set.
+8. Keep frontend compile-fail declaration diagnostics, including bad engine virtual override signatures, in focused
+   frontend tests instead of this suite.
 
 ### Engine Virtual Observation Cases
 
 When the behavior under test is engine-driven virtual dispatch such as `_ready`, `_process`, or `_physics_process`:
 
-- Let the validation script observe state published by the compiled target instead of calling a helper that simulates the virtual itself.
-- `_process` / `_physics_process` cases may wait for a few `process_frame` / `physics_frame` ticks before checking the observed counters.
-- If a physics-frame case needs more runtime than the default `--quit-after 10`, set a per-test Java `RunOptions` override instead of increasing the runner default for every Godot test.
-- Do not call `set_process(true)` or `set_physics_process(true)` in either the compiled script or the validation script unless the toggle itself is the behavior under test.
-- These resource cases are positive runtime anchors only; wrong override signatures must stay in frontend-focused tests because they are expected to fail before build/run.
+- Let the validation script observe state published by the compiled target instead of calling a helper that simulates
+  the virtual itself.
+- `_process` / `_physics_process` cases may wait for a few `process_frame` / `physics_frame` ticks before checking the
+  observed counters.
+- If a physics-frame case needs more runtime than the default `--quit-after 10`, set a per-test Java `RunOptions`
+  override instead of increasing the runner default for every Godot test.
+- Do not call `set_process(true)` or `set_physics_process(true)` in either the compiled script or the validation script
+  unless the toggle itself is the behavior under test.
+- These resource cases are positive runtime anchors only; wrong override signatures must stay in frontend-focused tests
+  because they are expected to fail before build/run.
 
 Why `extends Node` is mandatory:
 
-- `GdScriptUnitTestCompileRunner` installs the compiled runtime class as a scene node through `GodotGdextensionTestRunner.SceneNodeSpec`.
-- If the compiled class does not inherit from `Node`, Godot cannot instantiate it into the scene tree and will create a placeholder node instead.
-- Once that happens, the validation script will observe a generic placeholder `Node` and all target-method calls become invalid, which hides the real behavior under test.
+- `GdScriptUnitTestCompileRunner` installs the compiled runtime class as a scene node through
+  `GodotGdextensionTestRunner.SceneNodeSpec`.
+- If the compiled class does not inherit from `Node`, Godot cannot instantiate it into the scene tree and will create a
+  placeholder node instead.
+- Once that happens, the validation script will observe a generic placeholder `Node` and all target-method calls become
+  invalid, which hides the real behavior under test.
 
 Recommended conventions:
 
@@ -344,4 +416,5 @@ That design keeps:
 - validation logic close to actual Godot runtime behavior,
 - the Java-side runner focused on orchestration rather than embedding many inline scripts.
 
-When extending the suite, prefer adding new resource pairs first. Only change the Java runner when the suite contract itself needs to evolve.
+When extending the suite, prefer adding new resource pairs first. Only change the Java runner when the suite contract
+itself needs to evolve.

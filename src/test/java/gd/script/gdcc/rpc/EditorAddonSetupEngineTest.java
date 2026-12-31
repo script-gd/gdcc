@@ -5,15 +5,18 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -21,11 +24,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,10 +45,12 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /// Exercises the interpreted setup UI against compiled installation services in an isolated editor.
 @Tag("editor_addon")
+@EngineTest
 class EditorAddonSetupEngineTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
-    private final Path temporary = Path.of("tmp/test/editor_addon_setup", UUID.randomUUID().toString()).toAbsolutePath();
+    @TempDir
+    private Path temporary;
 
     @Test
     void setupInstallsAndValidatesCachedCompilersWithoutBlockingEditor() throws Exception {
@@ -333,12 +338,9 @@ class EditorAddonSetupEngineTest {
                     config.addProperty("linux_runtime", linuxRuntime.toString().replace('\\', '/'));
                 }
                 Files.writeString(temporary.resolve("config.json"), config.toString());
-                var processBuilder = new ProcessBuilder(godot.toString(), "--headless", "--editor", "--path", temporary.toString(), "--quit-after", "5000");
-                var home = temporary.resolve("home");
-                Files.createDirectories(home);
-                for (var key : List.of("APPDATA", "LOCALAPPDATA", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")) {
-                    processBuilder.environment().put(key, home.toString());
-                }
+                var processBuilder = new ProcessBuilder(godot.toString(), "--headless", "--editor", "--path", temporary.toString(),
+                        "--lsp-port", Integer.toString(GodotProjectFixture.editorPort()), "--quit-after", "5000");
+                GodotProjectFixture.isolateUser(processBuilder, temporary.resolve("home"));
                 for (var key : List.of("JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")) {
                     processBuilder.environment().remove(key);
                 }
@@ -346,7 +348,7 @@ class EditorAddonSetupEngineTest {
                 processBuilder.environment().put("GDCC_SETUP_LAUNCH_PROBE", launchProbe.toString());
                 var outputPath = temporary.resolve("godot.log");
                 var process = processBuilder.redirectErrorStream(true).redirectOutput(outputPath.toFile()).start();
-                if (!process.waitFor(90, TimeUnit.SECONDS)) {
+                if (!GodotProjectFixture.waitForEditor(process, Duration.ofSeconds(90))) {
                     process.destroyForcibly();
                     process.waitFor(10, TimeUnit.SECONDS);
                     fail("Godot setup test timed out:\n" + Files.readString(outputPath));

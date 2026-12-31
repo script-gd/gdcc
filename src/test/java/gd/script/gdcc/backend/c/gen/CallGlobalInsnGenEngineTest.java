@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.CallGlobalInsn;
@@ -40,9 +41,9 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdType;
 import gd.script.gdcc.type.GdVariantType;
 import gd.script.gdcc.type.GdVoidType;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -54,19 +55,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class CallGlobalInsnGenEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("CALL_GLOBAL should call tan/fposmod/lerp/max/print in real engine")
     void callGlobalUtilitiesShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_global_engine");
+        var tempDir = workspace.resolve("call_global_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -74,7 +76,7 @@ class CallGlobalInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -89,8 +91,7 @@ class CallGlobalInsnGenEngineTest {
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallGlobalNode",
@@ -100,8 +101,6 @@ class CallGlobalInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -116,12 +115,9 @@ class CallGlobalInsnGenEngineTest {
     @Test
     @DisplayName("CALL_GLOBAL should execute Variant writeback helper family matrix in real engine")
     void callGlobalVariantWritebackHelperShouldMatchRuntimeFamilyMatrix() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_global_variant_writeback_helper_engine");
+        var tempDir = workspace.resolve("call_global_variant_writeback_helper_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -129,7 +125,7 @@ class CallGlobalInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -144,8 +140,7 @@ class CallGlobalInsnGenEngineTest {
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallGlobalWritebackHelperNode",
@@ -155,8 +150,6 @@ class CallGlobalInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(variantWritebackHelperTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -184,19 +177,12 @@ class CallGlobalInsnGenEngineTest {
         assertFalse(combinedOutput.contains("check failed"), "No helper-matrix check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
-    }
-
     @Test
     @DisplayName("CALL_GLOBAL should execute gdcc_len/gdcc_char/gdcc_ord semantics in real engine")
     void callGlobalGdScriptLanguageFunctionsShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_global_language_functions_engine");
+        var tempDir = workspace.resolve("call_global_language_functions_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -204,7 +190,7 @@ class CallGlobalInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -219,8 +205,7 @@ class CallGlobalInsnGenEngineTest {
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "LanguageFunctionsNode",
@@ -231,8 +216,6 @@ class CallGlobalInsnGenEngineTest {
                 new GodotGdextensionTestRunner.TestScriptSpec(languageFunctionTestScript(
                         GodotGdextensionTestRunner.engineVersion().atLeast(4, 8)))
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         // The script uses the engine's own len/char/ord as the semantic oracle for every probe.
@@ -350,12 +333,9 @@ class CallGlobalInsnGenEngineTest {
     @Test
     @DisplayName("CALL_GLOBAL should execute gdcc_range/gdcc_is_instance_of_global semantics in real engine")
     void callGlobalRangeAndIsInstanceOfShouldRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_global_range_is_instance_of_engine");
+        var tempDir = workspace.resolve("call_global_range_is_instance_of_engine");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -363,7 +343,7 @@ class CallGlobalInsnGenEngineTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -378,8 +358,7 @@ class CallGlobalInsnGenEngineTest {
         assertTrue(buildResult.success(), "Compilation should succeed. Build log:\n" + buildResult.buildLog());
         assertFalse(buildResult.artifacts().isEmpty(), "Compilation should produce extension artifacts.");
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "RangeIsInstanceOfNode",
@@ -389,14 +368,10 @@ class CallGlobalInsnGenEngineTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(rangeIsInstanceOfTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         // The script uses the engine's own range/is_instance_of as the semantic oracle; error
-        // paths assert the GDCC contract directly (runtime error + type-default return). The
-        // printed runtime errors themselves are not asserted: the runner completes on the stop
-        // signal without joining the stderr reader, so stderr content would be racy.
+        // paths check the type-default return after a runtime error.
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
         assertTrue(combinedOutput.contains("range checks passed."), "range semantics should match.\nOutput:\n" + combinedOutput);
         assertTrue(combinedOutput.contains("range overflow-safety checks passed."), "range extremes must stay defined.\nOutput:\n" + combinedOutput);

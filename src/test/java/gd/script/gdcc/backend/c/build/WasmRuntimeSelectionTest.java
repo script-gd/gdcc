@@ -31,6 +31,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+@EngineTest
 class WasmRuntimeSelectionTest {
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
@@ -277,7 +278,7 @@ class WasmRuntimeSelectionTest {
                     print("probe:registered:", ClassDB.class_exists("RuntimeWebFixture"))
                     quit()
                 """.formatted(steps.indent(4)));
-        var run = RuntimeProbeToolchain.runProcess(
+        var run = RuntimeProbeToolchain.runGodot(
                 List.of(godot.toString(), "--headless", "--quit", "--script", "driver.gd"), Duration.ofSeconds(30), directory);
         assertEquals(0, run.exitCode(), run::diagnostic);
         return run;

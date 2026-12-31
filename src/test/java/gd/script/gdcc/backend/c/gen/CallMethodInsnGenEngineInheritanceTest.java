@@ -4,9 +4,10 @@ import gd.script.gdcc.backend.CodegenContext;
 import gd.script.gdcc.backend.c.build.COptimizationLevel;
 import gd.script.gdcc.backend.c.build.CProjectBuilder;
 import gd.script.gdcc.backend.c.build.CProjectInfo;
+import gd.script.gdcc.backend.c.build.EngineTest;
 import gd.script.gdcc.backend.c.build.GodotGdextensionTestRunner;
+import gd.script.gdcc.backend.c.build.GodotProjectFixture;
 import gd.script.gdcc.backend.c.build.TargetPlatform;
-import gd.script.gdcc.backend.c.build.ZigUtil;
 import gd.script.gdcc.enums.GodotVersion;
 import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.insn.CallMethodInsn;
@@ -23,9 +24,9 @@ import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import gd.script.gdcc.type.GdIntType;
 import gd.script.gdcc.type.GdObjectType;
 import gd.script.gdcc.type.GdType;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,19 +37,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class CallMethodInsnGenEngineInheritanceTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
 
     @Test
     @DisplayName("CALL_METHOD inheritance should preserve safe GDCC conversion and variant packing in real engine")
     void callMethodInheritanceShouldUseSafeConversionsAndRunInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_engine_inheritance");
+        var tempDir = workspace.resolve("call_method_engine_inheritance");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -56,7 +58,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -100,8 +102,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                 "OBJECT_DYNAMIC path must not emit wrapper-boundary gdcc_object_to_godot_object_ptr."
         );
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "CallMethodInheritanceNode",
@@ -111,8 +112,6 @@ class CallMethodInsnGenEngineInheritanceTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(inheritanceEngineTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);
@@ -120,19 +119,12 @@ class CallMethodInsnGenEngineInheritanceTest {
         assertFalse(combinedOutput.contains("check failed"), "No check should fail.\nOutput:\n" + combinedOutput);
     }
 
-    private static boolean isZigMissing() {
-        return ZigUtil.findZig() == null;
-    }
-
     @Test
     @DisplayName("CALL_METHOD polymorphic dispatch should route through the vtable and devirtualize correctly in real Godot")
     void callMethodPolymorphicVtableDispatchShouldWorkInRealGodot() throws IOException, InterruptedException {
-        if (isZigMissing()) {
-            Assumptions.abort("Zig not found; skipping integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/call_method_vtable_dispatch");
+        var tempDir = workspace.resolve("call_method_vtable_dispatch");
         Files.createDirectories(tempDir);
 
         var projectInfo = new CProjectInfo(
@@ -140,7 +132,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                 TARGET,
                 tempDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var builder = new CProjectBuilder();
         builder.initProject(projectInfo);
@@ -200,8 +192,7 @@ class CallMethodInsnGenEngineInheritanceTest {
                 barCallBody);
         assertFalse(entrySource.contains("GDPassBWorker_class_vtable"), entrySource);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "VtableDispatchNode",
@@ -211,8 +202,6 @@ class CallMethodInsnGenEngineInheritanceTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(vtableDispatchEngineTestScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(runResult.stopSignalSeen(), "Godot run should emit stop signal.\nOutput:\n" + combinedOutput);

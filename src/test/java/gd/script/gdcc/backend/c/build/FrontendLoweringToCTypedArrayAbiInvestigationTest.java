@@ -11,8 +11,8 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,17 +24,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void lowerFrontendTypedArrayOutwardMetadataPublishesArrayTypeHintAfterPhaseB() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array ABI metadata investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_metadata_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_metadata_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -56,7 +57,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -78,12 +79,9 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
 
     @Test
     void lowerFrontendTypedArrayMethodAbiExactTypedArrayKeepsRunningAfterPhaseAAndPublishesMetadata() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array method ABI investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_method_abi_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_method_abi_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -105,7 +103,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -120,8 +118,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         assertFalse(entryHeader.contains("godot_Array_get_typed_class_name"), entryHeader);
         assertFalse(entryHeader.contains("godot_Array_get_typed_script"), entryHeader);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "TypedArrayMethodAbiProbeNode",
@@ -131,8 +128,6 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayMethodExactProbeScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(
@@ -152,12 +147,9 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
 
     @Test
     void lowerFrontendTypedArrayPropertyAbiExactTypedArrayKeepsRunningAndPublishesMetadata() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping typed array property ABI investigation");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/frontend_typed_array_property_abi_probe");
+        var tempDir = workspace.resolve("frontend_typed_array_property_abi_probe");
         Files.createDirectories(tempDir);
 
         var module = parseModule(
@@ -179,7 +171,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -210,8 +202,7 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
         }
         assertTrue(beforeCall.contains("godot_Variant " + input + " = godot_new_Variant_nil();"), body);
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "TypedArrayPropertyAbiProbeNode",
@@ -221,8 +212,6 @@ public class FrontendLoweringToCTypedArrayAbiInvestigationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(typedArrayPropertyExactProbeScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(

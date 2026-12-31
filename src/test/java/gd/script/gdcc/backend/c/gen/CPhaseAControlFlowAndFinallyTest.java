@@ -7,6 +7,7 @@ import gd.script.gdcc.enums.LifecycleProvenance;
 import gd.script.gdcc.exception.InvalidControlFlowGraphException;
 import gd.script.gdcc.exception.InvalidInsnException;
 import gd.script.gdcc.gdextension.ExtensionAPI;
+import gd.script.gdcc.gdextension.ExtensionGdClass;
 import gd.script.gdcc.insn.DestructInsn;
 import gd.script.gdcc.insn.GotoInsn;
 import gd.script.gdcc.insn.LirSlot;
@@ -27,6 +28,7 @@ import gd.script.gdcc.type.GdStringType;
 import gd.script.gdcc.type.GdVoidType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -39,6 +41,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Isolated("Captures the process-wide console streams")
 public class CPhaseAControlFlowAndFinallyTest {
     @Test
     @DisplayName("void return in non-finally block should jump to __finally__")
@@ -187,7 +190,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         clazz.addFunction(func);
 
         var codegen = newCodegen(new LirModule("test_module", List.of(clazz)), List.of(clazz));
-        var ex = assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(clazz, func));
+        assertThrows(InvalidInsnException.class, () -> codegen.generateFuncBody(clazz, func));
     }
 
     @Test
@@ -514,10 +517,10 @@ public class CPhaseAControlFlowAndFinallyTest {
 
     private CCodegen newCodegen(LirModule module, List<LirClassDef> gdccClasses) {
         // Engine base types must be registered so fat-pointer specs resolve for superclasses / returns.
-        var objectClass = new gd.script.gdcc.gdextension.ExtensionGdClass(
+        var objectClass = new ExtensionGdClass(
                 "Object", false, true, null, "core", List.of(), List.of(), List.of(), List.of(), List.of()
         );
-        var refCountedClass = new gd.script.gdcc.gdextension.ExtensionGdClass(
+        var refCountedClass = new ExtensionGdClass(
                 "RefCounted", true, true, "Object", "core", List.of(), List.of(), List.of(), List.of(), List.of()
         );
         var classRegistry = new ClassRegistry(new ExtensionAPI(
@@ -527,7 +530,7 @@ public class CPhaseAControlFlowAndFinallyTest {
         for (var gdccClass : gdccClasses) {
             classRegistry.addGdccClass(gdccClass);
         }
-        ProjectInfo projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
+        var projectInfo = new ProjectInfo("TestProject", GodotVersion.V451, Path.of(".")) {
         };
         var ctx = new CodegenContext(projectInfo, classRegistry);
         var codegen = new CCodegen();

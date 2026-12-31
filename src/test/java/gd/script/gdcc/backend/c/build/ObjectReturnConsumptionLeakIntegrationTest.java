@@ -11,8 +11,8 @@ import gd.script.gdcc.gdextension.ExtensionApiLoader;
 import gd.script.gdcc.scope.ClassRegistry;
 import gd.script.gdcc.test_suite.GdScriptUnitTestCompileRunner;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,17 +30,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /// through the same balancing code (`emitObjectSlotWrite(..., OWNED)` / `emitDiscardedCall` / wrapper
 /// consume stmt) as the exact-engine and vararg dynamic-call return paths. Each consumer must leave
 /// exactly one owning reference where expected and release the producer's temporary reference.
+@EngineTest
 public class ObjectReturnConsumptionLeakIntegrationTest {
+    @TempDir
+    private Path workspace;
+
     private static final GodotVersion TARGET = GdScriptUnitTestCompileRunner.requireTestTarget();
 
     @Test
     void objectReturnConsumptionPathsShouldNotLeakInGodot() throws Exception {
-        if (ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping object return consumption leak integration test");
-            return;
-        }
+        GodotProjectFixture.requireNativeCompiler();
 
-        var tempDir = Path.of("tmp/test/object_return_consumption_leak");
+        var tempDir = workspace.resolve("object_return_consumption_leak");
         Files.createDirectories(tempDir);
 
         var source = """
@@ -95,7 +96,7 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
                 TARGET,
                 projectDir,
                 COptimizationLevel.DEBUG,
-                TargetPlatform.getNativePlatform()
+                TargetPlatform.getNativePlatform(), GodotProjectFixture.nativeCompiler()
         );
         var codegen = new CCodegen();
         codegen.prepare(new CodegenContext(projectInfo, classRegistry), lowered);
@@ -103,8 +104,7 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
         var buildResult = new CProjectBuilder().buildProject(projectInfo, codegen);
         assertTrue(buildResult.success(), () -> "Native build should succeed. Build log:\n" + buildResult.buildLog());
 
-        var runner = new GodotGdextensionTestRunner(Path.of("test_project"));
-        runner.prepareProject(new GodotGdextensionTestRunner.ProjectSetup(
+        var runResult = GodotProjectFixture.run(workspace, new GodotGdextensionTestRunner.ProjectSetup(
                 buildResult.artifacts(),
                 List.of(new GodotGdextensionTestRunner.SceneNodeSpec(
                         "ObjectReturnLeakNode",
@@ -114,8 +114,6 @@ public class ObjectReturnConsumptionLeakIntegrationTest {
                 )),
                 new GodotGdextensionTestRunner.TestScriptSpec(testScript())
         ), TARGET);
-
-        var runResult = runner.run(true);
         var combinedOutput = runResult.combinedOutput();
 
         assertTrue(

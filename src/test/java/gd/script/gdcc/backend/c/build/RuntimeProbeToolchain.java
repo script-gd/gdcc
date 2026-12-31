@@ -212,11 +212,24 @@ final class RuntimeProbeToolchain {
     /// cleanup, restored, and the original [InterruptedException] then propagates.
     static @NotNull ProbeRun runProcess(@NotNull List<String> command, @NotNull Duration timeout, @Nullable Path workingDirectory)
             throws IOException, InterruptedException {
+        return runProcess(command, timeout, workingDirectory, null);
+    }
+
+    static @NotNull ProbeRun runGodot(@NotNull List<String> command, @NotNull Duration timeout, @NotNull Path project)
+            throws IOException, InterruptedException {
+        return runProcess(command, timeout, project, project.resolve(".home"));
+    }
+
+    private static @NotNull ProbeRun runProcess(List<String> command, Duration timeout, @Nullable Path workingDirectory,
+                                               @Nullable Path godotHome) throws IOException, InterruptedException {
         var outputFile = Files.createTempFile("gdcc-probe-", ".log");
         try {
             var builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(outputFile.toFile());
             if (workingDirectory != null) {
                 builder.directory(workingDirectory.toFile());
+            }
+            if (godotHome != null) {
+                GodotProjectFixture.isolateUser(builder, godotHome);
             }
             var process = builder.start();
             final boolean exited;

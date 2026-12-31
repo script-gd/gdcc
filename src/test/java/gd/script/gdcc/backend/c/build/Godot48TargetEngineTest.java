@@ -3,6 +3,7 @@ package gd.script.gdcc.backend.c.build;
 import gd.script.gdcc.enums.GodotVersion;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -11,7 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@EngineTest
 class Godot48TargetEngineTest {
+    @TempDir
+    private Path workspace;
+
     private static final String BASE = """
             class_name TargetBase
             extends RefCounted
@@ -69,8 +74,8 @@ class Godot48TargetEngineTest {
     @Test
     void newApiAndLanguageSemanticsSurviveReloadOnOverridingInstances() throws Exception {
         Assumptions.assumeTrue(GodotGdextensionTestRunner.engineVersion().atLeast(4, 8), "Requires Godot 4.8+");
-        Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found");
-        var root = Path.of("tmp/test/godot48_target");
+        GodotProjectFixture.requireNativeCompiler();
+        var root = workspace;
         try (var session = new GodotEditorHotReloadTestSession(root.resolve("project"), GodotVersion.V480)) {
             for (var generation = 1; generation <= 2; generation++) {
                 var leaf = """

@@ -29,7 +29,8 @@ class GdccCommandOptionTest {
 
         assertEquals(
                 Set.of("-o", "--output", "--prefix", "--class-map", "--gde", "--opt", "--optimize", "--target",
-                        "--web-coro-stack-kib", "--web-coro-asyncify-kib", "--backend", "--project", "-v", "--verbose"),
+                        "--web-coro-stack-kib", "--web-coro-asyncify-kib", "--backend", "--justclang-processes",
+                        "--project", "-v", "--verbose"),
                 Set.copyOf(optionFields)
         );
     }
@@ -54,6 +55,7 @@ class GdccCommandOptionTest {
         assertTrue(help.contains("--web-coro-stack-kib"), help);
         assertTrue(help.contains("--web-coro-asyncify-kib"), help);
         assertTrue(help.contains("--backend"), help);
+        assertTrue(help.contains("--justclang-processes"), help);
         assertTrue(help.replaceAll("\\s+", " ").contains("Web requires justclang"), help);
         assertTrue(help.contains("--project"), help);
         assertTrue(help.contains("-v, --verbose"), help);
@@ -128,10 +130,22 @@ class GdccCommandOptionTest {
         command.commandLine().parseArgs("src/player.gd");
 
         assertNull(command.backend);
+        assertNull(command.justClangProcesses);
 
-        command.commandLine().parseArgs("--backend", "tcc", "src/player.gd");
+        command.commandLine().parseArgs("--backend", "tcc", "--justclang-processes", "4", "src/player.gd");
 
         assertEquals("tcc", command.backend);
+        assertEquals(4, command.justClangProcesses);
+    }
+
+    @Test
+    void invalidJustClangLimitsAreUsageErrorsBeforeCompilation() {
+        for (var value : List.of("0", "-1", "1.5", "2147483648", "bad")) {
+            var terminal = new Terminal();
+            assertEquals(2, terminal.command().commandLine().execute("--justclang-processes", value, "src/player.gd"));
+            assertTrue(terminal.errText().contains("--justclang-processes"), terminal::errText);
+            terminal.assertCommandBodyDidNotRun();
+        }
     }
 
     private static final class Terminal {

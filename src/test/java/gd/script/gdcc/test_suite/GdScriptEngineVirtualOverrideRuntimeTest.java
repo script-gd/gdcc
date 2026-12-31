@@ -1,17 +1,18 @@
 package gd.script.gdcc.test_suite;
 
-import java.util.regex.Pattern;
+import gd.script.gdcc.backend.c.build.EngineTest;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.junit.jupiter.api.Test;
 
-
+@EngineTest
 class GdScriptEngineVirtualOverrideRuntimeTest {
     private static final String PHYSICS_PROCESS_SCRIPT_RESOURCE_PATH =
             "runtime/virtual/physics_process_called_and_delta_valid.gd";
