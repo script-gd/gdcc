@@ -370,7 +370,7 @@ DTO codec 规则：
   name="GDCC"
   description="Drive the local gdcc JSON-RPC compiler service from the editor."
   author="gdcc"
-  version="0.1.0"
+  version="0.2.0"
   script="plugin.gd"
   ```
 - `plugin.gd` — `@tool extends EditorPlugin`；拥有 dock、标题栏 Build、共享项目管理器及项目专用
