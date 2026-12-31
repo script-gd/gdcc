@@ -10,7 +10,7 @@ apply(from = "gradle/tinycc-bundle.gradle.kts")
 apply(from = "gradle/tinycc.gradle.kts")
 
 group = "gd.script"
-version = "0.0.4"
+version = "0.0.5"
 
 // The runtime artifact and the compiler identity used for object reuse must move together.
 val justclangVersion = "0.2.4"

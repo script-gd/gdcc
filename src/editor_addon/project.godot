@@ -24,5 +24,5 @@ enabled=PackedStringArray("res://addons/gdcc/plugin.cfg")
 
 [gdcc]
 
-compilation_server/launch_command="java -jar \"../../build/libs/gdcc-0.0.2.jar\" serve"
+compilation_server/launch_command="java -jar \"../../build/libs/gdcc-0.0.5.jar\" serve"
 build/c_compiler_kind="AUTO"
