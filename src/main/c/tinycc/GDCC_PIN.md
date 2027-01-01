@@ -44,4 +44,8 @@ build there — this tree itself must never be configured or built in place.
     these handles and prevent replacement or deletion after libtcc closes its copies.
     Apply the flags at open time, not afterward. Regression coverage:
     `TinyCcLibraryTest.childStartedDuringCompilationDoesNotKeepInputsOpen`.
+  - `riscv64-link.c`: tighten `R_RISCV_JAL` to signed 21-bit even offsets, add the missing
+    signed 20-bit upper-offset check (after `+0x800` rounding) to `R_RISCV_CALL`/
+    `R_RISCV_CALL_PLT`, and tighten `R_RISCV_PCREL_HI20`/`R_RISCV_GOT_HI20` to signed 20-bit
+    page offsets so out-of-range relocations report `tcc_error_noabort` instead of wrapping.
   Update this record when changing the upstream pin or local patch list.
