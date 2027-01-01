@@ -31,9 +31,9 @@ public class GodotGdextensionTestRunnerTest {
     @Test
     void nativeCompilerPreservesZigOnlyHostsWithoutHidingBundledCompilerFailures() {
         assertEquals(CCompilerKind.ZIG_CC, GodotProjectFixture.nativeCompiler(TargetPlatform.LINUX_RISCV64));
-        assertEquals(CCompilerKind.ZIG_CC, GodotProjectFixture.nativeCompiler(TargetPlatform.WINDOWS_AARCH64));
         for (var host : List.of(TargetPlatform.LINUX_X86_64, TargetPlatform.LINUX_AARCH64,
-                TargetPlatform.MACOS_X86_64, TargetPlatform.MACOS_AARCH64, TargetPlatform.WINDOWS_X86_64)) {
+                TargetPlatform.MACOS_X86_64, TargetPlatform.MACOS_AARCH64,
+                TargetPlatform.WINDOWS_X86_64, TargetPlatform.WINDOWS_AARCH64)) {
             assertEquals(CCompilerKind.JUSTCLANG, GodotProjectFixture.nativeCompiler(host), host.name());
         }
     }

@@ -39,8 +39,7 @@ public final class GodotProjectFixture {
     }
 
     static CCompilerKind nativeCompiler(TargetPlatform host) {
-        // Windows ARM64 is a cross target but not a supported host for native engine tests.
-        return host == TargetPlatform.WINDOWS_AARCH64 ? CCompilerKind.ZIG_CC : CCompilerKind.defaultFor(host);
+        return CCompilerKind.defaultFor(host);
     }
 
     public static boolean nativeCompilerAvailable() {

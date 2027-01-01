@@ -32,7 +32,7 @@ gdcc --gde 4.8.0 game/project.godot
 gdcc game/project.godot game/src/explicit_helper.gd
 ```
 
-In project mode, `gdcc/build/*` entries in `project.godot` supply the default optimization level, strict mode, and C compiler backend; explicit `--opt`/`--backend` options override them. `-o` only selects the internal build directory (default `.godot/gdcc/cli/<project-identity>/`) — it does not change the `bin/` publish target.
+In project mode, `gdcc/build/*` entries in `project.godot` supply the default optimization level, strict mode, and C compiler backend; explicit `--opt`/`--backend` options override them.
 
 Useful options:
 

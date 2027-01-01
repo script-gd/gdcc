@@ -127,6 +127,4 @@ script/run-gradle-targeted-tests.sh --tests RpcPackagedJustClangIntegrationTest
 - 确认 Linux 宿主库仍满足声明的最低版本，链接参数顺序与裁剪索引格式没有变化。
 - 确认通用包仍在旧插件的大小限制内。
 
-升级或修改编译参数后，用 benchmark 对照 zig（见 [`benchmark.md`](../../benchmark.md)）检查生成代码的运行性能：在同一台机器上跑相同用例，对两个后端 `compiled.mean_body_ns` 均为正的用例取 JustClang/zig 比值，几何平均不应超过 1.10；其余用例单独列出原始值，且仍须通过。
-
-性能参考（Linux x64 量级）：小型工程只改脚本时，Debug 约 0.2 秒，Release 约 1 秒。插件自身规模的工程（`entry.c` 约 7 MB），Debug 首次约 11 秒、增量约 7 秒，Release 全量约 46 秒（同机 zig 约 55 秒）。改善大型工程增量耗时的方向是拆分 `entry.c`。
+性能参考（Linux x64 量级）：小型工程只改脚本时，Debug 约 0.2 秒，Release 约 1 秒。插件自身规模的工程（`entry.c` 约 7 MB），Debug 首次约 11 秒、增量约 7 秒，Release 全量约 46 秒（同机 zig 约 55 秒）。

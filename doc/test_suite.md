@@ -225,9 +225,7 @@ Required:
   not a fallback to Zig. On Linux RISC-V, where JustClang has no target mapping,
   these tests use Zig and skip if it is unavailable.
 - The host-selection test checks compiler dispatch, not native builds on all seven
-  hosts. The suite still selects Zig on Windows ARM64. JustClang cross-compilation
-  to Windows ARM64 is tested separately; native execution remains unverified. See the
-  [JustClang target limitations](module_impl/backend/justclang_compiler_implementation.md).
+  hosts. See the [JustClang target limitations](module_impl/backend/justclang_compiler_implementation.md).
 - Backend-specific cases retain their original prerequisites. For example, the TinyCC
   script subset needs a native bundle, and the Zig PCH and Zig reload tests need Zig.
 

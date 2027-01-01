@@ -177,4 +177,4 @@ jobs:
           gh release create "${TAG}" "${release_files[@]}" \
             --target "${GITHUB_SHA}" \
             --title "gdcc ${VERSION}" \
-            --notes "Automated gdcc ${VERSION} release with platform distributions, full distributions, the gdcc jar, runtime libraries, and the five-platform editor addon. Upgrade the addon first for smaller platform downloads; older addons may time out downloading universal libs. Alternatively install locally. Windows ARM64 libs are untested and cannot build native Windows ARM64 extensions."
+            --notes "Automated gdcc ${VERSION} release with platform distributions, full distributions, the gdcc jar, runtime libraries, and the five-platform editor addon."

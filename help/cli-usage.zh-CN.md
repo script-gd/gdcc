@@ -32,7 +32,7 @@ gdcc --gde 4.8.0 game/project.godot
 gdcc game/project.godot game/src/explicit_helper.gd
 ```
 
-项目模式下，`project.godot` 中的 `gdcc/build/*` 设置提供默认的优化等级、strict mode 和 C 编译器后端；显式 `--opt`/`--backend` 选项会覆盖它们。`-o` 只选择内部构建目录（默认 `.godot/gdcc/cli/<项目身份>/`），不改变 `bin/` 发布目的地。
+项目模式下，`project.godot` 中的 `gdcc/build/*` 设置提供默认的优化等级、strict mode 和 C 编译器后端；显式 `--opt`/`--backend` 选项会覆盖它们。
 
 常用选项：
 

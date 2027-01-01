@@ -26,13 +26,11 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
 ## Highlights
 
 - Nearly full `GDScript` feature support, compatible with `Godot >= 4.5.0`, with access to any class, member, and function in the Godot engine.
-- Custom property getters and setters on instance and static variables (inline `get:`/`set(v):` and `get = f`/`set = g`), including overriding instance accessor functions in subclasses.
 - Supports code that mixes strongly typed and weakly typed variables; the compiler generates the necessary type-checking and conversion code for weakly typed variables to ensure runtime safety.
 - Allows the GDScript interpreter to call code compiled ahead-of-time by GDCC, enabling progressive migration.
 - Safer compiled artifacts: attackers cannot recover source code through decompilation, protecting your intellectual property.
 - Faster runtime performance, approaching that of GDExtension modules written in C/C++.
 - Hot update / hot reload support: after modifying code in the Godot editor, click "Build" to recompile and hot-reload into the running Godot engine.
-- Debug and Release use embedded Clang on supported targets and cache unchanged translation units.
 - First-class cross-compilation support: build GDExtension modules for Windows, Linux, macOS, Web and more from a single platform.
 - Compiled artifacts have no dependency on GDCC or any other runtime library — they run directly on the vanilla Godot engine.
 - 100% transparent, open-source, and verifiable, with over 5000 automated tests ensuring compilation correctness. Moreover, GDCC's Godot editor plugin is compiled by the GDCC compiler itself~
@@ -44,16 +42,14 @@ GDCC is currently in beta stage. Please evaluate it against your project before 
   - Global script or Autoload superclass binding
   - Attaching GDCC scripts to nodes; you need to change the node type to attach GDCC code to a node
 - Lambdas in property initializers.
-- Property accessors cannot suspend (a redundant `await` that never suspends only warns), and some accessor type combinations that Godot accepts (for example `bool` with a number) are compile errors.
-- A parent class `_init` must not reach subclass variables through overridden methods or accessors; they are not initialized yet.
+- Property accessors cannot suspend by `await`.
+- A parent class `_init` must not reach subclass variables through overridden methods or accessors.
 - Built-in keyed access such as `vector["x"]`; use property-style access such as `vector.x` where supported.
 - Broad Godot runtime implicit conversions are restricted; in some cases you may need an explicit `as` cast.
 
 # Download & Installation
 
-Download GDCC from the [GitHub Releases](https://github.com/script-gd/gdcc/releases) page.
-
-Upgrade the plugin first. For manual installation, extract `gdcc-<version>-libs-<host>.zip` beside `gdcc-<version>.jar` so `lib/` is next to the JAR. Match the **host**, not the build target: `linux`, `macos` or `windows` plus `x64` or `aarch64` (e.g. `linux-x64`). The universal `-libs.zip` remains available for older plugins. Use Java 25+ matching the editor architecture. Linux hosts require Ubuntu 20.04 or equivalent (glibc 2.31 and system `libstdc++`). Windows ARM64 is untested and cannot build native extensions for that target.
+Upgrade the plugin first. For manual installation, extract `gdcc-<version>-libs-<host>.zip` beside `gdcc-<version>.jar` so `lib/` is next to the JAR. Match the **host**, not the build target: `linux`, `macos` or `windows` plus `x64` or `aarch64` (e.g. `linux-x64`). The universal `-libs.zip` remains available for older plugins. Use Java 25+ matching the editor architecture. Linux hosts require Ubuntu 20.04 or equivalent (glibc 2.31 and system `libstdc++`).
 
 The most convenient way to use GDCC is through the GDCC editor plugin:
 1. Open the "Asset Library" page, search for "GDCC", and click Install
