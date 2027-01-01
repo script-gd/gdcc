@@ -291,11 +291,13 @@ already covers them.
     and instrumented, but keep the switching and error paths outside Asyncify. See the
     [Web suspension boundary](module_impl/backend/wasm_target_implementation.md#31-挂起边界).
   - Assembly portability for TinyCC: `.type name, @function` (comma form) in the x86_64 blocks and
-    `.type name, %function` in the aarch64 non-Apple blocks (the ARM32 blocks keep the upstream
+    `.type name, %function` in the aarch64 ELF blocks (the ARM32 blocks keep the upstream
     `#function` spelling), `jmp` instead of `jmpq` in the x86_64 inline asm (the Windows
     `_MCO_ASM_BLOB` byte-comment spelling is intentionally out of the test's scan scope), and the
     `_mco_switch` resume address encoded via the local label `.Lmco_switch_resume` instead of a
     hardcoded RIP-relative displacement (TinyCC mis-encodes such displacements).
+  - Windows ARM64: keep the AArch64 assembly symbols and labels, but omit ELF-only `.type`,
+    `.hidden` and `.size` directives for COFF.
   - Thread-local selection: Apple targets and non-Windows TinyCC aarch64 use a pthread key
     (`pthread_once` + `pthread_key_create`/`getspecific`/`setspecific`, deleted by an image
     destructor). Apple's [dyld `MachOAnalyzer::neverUnload`](https://github.com/apple-oss-distributions/dyld/blob/main/common/MachOAnalyzer.cpp)

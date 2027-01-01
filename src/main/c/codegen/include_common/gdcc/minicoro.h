@@ -1253,7 +1253,8 @@ int _mco_switch(_mco_ctxbuf* from, _mco_ctxbuf* to);
 
 /* gdcc patch: tcc's inline assembler accepts `.type` only in the comma form with an `@`/`%`
    type prefix and rejects the hash spelling; the `%function` forms below are accepted
-   identically by gcc/clang's assembler. */
+   identically by gcc/clang's assembler on ELF. Windows COFF needs the same symbols
+   and labels but rejects the ELF .type, .hidden and .size directives. */
 __asm__(
   ".text\n"
 #ifdef __APPLE__
@@ -1261,8 +1262,10 @@ __asm__(
   "__mco_switch:\n"
 #else
   ".globl _mco_switch\n"
+#ifndef _WIN32
   ".type _mco_switch, %function\n"
   ".hidden _mco_switch\n"
+#endif
   "_mco_switch:\n"
 #endif
 
@@ -1292,7 +1295,7 @@ __asm__(
   "  ldp x10, x11, [x1, #(6*16)]\n"
   "  mov sp, x10\n"
   "  br x11\n"
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
   ".size _mco_switch, .-_mco_switch\n"
 #endif
 );
@@ -1304,14 +1307,16 @@ __asm__(
   "__mco_wrap_main:\n"
 #else
   ".globl _mco_wrap_main\n"
+#ifndef _WIN32
   ".type _mco_wrap_main, %function\n"
   ".hidden _mco_wrap_main\n"
+#endif
   "_mco_wrap_main:\n"
 #endif
   "  mov x0, x19\n"
   "  mov x30, x21\n"
   "  br x20\n"
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
   ".size _mco_wrap_main, .-_mco_wrap_main\n"
 #endif
 );

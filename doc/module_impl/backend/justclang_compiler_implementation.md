@@ -32,7 +32,7 @@
 - API 中的 `null`、编辑器和项目设置中的 `AUTO` 都表示自动选择；CLI 参数覆盖项目设置。CLI 不接受 `clang`，避免与系统 clang 混淆。
 - `CProjectInfo` 中不带编译器参数的兼容构造固定使用 zig，不走自动选择。
 - 可用性探测只检查宿主对应的资源是否在场、引擎是否仍有效；它不初始化后端，也不保证构建能成功。
-- Windows AArch64 在映射和自动规则内，但目前不能构建该目标的本机扩展：vendored minicoro 的 AArch64 汇编使用 ELF 专用伪指令，COFF 汇编器拒绝（zig 同样失败）。该目标不修复、不测试，其宿主包只能用于交叉编译。
+- 默认 JustClang 可交叉编译 Windows AArch64 的 Debug 和 Release 扩展。尚未验证在该平台上编译或运行；zig 0.15.2 在链接 `gdcc_hrx.c` 时仍缺少 `__clear_cache`。
 
 ## 2. 架构
 

@@ -117,7 +117,7 @@ gdcc game/project.godot [options] [explicit.gd ...]
 
 `packageAllLibs` 生成通用 `gdcc-<v>-libs.zip` 与六个按宿主裁剪的 `gdcc-<v>-libs-<platform>.zip`。
 解压使 `lib/` 与同版本主 JAR 同级。宿主名为 `linux`、`macos` 或 `windows` 加 `-x64` 或 `-aarch64`。
-三个启动器包及对应 full 包使用裁剪版，保留交叉编译资源；full 另含 JRE、Zig。Windows ARM64 未经运行测试且无法构建本机扩展。
+三个启动器包及对应 full 包使用裁剪版，保留交叉编译资源；full 另含 JRE、Zig。默认 JustClang 可交叉编译 Windows ARM64 扩展，尚未在该平台上验证编译或运行。
 
 示例：
 
