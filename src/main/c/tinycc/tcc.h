@@ -104,6 +104,16 @@ extern long double strtold (const char *__nptr, char **__endptr);
 # define O_BINARY 0
 #endif
 
+/* The embedding JVM can launch a child on another thread at any time.
+   Clearing HANDLE_FLAG_INHERIT after open would already be too late. */
+#if defined(_WIN32) && defined(LIBTCC_AS_DLL)
+# define TCC_O_BINARY (O_BINARY | _O_NOINHERIT)
+# define TCC_NOINHERIT "N"
+#else
+# define TCC_O_BINARY O_BINARY
+# define TCC_NOINHERIT ""
+#endif
+
 #ifndef offsetof
 #ifdef __clang__ // clang -fsanitize compains about: NULL+value
 #define offsetof(type, field) __builtin_offsetof(type, field)

@@ -37,4 +37,11 @@ build there — this tree itself must never be configured or built in place.
     controlled inputs, not a general stack-requirement detector. Without the option, output and
     linker behavior are unchanged. Other output modes retain unsupported-option diagnostics using
     the warning switches in effect at the option.
+  - `tcc.h`, `libtcc.c`, `tccelf.c`, `tccpe.c`, `tccrun.c`: in the Windows DLL, use
+    `_O_NOINHERIT` for `open` and the CRT `N` mode for `fopen`/`freopen`. This covers
+    sources, headers, response files, objects, libraries, PE outputs, preprocessing and
+    redirected input. A child launched concurrently by the host JVM must not inherit
+    these handles and prevent replacement or deletion after libtcc closes its copies.
+    Apply the flags at open time, not afterward. Regression coverage:
+    `TinyCcLibraryTest.childStartedDuringCompilationDoesNotKeepInputsOpen`.
   Update this record when changing the upstream pin or local patch list.

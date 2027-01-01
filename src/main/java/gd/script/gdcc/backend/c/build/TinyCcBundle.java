@@ -301,13 +301,16 @@ final class TinyCcBundle {
         return bundleRoot.resolve("bin").resolve(libraryName);
     }
 
-    /// Cache directory key: gdcc version + pinned tinycc commit + platform. The Linux x86-64
-    /// revision keeps an older, otherwise valid extraction from masking the patched libtcc.
+    /// Platform revisions keep older, otherwise valid extractions from masking a patched libtcc.
     /// This is an extraction namespace only: VERSION, object keys and overrides are unchanged.
     static @NotNull String bundleKey(@NotNull String gdccVersion, @NotNull String platformKey) {
         var sanitizedVersion = gdccVersion.replaceAll("[^A-Za-z0-9._-]", "-");
         var key = sanitizedVersion + "-tinycc-" + TINYCC_PINNED_COMMIT + "-" + platformKey;
-        return LINUX_X86_64_KEY.equals(platformKey) ? key + "-noexecstack-v1" : key;
+        return switch (platformKey) {
+            case LINUX_X86_64_KEY -> key + "-noexecstack-v1";
+            case WINDOWS_X86_64_KEY -> key + "-noinherit-v1";
+            default -> key;
+        };
     }
 
     /// The bundle source backed by classpath resources: `<root>/<platformKey>/MANIFEST` lists

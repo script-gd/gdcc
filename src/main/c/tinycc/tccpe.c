@@ -705,7 +705,7 @@ static int pe_write(struct pe_info *pe)
     if (s1->do_debug)
         pe_add_coffsym(pe);
 
-    pe->op = fopen(pe->filename, "wb");
+    pe->op = fopen(pe->filename, "wb" TCC_NOINHERIT);
     if (NULL == pe->op)
         return tcc_error_noabort("could not write '%s': %s", pe->filename, strerror(errno));
 
@@ -1088,7 +1088,7 @@ static void pe_build_exports(struct pe_info *pe)
     /* automatically write exports to <output-filename>.def */
     pstrcpy(buf, sizeof buf, pe->filename);
     strcpy(tcc_fileextension(buf), ".def");
-    op = fopen(buf, "wb");
+    op = fopen(buf, "wb" TCC_NOINHERIT);
     if (NULL == op) {
         tcc_error_noabort("could not create '%s': %s", buf, strerror(errno));
     } else {
@@ -1642,7 +1642,7 @@ static void pe_print_sections(TCCState *s1, const char *fname)
     Section *s;
     FILE *f;
     int i;
-    f = fopen(fname, "w");
+    f = fopen(fname, "w" TCC_NOINHERIT);
     for (i = 1; i < s1->nb_sections; ++i) {
         s = s1->sections[i];
         pe_print_section(f, s);
@@ -1934,7 +1934,7 @@ ST_FUNC int pe_load_file(struct TCCState *s1, int fd, const char *filename)
 
 PUB_FUNC int tcc_get_dllexports(const char *filename, char **pp)
 {
-    int ret, fd = open(filename, O_RDONLY | O_BINARY);
+    int ret, fd = open(filename, O_RDONLY | TCC_O_BINARY);
     if (fd < 0)
         return -1;
     ret = get_dllexports(fd, pp);

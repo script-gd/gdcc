@@ -65,7 +65,7 @@ tinycc-bundle/<platformKey>/            # linux-x86_64 / windows-x86_64 / linux-
 
 ### 4.2 安装协议
 
-- 目标目录：`<OS.get_cache_dir()>/gdcc/tinycc/<key>/`，key = `<sanitized-gdccVersion>-tinycc-<fullCommit>-<platformKey>`。仅 `linux-x86_64` 追加 `-noexecstack-v1`，使同版本、同 pin 的旧缓存不遮蔽带修复的内嵌库，旧目录原地保留；bundle 格式、上游 pin 和其他平台 key 不变。`GDCC_TINYCC_HOME` 覆盖直接指向 bundle 根（跳过安装，仍全量校验）。这里使用系统全局缓存根，不是 `EditorPaths` 的 Godot 编辑器专属缓存，也不是项目 `user://`。
+- 目标目录：`<OS.get_cache_dir()>/gdcc/tinycc/<key>/`，key = `<sanitized-gdccVersion>-tinycc-<fullCommit>-<platformKey>`。`linux-x86_64` 追加 `-noexecstack-v1`，`windows-x86_64` 追加 `-noinherit-v1`，使同版本、同 pin 的旧缓存不遮蔽带修复的内嵌库，旧目录原地保留；bundle 格式、上游 pin 和其他平台 key 不变。`GDCC_TINYCC_HOME` 覆盖直接指向 bundle 根（跳过安装，仍全量校验）。这里使用系统全局缓存根，不是 `EditorPaths` 的 Godot 编辑器专属缓存，也不是项目 `user://`。
 - 系统缓存根由 `SystemPathUtil.getCacheDir()` 解析，对齐 Godot **4.5.1-stable** 的 `OS.get_cache_dir()` → `get_cache_path()`，基线 commit `f62fdbde15035c5576dad93e586201f4d41ef0cb`：
   - Windows：非空 `%LOCALAPPDATA%`；缺失或空串时调用 `GetTempPathW`，并用 `GetLongPathNameW` 尝试展开短路径；系统临时目录查询失败才回退非空 `%APPDATA%`，再回退 `.`。不使用 JVM `java.io.tmpdir` 或拼接 `user.home/AppData/Local`。
   - macOS：`$HOME/Library/Caches`；没有 `HOME` 时回退 `.`，忽略 `XDG_CACHE_HOME`。
@@ -96,6 +96,7 @@ tinycc-bundle/<platformKey>/            # linux-x86_64 / windows-x86_64 / linux-
 
 - vendored tcc 树（`src/main/c/tinycc`）带本地补丁：`tccpp.c` 将 `u8"..."` 视为透明窄字符串前缀（codegen `u8"..."` 合同不变，见 `GDCC_PIN.md`）。
 - `tccmacho.c` 的签名参数与非致命错误处理补丁登记于 `GDCC_PIN.md`；不改变上游 pin 或构建配置。
+- Windows 的 `libtcc.dll` 打开输入、库和输出文件时直接使用 `_O_NOINHERIT` 或 CRT 的 `N` 模式，避免 JVM 并发启动的子进程继承句柄，导致编译完成后仍无法删除或替换文件。`GDCC_TINYCC_HOME` 指向的自定义 bundle 需自行更新。
 - runtime include 树与生成代码的适配清单（含 `{NULL}`、`pow_int` 的 `uint64_t` 中间量、`gdcc_call.h` 的 `__TINYC__` 分支、`<stdbool.h>` 注入、`= { 0 }` 初始化、`#line` 文件名转义）登记于 `doc/gdcc_c_backend.md` 的 TinyCC Compatibility Surface；minicoro 与 `gdcc_hrx.c` 的补丁登记于 `doc/gdcc_runtime_lib.md`。
 - 维护规则：可移植化只允许改生产者（模板、include 树、字面量生成处），禁止生成后文本替换，禁止第二套模板/include 树；`CPortabilitySurfaceTest` 锁定代码 token（`nullptr`/`__int128`）与 inline asm 字符串形态（`jmpq`、无逗号 `.type`、aarch64 块 `#function`），忽略注释与字符串字面量；pthread TLS 谓词、`__attribute((destructor))` 与 `_MCO_ASM_BLOB` 的 `__TINYC__` 分支仅源码登记、未被该测试钉住。
 
