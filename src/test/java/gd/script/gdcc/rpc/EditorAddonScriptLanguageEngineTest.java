@@ -7275,9 +7275,10 @@ class EditorAddonScriptLanguageEngineTest {
 
     private String runCase(String caseName, JsonObject config) throws Exception {
         GodotProjectFixture.requireJustClang();
-        if ((caseName.equals("dock_compile") || caseName.equals("class_name_erasure")) && ZigUtil.findZig() == null) {
-            Assumptions.abort("Zig not found; skipping script language engine test");
-            return "";
+        if (caseName.equals("dock_compile") || caseName.equals("class_name_erasure")) {
+            Assumptions.assumeTrue(TargetPlatform.getNativePlatform() != TargetPlatform.WINDOWS_AARCH64,
+                    "Zig 0.15.2 cannot link __clear_cache on Windows ARM64");
+            Assumptions.assumeTrue(ZigUtil.findZig() != null, "Zig not found; skipping script language engine test");
         }
         var godotBinary = GodotGdextensionTestRunner.findGodotBinaryFromEnv();
         if (godotBinary == null) {

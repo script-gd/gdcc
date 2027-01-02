@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
@@ -150,6 +151,17 @@ class JustClangCompilerIntegrationTest {
     }
 
     @ParameterizedTest
+    @EnumSource(COptimizationLevel.class)
+    void crossCompileWindowsArm64(COptimizationLevel level, @TempDir Path project) throws Exception {
+        var target = TargetPlatform.WINDOWS_AARCH64;
+        var info = new CProjectInfo("probe", GodotVersion.V480, project, level, target, CCompilerKind.JUSTCLANG);
+        var pe = PeExportReader.parse(build(info).artifacts().getFirst());
+        assertEquals(0xaa64, pe.machine());
+        assertTrue(pe.dll());
+        assertTrue(pe.exportedSymbols().contains("gdextension_entry"));
+    }
+
+    @ParameterizedTest
     @MethodSource("targetsRequiringExternalExportTools")
     void inspectExportsAndSymbolTables(TargetPlatform target) throws Exception {
         var project = Files.createDirectories(matrixRoot.resolve(target.name()));
@@ -223,9 +235,12 @@ class JustClangCompilerIntegrationTest {
 
     private static CBuildResult build(Path project, TargetPlatform target, COptimizationLevel level, boolean strip)
             throws IOException {
-        var info = new CProjectInfo("probe", GodotVersion.V451, project, level, target, CCompilerKind.JUSTCLANG, strip);
+        return build(new CProjectInfo("probe", GodotVersion.V451, project, level, target, CCompilerKind.JUSTCLANG, strip));
+    }
+
+    private static CBuildResult build(CProjectInfo info) throws IOException {
         var codegen = new CCodegen();
-        codegen.prepare(new CodegenContext(info, new ClassRegistry(ExtensionApiLoader.loadVersion(GodotVersion.V451))),
+        codegen.prepare(new CodegenContext(info, new ClassRegistry(ExtensionApiLoader.loadVersion(info.godotVersion()))),
                 new LirModule("probe", List.of()));
         var builder = new CProjectBuilder(compiler(), Map.of());
         builder.setIgnoreSharedInclude(true);

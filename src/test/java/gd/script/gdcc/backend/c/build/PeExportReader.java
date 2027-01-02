@@ -12,7 +12,7 @@ import java.util.List;
 
 /// Minimal, read-only PE/COFF parser used to assert exports of Windows artifacts without any
 /// external tooling (`dumpbin` needs MSVC and is unavailable on CI runners; `nm -D` does not read
-/// PE). Supports PE32+ x86-64 images — the only shape gdcc produces for Windows targets — and
+/// PE). Supports PE32+ x86-64 and ARM64 images and
 /// reports the machine type, the DLL characteristic, the export-table symbol names and the
 /// imported module names.
 ///
@@ -24,7 +24,7 @@ final class PeExportReader {
 
     /// Parsed view of one PE image.
     ///
-    /// @param machine         COFF machine field (0x8664 = AMD64)
+    /// @param machine         COFF machine field (0x8664 = AMD64, 0xaa64 = ARM64)
     /// @param dll             whether the DLL characteristic bit (0x2000) is set
     /// @param exportedSymbols names from the export directory's name pointer table
     /// @param importedModules module names from the import descriptor table (e.g. `KERNEL32.dll`)
@@ -74,7 +74,8 @@ final class PeExportReader {
         throw new IllegalArgumentException("missing PE CodeView record");
     }
 
-    private record Headers(int machine, boolean dll, int optional, int optionalSize, long count, List<Section> sections) {
+    private record Headers(int machine, boolean dll, int optional, int optionalSize, long count,
+                           List<Section> sections) {
         DataDirectory directory(byte[] image, int index) {
             return dataDirectory(image, optional, optionalSize, count, index);
         }

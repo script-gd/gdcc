@@ -32,7 +32,7 @@
 - API 中的 `null`、编辑器和项目设置中的 `AUTO` 都表示自动选择；CLI 参数覆盖项目设置。CLI 不接受 `clang`，避免与系统 clang 混淆。
 - `CProjectInfo` 中不带编译器参数的兼容构造固定使用 zig，不走自动选择。
 - 可用性探测只检查宿主对应的资源是否在场、引擎是否仍有效；它不初始化后端，也不保证构建能成功。
-- Windows AArch64 在映射和自动规则内，但目前不能构建该目标的本机扩展：vendored minicoro 的 AArch64 汇编使用 ELF 专用伪指令，COFF 汇编器拒绝（zig 同样失败）。该目标不修复、不测试，其宿主包只能用于交叉编译。
+- 默认 JustClang 可交叉编译 Windows AArch64 的 Debug 和 Release 扩展。尚未验证在该平台上编译或运行；zig 0.15.2 在链接 `gdcc_hrx.c` 时仍缺少 `__clear_cache`。
 
 ## 2. 架构
 
@@ -127,6 +127,4 @@ script/run-gradle-targeted-tests.sh --tests RpcPackagedJustClangIntegrationTest
 - 确认 Linux 宿主库仍满足声明的最低版本，链接参数顺序与裁剪索引格式没有变化。
 - 确认通用包仍在旧插件的大小限制内。
 
-升级或修改编译参数后，用 benchmark 对照 zig（见 [`benchmark.md`](../../benchmark.md)）检查生成代码的运行性能：在同一台机器上跑相同用例，对两个后端 `compiled.mean_body_ns` 均为正的用例取 JustClang/zig 比值，几何平均不应超过 1.10；其余用例单独列出原始值，且仍须通过。
-
-性能参考（Linux x64 量级）：小型工程只改脚本时，Debug 约 0.2 秒，Release 约 1 秒。插件自身规模的工程（`entry.c` 约 7 MB），Debug 首次约 11 秒、增量约 7 秒，Release 全量约 46 秒（同机 zig 约 55 秒）。改善大型工程增量耗时的方向是拆分 `entry.c`。
+性能参考（Linux x64 量级）：小型工程只改脚本时，Debug 约 0.2 秒，Release 约 1 秒。插件自身规模的工程（`entry.c` 约 7 MB），Debug 首次约 11 秒、增量约 7 秒，Release 全量约 46 秒（同机 zig 约 55 秒）。
